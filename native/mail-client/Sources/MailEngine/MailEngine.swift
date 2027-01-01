@@ -435,7 +435,10 @@ extension MailboxWorker {
   ) async throws -> ReaderContent {
     try validate(row, in: inbox)
     let id = row.message.id
-    guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
+    guard graph == nil || GraphReader.valid(id),
+      // One app can read a folder's new UIDVALIDITY and keep the list from before it.
+      row.imap.flatMap({ published?.imap?.renumbered($0) }) != true
+    else { throw MailboxFailure.invalidated }
     opening[id, default: 0] += 1
     defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
     var ahead: BodyAhead?

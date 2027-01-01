@@ -107,13 +107,15 @@ extension IMAPState {
     var ids = Set(earlier.mailboxes.flatMap { $0.cache.messages.map(\.id) })
     let kept = names
     for old in earlier.history ?? [] {
-      if let pass = pass(old.folder), pass.uidValidity == old.uidValidity {
-        ids.formUnion(pass.departedIDs.subtracting(old.departedIDs))
-      }
+      let pass = pass(old.folder).flatMap { $0.uidValidity == old.uidValidity ? $0 : nil }
+      if let pass { ids.formUnion(pass.departedIDs.subtracting(old.departedIDs)) }
+      // The React Native app names the bodies of messages that only the history lists.
+      ids.formUnion(Set(old.bodies ?? []).subtracting(pass?.bodies ?? []))
       // A damaged part names nothing: its bodies stay until their connection goes, or others need
       // the room.
       for index in old.segments.indices where !kept.contains(old.segments[index].name) {
-        ids.formUnion((try? await old.read(index, from: store))?.map(\.id) ?? [])
+        let rows = (try? await old.read(index, from: store)) ?? []
+        ids.formUnion(rows.filter { $0.left != true }.map(\.id))
       }
     }
     ids.subtract(expunged)
@@ -150,6 +152,15 @@ extension IMAPState {
       if damaged { unknown.formUnion(sought) }
     }
     return (named, unknown)
+  }
+
+  /// Whether the folder's list or its history was read under a newer UIDVALIDITY than this message.
+  func renumbered(_ message: Message) -> Bool {
+    // `pass` leaves out a history that does not agree with the list.
+    (cache(message.folder)?.uidValidity ?? 0) > message.uidValidity
+      || history?.contains {
+        $0.folder.utf8.elementsEqual(message.folder.utf8) && $0.uidValidity > message.uidValidity
+      } == true
   }
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }

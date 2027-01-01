@@ -11,6 +11,8 @@ public actor MailboxWorker {
     var folder: String?
     var searchRevision: Int?
     var source: (segment: String?, original: InboxMessage)?
+    // Whether a server's answer, and not the saved mail, lists the message.
+    var found = false
     // The Categories this row shows, which a correction is made against.
     var assignment = CategoryAssignments.Assignment()
     var categories: Set<SystemCategory> { assignment.categories }
@@ -905,7 +907,7 @@ public actor MailboxWorker {
   /// Whether the saved mail names an IMAP message that a search found on the server. Otherwise
   /// nothing would remove its body.
   func lists(_ row: Row) async -> Bool {
-    guard row.searchRevision != nil, row.imap != nil, let state = published?.imap,
+    guard row.found, row.imap != nil, let state = published?.imap,
       let store = mailbox as? any GmailHistoryStore
     else { return true }
     return await !state.listed([row.message.id], store: store).named.isEmpty
@@ -2702,7 +2704,7 @@ extension MailboxWorker {
     listed(
       Row(
         window: inbox.id, message: match.message, imap: match.imap, folder: match.imap?.folder,
-        searchRevision: revision))
+        searchRevision: revision, found: true))
   }
 
   public enum CategoryEdit: Sendable {

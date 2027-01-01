@@ -3459,6 +3459,77 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
       since: state([9], parts), expunged: ["7.9.INBOX"], files: [:], store: store)
       == ["7.9.INBOX"])
   #expect(await store.segmentReads == reads)
+  // Nor for one that had left before, when its part is saved again.
+  var gone = letter(9)
+  gone.left = true
+  var saved = [String: String]()
+  let old = try IMAPState.History.segment([gone, letter(8)], files: &saved)
+  let before = state([8], [old, parts[1]])
+  files.merge(saved) { $1 }
+  _ = try await store.commit(
+    document: before.encoded(over: nil), expectedRevision: store.read().revision, segments: files,
+    keep: before.names)
+  var rest = letter(8)
+  rest.left = true
+  var replaced = [String: String]()
+  let new = try IMAPState.History.segment([gone, rest], files: &replaced)
+  #expect(
+    await state([], [new, parts[1]]).left(
+      since: before, expunged: ["7.8.INBOX"], files: replaced, store: store) == ["7.8.INBOX"])
+  #expect(await store.segmentReads == reads + 1)
+  // The React Native app names the bodies of older mail, also of a part that cannot be read.
+  var native = unread
+  native.history?[0].bodies = ["7.5.INBOX"]
+  #expect(
+    await IMAPState(mailboxes: []).left(since: native, expunged: [], files: [:], store: store)
+      == ["7.5.INBOX"])
+  #expect(await native.left(since: native, expunged: [], files: [:], store: store).isEmpty)
+}
+
+// #4936: the React Native app can download a folder again under a new UIDVALIDITY and keep the
+// list from before it.
+@Test(.hangLimit) func aSavedIMAPBodyIsNotReadOnceItsFolderWasRenumbered() async throws {
+  let source = ICloudSource(IMAPFixture(account: UUID().uuidString))
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, inbox) = try await inboxRow(worker)
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  await worker.close(inbox)
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.history = [
+    .init(folder: "INBOX", uidValidity: 8, top: 4, above: 4, below: 4, total: 0)
+  ]
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  await source.disconnect()
+  let reopened = MailboxWorker(mailbox: source, profile: "personal")
+  let (old, window) = try await inboxRow(reopened)
+  #expect(await source.saved.keys.contains(old.message.id))
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await reopened.presentation(old, in: window) { Letters() }
+  }
+  await reopened.close(window)
+}
+
+// #4936: a list of downloaded mail names its messages, so an open does not look for them again.
+@Test(.hangLimit) func openingDownloadedIMAPMailReadsNoHistory() async throws {
+  let source = ICloudSource(IMAPFixture(account: UUID().uuidString))
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes[0].cache.messages = []
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(await worker.historyPage(0, in: inbox).first)
+  let reads = await source.segmentReads
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(await source.saved.keys.contains(row.message.id))
+  #expect(await source.segmentReads == reads)
+  await worker.close(inbox)
 }
 
 // #4936: nothing would remove the body of a message that only the server's search names.
