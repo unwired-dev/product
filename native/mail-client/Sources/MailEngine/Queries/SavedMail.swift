@@ -456,7 +456,7 @@ extension MailboxWorker {
   enum BodyText {
     /// Folded. The text of a `final` body changes only when that body is saved again.
     case read(String, final: Bool)
-    /// The entry is gone, or only says that the message has no saved body.
+    /// The entry is gone, has no text, or only says that the message has no saved body.
     case missing
     case unreadable
 
@@ -555,9 +555,8 @@ extension MailboxWorker {
     guard let body else { return .missing }
     do {
       // Microsoft's drafts keep their ID when they are edited and sent.
-      return .read(
-        SavedQuery.fold(try await body.searchable() ?? ""),
-        final: graph == nil || body.draft == false)
+      guard let text = try await body.searchable() else { return .missing }
+      return .read(SavedQuery.fold(text), final: graph == nil || body.draft == false)
     } catch is CancellationError {
       throw CancellationError()
     } catch { return .unreadable }

@@ -1385,6 +1385,12 @@
     let sent = try #require(
       try await snapshot(inbox).rows.first { $0.message.id == draft.message.id })
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(sent, in: inbox) }
+    // So a search does not say that it can be read offline.
+    let id = sent.message.id
+    let saved = try #require(try await worker.savedBodies([id]))
+    #expect(saved == [id])
+    try await worker.readTexts([id])
+    #expect(await worker.hasBody(id, in: saved) == false)
   }
 
   @Test(.hangLimit) func searchesLearnThatReadingAheadDroppedTheDraftsText() async throws {
