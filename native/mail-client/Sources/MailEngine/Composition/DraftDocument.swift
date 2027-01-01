@@ -116,6 +116,13 @@ struct DraftDocument {
     for record in synced { try record.validate() }
   }
 
+  /// Another device removed the Draft.
+  func removedElsewhere(_ id: Draft.ID) -> Bool {
+    synced.contains {
+      $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
+    }
+  }
+
   func encode() throws -> (text: String, keep: [String]) {
     var fields = delivery
     fields["drafts"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(drafts))

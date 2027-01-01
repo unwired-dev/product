@@ -477,7 +477,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Runs once a mailbox can have another Profile, before the requests that can follow that save.
   var profilesChanged: @MainActor () -> Void = {}
   // What was last saved of all that decides the Profile of a mailbox.
-  private var owners: (profiles: Data?, epochs: [String: String?]) = (nil, [:])
+  private(set) var owners: (profiles: Data?, epochs: [String: String?]) = (nil, [:])
   var wakes = PushWakes.shared
   /// Serializes this store's operations, which a mailbox's removal can interrupt.
   var gate: RegistrationOperationGate?
@@ -1141,6 +1141,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A revoked device keeps nothing of the Product Account: keys, requests and credentials go.
   // Every item is attempted; the registration record goes last, so a failed purge is retried.
   func purge(notice: String? = nil) async throws {
+    defer { owners = (nil, [:]) }
     if notice != "signed-out", let device = try? load()?.product?.trustedDeviceId {
       rememberRemoval(of: device)
     }

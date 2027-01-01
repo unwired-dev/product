@@ -209,12 +209,12 @@ public struct UnsavedDraft {
   /// A retry has no new typing, so it leaves the text of another window alone, also of one that is
   /// gone. Nothing may suspend between this and the write.
   private func canRetry(_ edit: Draft) async throws -> Bool {
-    guard let token = try await repository.idleRecord(of: edit.id), stillHas(edit) else {
+    guard let (token, hides) = try await repository.idleRecord(of: edit.id), stillHas(edit) else {
       return false
     }
     guard !token.isEmpty else { return true }
     guard let own = (checkpoints + found).first(where: { $0.token == token }) else { return false }
-    return !own.version.sameContent(as: edit)
+    return (hides || !own.version.sameContent(as: edit))
       && !repository.mayBeShared(own.version, besides: self)
   }
 

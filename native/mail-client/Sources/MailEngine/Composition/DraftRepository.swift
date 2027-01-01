@@ -63,6 +63,8 @@ struct Recovery: Codable {
   private final class Unsaved {
     let edit: Draft
     let base: Draft
+    /// The stored Draft had the same text. Discarding that Draft discards this too.
+    var wasSaved = false
     init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
@@ -296,10 +298,12 @@ struct Recovery: Codable {
   // False when the registration refused the edit.
   private func adopt(_ unsaved: Unsaved) async -> Bool {
     let (edit, base) = (unsaved.edit, unsaved.base)
-    let drafts = try? await read().document.drafts
-    if drafts?.contains(where: { $0.id == edit.id }) == true {
+    let document = try? await read().document
+    if let saved = document?.drafts.first(where: { $0.id == edit.id }) {
       orphans.remove(edit.id)
+      if edit.sameContent(as: saved) { unsaved.wasSaved = true }
     } else {
+      if unsaved.wasSaved, document?.removedElsewhere(edit.id) == false { return true }
       orphans.insert(edit.id)
     }
     do {
@@ -403,12 +407,7 @@ struct Recovery: Codable {
     if let stored {
       guard !record.version.sameContent(as: stored) else { return nil }
     } else {
-      guard
-        record.orphaned == true
-          || document.synced.contains(where: {
-            $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
-          })
-      else { return nil }
+      guard record.orphaned == true || document.removedElsewhere(id) else { return nil }
     }
     // Another window can have saved a sender that the edit and its base do not have.
     guard let home = stored ?? record.base, (try? vault.profile(home.connection)) == profile
@@ -472,6 +471,7 @@ struct Recovery: Codable {
         guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
         checkpoint = record.token.map { (stored, $0) }
         previous?[id] = nil
+        unstored.removeAll { $0.edit.id == id }
       }
       base = stored
       value = stored
@@ -561,14 +561,20 @@ struct Recovery: Codable {
   }
 
   /// The token of the recovery record, or an empty one without a record. Nil when a window writes
-  /// it meanwhile.
-  func idleRecord(of id: Draft.ID) async throws -> String? {
+  /// it meanwhile. `hides` means that a relaunch would not offer its text, because the record does not
+  /// say yet that the Draft is gone.
+  func idleRecord(of id: Draft.ID) async throws -> (token: String, hides: Bool)? {
     let before = writes[id, default: (0, 0)]
-    let token = try await vault.recoveries().first { $0.id == id }?.token ?? ""
-    guard before.running == 0, before.started == writes[id, default: (0, 0)].started else {
-      return nil
+    guard let record = try await vault.recoveries().first(where: { $0.id == id }) else {
+      return isIdle(id, since: before) ? ("", false) : nil
     }
-    return token
+    let saved = try? decodeDraftValue(Recovery.self, Data(record.document.utf8))
+    return isIdle(id, since: before)
+      ? (record.token, orphans.contains(id) && saved?.orphaned != true) : nil
+  }
+
+  private func isIdle(_ id: Draft.ID, since before: (started: Int, running: Int)) -> Bool {
+    before.running == 0 && before.started == writes[id, default: (0, 0)].started
   }
 
   /// The recovery records of a Draft and of the Drafts it moved from.

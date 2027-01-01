@@ -712,6 +712,68 @@ func restoredTextThatStorageRefusedIsStoredByARetry(checkpointed: Bool) async th
   #expect(vault.recovery.isEmpty)
 }
 
+// The record on disk has the same text, but does not say that another window discarded the Draft.
+@Test @MainActor func restoredTextOfADiscardedDraftIsStoredByARetry() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Unsaved"
+  try first.edit(edit)
+  try await first.checkpoint()
+  try await second.close(discard: true)
+  vault.refuseJournal = true
+  let next = DraftRepository(vault, automaticSync: false)
+  next.adopt([try #require(first.retire())], replacing: repository)
+  let restored = try await next.open(id: saved.id, profile: "personal", restoring: true)
+  vault.refuseJournal = false
+  for _ in 1...2 {
+    for editor in await next.editorsToRetry() { try await editor.checkpoint(retrying: true) }
+  }
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == [edit])
+  try await restored.close()
+  #expect(vault.recovery.isEmpty)
+}
+
+// Two windows made the same correction and one saved it. Storage refused the text of the other.
+@Test(arguments: [(false, false), (false, true), (true, true)]) @MainActor
+func refusedTextThatWasSavedEndsWithItsDraft(checkpointed: Bool, openLate: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(blank, profile: "personal")
+  let first = try await repository.open(id: blank.id, profile: "personal")
+  let second = try await repository.open(id: blank.id, profile: "personal")
+  var edit = blank
+  if checkpointed {
+    edit.subject = "Older"
+    try first.edit(edit)
+    try await first.checkpoint()
+  }
+  edit.subject = "Same"
+  try first.edit(edit)
+  try second.edit(edit)
+  _ = try await second.save()
+  vault.refuseJournal = true
+  let next = DraftRepository(vault, automaticSync: false)
+  let retired = try #require(first.retire())
+  if openLate { next.adopt([retired], replacing: repository) }
+  let window = try await next.open(id: blank.id, profile: "personal")
+  if !openLate { next.adopt([retired], replacing: repository) }
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  try await window.close(discard: true)
+  vault.refuseJournal = false
+  #expect(await next.finishAdopting())
+  for repository in [next, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await repository.recovered(profile: "personal").isEmpty)
+    #expect(try await repository.list(profile: "personal").isEmpty)
+  }
+}
+
 // Sign-out drops the repository while storage still refuses the text of a closed composer. Until
 // then, a commit keeps the attachments of that text.
 @Test(arguments: [false, true], [false, true]) @MainActor
