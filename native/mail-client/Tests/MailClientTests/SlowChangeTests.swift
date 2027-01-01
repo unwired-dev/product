@@ -310,14 +310,16 @@ import Testing
     #expect(!announced && !model.confirmsChange && !model.actionFailed)
   }
 
-  @Test(arguments: [false, true])
-  func aSearchDuringTheSaveStillConfirmsTheStar(replacing: Bool) async throws {
+  @Test(arguments: [false, true], [SearchCoordinator.Action.star(true), .move("Label_1")])
+  func aSearchDuringTheSaveStillConfirms(
+    replacing: Bool, action: SearchCoordinator.Action
+  ) async throws {
     let worker = await gmail.worker()
     var (model, observing) = try await open(worker)
     let save = await holdSave()
     defer { save.open() }
     var announced = false
-    model.change(.star(true), try row("1", in: model).id) { announced = true }
+    model.change(action, try row("1", in: model).id) { announced = true }
     await save.entered()
     observing.cancel()
     if replacing {
@@ -331,8 +333,9 @@ import Testing
     try await waitUntil { shown.loadedQuery == "is:unread" }
     save.open()
     try await waitUntil { announced && model.confirmsChange }
-    #expect(model.lastChange == .star(true))
-    try await waitUntil { await gmail.state("1").contains("STARRED") }
+    #expect(model.lastChange == action)
+    let label = action == .star(true) ? "STARRED" : "Label_1"
+    try await waitUntil { await gmail.state("1").contains(label) }
   }
 
   // Spam and Not Spam change the whole Thread, so none of it stays behind until the save.

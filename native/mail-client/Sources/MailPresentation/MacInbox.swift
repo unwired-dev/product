@@ -358,7 +358,9 @@
       guard selectedID == selection, allows(.moveTo), destinations.contains(destination) else {
         return
       }
-      model.change(.move(destination.id), selection)
+      model.change(.move(destination.id), selection) { [catalog] in
+        announceChange("move", catalog)
+      }
     }
 
     /// The Profile's other connections' folders for the open Move picker.
@@ -366,9 +368,11 @@
       (selection: MailboxProjection.ID, targets: [SearchCoordinator.MoveTarget])?
 
     public func moveTargets(for selection: MailboxProjection.ID) -> [SearchCoordinator.MoveTarget] {
-      // A row withdrawn since they loaded cannot move.
-      moveTargets?.selection == selection && selectedID == selection
-        && model.selected?.found == false ? moveTargets?.targets ?? [] : []
+      // A row withdrawn or taken out of the Inbox since they loaded cannot move there.
+      guard moveTargets?.selection == selection, selectedID == selection, let row = model.selected,
+        model.snapshot?.canTransfer(row) == true
+      else { return [] }
+      return moveTargets?.targets ?? []
     }
 
     public func loadMoveTargets(for selection: MailboxProjection.ID) async {
@@ -644,9 +648,8 @@
     func go(_ next: Destination) {
       // After the reload, so the reader of the view being left does not come back meanwhile.
       defer { outgoing?.folder = nil }
-      guard next != destination, connections.contains(where: { $0.id == next.scope }) else {
-        return
-      }
+      guard next != destination else { return model.openAgain() }
+      guard connections.contains(where: { $0.id == next.scope }) else { return }
       destination = next
       reload()
     }
