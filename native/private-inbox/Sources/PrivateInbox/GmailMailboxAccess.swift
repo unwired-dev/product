@@ -533,7 +533,8 @@ extension GmailMailboxAccess {
   /// when someone opens it.
   @discardableResult
   public func cache(
-    _ document: String, id: String, preflight: Bool, protectedIDs: [String], revision: Int
+    _ document: String, id: String, excluded: Bool, preflight: Bool,
+    protectedIDs: [String], revision: Int
   ) async throws -> Bool {
     guard isMicrosoft || provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
     return try await perform(preflight: preflight) {
@@ -542,7 +543,7 @@ extension GmailMailboxAccess {
         generation: generation, id: id,
         admission: [
           "document": document,
-          "tier": protectedIDs.contains(id) ? "prefetched" : "opened",
+          "tier": excluded ? "excluded" : protectedIDs.contains(id) ? "prefetched" : "opened",
           "protectedIds": protectedIDs, "expectedRevision": Double(revision),
         ])["admitted"] as? Bool == true
     }

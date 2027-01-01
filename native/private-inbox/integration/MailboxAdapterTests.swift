@@ -48,7 +48,12 @@ extension PrivateInboxTests {
       id: "101", document: "contents", tier: .prefetched, protectedIds: [])
     _ = try cache.commitMessageBody(
       connection: id, address: google.address, subject: google.subject,
-      id: "102", document: "excluded", tier: .excluded, protectedIds: [])
+      id: "102", document: "old", tier: .prefetched, protectedIds: [])
+    // What takes the place of an old body that could not be replaced is not a saved one.
+    #expect(
+      try await access.cache(
+        "excluded", id: "102", excluded: true, preflight: false, protectedIDs: ["102"], revision: 1)
+    )
     // A search lists the saved bodies and reads them with one question about this device.
     let asked = queries.withLock { $0 }
     #expect(try await access.savedBodies(["102", "101", "missing"]) == ["101"])

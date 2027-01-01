@@ -1033,6 +1033,16 @@ extension MailboxWorker {
     try await worker.refresh()
     try await waitUntil { model.snapshot?.rows.count == 4 }
     #expect(model.snapshot?.rows.map(\.id.message) == ["11", "13", "14", "15"])
+    // One whose body was evicted and then saved again goes below those too.
+    await gmail.evictBody("13")
+    await gmail.deliver("16", from: "a@example.org", subject: "Other")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["11", "14", "15"] }
+    await gmail.saveBody("13", text: "The timetable is attached")
+    await gmail.deliver("17", from: "a@example.org", subject: "Other")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.rows.count == 4 }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "14", "15", "13"])
   }
 
   @Test func aServerMatchThatTheBodiesReplaceTakesCommands() async throws {

@@ -1389,8 +1389,15 @@ extension SearchCoordinator {
         // place of the same match from the server. Once all are read, a listed match whose body
         // gets saved, as when it is opened, joins the saved ones.
         let inBodies = next.rows.filter(\.matchedBody)
+        // One that left, as when its body was evicted, comes back as a new one.
+        let present = Set(inBodies.map(\.id))
+        bodyMatches = bodyMatches.filter { present.contains($0.key) }
+        besideServers.formIntersection(present)
+        belowServers.formIntersection(present)
+        var position = bodyMatches.values.max() ?? 0
         for row in inBodies where bodyMatches[row.id] == nil {
-          bodyMatches[row.id] = bodyMatches.count
+          position += 1
+          bodyMatches[row.id] = position
           guard !current.online.isEmpty else { continue }
           if current.online.contains(where: { $0.id == row.id }) {
             if !searched.contains(row.id.thread.scope) { besideServers.insert(row.id) }

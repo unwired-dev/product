@@ -149,8 +149,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return ids.map { savedBodies[$0] }
   }
   @discardableResult func cache(
-    _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
-    revision: MailboxRevision
+    _ document: String, id: String, excluded: Bool = false, preflight: Bool = true,
+    protectedIDs: [String], revision: MailboxRevision
   ) throws(MailboxFailure) -> Bool {
     if preflight { deviceChecks += 1 }
     guard try revision == stored().revision else { throw .conflict }

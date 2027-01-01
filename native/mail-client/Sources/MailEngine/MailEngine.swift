@@ -172,8 +172,8 @@ struct BodyAdmission: Sendable {
     try Task.checkCancellation()
     do {
       let fits = try await store.cache(
-        String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
-        protectedIDs: recent.map(\.id), revision: revision)
+        String(decoding: data, as: UTF8.self), id: body.id, excluded: body.excluded == true,
+        preflight: !ahead, protectedIDs: recent.map(\.id), revision: revision)
       guard fits || !ahead else { throw MailboxFailure.unavailable }
       await changed()
       return true
