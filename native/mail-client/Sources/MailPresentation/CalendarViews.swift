@@ -588,15 +588,17 @@ struct DayGrid: View {
         .buttonStyle(.plain).frame(width: box.width, height: box.height)
         .offset(x: box.minX, y: box.minY).accessibilityHidden(true)
       }
-      ForEach(blocks) { block in
-        let box = box(block)
-        // The frames draw a quarter of an hour a little longer than it lasts, to hold its title.
-        chip(block.event, height: max(box.height, 16 * scale)).frame(width: box.width)
-          .offset(x: box.minX, y: box.minY).accessibilitySortPriority(-block.start)
-          // The next event leaves the selected one's outline whole.
-          .zIndex(page.open == block.event.id ? 1 : 0)
+      ZStack(alignment: .topLeading) {
+        ForEach(blocks) { block in
+          let box = box(block)
+          // The frames draw a quarter of an hour a little longer than it lasts, to hold its title.
+          chip(block.event, height: max(box.height, 16 * scale)).frame(width: box.width)
+            .offset(x: box.minX, y: box.minY).accessibilitySortPriority(-block.start)
+            // The next event leaves the selected one's outline whole.
+            .zIndex(page.open == block.event.id ? 1 : 0)
+        }
       }
-      if page.day == page.today { now(interval).zIndex(1) }
+      if page.day == page.today { now(interval) }
       if page.isLookingUp {
         ProgressView().frame(maxWidth: .infinity).padding(.leading, gutter)
           .offset(y: page.opening * hour + 18).transition(late)
