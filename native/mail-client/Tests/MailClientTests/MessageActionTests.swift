@@ -32,7 +32,7 @@ private let invitation = """
 private let mailto =
   "<mailto:leave@example.org?cc=other@example.org&subject=Stop%20mail&body=token==>"
 
-private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
+private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportSource {
   let scope: MailboxScope
   var text: String
   var revision = 1
@@ -262,7 +262,14 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   }
   func discard(_ file: String) {}
 
+  func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
+    ("from@example.org", try current())
+  }
   func body(id: String, readOnly: Bool) throws -> String? {
+    remoteReads += 1
+    return try exportBody(id: id)
+  }
+  func exportBody(id: String) throws -> String? {
     if let cached { return cached }
     var values: [String: Any] = [
       "version": 2, "id": id, "text": "body <script>", "attachments": [],
@@ -3826,6 +3833,31 @@ func aMovedEventIsNotAddedAgainOnceItsAccountIsOff(fromCopy: Bool) async throws 
   #expect(await device.events.count == 1)
 }
 
+/// A mailbox takes its records along when it is removed.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aCopyKeepsTheEventOnceTheFirstMailboxIsRemoved(moved: Bool) async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  if moved { _ = await device.move(try #require(await device.events.first?.key), to: "shared") }
+  for message in [reader, copy, copy] { _ = try await calendar.place(of: message) }
+  let scope = try #require(reader.context).scope
+  var left = await store.invitationEvents(beside: scope)
+  left[scope.connection.id.rawValue] = nil
+  #expect(left.values.map(\.revision) == [1])
+  let place = try await InvitationCalendar(device, store: ScenarioInvitationEvents(left))
+    .add(copy, titled: "Project review", to: "home")
+  guard case .added(_, _, _, here: false) = place else {
+    Issue.record("The event was added again")
+    return
+  }
+  #expect(await device.events.count == 1)
+}
+
 @Test(.hangLimit) @MainActor
 func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   let series = invitation.replacing(
@@ -3862,12 +3894,16 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   #expect(await device.events.values.map(\.calendar).sorted() == ["home", "work"])
 }
 
-/// Ends the app, as far as an addition can tell, before its second write.
+/// Waits before one of its writes. Before the second one, an addition cannot tell this from the end
+/// of the app.
 private actor EndingInvitationEvents: InvitationEventStore {
   let saved = ScenarioInvitationEvents()
-  private var writes = 0
+  private let last: Int
+  private(set) var writes = 0
   private var ended = false
   private var ending: CheckedContinuation<Void, Never>?
+
+  init(at last: Int = 2) { self.last = last }
 
   func end() {
     ended = true
@@ -3883,7 +3919,7 @@ private actor EndingInvitationEvents: InvitationEventStore {
     async throws -> Int
   {
     writes += 1
-    if writes == 2, !ended { await withCheckedContinuation { ending = $0 } }
+    if writes == last, !ended { await withCheckedContinuation { ending = $0 } }
     return try await saved.saveInvitationEvents(document, in: mailbox, expected: expected)
   }
 }
@@ -3965,6 +4001,31 @@ func anOlderInvitationIsNotAdded(answer: String) async throws {
   #expect(addition.state == (readable ? .older : .failed(.unfinished)))
   #expect(addition.choice == nil && !addition.busy)
   #expect(await device.events.isEmpty)
+}
+
+/// The addition can wait for the calendar or the mailbox after it was checked.
+@Test(.hangLimit) @MainActor
+func anAnswerDuringTheAdditionStopsIt() async throws {
+  let (reader, scene, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = EndingInvitationEvents(at: 1)
+  let calendar = InvitationCalendar(device, store: store)
+  let addition = InvitationAddition { _ in }
+  await addition.begin(reader, in: calendar, for: scene)
+  let adding = Task { await addition.add(reader, in: calendar, for: scene) }
+  try await waitUntil { await store.writes == 1 }
+  await letters.answered(
+    """
+    {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
+    "at":1793613120000,"message":"m2"}
+    """)
+  await store.end()
+  await adding.value
+  #expect(addition.state == .older)
+  #expect(await device.events.isEmpty)
+  let scope = try #require(reader.context).scope
+  #expect(await store.saved.invitationEvents(beside: scope).values.map(\.document) == ["[]"])
 }
 
 /// The status of a forwarded copy only says that another address was invited. Another window or

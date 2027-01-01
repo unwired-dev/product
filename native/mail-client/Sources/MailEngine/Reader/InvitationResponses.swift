@@ -270,7 +270,9 @@ extension OutboxProcessor {
     guard let message = record.message else { return nil }
     let key = mailbox.scope.connection.answered(message)
     if let known = live.organizers[key] { return known }
-    var calendar = try await CachedBody.read(mailbox, id: message, readOnly: true)?.calendar
+    // Asks the backend nothing. Every change of the device's calendars can come here.
+    var calendar = CachedBody.decode(
+      try await (mailbox as? any MailExportSource)?.exportBody(id: message), id: message)?.calendar
     if calendar == nil {
       guard let store = mailbox as? any IMAPBodyStore,
         let id = IMAPMessageID(message, scope: mailbox.scope)

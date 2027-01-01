@@ -69,11 +69,14 @@ public actor InvitationCalendar {
   }
 
   /// Adds the invitation once, also when another window, mailbox or copy has added it since the
-  /// person was asked.
+  /// person was asked. Adds nothing when `check` throws, which runs just before the event is saved.
   public func add(
-    _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID
+    _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID,
+    check: @escaping @Sendable () async throws -> Void = {}
   ) async throws -> Place {
-    try await inTurn { [self] in try await save(reader, titled: title, to: calendar) }
+    try await inTurn { [self] in
+      try await save(reader, titled: title, to: calendar, check: check)
+    }
   }
 
   /// An event is saved and recorded in several steps, so nothing else reads or writes meanwhile.
@@ -88,7 +91,8 @@ public actor InvitationCalendar {
   }
 
   private func save(
-    _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID
+    _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID,
+    check: @Sendable () async throws -> Void
   ) async throws -> Place {
     try await reader.requireCurrent()
     guard let invitation = reader.invitation, !invitation.cancelled, !invitation.ambiguous,
@@ -140,6 +144,7 @@ public actor InvitationCalendar {
         // The mailbox can have been removed meanwhile, and the files that were missing can show
         // another meeting.
         try await reader.requireCurrent()
+        try await check()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
         return revision
       }
@@ -189,7 +194,8 @@ public actor InvitationCalendar {
   }
 
   /// The records, with the events of this meeting as the calendars name them now. The old name of
-  /// an event that was moved to another account tells nothing once that account is turned off.
+  /// an event that was moved to another account tells nothing once that account is turned off. The
+  /// open mailbox also records what another one added, because that one can be removed.
   private func located(_ invitation: Invitation, at context: MessageReader.Context) async throws
     -> Saved
   {
@@ -199,9 +205,7 @@ public actor InvitationCalendar {
     var copies: [InvitationEvent] = []
     for (name, records) in before.mapValues(\.records) {
       for (index, record) in records.enumerated() where record.shares(invitation) {
-        guard let event = try? await device.current(record.event), event != record.event else {
-          continue
-        }
+        guard let event = try? await device.current(record.event) else { continue }
         saved[name]?.records[index].event = event
         // Only the open mailbox can be written, and the message is not in it.
         if name != mailbox {

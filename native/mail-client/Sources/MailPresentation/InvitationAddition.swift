@@ -26,6 +26,8 @@ extension EnvironmentValues {
     case unfinished = "unfinishedDetail"
   }
 
+  private struct AnsweredNewer: Error {}
+
   /// What the person is asked before anything is added.
   struct Choice {
     let calendars: [DeviceCalendar]
@@ -128,12 +130,18 @@ extension EnvironmentValues {
     refused = nil
     await act(on: reader, in: calendar, for: host) {
       do {
-        // A newer version can have been answered since the card was read, which then says so.
-        if try await host.outbox?.answeredNewer(reader) == true { return .older }
+        // A newer version can have been answered since the card was read, also while this waits.
+        let outbox = host.outbox
+        let check: @MainActor @Sendable () async throws -> Void = {
+          if try await outbox?.answeredNewer(reader) == true { throw AnsweredNewer() }
+        }
+        try await check()
         return .place(
           try await calendar.add(
             reader, titled: invitation.summary ?? host.catalog.text("invitation.untitled"),
-            to: chosen.id))
+            to: chosen.id, check: check))
+      } catch is AnsweredNewer {
+        return .older
       } catch DeviceCalendarFailure.accessOff {
         return .place(.accessOff)
       } catch DeviceCalendarFailure.calendarUnavailable {

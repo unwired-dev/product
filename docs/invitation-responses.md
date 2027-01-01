@@ -396,12 +396,13 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   Profile adds nothing.
 - An event that is deleted in the Calendar app, alone or with its calendar, can be added again.
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
-  removing the mailbox removes the record but keeps the event. Nothing about calendars or events
+  removing the mailbox removes the record but keeps the event. A copy of the invitation in another
+  mailbox that finds the event records it for its own mailbox too, so removing the first one does not
+  offer the meeting again. Nothing about calendars or events
   reaches the backend or Private Sync, so another device can add the meeting again. A calendar
   account, such as iCloud, syncs the event itself.
 - An event that is moved in the Calendar app, also to another account, is recorded at its new place
-  when the card of any copy of its invitation finds it there. A copy in another mailbox records that
-  for its own mailbox, which then keeps its record when the first mailbox is removed.
+  when the card of any copy of its invitation finds it there.
 
 The pilot's invitation fixtures add to synthetic calendars. Launch with `-DeviceCalendarFixture` and
 `undecided`, `refused`, `readOnly`, `unsaved` or `copied` for the other states, or `device` for the real
