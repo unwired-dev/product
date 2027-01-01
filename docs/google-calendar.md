@@ -85,7 +85,7 @@ Profile's calendar once it has a mailbox, and Settings says so where it has none
 After the last mailbox is removed they open Settings no more, so the page that adds
 one offers Calendar, which selects and disconnects calendars as Settings does.
 
-[#1746](https://github.com/unwired-dev/product/issues/1746) the multi-day and month views on
+[#1746](https://github.com/unwired-dev/product/issues/1746) owns the multi-day and month views on
 iPhone and iPad,
 [#1749](https://github.com/unwired-dev/product/issues/1749) creating events, and
 [#1754](https://github.com/unwired-dev/product/issues/1754) the display settings.
