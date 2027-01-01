@@ -382,7 +382,7 @@ private struct ShortcutSheet: View {
                   .accessibilityLabel(catalog.text("shortcuts.key.return"))
                   .accessibilityRemoveTraits(.isImage)
               } else {
-                Text(key == "⎋" ? "esc" : String(key))
+                Text(key == "⎋" ? catalog.text("commands.escape") : String(key))
                   .accessibilityLabel(
                     key == "⎋" ? catalog.text("shortcuts.key.escape") : String(key))
               }

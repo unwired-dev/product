@@ -81,6 +81,10 @@ package actor WindowUndo {
       guard source, target || !sent else { return false }
       return try await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
+    for (scope, receipt) in receipts {
+      let empty = await receipt.worker.excludesAll(of: receipt.undo, in: receipt.inbox)
+      if empty, receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
+    }
     let ids = receipts.mapValues(\.undo.id)
     guard !ids.isEmpty else { return false }
     for receipt in receipts.values {

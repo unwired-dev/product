@@ -238,7 +238,7 @@
       #expect(model.lastSelection?.count == 3 && !model.actionFailed)
     }
 
-    enum Unreadable: CaseIterable { case nothing, mailbox, olderPages }
+    enum Unreadable: CaseIterable { case nothing, mailbox, olderPages, cached }
 
     // The new list has no scrolled pages of its own. A mailbox or page that it cannot read is not
     // one whose messages left.
@@ -260,14 +260,39 @@
       await list.close()
       if unreadable == .mailbox { await gmails[1].lock(true) }
       if unreadable == .olderPages { await gmails[0].loseFiles(true) }
+      if unreadable == .cached { await gmails[1].useCache(true) }
       let outcome = try await list.apply(.archive, to: rows) { _ in }
+      #expect(outcome.hasUndo)
       switch unreadable {
       case .nothing: #expect(outcome.changed == 4 && outcome.failures.isEmpty)
       case .mailbox:
         #expect(outcome.changed == 3 && outcome.failures == [workers[1].scope: .locked])
       case .olderPages:
         #expect(outcome.changed == 1 && outcome.failures == [workers[0].scope: .unavailable])
+      case .cached:
+        #expect(outcome.changed == 3 && outcome.failures == [workers[1].scope: .unavailable])
       }
+    }
+
+    // Another window archives one of two picked messages, which both stay in Pins.
+    @Test func aMailboxThatCannotMakeItsPartLeavesTheOthersTheirs() async throws {
+      let gmails = [Gmail(count: 1), Gmail(count: 1)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      let list = try SearchCoordinator(
+        account: gmails[0].scope.account, profile: "personal", workers: workers)
+      let pins = Set(try await list.project(.inboxes).rows.map(\.pin))
+      let rows = try await list.project(.pins, pins: pins).rows
+      await gmails[1].change(["1"], to: [], event: "labelsRemoved")
+      try await workers[1].refresh()
+      try #require(try await list.project(.pins, pins: pins).rows.count == 2)
+      let outcome = try await list.apply(.archive, to: rows) { _ in }
+      #expect(outcome.changed == 1 && outcome.failures == [workers[1].scope: .invalidated])
+      #expect(outcome.hasUndo)
+      await list.close()
     }
 
     // The automatic read of one picked message is still being sent, or was refused after this list
@@ -448,11 +473,15 @@
     }
 
     // Another client deleted one of them for good, which the list does not show yet.
-    @Test func undoReturnsTheOthersWhenOneIsGone() async throws {
-      let window = try await Window(mailboxes: 1)
+    // So is every message picked in the second mailbox.
+    @Test(arguments: [1, 2])
+    func undoReturnsTheOthersWhenOneIsGone(mailboxes: Int) async throws {
+      let window = try await Window(mailboxes: mailboxes)
       defer { window.close() }
       let inbox = window.inbox, gmail = window.gmails[0]
       await gmail.change(["1"], to: nil, event: "messagesDeleted")
+      await window.gmails.dropFirst().first?.change(
+        ["1", "2"], to: nil, event: "messagesDeleted")
       window.pickAll(.delete)
       try await waitUntil {
         for id in ["2", "3"] where await !gmail.state(id).contains("TRASH") { return false }
@@ -465,6 +494,33 @@
         return window.settled() && inbox.model.snapshot?.rows.count == 2
       }
       #expect(await gmail.state("1").isEmpty && !inbox.model.actionFailed)
+    }
+
+    // The automatic read and the other window's change are both sent while the command claims the
+    // read.
+    @Test func markAsReadLeavesAMessageMarkedUnreadWhileItsReadIsClaimed() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      func open() throws -> SearchCoordinator {
+        try SearchCoordinator(
+          account: gmail.scope.account, profile: "personal", workers: [worker])
+      }
+      let list = try open(), other = try open()
+      let id = try #require(try await list.project(.inboxes).rows.first).id
+      let opened = try await list.readOpened(id)
+      let rows = try await list.project(.inboxes).rows
+      #expect(rows.map(\.message.unread) == [false, true])
+      let listed = try #require(try await other.project(.inboxes).row(id))
+      #expect(try await other.apply(.toggleRead, to: [listed]) { _ in }.changed == 1)
+      await gmail.duringRead { _ = await list.send(opened) }
+      let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
+      #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+      _ = await list.send(outcome)
+      for row in rows {
+        #expect(await gmail.state(row.id.message).contains("UNREAD") == (row.id == id))
+      }
+      await list.close()
+      await other.close()
     }
 
     // One mailbox saves its part before the list closes. The other one follows on a new list.

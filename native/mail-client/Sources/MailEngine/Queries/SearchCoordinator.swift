@@ -808,7 +808,7 @@ public actor SearchCoordinator {
         do {
           let claimed = try await source.worker.claimRead(
             row.id.message, in: source.inbox, report: reportSpamFailure)
-          if claimed == true { return Outcome() }
+          if claimed { return Outcome() }
         } catch MailboxFailure.deviceRevoked {
           throw await revoke()
         }
@@ -846,7 +846,7 @@ public actor SearchCoordinator {
   private struct Batch {
     let action: Action
     /// The messages that Mark as Read changes. It is empty for Mark as Unread.
-    var unread: Set<MailboxProjection.ID>
+    let unread: Set<MailboxProjection.ID>
     /// The messages still to change.
     var left: [MailboxProjection.Row]
     var total = Outcome()
@@ -917,18 +917,30 @@ public actor SearchCoordinator {
         guard let row = current.row($0.id) else { return false }
         return batch.action != .toggleRead || row.message.unread != batch.unread.isEmpty
       }
+      for status in current.coverage where status.cacheOnly {
+        let count = batch.left.count
+        batch.left.removeAll { $0.id.thread.scope == status.scope }
+        if batch.left.count < count { batch.missed[status.scope] = .unavailable }
+      }
       guard !batch.left.isEmpty else { return }
       attempts += 1
       do {
-        try select(Set(batch.left.map(\.id)))
+        // Each mailbox makes its own part, even when another one cannot.
+        let parts = Dictionary(grouping: batch.left.map(\.id), by: \.thread.scope)
+        let ready = try parts.filter {
+          try select(Set($0.value))
+          return plan(batch.action) != nil
+        }
+        try select(Set(ready.values.joined()))
         guard let (kind, selected) = plan(batch.action) else { throw MailboxFailure.invalidated }
         changing = true
         if observer == nil { request = UUID() }
         defer { changing = false }
         selection = []
         if batch.change == nil { batch.change = await latest.begin() }
-        let (part, saved) = try await organize(
+        var (part, saved) = try await organize(
           batch.action, kind, selected, together: true, report: report)
+        for scope in parts.keys where ready[scope] == nil { part.failures[scope] = .invalidated }
         batch.total.changed += part.changed
         batch.total.saved += part.saved
         batch.receipts.merge(saved) { $1 }
@@ -961,10 +973,9 @@ public actor SearchCoordinator {
       do {
         let claimed = try await source.worker.claimRead(
           row.id.message, in: source.inbox, report: { report(scope) })
-        if claimed == true || claimed == nil && !batch.unread.contains(row.id) {
+        if claimed || !batch.unread.contains(row.id) {
           batch.left.removeAll { $0.id == row.id }
         } else {
-          batch.unread.insert(row.id)
           settling = true
         }
       } catch MailboxFailure.deviceRevoked {

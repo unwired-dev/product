@@ -306,13 +306,14 @@ public actor MailboxWorker {
     undoable = undoable.filter { !$0.value.items.contains { $0.id == id } }
   }
 
-  // Another client had already moved this message. Undo leaves it where it is.
+  // Another client had already moved or deleted this message. Undo leaves it where it is.
   private func excludeFromUndo(_ id: UUID) {
-    undoable = undoable.compactMapValues { receipt in
-      var receipt = receipt
-      receipt.items.removeAll { $0.id == id }
-      return receipt.items.isEmpty ? nil : receipt
-    }
+    for window in undoable.keys { undoable[window]?.items.removeAll { $0.id == id } }
+  }
+
+  /// Whether nothing of the change is left for its Undo, which other mailboxes can still have.
+  func excludesAll(of undo: Undo, in inbox: Inbox) -> Bool {
+    undoable[inbox.undo].map { $0.id == undo.id && $0.items.isEmpty } == true
   }
 
   var rejected: UUID? {
@@ -1161,10 +1162,10 @@ public actor MailboxWorker {
 
   /// The person chose Mark as Read while the message's automatic read is still being sent. If the
   /// provider refuses that read, it is sent once more as the person's own, unless a later change
-  /// already sets the read state. `report` hears of a second refusal. Returns false when the read
-  /// settled meanwhile, and nil when no automatic read was waiting.
+  /// already sets the read state. `report` hears of a second refusal. Returns false when no
+  /// automatic read is waiting.
   func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil)
-    async throws -> Bool?
+    async throws -> Bool
   {
     func claim(_ state: inout InboxState) -> [String] {
       var ids = [String]()
@@ -1184,7 +1185,7 @@ public actor MailboxWorker {
       }
       return ids
     }
-    guard var published, !claim(&published).isEmpty else { return nil }
+    guard var published, !claim(&published).isEmpty else { return false }
     // The commit that settles the read sees the claim, or this one finds the read gone.
     let reads = try await update(claim)
     for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
@@ -1193,7 +1194,7 @@ public actor MailboxWorker {
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
     guard let (base, state) = try await readable(), !base.cacheOnly,
-      let current = undoable[inbox.undo], current.id == undo.id,
+      let current = undoable[inbox.undo], current.id == undo.id, !current.items.isEmpty,
       !undoInFlight.contains(undo.id)
     else { return false }
     return current.items.allSatisfy {
@@ -1214,7 +1215,7 @@ public actor MailboxWorker {
     defer { undoInFlight.remove(undo.id) }
     let undoID = undo.id
     let (inverses, count) = try await update { state in
-      guard let undo = undoable[inbox.undo], undo.id == undoID else {
+      guard let undo = undoable[inbox.undo], undo.id == undoID, !undo.items.isEmpty else {
         throw MailboxFailure.invalidated
       }
       var ids = [UUID]()
