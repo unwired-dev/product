@@ -3676,20 +3676,20 @@ func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
 /// Opens the one message of a synthetic mailbox.
 @MainActor private func openInvitation(
   _ calendar: String, in provider: DeliveryProvider = .gmail
-) async throws -> (MessageReader, Letters, Task<Void, Never>) {
+) async throws -> (MessageReader, MobileScene, Letters, Task<Void, Never>) {
   let letters = Letters(provider, calendar: calendar)
   let worker = MailboxWorker(mailbox: letters, profile: "personal")
   let (scene, observing) = try await openFirst(
     worker, vault: DeliveryFixture(), catalog: shippedCatalog())
-  return (try #require(scene.inbox.presentation), letters, observing)
+  return (try #require(scene.inbox.presentation), scene, letters, observing)
 }
 
 @Test(.hangLimit) @MainActor
 func anInvitationIsAddedToOneCalendarOnceForAllItsCopies() async throws {
-  let (reader, _, observing) = try await openInvitation(invitation)
-  let (copy, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
   // Another organizer can use the same UID.
-  let (other, _, waiting) = try await openInvitation(
+  let (other, _, _, waiting) = try await openInvitation(
     invitation.replacing("pat@example.org", with: "sam@example.org"), in: .microsoft)
   defer { for task in [observing, watching, waiting] { task.cancel() } }
   let device = ScenarioDeviceCalendars(.allowed)
@@ -3741,9 +3741,9 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
     "DURATION:PT1H",
     with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000")
   let later = meeting.replacing("20261110", with: "20261117")
-  let (whole, _, observing) = try await openInvitation(series)
-  let (second, _, watching) = try await openInvitation(meeting)
-  let (third, _, waiting) = try await openInvitation(later)
+  let (whole, _, _, observing) = try await openInvitation(series)
+  let (second, _, _, watching) = try await openInvitation(meeting)
+  let (third, _, _, waiting) = try await openInvitation(later)
   defer { for task in [observing, watching, waiting] { task.cancel() } }
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
@@ -3772,6 +3772,8 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
 private actor EndingInvitationEvents: InvitationEventStore {
   let saved = ScenarioInvitationEvents()
   private var writes = 0
+  private var ending: CheckedContinuation<Void, Never>?
+  func end() { ending?.resume() }
 
   func invitationEvents(beside mailbox: MailboxScope) async -> [String: StoredPreferences] {
     await saved.invitationEvents(beside: mailbox)
@@ -3781,21 +3783,20 @@ private actor EndingInvitationEvents: InvitationEventStore {
     async throws -> Int
   {
     writes += 1
-    if writes == 2 { try await Task.sleep(for: .seconds(86_400)) }
+    if writes == 2 { await withCheckedContinuation { ending = $0 } }
     return try await saved.saveInvitationEvents(document, in: mailbox, expected: expected)
   }
 }
 
 @Test(.hangLimit) @MainActor
 func anInterruptedAdditionIsNotRepeated() async throws {
-  let (reader, _, observing) = try await openInvitation(invitation)
+  let (reader, _, _, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let scope = try #require(reader.context).scope
   let device = ScenarioDeviceCalendars(.allowed)
   let store = EndingInvitationEvents()
   let ended = InvitationCalendar(device, store: store)
   let adding = Task { try await ended.add(reader, titled: "Project review", to: "home") }
-  defer { adding.cancel() }
   try await waitUntil { await !device.events.isEmpty }
   let event = try #require(await device.events.first?.key)
 
@@ -3813,12 +3814,55 @@ func anInterruptedAdditionIsNotRepeated() async throws {
   #expect(try await relaunched.place(of: reader) == .nowhere)
   _ = try await relaunched.add(reader, titled: "Project review", to: "work")
   #expect(await device.events.values.map(\.calendar) == ["work"])
+  await store.end()
+  _ = await adding.result
+}
+
+@Test(.hangLimit) @MainActor
+func anAdditionSaysNothingOnceAnotherMessageIsOpen() async throws {
+  let (reader, scene, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = EndingInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  var spoken = [String]()
+  let addition = InvitationAddition { spoken.append($0) }
+  await addition.begin(reader, in: calendar, for: scene)
+  let adding = Task { await addition.add(reader, in: calendar, for: scene) }
+  try await waitUntil { await !device.events.isEmpty }
+  scene.inbox.select(nil)
+  #expect(scene.inbox.presentation == nil)
+  await store.end()
+  await adding.value
+  #expect(await device.events.count == 1 && spoken.isEmpty)
+  await addition.begin(reader, in: calendar, for: scene)
+  #expect(addition.choice == nil && spoken.isEmpty)
+}
+
+/// The card can be read before another device's answer to a newer version arrives.
+@Test(.hangLimit) @MainActor
+func anOlderInvitationIsNotAdded() async throws {
+  let (reader, scene, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let addition = InvitationAddition { _ in }
+  await addition.begin(reader, in: calendar, for: scene)
+  #expect(addition.choice != nil)
+  await letters.answered(
+    """
+    {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
+    "at":1793613120000,"message":"m2"}
+    """)
+  await addition.add(reader, in: calendar, for: scene)
+  #expect(addition.choice == nil && !addition.busy)
+  #expect(await device.events.isEmpty)
 }
 
 /// A newer version of the app can record more. Losing that would lose what was added.
 @Test(.hangLimit, arguments: ["damaged", #"{"version":2}"#, "newer"]) @MainActor
 func recordsThatCannotBeReadAddNothing(_ kind: String) async throws {
-  let (reader, _, observing) = try await openInvitation(invitation)
+  let (reader, scene, _, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let scope = try #require(reader.context).scope, id = scope.connection.id.rawValue
   var document = kind
@@ -3833,7 +3877,7 @@ func recordsThatCannotBeReadAddNothing(_ kind: String) async throws {
   let addition = InvitationAddition { _ in }
   await addition.refresh(reader, in: calendar)
   #expect(addition.state == nil)
-  await addition.begin(reader, in: calendar, catalog: shippedCatalog())
+  await addition.begin(reader, in: calendar, for: scene)
   #expect(addition.choice == nil && addition.state == .failed)
   await #expect(throws: (any Error).self) {
     try await calendar.add(reader, titled: "Project review", to: "work")
@@ -3867,7 +3911,7 @@ func anInvitationIsNotAddedOnceItsFilesShowAnother(another: Bool) async throws {
 
 @Test(.hangLimit) @MainActor
 func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
-  let (reader, letters, observing) = try await openInvitation(invitation)
+  let (reader, scene, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let catalog = shippedCatalog()
   let store = ScenarioInvitationEvents()
@@ -3883,7 +3927,7 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   await addition.refresh(reader, in: calendar)
   #expect(await refusing.access() == .undecided)
   #expect(title(addition) == "Not in your calendars")
-  await addition.begin(reader, in: calendar, catalog: catalog)
+  await addition.begin(reader, in: calendar, for: scene)
   #expect(addition.choice == nil && title(addition) == "Unwired can’t use your calendars")
   #expect(spoken.last?.hasPrefix("Unwired can’t use your calendars") == true)
   await refusing.set(.on)
@@ -3891,16 +3935,21 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   #expect(title(addition) == "Not in your calendars")
 
   // Cancel adds nothing. Two calendars have the same title, so the account tells them apart.
-  await addition.begin(reader, in: calendar, catalog: catalog)
+  await addition.begin(reader, in: calendar, for: scene)
   #expect(addition.choice?.selected == "work")
   addition.choice = nil
-  await addition.add(reader, in: calendar, catalog: catalog)
+  await addition.add(reader, in: calendar, for: scene)
   #expect(await refusing.events.isEmpty)
+  // Settings can take the access away while the calendars are on the screen.
+  await addition.begin(reader, in: calendar, for: scene)
+  await refusing.set(.off)
+  await addition.refresh(reader, in: calendar)
+  #expect(addition.choice == nil && title(addition) == "Unwired can’t use your calendars")
 
   let removed = ScenarioDeviceCalendars(.readOnly)
   calendar = InvitationCalendar(removed, store: store)
-  await addition.begin(reader, in: calendar, catalog: catalog)
-  await addition.add(reader, in: calendar, catalog: catalog)
+  await addition.begin(reader, in: calendar, for: scene)
+  await addition.add(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add to “Work”")
   #expect(await removed.events.isEmpty)
 
@@ -3908,18 +3957,18 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   let failing = ScenarioDeviceCalendars(.unsaved)
   calendar = InvitationCalendar(failing, store: store)
   addition = InvitationAddition { spoken.append($0) }
-  await addition.begin(reader, in: calendar, catalog: catalog)
+  await addition.begin(reader, in: calendar, for: scene)
   addition.choice?.selected = "home"
-  await addition.add(reader, in: calendar, catalog: catalog)
+  await addition.add(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add the event")
   await addition.refresh(reader, in: calendar)
   #expect(title(addition) == "Couldn’t add the event")
   // An event that cannot be recorded would be added twice, so it is taken back.
   await store.refuse(after: 1)
-  await addition.retry(reader, in: calendar, catalog: catalog)
+  await addition.retry(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add the event")
   #expect(await failing.events.isEmpty)
-  await addition.retry(reader, in: calendar, catalog: catalog)
+  await addition.retry(reader, in: calendar, for: scene)
   #expect(addition.choice == nil && title(addition) == "In your Home calendar")
   #expect(spoken.last?.hasPrefix("In your Home calendar") == true)
   // Once the record cannot be read, nothing tells that the event is still there.
@@ -3927,14 +3976,22 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   let unreadable = ScenarioInvitationEvents([mailbox: (1, "damaged")])
   await addition.refresh(reader, in: InvitationCalendar(failing, store: unreadable))
   #expect(title(addition) == nil)
+  // Nothing tells which of several copies was added, so none is claimed and none is added.
+  await addition.refresh(reader, in: calendar)
+  #expect(title(addition) == "In your Home calendar")
+  await failing.copyEvents()
+  await addition.refresh(reader, in: calendar)
+  #expect(title(addition) == nil)
+  await addition.begin(reader, in: calendar, for: scene)
+  #expect(addition.choice == nil && title(addition) == "Couldn’t add the event")
 
   // A mailbox that is gone adds nothing.
   await letters.replace()
   let empty = ScenarioDeviceCalendars(.allowed)
   calendar = InvitationCalendar(empty, store: ScenarioInvitationEvents())
   addition = InvitationAddition { spoken.append($0) }
-  await addition.begin(reader, in: calendar, catalog: catalog)
-  await addition.add(reader, in: calendar, catalog: catalog)
+  await addition.begin(reader, in: calendar, for: scene)
+  await addition.add(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add the event")
   #expect(await empty.events.isEmpty)
 }

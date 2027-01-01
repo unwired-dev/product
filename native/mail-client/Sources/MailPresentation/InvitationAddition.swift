@@ -25,6 +25,8 @@ extension EnvironmentValues {
 
   private(set) var state: State?
   private(set) var busy = false
+  /// The calendars changed during an action, so what they have is read after it.
+  @ObservationIgnored private var changed = false
   var choice: Choice?
   /// The calendar that did not save the event, for Try Again.
   @ObservationIgnored private var refused: DeviceCalendar.ID?
@@ -43,9 +45,12 @@ extension EnvironmentValues {
 
   /// A failure stays until the meeting is in a calendar or the person acts again.
   func refresh(_ reader: MessageReader, in calendar: InvitationCalendar) async {
-    guard !busy else { return }
+    guard !busy else { return changed = true }
     let place = try? await calendar.place(of: reader)
-    guard !busy, !Task.isCancelled else { return }
+    guard !Task.isCancelled else { return }
+    guard !busy else { return changed = true }
+    // The person can no longer choose, such as after Settings took the access away.
+    if place != .nowhere { choice = nil }
     // What cannot be read says nothing, neither that the meeting is in a calendar nor that it is
     // in none.
     guard let place else {
@@ -58,70 +63,88 @@ extension EnvironmentValues {
   }
 
   /// Asks for permission the first time, and then for the calendar.
-  func begin(_ reader: MessageReader, in calendar: InvitationCalendar, catalog: InterfaceCatalog)
+  func begin(_ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost)
     async
   {
-    guard !busy else { return }
-    busy = true
-    defer { busy = false }
-    let access = await calendar.requestAccess()
-    do {
+    await act(on: reader, in: calendar, for: host) {
+      let access = await calendar.requestAccess()
       let place = try await calendar.place(of: reader)
       guard access == .on, place == .nowhere else {
-        return end(.place(access == .on ? place : .accessOff), reader, catalog)
+        return .place(access == .on ? place : .accessOff)
       }
-    } catch { return end(.failed, reader, catalog) }
-    let (calendars, preferred) = await calendar.calendars()
-    guard let first = calendars.first(where: { $0.id == preferred }) ?? calendars.first else {
-      return end(.failed, reader, catalog)
+      let (calendars, preferred) = await calendar.calendars()
+      guard let first = calendars.first(where: { $0.id == preferred }) ?? calendars.first else {
+        return .failed
+      }
+      if host.inbox.presentation === reader.current {
+        self.choice = Choice(calendars: calendars, selected: first.id)
+      }
+      return nil
     }
-    choice = Choice(calendars: calendars, selected: first.id)
   }
 
   /// Adds to the calendar the person chose, or to the one that failed before.
-  func add(_ reader: MessageReader, in calendar: InvitationCalendar, catalog: InterfaceCatalog)
+  func add(_ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost)
     async
   {
     guard !busy, let id = choice?.selected ?? refused, let invitation = reader.invitation else {
       return
     }
     let name = choice?.calendars.first { $0.id == id }?.title
-    busy = true
     choice = nil
     refused = nil
-    defer { busy = false }
-    do {
-      let place = try await calendar.add(
-        reader, titled: invitation.summary ?? catalog.text("invitation.untitled"), to: id)
-      end(.place(place), reader, catalog)
-    } catch DeviceCalendarFailure.accessOff {
-      end(.place(.accessOff), reader, catalog)
-    } catch DeviceCalendarFailure.calendarUnavailable {
-      end(name.map(State.unavailable) ?? .failed, reader, catalog)
-    } catch {
-      refused = id
-      end(.failed, reader, catalog)
+    await act(on: reader, in: calendar, for: host) {
+      // A newer version can have been answered since the card was read, which then says so.
+      if case .older = try? await host.outbox?.invitationStatus(reader) { return nil }
+      do {
+        return .place(
+          try await calendar.add(
+            reader, titled: invitation.summary ?? host.catalog.text("invitation.untitled"), to: id))
+      } catch DeviceCalendarFailure.accessOff {
+        return .place(.accessOff)
+      } catch DeviceCalendarFailure.calendarUnavailable {
+        return name.map(State.unavailable) ?? .failed
+      } catch {
+        self.refused = id
+        throw error
+      }
     }
   }
 
   /// Try Again keeps the calendar, unless none was there to choose.
-  func retry(_ reader: MessageReader, in calendar: InvitationCalendar, catalog: InterfaceCatalog)
+  func retry(_ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost)
     async
   {
     if refused == nil {
-      await begin(reader, in: calendar, catalog: catalog)
+      await begin(reader, in: calendar, for: host)
     } else {
-      await add(reader, in: calendar, catalog: catalog)
+      await add(reader, in: calendar, for: host)
     }
   }
 
-  private func end(_ state: State, _ reader: MessageReader, _ catalog: InterfaceCatalog) {
-    self.state = state
-    guard let event = reader.invitation else { return }
-    let organizer = InvitationSummary(event, catalog: catalog).organizer
-    if let notice = notice(organizer: organizer, catalog: catalog) {
-      announce(notice.spoken(catalog))
+  /// Shows and says how an action of the person's ends, unless another message is open by then.
+  private func act(
+    on reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost,
+    _ action: () async throws -> State?
+  ) async {
+    guard !busy else { return }
+    busy = true
+    changed = false
+    let ended: State?
+    do { ended = try await action() } catch { ended = .failed }
+    busy = false
+    guard host.inbox.presentation === reader.current else { return }
+    if let ended {
+      state = ended
+      if let event = reader.invitation,
+        let notice = notice(
+          organizer: InvitationSummary(event, catalog: host.catalog).organizer,
+          catalog: host.catalog)
+      {
+        announce(notice.spoken(host.catalog))
+      }
     }
+    if changed { await refresh(reader, in: calendar) }
   }
 
   func notice(organizer: String, catalog: InterfaceCatalog) -> InvitationNotice? {

@@ -944,6 +944,8 @@ struct InvitationCard: View {
   /// depend on the response.
   private func offersCalendar(_ event: MessageReader.Event) -> Bool {
     guard !event.cancelled, !event.ambiguous, !older else { return false }
+    // Until the status is read, a newer version can have been answered.
+    guard response.status != nil || response.failure != nil else { return false }
     if response.failure == .mailbox { return false }
     guard case .pending(let entry) = response.status else { return true }
     return entry.state != .failed || entry.problem != .mailbox
@@ -983,11 +985,11 @@ struct InvitationCard: View {
       }
     case .failed:
       Button(catalog.text("common.retry")) {
-        Task { await addition.retry(reader, in: calendar, catalog: catalog) }
+        Task { await addition.retry(reader, in: calendar, for: host) }
       }
     default:
       Button(title("calendar.offer")) {
-        Task { await addition.begin(reader, in: calendar, catalog: catalog) }
+        Task { await addition.begin(reader, in: calendar, for: host) }
       }
     }
   }
@@ -1020,7 +1022,7 @@ struct InvitationCard: View {
       let choice = Binding(
         get: { addition.choice ?? asked },
         set: { if addition.choice != nil { addition.choice = $0 } })
-      let add = { _ = Task { await addition.add(reader, in: calendar, catalog: catalog) } }
+      let add = { _ = Task { await addition.add(reader, in: calendar, for: host) } }
       let cancel = { addition.choice = nil }
       #if os(iOS)
         InvitationCalendarPrompt(

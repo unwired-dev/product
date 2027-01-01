@@ -41,13 +41,16 @@ public struct DeviceEvent: Equatable, Sendable {
   }
 
   /// How the calendar names an event. It has the first name before it is saved. A calendar server
-  /// can replace that one.
+  /// can replace that one. Then `shared` finds it, and `calendar` tells it from its copies in other
+  /// calendars.
   public struct ID: Codable, Hashable, Sendable {
     public let local: String
+    public let calendar: DeviceCalendar.ID
     public let shared: String?
 
-    public init(local: String, shared: String?) {
+    public init(local: String, calendar: DeviceCalendar.ID, shared: String?) {
       self.local = local
+      self.calendar = calendar
       self.shared = shared
     }
   }
@@ -60,6 +63,8 @@ public enum DeviceCalendarFailure: Error {
   /// The chosen calendar is gone or takes no events.
   case calendarUnavailable
   case notSaved
+  /// Several calendars have a copy of the event, and nothing tells which one was added.
+  case severalCopies
 }
 
 /// The calendars of this device. Only `requestAccess` may ask the person for permission.
@@ -77,7 +82,8 @@ public protocol DeviceCalendarOperations: Sendable {
   func remove(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure)
   /// The calendar that has the event, or nil once the event is gone. `meeting` names one meeting of
   /// a series by the start it had at first, in milliseconds since 1970.
-  func calendar(of event: DeviceEvent.ID, meeting: Double?) async -> DeviceCalendar?
+  func calendar(of event: DeviceEvent.ID, meeting: Double?) async throws(DeviceCalendarFailure)
+    -> DeviceCalendar?
   /// Opens the event, or one meeting of it, in the device's calendar app.
   func link(to event: DeviceEvent.ID, meeting: Double?) async -> URL?
   /// Yields when another app, a calendar account or the person changed the calendars.

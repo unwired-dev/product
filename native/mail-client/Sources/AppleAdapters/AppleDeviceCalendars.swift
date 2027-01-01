@@ -94,7 +94,8 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         EKRecurrenceRule(
           recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(end: Self.date(last))))
     }
-    let record = try await record(DeviceEvent.ID(local: event.calendarItemIdentifier, shared: nil))
+    let record = try await record(
+      DeviceEvent.ID(local: event.calendarItemIdentifier, calendar: id, shared: nil))
     do {
       // One commit, so the calendar never has a meeting both in the series and on its own.
       try store.save(event, span: .futureEvents, commit: false)
@@ -111,7 +112,8 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     }
     // Saving gives the event the name that its copies share.
     let saved = DeviceEvent.ID(
-      local: event.calendarItemIdentifier, shared: event.calendarItemExternalIdentifier)
+      local: event.calendarItemIdentifier, calendar: id,
+      shared: event.calendarItemExternalIdentifier)
     return (saved, record)
   }
 
@@ -125,7 +127,10 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         calendars: [series.calendar])
       // A meeting that was changed has the name of its series with an addition.
       let found = store.events(matching: span).first {
-        $0.occurrenceDate == start && $0.calendarItemExternalIdentifier?.hasPrefix(name) == true
+        guard $0.occurrenceDate == start, let own = $0.calendarItemExternalIdentifier else {
+          return false
+        }
+        return own == name || own.hasPrefix(name + "/RID=")
       }
       if let found { return found }
     }
@@ -141,13 +146,15 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     }
   }
 
-  public func calendar(of id: DeviceEvent.ID, meeting: Double?) -> DeviceCalendar? {
-    event(id, meeting: meeting)?.calendar.map(Self.calendar)
+  public func calendar(of id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> DeviceCalendar?
+  {
+    try event(id, meeting: meeting)?.calendar.map(Self.calendar)
   }
 
   // EventKit has no link to an event. These are what the Calendar apps themselves open.
   public func link(to id: DeviceEvent.ID, meeting: Double?) -> URL? {
-    guard let event = event(id, meeting: meeting) else { return nil }
+    guard let event = try? event(id, meeting: meeting) else { return nil }
     #if os(iOS)
       return URL(string: "calshow:\(Int(event.startDate.timeIntervalSinceReferenceDate))")
     #else
@@ -163,17 +170,21 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     #endif
   }
 
-  private func event(_ id: DeviceEvent.ID, meeting: Double?) -> EKEvent? {
-    guard let event = event(id) else { return nil }
+  private func event(_ id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> EKEvent?
+  {
+    guard let event = try event(id) else { return nil }
     return meeting.map { self.meeting(Self.date($0), of: event) } ?? event
   }
 
-  private func event(_ id: DeviceEvent.ID) -> EKEvent? {
+  private func event(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) -> EKEvent? {
     if let event = store.calendarItem(withIdentifier: id.local) as? EKEvent { return event }
     let copies = id.shared.map { store.calendarItems(withExternalIdentifier: $0) } ?? []
-    // Several calendars can have a copy of one event, and nothing tells which one was added.
-    guard Set(copies.map(\.calendar?.calendarIdentifier)).count == 1 else { return nil }
-    return copies.first as? EKEvent
+    let own = copies.first { $0.calendar?.calendarIdentifier == id.calendar }
+    guard own != nil || Set(copies.map(\.calendar?.calendarIdentifier)).count < 2 else {
+      throw .severalCopies
+    }
+    return (own ?? copies.first) as? EKEvent
   }
 
   public func changes() -> AsyncStream<Void> {

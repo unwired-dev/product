@@ -20,6 +20,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   private var permission: DeviceCalendarAccess
   public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
   private var count = 0
+  private var copied = false
   private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
   /// The state comes from the launch argument `-DeviceCalendarFixture`.
@@ -38,7 +39,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       }
     if state == .copied {
       let time = MeetingTime(.distantPast, allDay: false)
-      events[.init(local: "copy", shared: nil)] = (
+      events[.init(local: "copy", calendar: "work", shared: nil)] = (
         DeviceEvent(title: "", location: nil, start: time, end: nil, timeZone: nil), "work"
       )
     }
@@ -70,7 +71,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       throw DeviceCalendarFailure.calendarUnavailable
     }
     count += 1
-    let id = DeviceEvent.ID(local: "event-\(count)", shared: nil)
+    let id = DeviceEvent.ID(local: "event-\(count)", calendar: calendar, shared: nil)
     let record = try await record(id)
     guard state != .unsaved else {
       state = .allowed
@@ -86,7 +87,13 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     changed()
   }
 
-  public func calendar(of event: DeviceEvent.ID, meeting: Double?) -> DeviceCalendar? {
+  /// Other calendars now have a copy of each event, and the one that was added is not known.
+  public func copyEvents() { copied = true }
+
+  public func calendar(of event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> DeviceCalendar?
+  {
+    if copied { throw .severalCopies }
     guard let saved = events[event] else { return nil }
     if let meeting {
       guard let last = saved.event.lastStart, meeting <= last,
@@ -122,7 +129,7 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
   public static let copied = ScenarioInvitationEvents([
     "copy": (
       1,
-      #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"event":{"local":"copy"}}]"#
+      #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"event":{"local":"copy","calendar":"work"}}]"#
     )
   ])
 

@@ -374,14 +374,17 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   Mail Profile. Both offer **Show in Calendar**. Unwired adds a meeting once in a Mail Profile: it
   matches the UID, the organizer and the `RECURRENCE-ID`. A weekly series holds each of its meetings
   that was not deleted from it, also one that was moved by up to two years, and leaves out those
-  that were added on their own. **Show in Calendar** opens the meeting that the invitation is for.
+  that were added on their own. **Show in Calendar** opens the meeting that the invitation is for on
+  the Mac. On iPhone and iPad it opens the Calendar app at the meeting's time, because iOS has no link
+  to an event.
 - Another Mail Profile learns nothing of what was added, so its copy can add the meeting again.
 - **Couldn’t add to “{calendar}”** means that the calendar was removed or became read-only.
   **Couldn’t add the event** means that it was not saved, and **Try Again** uses the same calendar.
   Nothing was added in either case. An event that Unwired cannot record is removed again. The
   event's identifier is recorded before the calendar saves the event, so an addition that was
   interrupted is found and not repeated. Records that cannot be read, such as those of a newer
-  version, show no section and add nothing. A message that stayed open while its mailbox was removed,
+  version, show no section and add nothing. The same holds when a calendar account replaced the
+  event's identifier and several calendars have a copy of the event. A message that stayed open while its mailbox was removed,
   connected again or moved to another Mail Profile adds nothing.
 - An event that is deleted in the Calendar app can be added again.
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and

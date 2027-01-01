@@ -94,13 +94,13 @@ public actor InvitationCalendar {
     else { throw DeviceCalendarFailure.notSaved }
     guard await device.access() == .on else { throw DeviceCalendarFailure.accessOff }
     let saved = try await read(context)
-    if let place = await held(invitation, in: reader, among: saved) { return place }
+    if let place = try await held(invitation, in: reader, among: saved) { return place }
 
     var skipped: Set<Double> = []
     if let starts = invitation.weeklyStarts {
       for record in saved.values.flatMap(\.records) where record.shares(invitation) {
         if let meeting = record.recurrence, starts.contains(meeting),
-          await device.calendar(of: record.event, meeting: nil) != nil
+          try await device.calendar(of: record.event, meeting: nil) != nil
         {
           skipped.insert(meeting)
         }
@@ -139,9 +139,9 @@ public actor InvitationCalendar {
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
       try? await device.remove(event)
-      if await device.calendar(of: event, meeting: nil) == nil { throw error }
+      if try await device.calendar(of: event, meeting: nil) == nil { throw error }
     }
-    guard let place = await device.calendar(of: event, meeting: nil) else {
+    guard let place = try await device.calendar(of: event, meeting: nil) else {
       throw DeviceCalendarFailure.notSaved
     }
     return .added(to: place, event: event, meeting: nil, here: true)
@@ -166,7 +166,7 @@ public actor InvitationCalendar {
 
   private func held(
     _ invitation: Invitation, in reader: MessageReader, among saved: Saved
-  ) async -> Place? {
+  ) async throws -> Place? {
     guard let context = reader.context else { return nil }
     let names = Self.names(reader, at: context)
     var other: Place?
@@ -176,7 +176,7 @@ public actor InvitationCalendar {
         let whole = record.recurrence == nil && invitation.recurrence != nil
         let meeting = whole ? invitation.recurrence : nil
         guard whole || record.recurrence == invitation.recurrence,
-          let calendar = await device.calendar(of: record.event, meeting: meeting)
+          let calendar = try await device.calendar(of: record.event, meeting: meeting)
         else { continue }
         if mailbox == context.scope.connection.id.rawValue,
           !Set(record.message).isDisjoint(with: names)
