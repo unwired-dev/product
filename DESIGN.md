@@ -1674,7 +1674,10 @@ app follows under the issue named:
     own glass, which is #3B3B3B in Dark. The Mac popover's shadow is the system's, which is fainter.
     The Mac consent sheet has no Close, because Not Now and Escape cancel it.
   - After the last mailbox is removed, iPhone and iPad have no Settings to open, so Add a Mailbox
-    adds a plain Calendar link with Privacy & Data. It opens the Settings page over the step.
+    adds a plain Calendar link with Privacy & Data. It opens the Settings page as Privacy & Data
+    does, pushed on iPhone and over the step on iPad.
+  - In the consent, SwiftUI moves one word to the last line, so that “mail access.” stays together
+    where the frame leaves “access.” alone. The line count stays the same.
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131;
   in the Swift clients it also waits for System Categorization (#4469). The
   approved frames select All Messages.

@@ -607,6 +607,11 @@
                 .sheet(isPresented: $reporting) {
                   InstallationPrivacy(catalog: catalog, regular: regular)
                 }
+                .sheet(isPresented: $managingCalendar) {
+                  SetupPage(title: Page.calendar.title, catalog: catalog, regular: regular) {
+                    calendars(account)
+                  }
+                }
             }
         } else {
           Group {
@@ -752,6 +757,9 @@
         .navigationDestination(isPresented: $signingIn[while: signedOut]) { pushed(signIn) }
         .navigationDestination(isPresented: $reporting[while: signedOut || settingUp]) {
           Observed { installationPrivacy(signedOut: signedOut) }
+        }
+        .navigationDestination(isPresented: $managingCalendar[while: settingUp]) {
+          if case .account(let account) = state { Observed { installationCalendar(account) } }
         }
     }
 
@@ -907,12 +915,19 @@
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .sheet(isPresented: $managingCalendar) {
-          SetupPage(title: Page.calendar.title, catalog: catalog, regular: regular) {
-            calendars(account)
-          }
-        }
       }
+    }
+
+    /// Calendar before Settings has a Product Account's pages.
+    private func installationCalendar(_ account: AccountSession) -> some View {
+      let title = Page.calendar.title
+      return ScrollView {
+        VStack(alignment: .leading, spacing: 24) { calendars(account) }.font(bodyFont)
+          .padding(.horizontal, 16).padding(.top, 21).padding(.bottom, 24)
+      }
+      .background(colors.content.ignoresSafeArea())
+      .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
     }
 
     /// Privacy & Data before Settings has a Product Account's pages.

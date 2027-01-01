@@ -18,9 +18,12 @@ extension PersonalCalendar {
 }
 
 extension MailColors {
-  /// Behind an event of a calendar with this color.
+  /// How much of a calendar's color lies over the day, which shows through its events.
+  nonisolated var eventTint: Double { scheme == .light ? 0.16 : 0.3 }
+
+  /// An event of a calendar with this color, as it looks on the day.
   nonisolated func eventFill(_ tint: Color) -> Color {
-    content.mix(with: tint, by: scheme == .light ? 0.16 : 0.3, in: .device)
+    content.mix(with: tint, by: eventTint, in: .device)
   }
 
   /// An event's time. Many of Google's colors leave the secondary color too faint in Dark.
@@ -219,8 +222,11 @@ struct CalendarConsent: View {
 
   private func row(_ symbol: String, _ key: String, values: [String: String] = [:]) -> some View {
     HStack(spacing: MailSpacing.m) {
-      Image(systemName: symbol).foregroundStyle(colors.ink).frame(width: 24)
-        .accessibilityHidden(true)
+      Image(systemName: symbol).foregroundStyle(colors.ink)
+        #if os(iOS)
+          .font(.callout)
+        #endif
+        .frame(width: 24).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(catalog.text("calendar.consent." + key, values: values))
         Text(catalog.text("calendar.consent.\(key)Detail")).font(.footnote)
@@ -663,7 +669,7 @@ struct DayGrid: View {
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
-      .background(colors.eventFill(tint))
+      .background(tint.opacity(colors.eventTint))
       .clipShape(.rect(cornerRadius: 3 * scale))
       .padding(.top, above).padding(.bottom, below).contentShape(.rect)
       .padding(.top, -above).padding(.bottom, -below)
