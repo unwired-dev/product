@@ -2159,6 +2159,16 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
   }
   #expect(
     !Invitation.isReply(reply.replacing("METHOD:REPLY", with: "METHOD:REPLY\r\nMETHOD;X:REQUEST")))
+  // Damaged mail can nest components without end, so only so many levels are read.
+  for (depth, understood) in [(15, true), (16, false)] {
+    let parts =
+      String(repeating: "BEGIN:X\n", count: depth) + String(repeating: "END:X\n", count: depth)
+    let calendars = [reply, invitation].map {
+      $0.replacing("END:VEVENT", with: parts + "END:VEVENT")
+    }
+    #expect(Invitation.isReply(calendars[0]) == understood)
+    #expect((Invitation.organizer(calendars[1]) != nil) == understood)
+  }
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
 }
 
@@ -2740,6 +2750,10 @@ func anotherOrganizersMeetingLeavesAResponseInTheOutbox(newerAfterRefusal: Bool)
   }
   #expect(second.draft.to.first?.address == "sam@example.org")
   #expect(try await outbox.list(profile: "personal") == [first, second])
+  // VoiceOver hears of each meeting, also when both changes read alike.
+  #expect(outbox.claim(announcement: ["Waiting"], about: reader, acted: false))
+  #expect(outbox.claim(announcement: ["Waiting"], about: other, acted: false))
+  #expect(!outbox.claim(announcement: ["Waiting"], about: other, acted: false))
   await worker.close(inbox)
 }
 

@@ -297,7 +297,11 @@ extension OutboxProcessor {
   }
 
   private func key(_ event: Invitation, in context: MessageReader.Context) -> [String] {
-    [context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence)]
+    // On IMAP, two organizers can use one UID.
+    [
+      context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence),
+      context.row.imap == nil ? "" : event.organizer.lowercased(),
+    ]
   }
 
   /// Whether VoiceOver still has to hear this about the meeting. Every window shows each change,

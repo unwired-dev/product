@@ -151,7 +151,8 @@ public struct Invitation: Hashable, Sendable {
     return events == 1 && organizers.count == 1 ? organizers[0].line.address : nil
   }
 
-  /// The lines that are understood, each with the components around it. Nil when those do not nest.
+  /// The lines that are understood, each with the components around it. Nil when those do not nest
+  /// or nest too deep.
   private static func outline(_ calendar: String) -> [(line: Line, parents: [String])]? {
     var stack = [String](), lines = [(line: Line, parents: [String])]()
     for raw in unfold(calendar).split(separator: "\n") {
@@ -162,7 +163,10 @@ public struct Invitation: Hashable, Sendable {
         continue
       }
       lines.append((line, stack))
-      if line.name == "BEGIN" { stack.append(value) }
+      if line.name == "BEGIN" {
+        guard stack.count <= 16 else { return nil }
+        stack.append(value)
+      }
     }
     return stack.isEmpty ? lines : nil
   }
