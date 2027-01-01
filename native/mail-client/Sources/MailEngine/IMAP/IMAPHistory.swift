@@ -135,16 +135,16 @@ extension IMAPState {
     }
     ids.subtract(expunged)
     let listed = await listed(ids, files: files, store: store)
-    return ids.subtracting(listed.named).subtracting(listed.unknown).union(expunged)
+    return ids.subtracting(listed).union(expunged)
   }
 
-  /// Those of `ids` that a folder's list or its history names. While a part of a history cannot be
-  /// read, `unknown` are the others of its folder that did not leave.
+  /// Those of `ids` that a folder's list or its history names. A part of a history that cannot be
+  /// read names none: a body that goes too early is downloaded again, but one that nothing names
+  /// would stay.
   func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
-    -> (named: Set<String>, unknown: Set<String>)
+    -> Set<String>
   {
     var named = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
-    var unknown = Set<String>()
     let places = Dictionary(grouping: ids.subtracting(named).compactMap { Self.place(of: $0) }) {
       History.place($0.folder, $0.validity)
     }
@@ -153,22 +153,18 @@ extension IMAPState {
       var sought = Set(
         places.filter { pass.lists($0.uid) }.map { "\($0.validity).\($0.uid).\($0.folder)" }
       ).subtracting(pass.departedIDs)
-      var damaged = false
       // First the parts in memory: the rows of a part that changed are most likely there.
       let (new, saved) = pass.segments.indices.reduce(into: ([Int](), [Int]())) {
         if files[pass.segments[$1].name] != nil { $0.0.append($1) } else { $0.1.append($1) }
       }
       for index in new + saved where !sought.isEmpty {
-        do {
-          let rows = try await pass.read(index, from: store, files: files)
-          let found = sought.intersection(rows.filter { $0.left != true }.map(\.id))
-          named.formUnion(found)
-          sought.subtract(found)
-        } catch { damaged = true }
+        guard let rows = try? await pass.read(index, from: store, files: files) else { continue }
+        let found = sought.intersection(rows.filter { $0.left != true }.map(\.id))
+        named.formUnion(found)
+        sought.subtract(found)
       }
-      if damaged { unknown.formUnion(sought) }
     }
-    return (named, unknown)
+    return named
   }
 
   var names: Set<String> {

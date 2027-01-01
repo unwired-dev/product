@@ -1185,7 +1185,8 @@ func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
 @Test(.hangLimit) @MainActor func outboxOpensAnInvitationThatWasNeverSaved() async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
-  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let source = ICloudSource(vault.server, bytes: invitationMail)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
   let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
   defer { observing.cancel() }
@@ -3497,13 +3498,12 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   #expect(
     await left(state([8], [fresh]), since: earlier, expunged: [], files: next, store: store)
       == ["7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
-  // A part that cannot be read can name any of them.
+  // A part that cannot be read is no proof that it names any.
   let unread = state([], [fresh])
-  #expect(await left(unread, since: earlier, expunged: [], files: [:], store: store).isEmpty)
-  // But it is no proof that it does.
-  #expect(await unread.listed(["7.9.INBOX"], store: store).named.isEmpty)
-  // Nor can it name mail of a folder whose name only ends like its own.
-  #expect(await unread.listed(["7.3.Project.INBOX"], store: store).unknown.isEmpty)
+  #expect(
+    await left(unread, since: earlier, expunged: [], files: [:], store: store)
+      == ["7.9.INBOX", "7.8.INBOX", "7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
+  #expect(await unread.listed(["7.9.INBOX"], store: store).isEmpty)
   // No part is read for a message that is newer than the history.
   let reads = await store.segmentReads
   #expect(
@@ -3661,6 +3661,38 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   #expect(await source.saved.isEmpty)
   let part = try #require(state.names.first)
   await #expect(throws: MailboxFailure.unavailable) { try await source.segment(part) }
+}
+
+// #4936: the server's search can find a message just before its folder is renumbered. Its body can
+// outlast a history that could not be read.
+@Test(.hangLimit) func aMatchFromBeforeARenumberingDoesNotOpenItsSavedBody() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, first) = try await inboxRow(worker)
+  _ = try await worker.presentation(row, in: first) { Letters() }
+  await worker.close(first)
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes = []
+  state.history = [
+    .init(folder: "INBOX", uidValidity: 8, top: 4, above: 1, below: 1, total: 0)
+  ]
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let reopened = MailboxWorker(mailbox: source, profile: "personal")
+  let inbox = try await reopened.open(profile: "personal")
+  await server.find(1, newest: 3)
+  let found = try await reopened.search("status", in: inbox)
+  let match = try #require(found.first { $0.message.id == row.message.id })
+  await source.disconnect()
+  #expect(await source.saved.keys.elementsEqual([row.message.id]))
+  await #expect(throws: MailboxFailure.unavailable) {
+    try await reopened.presentation(match, in: inbox) { Letters() }
+  }
+  #expect(await source.reads.count == 2)
+  await reopened.close(inbox)
 }
 
 // #4936: nothing would remove the body of a message that only the server's search names.

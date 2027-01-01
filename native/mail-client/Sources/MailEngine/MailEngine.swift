@@ -348,8 +348,8 @@ extension MailboxWorker {
     guard imap != nil, let store = mailbox as? any IMAPBodyStore else { return (nil, nil) }
     let access = try await bodyAccess(row, in: inbox)
     guard !access.cacheOnly else { return (nil, nil) }
-    if let copy = try await cachedBody(row.message.id), copy.attachments != nil,
-      copy.headers?.isComplete == true
+    if access.admission != nil, let copy = try await cachedBody(row.message.id),
+      copy.attachments != nil, copy.headers?.isComplete == true
     {
       return (nil, copy)
     }
@@ -442,6 +442,11 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
+    // A match of the server's search can be from before its folder was renumbered. Its copy on this
+    // device does not open.
+    if imap != nil, copy == nil, try await bodyAccess(row, in: inbox).admission == nil {
+      throw MailboxFailure.unavailable
+    }
     opening[id, default: 0] += 1
     defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
     var ahead: BodyAhead?
