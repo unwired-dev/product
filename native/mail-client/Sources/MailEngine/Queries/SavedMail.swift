@@ -393,15 +393,13 @@ extension MailboxWorker {
         // save. A list without it would close its reader.
         let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
         var needed = others.map(\.message.id).filter(before.contains)
-        // Another search can have failed to read it meanwhile.
-        for id in needed { if case .unreadable = savedText(id) { forgetText(of: id) } }
         // Without the list of them there can be many, which an open search reads beside its updates.
         if bodies == .all && (!coverage.bodyFailure || previous == nil) {
           needed = (others + listed).map(\.message.id)
         }
-        if needed.contains(where: { savedText($0) == nil }) {
+        if needed.contains(where: { isUnread($0, retrying: before) }) {
           read = true
-          try await readAllTexts(needed)
+          try await readAllTexts(needed, retrying: before)
         }
         var unread = [InboxMessage]()
         for row in others {
@@ -511,17 +509,25 @@ extension MailboxWorker {
   }
 
   /// Reads saved bodies for searches, few at a time. With a query, it calls `found` as they match,
-  /// after twice as many bodies each time, because each list reads the saved mail again.
-  func readTexts(
-    _ ids: [String], for query: SavedQuery? = nil, found: @Sendable () -> Void = {}
-  ) async throws {
-    let ids = ids.filter { savedText($0) == nil }
+  /// after twice as many bodies each time, because each list reads the saved mail again. Of the
+  /// bodies in `retrying` it also reads those that another search failed to read. Returns what it
+  /// failed to read itself.
+  @discardableResult func readTexts(
+    _ ids: [String], retrying: Set<String> = [], for query: SavedQuery? = nil,
+    found: @Sendable () -> Void = {}
+  ) async throws -> Set<String> {
+    let ids = ids.filter { isUnread($0, retrying: retrying) }
+    var failed = Set<String>()
     // A lock also ends the reads that wait for their turn.
     let forgotten = textsForgotten
     var matched = false, next = 50
     for start in stride(from: 0, to: ids.count, by: 50) {
       let part = ids[start..<min(start + 50, ids.count)]
-      guard try await textReads.run({ try await readBatch(part, since: forgotten) }) else { return }
+      let unreadable = try await textReads.run {
+        try await readBatch(part, retrying: retrying, since: forgotten)
+      }
+      guard let unreadable else { return failed }
+      failed.formUnion(unreadable)
       for id in part {
         if case .read(let text, _, _) = savedText(id), query?.matches(text: text) == true {
           matched = true
@@ -533,22 +539,36 @@ extension MailboxWorker {
         next = 2 * (start + 50)
       }
     }
+    return failed
   }
 
   /// Reads these bodies until each is known. Another search or a failure can forget some of them
   /// meanwhile, and another save can replace them. A device that locks ends it before a read fails.
-  func readAllTexts(_ ids: [String]) async throws {
+  /// Of the bodies in `retrying`, only a read made here tells that one is unreadable.
+  func readAllTexts(_ ids: [String], retrying: Set<String> = []) async throws {
     let ended = textReadsEnded
-    while ended == textReadsEnded, ids.contains(where: { savedText($0) == nil }) {
-      try await readTexts(ids)
+    var retrying = retrying
+    while ended == textReadsEnded, ids.contains(where: { isUnread($0, retrying: retrying) }) {
+      retrying.subtract(try await readTexts(ids, retrying: retrying))
     }
   }
 
-  /// Returns false when the mailbox locked meanwhile.
-  private func readBatch(_ ids: ArraySlice<String>, since forgotten: Int) async throws -> Bool {
-    guard textsForgotten == forgotten else { return false }
+  private func isUnread(_ id: String, retrying: Set<String>) -> Bool {
+    switch savedText(id) {
+    case nil: true
+    case .unreadable: retrying.contains(id)
+    case .read, .missing: false
+    }
+  }
+
+  /// Returns the bodies that it could not read, or nil when the mailbox locked meanwhile.
+  private func readBatch(
+    _ ids: ArraySlice<String>, retrying: Set<String>, since forgotten: Int
+  ) async throws -> [String]? {
+    guard textsForgotten == forgotten else { return nil }
     // The search before this one can have read some of them.
-    let batch = ids.filter { savedText($0) == nil }
+    let batch = ids.filter { isUnread($0, retrying: retrying) }
+    var unreadable = [String]()
     let saves = bodySaves
     readingTexts = Set(batch)
     defer {
@@ -568,11 +588,12 @@ extension MailboxWorker {
         let text: BodyText = if let body { try await text(of: body) } else { .unreadable }
         let current = readingTexts.contains(id) && (saves == bodySaves || text.isFinal)
         guard keep(current ? [id: text] : [:], unlessForgottenSince: forgotten) else {
-          return false
+          return nil
         }
+        if current, case .unreadable = text { unreadable.append(id) }
       }
     }
-    return true
+    return unreadable
   }
 
   /// Returns false when they could not be read together.

@@ -182,7 +182,7 @@ public actor SearchCoordinator {
     if failure == .deviceRevoked {
       _ = await revoke()
     } else {
-      sources[scope]?.worker.forgetTexts()
+      sources[scope]?.worker.savedTexts.forget(after: MailboxFailure.locked)
       if !closed { observer?.yield(.locked(scope)) }
     }
   }
@@ -602,7 +602,8 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     } catch MailboxFailure.locked {
-      source.worker.forgetTexts()
+      // Another window can still read bodies, and finds out for itself whether it may.
+      source.worker.savedTexts.forget(after: MailboxFailure.locked)
       // The lock concerns the whole window, also when nobody waits for this message any more.
       if request == token, !closed { observer?.yield(.locked(row.id.thread.scope)) }
       try check(token)

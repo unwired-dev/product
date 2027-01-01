@@ -125,7 +125,13 @@ struct AdmittedGmail: GmailTransport {
 
   func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     if let until = waits[scope].pause?.until, now() < until { throw .gmailLimit(until: until) }
-    do { return try await base.request(request) } catch {
+    do {
+      let reply = try await base.request(request)
+      if reply.status == 401 || reply.status == 403, reply.gmailLimit == nil {
+        texts.forget(after: MailboxFailure.authorizationRequired)
+      }
+      return reply
+    } catch {
       texts.forget(after: error)
       throw error
     }

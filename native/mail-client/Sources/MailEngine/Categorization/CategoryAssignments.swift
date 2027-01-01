@@ -310,7 +310,9 @@ extension MailboxWorker {
       try Task.checkCancellation()
       let page = Array(ids[start..<min(start + 100, ids.count)])
       let pull: (records: [CollectionRecord], unreadable: [String])
-      do { pull = try await sync.pullCategories(page) } catch MailboxFailure.deviceRevoked {
+      do {
+        pull = try await forgettingTextsOnceLocked { try await sync.pullCategories(page) }
+      } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked
       } catch { break }
       shared.unreadable.formUnion(pull.unreadable)
@@ -373,8 +375,10 @@ extension MailboxWorker {
         let content = try? JSONEncoder().encode(SharedAssignment(assignment))
       else { break }
       do {
-        let stored = try await sync.pushCategories(
-          String(decoding: content, as: UTF8.self), message: id, over: shared.records[id])
+        let stored = try await forgettingTextsOnceLocked {
+          try await sync.pushCategories(
+            String(decoding: content, as: UTF8.self), message: id, over: shared.records[id])
+        }
         if stored { sent[id] = assignment }
       } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked

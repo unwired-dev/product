@@ -1395,8 +1395,8 @@ private final class TypingPause: Sendable {
     try await waitUntil { worker.textReads.waiting == 1 }
     runtime.lock()
     reading.open()
-    try await running.value
-    try await waiting.value
+    _ = try await running.value
+    _ = try await waiting.value
     #expect(worker.texts.isEmpty)
     // Nor one that has read a body and waits for the next. The batch fails, so it reads them one
     // by one.
@@ -1412,7 +1412,7 @@ private final class TypingPause: Sendable {
     runtime.lock()
     #expect(worker.texts.isEmpty)
     second.open()
-    try await partly.value
+    _ = try await partly.value
     #expect(worker.texts.isEmpty)
     // Nor one whose bodies were read together, which wait for their turn in the worker.
     let body = CachedBody(version: 2, id: "1", text: "Lisbon", html: nil, excluded: nil)
@@ -1515,13 +1515,15 @@ private final class TypingPause: Sendable {
         model.loadedQuery == query && model.snapshot?.coverage.first?.searchPending == false
           && model.snapshot?.coverage.first?.server == .complete
       }
-      #expect(model.snapshot?.rows.count == count)
+      // What the bodies add comes after a server's matches that are already listed.
+      let snapshot = try #require(model.snapshot)
+      #expect(snapshot.rows.count + snapshot.online.count == count)
     }
     try await search("timetable", finds: 60)
     // Nor does listing a server's matches.
     await gmail.find(["1", "2"])
-    try await search("timetable 60", finds: 1)
-    #expect(model.snapshot?.online.map(\.savedBody) == [true, true])
+    try await search("timetable 60", finds: 3)
+    #expect(model.snapshot?.online.allSatisfy { $0.savedBody == true } == true)
     let fives = Array(repeating: 5, count: 12)
     #expect(await gmail.bodyBatches.map(\.count) == fives)
     await gmail.find([])
@@ -1611,8 +1613,8 @@ private final class TypingPause: Sendable {
     let listing = Task { try await worker.readTexts(["1", "60"]) }
     try await waitUntil { worker.textReads.waiting == 1 }
     first.open()
-    try await reading.value
-    try await listing.value
+    _ = try await reading.value
+    _ = try await listing.value
     #expect(await gmail.bodyBatches.joined().sorted() == ids.sorted())
     #expect(worker.texts.count == 60)
   }
@@ -1891,7 +1893,72 @@ private final class TypingPause: Sendable {
     #expect(try await list(after: first).map(\.id.message) == ["1"])
   }
 
-  enum Operation: CaseIterable { case list, search, imapSearch, readAhead, category }
+  // Or while the list waits for its turn to read it.
+  @Test func aFailedReadInAnOverlappingWindowKeepsAListedMatch() async throws {
+    let (gmail, worker, list) = try await listedMatch()
+    let first = try await list(nil)
+    #expect(first.rows.map(\.id.message) == ["1"])
+    await worker.bodiesChanged(replacing: "1")
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.beforeBody {
+      try? await batch.hold()
+      await gmail.beforeBody { throw MailboxFailure.unavailable }
+      throw MailboxFailure.unavailable
+    }
+    let other = Task { try await list(nil) }
+    await batch.entered()
+    let listing = Task { try await list(first) }
+    try await waitUntil { worker.textReads.waiting == 1 }
+    batch.open()
+    #expect(try await other.value.rows.isEmpty)
+    #expect(try await listing.value.rows.map(\.id.message) == ["1"])
+  }
+
+  // The mailbox can be read again before the list learns of it.
+  @Test(arguments: [false, true])
+  func aReaderThatFindsTheMailboxLockedKeepsAMatchListedElsewhere(withdrawn: Bool) async throws {
+    let (gmail, worker, list) = try await listedMatch()
+    let first = try await list(nil)
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    let row = try #require(try await window.project(.inboxes, query: "timetable").rows.first)
+    await worker.bodiesChanged(replacing: "1")
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
+    let listing = Task { try await list(first) }
+    await batch.entered()
+    await gmail.lock(true)
+    if withdrawn {
+      await window.withdraw(worker.scope, after: .locked)
+    } else {
+      await #expect(throws: MailboxFailure.locked) { try await window.reader(row.id) }
+    }
+    await gmail.lock(false)
+    batch.open()
+    #expect(try await listing.value.rows.map(\.id.message) == ["1"])
+    await window.close()
+  }
+
+  private func listedMatch() async throws -> (
+    Gmail, MailboxWorker, @Sendable (MailboxProjection?) async throws -> MailboxProjection
+  ) {
+    let gmail = Gmail(count: 1, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    return (
+      gmail, worker,
+      { previous in
+        try await worker.saved(
+          .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous)
+      }
+    )
+  }
+
+  enum Operation: CaseIterable { case list, search, imapSearch, readAhead, category, pull, push }
   // Any of them can be the first to find it. The mailbox may be readable again before another looks.
   @Test(
     arguments: Operation.allCases,
@@ -1925,8 +1992,32 @@ private final class TypingPause: Sendable {
     case .category:
       await gmail.failNextCategoryCommit(with: failure)
       _ = try? await worker.correct(row, to: [.promotions], in: inbox)
+    case .pull:
+      await gmail.failPulls(failure)
+      await worker.categorize()
+    case .push:
+      let records = CategoryRecords()
+      await gmail.share(records)
+      await records.beforeNextPush { throw failure }
+      try await worker.correct(row, to: [.promotions], in: inbox)
+      try await waitUntil { worker.texts.isEmpty }
     }
     #expect(worker.texts.isEmpty)
+  }
+
+  // Gmail refuses access with a reply, and its usage limit with the same status.
+  @Test(arguments: [(401, ""), (403, ""), (403, "rateLimitExceeded")])
+  func aGmailReplyThatRefusesAccessForgetsTheTexts(status: Int, reason: String) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
+    #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
+    await gmail.answerRequests(
+      .init(status: status, body: #"{"error":{"errors":[{"reason":"\#(reason)"}]}}"#))
+    await #expect(throws: MailboxFailure.self) { try await worker.find("timetable", in: inbox) }
+    #expect(worker.texts.isEmpty == reason.isEmpty)
   }
 
   // Bodies read ahead are announced together at the end, and a failed save is not announced, but
@@ -2157,7 +2248,7 @@ private final class TypingPause: Sendable {
       await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: inbox) }
     }
     batch.open()
-    try await reading.value
+    _ = try await reading.value
     #expect(Array(worker.texts.keys) == ["2"])
   }
 
@@ -2184,7 +2275,7 @@ private final class TypingPause: Sendable {
       }
     }
     let reading = Task { try await worker.readTexts(["1", "2"]) }
-    if whileReading { await second.entered() } else { try await reading.value }
+    if whileReading { await second.entered() } else { _ = try await reading.value }
     let html = Data("<p>The garden</p>".utf8).base64EncodedString()
     await gmail.supplyMessage(
       """
@@ -2197,7 +2288,7 @@ private final class TypingPause: Sendable {
     let row = try #require(list.rows.first { $0.id.message == "1" })
     _ = try await worker.presentation(row.source, in: inbox) { SampleImages() }
     second.open()
-    try await reading.value
+    _ = try await reading.value
     #expect(try await found() == ["1"])
   }
 
@@ -2700,7 +2791,8 @@ private final class TypingPause: Sendable {
       try await waitUntil { retried }
     }
 
-    @Test func aMicrosoftSearchThatFindsNoAccessForgetsTheTexts() async throws {
+    @Test(arguments: [nil, 401, 403])
+    func aMicrosoftSearchThatFindsNoAccessForgetsTheTexts(status: Int?) async throws {
       let store = try Outlook()
       defer { Task { await store.close() } }
       let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -2708,8 +2800,14 @@ private final class TypingPause: Sendable {
       let inbox = try await worker.open(profile: "personal")
       let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
       #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
-      await store.failRequests(.locked)
-      await #expect(throws: MailboxFailure.locked) { try await worker.find("timetable", in: inbox) }
+      if let status {
+        await store.answerRequests(.init(status: status, body: ""))
+      } else {
+        await store.failRequests(.locked)
+      }
+      await #expect(throws: status == nil ? MailboxFailure.locked : .authorizationRequired) {
+        try await worker.find("timetable", in: inbox)
+      }
       #expect(worker.texts.isEmpty)
     }
 

@@ -39,6 +39,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var failures = 0
   private var requestFailure: MailboxFailure?
   func failRequests(_ failure: MailboxFailure?) { requestFailure = failure }
+  private var requestReply: GmailReply?
+  func answerRequests(_ reply: GmailReply) { requestReply = reply }
   private var lost = false
   private var stopped: Int?
   private var history = [Int: [String: Any]]()
@@ -202,9 +204,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   // The records every trusted device shares. Without them Private Sync cannot be reached.
   private var sharedCategories: CategoryRecords?
   func share(_ records: CategoryRecords) { sharedCategories = records }
+  private var pullFailure: MailboxFailure?
+  func failPulls(_ failure: MailboxFailure) { pullFailure = failure }
   func pullCategories(_ messages: [String]) async throws -> (
     records: [CollectionRecord], unreadable: [String]
   ) {
+    if let pullFailure { throw pullFailure }
     guard let sharedCategories else { throw MailboxFailure.unavailable }
     return try await sharedCategories.pull(messages)
   }
@@ -463,6 +468,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     if let requestFailure { throw requestFailure }
+    if let requestReply { return requestReply }
     func json(_ data: [String: Any]) -> GmailReply {
       // The fixtures hold only JSON values.
       // swiftlint:disable:next force_try

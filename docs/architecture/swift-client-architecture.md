@@ -731,10 +731,11 @@ The worker keeps the readable text in memory for the next search until the mailb
 or iPad locks, this device is removed or its runtime retires, as when the person signs out or
 removes the mailbox. A locked Mac screen does not drop it. Each operation on the mailbox first
 checks that this device still has access, so any of them can be the first to find that it has not,
-and then drops the text (`SavedTexts.forget`). An open search of a mailbox that stays can read it
-again. `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app
-right after. The text of a body that the cache no longer holds goes with the next search, and at
-once when the person clears the downloads (`downloadsCleared`). All mailboxes share the cache's
+and then drops the text (`SavedTexts.forget`). So does one that the provider refuses, which it
+tells with a reply and not an error. An open search of a mailbox that stays can read it again.
+`RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app right after. The
+text of a body that the cache no longer holds goes with the next search, and at once when the
+person clears the downloads (`downloadsCleared`). All mailboxes share the cache's
 limit, so an open search also checks its bodies after another mailbox of the account saved one, and
 its next list after any attempt to save one (`BodyWrites`), such as one that failed or read ahead.
 Bodies read ahead are announced together once the pass ends or is stopped (`announceSavesAhead`). A
