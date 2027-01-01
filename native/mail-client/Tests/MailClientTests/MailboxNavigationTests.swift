@@ -103,14 +103,22 @@
       pins.reopen()
       await pins.reopening?.value
       #expect(pins.destination == .pins)
-      // The Inbox chosen before the place was read stays open, also in the next launch.
-      // So does the current Profile, and the list behind a search that closed.
+      // What the person chose before the place was read stays open, also in the next launch and
+      // where the choice leaves the window at its Inbox.
       let saved = file.saved
-      for route in [MobileScene.Route.list(inbox), .profile("personal"), .search] {
+      let scope = workers[0].scope
+      let gone = MailDestination.message(
+        account: scope.account.id, connection: scope.connection.id,
+        epoch: try #require(scope.connection.epoch), message: "gone")
+      let choices: [(MobileScene) -> Void] = [
+        { $0.navigate(.list(inbox)) }, { $0.navigate(.profile("personal")) },
+        { $0.navigate(.search) }, { $0.filtering = true }, { $0.receive(gone) },
+      ]
+      for choose in choices {
         file.saved = saved
         let chosen = scene(workers, window: "one", places: file)
         chosen.reopen()
-        chosen.navigate(route)
+        choose(chosen)
         chosen.searching = false
         await chosen.reopening?.value
         #expect(chosen.destination == inbox)

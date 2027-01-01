@@ -360,6 +360,7 @@ struct InboxFilter: Equatable {
       // The filter is of the list that the Outbox stands in for.
       outgoing?.folder = nil
       showsCalendar = false
+      keepPlace()
     }
   }
   var editingFilters = false
@@ -382,7 +383,6 @@ struct InboxFilter: Equatable {
         showsMailboxes = false
         showsCalendar = false
         if !oldValue {
-          // The list stays the place, so a saved one must not open once the search closes.
           keepPlace()
           recents.read()
           coverReader()
@@ -949,7 +949,9 @@ struct InboxFilter: Equatable {
     let selected: Selection?
   }
 
-  /// Saves the place at once, because iOS gives an app that it ends on screen no later chance.
+  /// Saves the place at once, because iOS gives an app that it ends on screen no later chance. A
+  /// choice that leaves the place as it is calls this too, so that an earlier one being read or
+  /// waiting for its Profile does not open over it, now or in the next launch.
   func keepPlace() {
     guard let place else { return }
     reopening?.cancel()
@@ -1300,8 +1302,7 @@ struct InboxFilter: Equatable {
 
   func navigate(_ route: Route) {
     guard !retired, !opening else { return }
-    // Choosing the current Profile again changes nothing, so an open composer stays. A saved place
-    // of another Profile must not open over it.
+    // Choosing the current Profile again changes nothing, so an open composer stays.
     if case .profile(activeProfile) = route { keepPlace(); return }
     palette = false
     editingFilters = false
@@ -1338,7 +1339,8 @@ struct InboxFilter: Equatable {
     case .drafts, .draft, .account, .sendingIdentities: break
     case .search, .outbox: showsCalendar = false
     case .list, .calendar, .profile, .incoming, .inbox, .allInboxes:
-      reopening?.cancel()
+      // The route can end where the window already is, and then nothing else saves the place.
+      keepPlace()
       outgoing?.folder = nil
       showsCalendar = false
     }
@@ -1398,8 +1400,6 @@ struct InboxFilter: Equatable {
       let before = listing
       searching = false
       inbox.openAgain(relisting: listing != before)
-      // Nothing changed here, but a saved place that did not open would return.
-      keepPlace()
     }
     showsMailboxes = false
   }
