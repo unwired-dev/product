@@ -3195,11 +3195,39 @@ func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(_ end: FirstResponse) async thr
   let other = try #require(await second?.result)
   #expect(vault.submissions.count == 1)
   guard end != .failed else {
-    #expect(throws: DeliveryFailure.refused) { try other.get() }
+    #expect(throws: DraftFailure.busy) { try other.get() }
     return
   }
   guard case .sent(let answer) = try other.get() else { Issue.record("Nothing sent"); return }
   #expect(answer.choice == .accepted && first == (end == .unseen ? nil : .sent(answer)))
+}
+
+// The provider refused the other window's choice, and never got this one.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aRefusalNamesOnlyTheChoiceThatWasSent(declinedBefore: Bool) async throws {
+  let vault = DeliveryFixture()
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: shippedCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let first = InvitationResponse { _ in }, second = InvitationResponse { _ in }
+  if declinedBefore {
+    await first.update(reader: reader, in: scene, choice: .declined)
+  }
+  vault.answer = .response(GmailReply(status: 400, body: ""))
+  var waiting: Task<Void, Never>?
+  vault.duringSubmit = {
+    waiting = Task { await second.update(reader: reader, in: scene, choice: .declined) }
+    await Task.yield()
+  }
+  await first.update(reader: reader, in: scene, choice: .accepted)
+  await waiting?.value
+  let refused = try #require(first.notice(reader: reader, in: scene))
+  #expect(first.failure == .refused && refused.detail.contains("Accept"))
+  let notice = try #require(second.notice(reader: reader, in: scene))
+  #expect(notice.title == (declinedBefore ? "Declined" : "Not sent"))
+  #expect(declinedBefore || notice.detail.hasPrefix("Nothing was sent."))
+  #expect(vault.submissions.count == (declinedBefore ? 2 : 1))
 }
 
 // The connection can drop between opening the invitation and choosing.

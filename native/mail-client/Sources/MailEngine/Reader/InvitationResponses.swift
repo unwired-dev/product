@@ -336,10 +336,18 @@ extension OutboxProcessor {
       // Two windows that answer at once send one response, and both show how it stands.
       guard other.sequence == event.sequence else { continue }
       let status = try? await invitationStatus(reader)
-      // The other window may not know that its receipt was saved.
-      if case .sent(let answer) = status, answer.choice == other.choice { return .sent(answer) }
-      let ended = try outcome.get()
-      return status ?? ended
+      // The other window may not know that its receipt was saved, and this choice may be the
+      // answer that stood before.
+      if case .sent(let answer) = status, [choice, other.choice].contains(answer.choice) {
+        return .sent(answer)
+      }
+      do {
+        let ended = try outcome.get()
+        return status ?? ended
+      } catch DeliveryFailure.refused where choice != other.choice {
+        // The provider never got this choice.
+        throw DraftFailure.busy
+      }
     }
     let task = Task {
       defer { live.responding[key] = nil }
