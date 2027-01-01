@@ -12,6 +12,20 @@ package enum UncarriedAddress: Error, Equatable {
 /// Storage did not say whether the Outbox has the message. If it does, the message is sent on time.
 package struct UnconfirmedSend: Error { let entry: OutboxEntry }
 
+/// Storage did not say whether it deleted these, or returned one of them to Drafts as `restored`.
+package struct UnconfirmedSave: Error {
+  package let removed: Set<Draft.ID>
+  let restored: Draft?
+
+  func isSaved(in document: DraftDocument) throws -> Bool {
+    let kept =
+      if let restored { document.drafts.contains(restored) } else {
+        !document.drafts.contains { removed.contains($0.id) }
+      }
+    return try kept && !removed.contains(where: document.hasDelivery)
+  }
+}
+
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
 @MainActor public final class OutboxProcessor {
@@ -298,10 +312,11 @@ package struct UnconfirmedSend: Error { let entry: OutboxEntry }
         attempted = restored
       }
     } catch {
-      guard let restored = attempted, let document = try? await repository.read().document,
-        (try? vault.profile(restored.connection)) == profile,
-        (try? document.hasDelivery(entry.id)) == false, document.drafts.contains(restored)
+      guard let restored = attempted, (try? vault.profile(restored.connection)) == profile
       else { throw error }
+      let save = UnconfirmedSave(removed: [entry.id], restored: restored)
+      guard let document = try? await repository.read().document else { throw save }
+      guard (try? save.isSaved(in: document)) == true else { throw error }
     }
     guard let restored = attempted else { throw DraftFailure.stale }
     retryAt[entry.id] = nil
@@ -373,6 +388,17 @@ package struct UnconfirmedSend: Error { let entry: OutboxEntry }
     guard let document = try? await repository.read().document else { return send }
     if document.drafts.contains(send.entry.draft) { return DraftFailure.unavailable }
     return (try? document.entries.contains { send.entry.matches($0) }) == true ? nil : send
+  }
+
+  /// Whether storage proves to have what it did not confirm.
+  package func confirms(_ save: UnconfirmedSave) async -> Bool {
+    guard let document = try? await repository.read().document,
+      (try? save.isSaved(in: document)) == true
+    else { return false }
+    for id in save.removed { retryAt[id] = nil }
+    repository.scheduleSync()
+    schedule(at: now())
+    return true
   }
 
   /// Delete. Removes a message that was not sent, or may not have been, and keeps no Draft.

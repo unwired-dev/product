@@ -450,10 +450,10 @@ struct Recovery: Codable {
         deleted = try change(&document)
       }
     } catch {
-      guard !deleted.isEmpty, let opened = try? await read(),
-        !opened.document.drafts.contains(where: { deleted.contains($0.id) }),
-        try !deleted.contains(where: opened.document.hasDelivery)
-      else { throw error }
+      guard !deleted.isEmpty else { throw error }
+      let save = UnconfirmedSave(removed: deleted, restored: nil)
+      guard let document = try? await read().document else { throw save }
+      guard try save.isSaved(in: document) else { throw error }
     }
     scheduleSync()
     return deleted

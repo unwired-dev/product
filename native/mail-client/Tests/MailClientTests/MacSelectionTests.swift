@@ -1527,6 +1527,24 @@
       await other.close()
     }
 
+    // Another window reads every picked message first, so this command changes nothing.
+    @Test func markAsReadThatFindsNothingUnreadKeepsTheUndoBeforeIt() async throws {
+      let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
+      #expect(try await list.apply(.archive, to: [rows[0]]) { _ in }.hasUndo)
+      let left = try await list.project(.inboxes).rows
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      _ = try await other.project(.inboxes)
+      #expect(try await other.apply(.toggleRead, to: left) { _ in }.changed == 2)
+      let outcome = try await list.apply(.toggleRead, to: left) { _ in }
+      #expect(outcome.changed == 0 && outcome.failures.isEmpty)
+      try #require(await list.canUndo())
+      #expect(try await list.undo().changed == 1)
+      #expect(try await list.project(.inboxes).rows.count == 3)
+      await list.close()
+      await other.close()
+    }
+
     // A search has lost one picked message, so the change follows the saved copies. By then another
     // window has moved the other one to Spam, which the list does not show yet.
     @Test func deleteLeavesAMessageThatMovedToSpamMeanwhile() async throws {
@@ -2452,6 +2470,68 @@
         ])
       #expect(outgoing.selectable.isEmpty && outgoing.partial == nil && outgoing.selecting == nil)
       #expect(window.changes == (folder == .outbox ? 2 : 1))
+    }
+
+    // Storage saves the last one without saying so, and cannot be read until the list is.
+    @Test(
+      arguments: [
+        (MacInbox.Command.sendAgain, 4, 2, "Sending %d of %d messages again"),
+        (.moveToDrafts, 2, 1, "Moved %d of %d messages to Drafts"),
+        (.deleteSelected, 2, 1, "Deleted %d of %d messages"),
+      ], [1, 2])
+    func aSaveThatOnlyTheListConfirmsCounts(
+      _ kind: (command: MacInbox.Command, write: Int, reads: Int, said: String), count: Int
+    ) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(Array(["One", "Two"].prefix(count)), .tooLarge)
+      await window.show(.outbox)
+      let said = String(format: kind.said, count, count)
+      try await expectLate(
+        window, kind.command, write: kind.write * count / 2, reads: kind.reads,
+        said: kind.command == .moveToDrafts && count == 1
+          ? [] : [count == 1 ? said.replacing("messages", with: "message") : said])
+    }
+
+    @Test func aDeletionOfDraftsThatOnlyTheListConfirmsCounts() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      for _ in 0..<2 {
+        var draft = try window.vault.draft()
+        draft.id = .unique()
+        _ = try await DraftRepository(window.vault).create(draft, profile: "personal")
+      }
+      await window.show(.drafts)
+      try await expectLate(
+        window, .deleteSelected, write: 1, reads: 1, said: ["Deleted 2 of 2 drafts"])
+    }
+
+    private func expectLate(
+      _ window: Window, _ command: MacInbox.Command, write: Int, reads: Int, said: [String]
+    ) async throws {
+      let outgoing = window.outgoing, vault = window.vault
+      var spoken = [String](), writes = 0
+      outgoing.announce = { spoken.append($0) }
+      vault.lostWrite = true
+      func refuse(_ reads: Int) {
+        vault.beforeRead = {
+          if reads > 1 { refuse(reads - 1) }
+          throw DraftFailure.unavailable
+        }
+      }
+      vault.interrupt = { _ in
+        writes += 1
+        if writes == write { refuse(reads) }
+        return writes == write
+      }
+      window.pickAll(command)
+      try await waitUntil {
+        writes >= write && vault.beforeRead == nil && outgoing.working.isEmpty
+          && outgoing.selecting == nil && window.announced.count >= said.count
+      }
+      #expect(window.announced == said && spoken.isEmpty && window.refused.isEmpty)
+      #expect(outgoing.partial == nil && outgoing.refused == nil)
+      #expect(outgoing.entries.allSatisfy { command == .sendAgain && $0.state == .waiting })
     }
 
     @Test func severalProvidersAskToCheckEachMailbox() async throws {

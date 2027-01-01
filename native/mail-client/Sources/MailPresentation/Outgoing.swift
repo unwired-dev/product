@@ -274,6 +274,7 @@ import SwiftUI
       return (false, false)
     }
     var changed = true, undone = false
+    var unsent: (draft: Draft, reason: any Error)?, unsaved: UnconfirmedSave?
     let uncertain = entry.state == .unknown
     // The card says how its own Undo ends in its own words.
     let inOutbox = folder == .outbox
@@ -294,7 +295,11 @@ import SwiftUI
         case .failure(let reason):
           if let reason = await refusal(reason) {
             changed = false
-            explain(reason, draft)
+            if reason is UnconfirmedSend {
+              unsent = (draft, reason)
+            } else {
+              explain(reason, draft)
+            }
           }
         }
       case .delete:
@@ -341,10 +346,23 @@ import SwiftUI
         if inOutbox { say(result) }
       } else {
         refusal = (entry, action)
+        if action != .retry { unsaved = error as? UnconfirmedSave }
       }
     }
     working.remove(entry.id)
     await reload()
+    // Storage can say only now what became of a save whose reply was lost.
+    if let unsent {
+      if let reason = await refusal(unsent.reason) {
+        explain(reason, unsent.draft)
+      } else {
+        changed = true
+      }
+    }
+    if let unsaved, await outbox.confirms(unsaved) {
+      changed = true
+      if refusal?.entry == entry { refusal = nil }
+    }
     return (changed, undone)
   }
 
@@ -441,8 +459,8 @@ import SwiftUI
         working.subtract(ids)
         return
       }
-      var left = Set<Draft.ID>(), changed = 0
-      var refused: (draft: Draft, reason: any Error)?
+      var left = Set<Draft.ID>(), changed = 0, unconfirmed = [UnconfirmedSave]()
+      var refused = [(draft: Draft, reason: any Error)]()
       for entry in chosen {
         // A message sent again can keep its ID, and its Undo cannot wait for the others.
         defer { working.remove(entry.id) }
@@ -455,7 +473,7 @@ import SwiftUI
             let (draft, next) = try await outbox.retry(
               entry, profile: profile, acknowledgingUnknown: uncertain)
             if case .failure(let reason) = next, let reason = await refusal(reason) {
-              if refused == nil { refused = (draft, reason) }
+              refused.append((draft, reason))
               continue
             }
           case .delete:
@@ -464,12 +482,14 @@ import SwiftUI
           case .undo, .check, .open: continue
           }
           changed += 1
-        } catch { left.insert(entry.id) }
+        } catch {
+          left.insert(entry.id)
+          if action != .retry, let save = error as? UnconfirmedSave { unconfirmed.append(save) }
+        }
       }
       await settle(
-        action, changed: changed, of: chosen.count, left: left, in: .outbox, picked: picked)
-      // The composer says why Send refused it. Any other one waits in Drafts and says so there.
-      if let refused { explain(refused.reason, refused.draft) }
+        action, changed: changed, of: chosen.count, left: left, in: .outbox, picked: picked,
+        unconfirmed: unconfirmed, refused: refused)
     }
 
     /// Try Again beside the action that storage refused. While its message is the one picked, this
@@ -485,17 +505,18 @@ import SwiftUI
     private func deleteDrafts(_ drafts: [Draft]) async {
       let ids = Set(drafts.map(\.id)), picked = picks, seen = drafts.map { self.seen[$0.id] ?? $0 }
       working.formUnion(ids)
-      let deleted: Set<Draft.ID>
-      if await confirm(question(drafts)) {
-        deleted = (try? await outbox.repository.discard(seen, profile: profile)) ?? []
-      } else {
+      var deleted = Set<Draft.ID>(), unconfirmed = [UnconfirmedSave]()
+      guard await confirm(question(drafts)) else {
         working.subtract(ids)
         return
+      }
+      do { deleted = try await outbox.repository.discard(seen, profile: profile) } catch {
+        if let save = error as? UnconfirmedSave { unconfirmed = [save] }
       }
       working.subtract(ids)
       await settle(
         .delete, changed: deleted.count, of: ids.count, left: ids.subtracting(deleted), in: .drafts,
-        picked: picked)
+        picked: picked, unconfirmed: unconfirmed)
     }
 
     /// Ends selecting, or picks the ones left again. While the list cannot be read, they wait.
@@ -509,12 +530,26 @@ import SwiftUI
     }
 
     /// Ends selecting, or keeps the ones left picked to say so. A selection made meanwhile stays.
+    /// Storage can say only once the list is read what became of a save whose reply was lost.
     private func settle(
       _ action: Action, changed: Int, of count: Int, left: Set<Draft.ID>, in folder: Folder,
-      picked: Int
+      picked: Int, unconfirmed: [UnconfirmedSave] = [],
+      refused: [(draft: Draft, reason: any Error)] = []
     ) async {
       await reload()
-      let left = picks == picked ? leave(left) : []
+      var changed = changed, left = left, unsent: (draft: Draft, reason: any Error)?
+      for save in unconfirmed where await outbox.confirms(save) {
+        changed += save.removed.count
+        left.subtract(save.removed)
+      }
+      for (draft, reason) in refused {
+        if let reason = await refusal(reason) {
+          if unsent == nil { unsent = (draft, reason) }
+        } else {
+          changed += 1
+        }
+      }
+      left = picks == picked ? leave(left) : []
       // The pane says that these stayed, so the next Delete is for what they are now.
       for id in left { seen[id] = drafts.first { $0.id == id } }
       if changed < count {
@@ -524,6 +559,8 @@ import SwiftUI
       if changed == count || partialText != nil {
         announceSelected(result(of: action, in: folder, changed: changed, of: count))
       }
+      // The composer says why Send refused it. Any other one waits in Drafts and says so there.
+      if let unsent { explain(unsent.reason, unsent.draft) }
     }
 
     /// The toast. When nothing changed, the pane says so for the ones left.

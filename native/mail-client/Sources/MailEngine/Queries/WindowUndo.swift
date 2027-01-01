@@ -45,11 +45,11 @@ package actor WindowUndo {
   }
 
   /// A new change ends the last one's Undo. Only the latest change can then offer its own.
-  func begin() -> UUID {
+  @discardableResult func begin(_ change: UUID = UUID()) -> UUID {
     receipts = [:]
     moved = nil
     reduced = false
-    change = UUID()
+    self.change = change
     return change
   }
 
