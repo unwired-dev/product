@@ -1873,8 +1873,9 @@ private final class TypingPause: Sendable {
     await window.close()
   }
 
-  @Test(arguments: [false, true])
-  func aRunningReadDoesNotBringBackAnEvictedBody(foundByReader: Bool) async throws {
+  // Found by a search, also one that leaves out the message, or by a reader.
+  @Test(arguments: ["timetable", "from:nobody timetable", nil])
+  func aRunningReadDoesNotBringBackAnEvictedBody(query: String?) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -1890,14 +1891,14 @@ private final class TypingPause: Sendable {
     let reading = Task { try await worker.readTexts(["1", "2"]) }
     await second.entered()
     await gmail.evictBody("1")
-    if foundByReader {
+    if let query {
+      _ = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery(query), pins: [], bodies: .known)
+    } else {
       await gmail.failBody("1", .init(status: 503, body: ""))
       let row = try #require(
         try await worker.historyPage(0, in: inbox).first { $0.message.id == "1" })
       await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: inbox) }
-    } else {
-      _ = try await worker.saved(
-        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], bodies: .known)
     }
     second.open()
     try await reading.value

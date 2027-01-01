@@ -363,8 +363,9 @@ extension MailboxWorker {
           saved = known.saved
         } else {
           read = true
-          // No text outlives its body, also when this search leaves out the message.
-          let asked = Set(ids).union(texts.keys)
+          // No text outlives its body, also when this search leaves out the message or another
+          // one is still reading it.
+          let asked = Set(ids).union(texts.keys).union(readingTexts)
           saved = try await savedBodies(Array(asked))
           if let bodies = saved {
             keepTexts(of: bodies, among: Array(asked))
