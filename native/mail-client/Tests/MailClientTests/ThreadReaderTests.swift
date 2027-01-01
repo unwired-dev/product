@@ -147,12 +147,12 @@
         let hidden = try #require(archive.rows.first { $0.id.message == "4" })
         #expect(hidden.message.isDraft == (bodies == .known) && !archive.canTrash(hidden))
       }
-      let sent = try await worker.saved(
+      let early = try await worker.saved(
         .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .none)
       let known = try await worker.saved(
         .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .known)
-      let mail = try #require(sent.rows.first { $0.id.message == "2" })
-      #expect(!sent.canTrash(mail) && known.canTrash(mail))
+      let mail = try #require(early.rows.first { $0.id.message == "2" })
+      #expect(!early.canTrash(mail) && known.canTrash(mail))
     }
 
     // Years of Microsoft history can take long to read (#4927).
@@ -181,7 +181,7 @@
       let history = await outlook.holdNextSegment()
       defer { history.open() }
       let window = try SearchCoordinator(
-        account: account, profile: "personal",
+        account: gmail.scope.account, profile: "personal",
         workers: [worker, MailboxWorker(mailbox: outlook, profile: "personal")])
       var shown = [MailboxProjection]()
       let observing = Task {
