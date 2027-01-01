@@ -1349,7 +1349,7 @@
 
     let worker = try await recentWorker(store)
     try await worker.readTexts([id])
-    guard case .read("unsent text\n", _) = worker.texts[id] else {
+    guard case .read("UNSENT TEXT\n", _) = worker.texts[id] else {
       Issue.record("The draft's text was not read"); return
     }
     var more = true
@@ -1358,7 +1358,7 @@
     }
     #expect(more && worker.texts[id] == nil)
     try await worker.readTexts([id])
-    guard case .read("sent text\n", _) = worker.texts[id] else {
+    guard case .read("SENT TEXT\n", _) = worker.texts[id] else {
       Issue.record("The sent text was not read"); return
     }
   }
