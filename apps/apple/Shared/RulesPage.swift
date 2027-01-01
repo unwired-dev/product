@@ -715,6 +715,7 @@
       let profile: RulesPage.Profile?
       @State private var detail: Detail?
       @Environment(\.dismiss) private var dismiss
+      @Environment(\.dynamicTypeSize) private var typeSize
       private let colors = AccountColors()
 
       var body: some View {
