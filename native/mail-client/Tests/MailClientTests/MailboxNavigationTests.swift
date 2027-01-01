@@ -64,7 +64,7 @@
       let watch = Task { await first.observe() }
       try await waitUntil { first.inbox.snapshot?.rows.count == 2 }
       first.keepPlace()
-      // A change during a save is saved after it.
+      // The newest of two changes is the one that stays saved.
       first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
       first.keepPlace()
       await first.saving?.value
