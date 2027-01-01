@@ -130,33 +130,41 @@ public struct Invitation: Hashable, Sendable {
 
   /// Whether it is a guest's response, such as the copy in Sent of one sent here.
   package static func isReply(_ calendar: String) -> Bool {
-    let lines = unfold(calendar).split(separator: "\n").map {
-      $0.trimmingCharacters(in: .whitespaces).uppercased()
+    // A damaged calendar can name another method on a line that is not understood.
+    let methods = unfold(calendar).split(separator: "\n").filter {
+      $0.trimmingCharacters(in: .whitespaces).uppercased().starts(with: #/METHOD[:;]/#)
     }
-    let methods = lines.filter { $0.hasPrefix("METHOD:") || $0.hasPrefix("METHOD;") }
-    // The calendar's own fields come before its first event and its end.
-    let fields = lines.dropFirst().prefix { !$0.hasPrefix("BEGIN:") && !$0.hasPrefix("END:") }
-    return methods == ["METHOD:REPLY"] && lines.first == "BEGIN:VCALENDAR"
-      && fields.contains("METHOD:REPLY")
+    guard methods.count == 1, let lines = outline(calendar),
+      let method = lines.first(where: { $0.line.name == "METHOD" })
+    else { return false }
+    return method.parents == ["VCALENDAR"] && lines.count(where: { $0.parents.isEmpty }) == 1
+      && method.line.value.trimmingCharacters(in: .whitespaces).uppercased() == "REPLY"
   }
 
   /// Who organizes the calendar's one event, also when the rest of it is not understood.
   package static func organizer(_ calendar: String) -> String? {
-    var stack = [String](), events = 0, organizers = [Line]()
+    guard let lines = outline(calendar) else { return nil }
+    let events = lines.count { $0.line.name == "BEGIN" && $0.line.value.uppercased() == "VEVENT" }
+    let organizers = lines.filter {
+      $0.line.name == "ORGANIZER" && $0.parents == ["VCALENDAR", "VEVENT"]
+    }
+    return events == 1 && organizers.count == 1 ? organizers[0].line.address : nil
+  }
+
+  /// The lines that are understood, each with the components around it. Nil when those do not nest.
+  private static func outline(_ calendar: String) -> [(line: Line, parents: [String])]? {
+    var stack = [String](), lines = [(line: Line, parents: [String])]()
     for raw in unfold(calendar).split(separator: "\n") {
       guard let line = try? Line(raw) else { continue }
       let value = line.value.uppercased()
-      switch line.name {
-      case "BEGIN":
-        stack.append(value)
-        if value == "VEVENT" { events += 1 }
-      case "END":
+      if line.name == "END" {
         guard stack.popLast() == value else { return nil }
-      case "ORGANIZER" where stack == ["VCALENDAR", "VEVENT"]: organizers.append(line)
-      default: break
+        continue
       }
+      lines.append((line, stack))
+      if line.name == "BEGIN" { stack.append(value) }
     }
-    return events == 1 && organizers.count == 1 ? organizers[0].address : nil
+    return stack.isEmpty ? lines : nil
   }
 
   private static func unfold(_ calendar: String) -> String {

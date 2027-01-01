@@ -2152,6 +2152,13 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
       ))
   }
   #expect(!Invitation.isReply("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\nMETHOD:REPLY"))
+  for event in ["BEGIN:VEVENT", "BEGIN;X-VENDOR=1:VEVENT"] {
+    let calendar = "BEGIN:VCALENDAR\n\(event)\nMETHOD:REPLY\nEND:VEVENT\nEND:VCALENDAR"
+    #expect(!Invitation.isReply(calendar))
+    #expect(try await Letters(calendar: calendar).open().unreadableInvitation)
+  }
+  #expect(
+    !Invitation.isReply(reply.replacing("METHOD:REPLY", with: "METHOD:REPLY\r\nMETHOD;X:REQUEST")))
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
 }
 
