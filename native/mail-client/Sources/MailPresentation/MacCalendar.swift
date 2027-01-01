@@ -211,21 +211,26 @@
     }
 
     private func header(_ week: CalendarWeek) -> some View {
-      VStack(spacing: 9) {
+      // A narrow day has no room for its name beside its date.
+      let stacks = column / 2 + 32 > column
+      let heading =
+        stacks ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 4))
+      return VStack(spacing: 9) {
         HStack(spacing: 0) {
           ForEach(week.days, id: \.self) { day in
             let today = day == page.today
-            HStack(spacing: 4) {
+            heading {
               Text(page.format(day) { $0.weekday(.abbreviated) }).foregroundStyle(colors.secondary)
-                .frame(width: column / 2 + 4, alignment: .trailing)
+                .frame(width: stacks ? nil : column / 2 + 4, alignment: .trailing)
               Text(page.format(day) { $0.day() }).fontWeight(.semibold)
-                .foregroundStyle(today ? colors.accentOnFill : colors.primary).frame(width: 24)
+                .foregroundStyle(today ? colors.accentOnFill : colors.primary)
+                .frame(width: 24, height: stacks ? 24 : nil)
                 .background {
                   DayMark(selected: today, today: today, colors: colors).frame(height: 24)
                 }
             }
             .font(.subheadline).lineLimit(1)
-            .frame(width: column, alignment: .leading).frame(minHeight: 24)
+            .frame(width: column, alignment: stacks ? .center : .leading).frame(minHeight: 24)
             .accessibilityElement()
             .accessibilityLabel(
               today
