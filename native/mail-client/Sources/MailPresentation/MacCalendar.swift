@@ -47,6 +47,9 @@
         .foregroundStyle(colors.primary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(colors.content.ignoresSafeArea())
+        .onReceive(
+          NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+        ) { _ in page.beginDay() }
         .toolbar {
           ToolbarItem {
             Text(page.monthTitle).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -310,8 +313,9 @@
           }
         }
         .padding(.leading, gutter)
-        if let today = week.days.firstIndex(of: page.today) {
-          TimelineView(.everyMinute) { context in
+        TimelineView(.everyMinute) { context in
+          let now = CalendarDate(context.date, in: page.calendar.timeZone)
+          if let today = week.days.firstIndex(of: now) {
             HStack(spacing: 0) {
               Circle().frame(width: 8, height: 8)
               Rectangle().frame(height: 2)
@@ -319,8 +323,8 @@
             .foregroundStyle(.red).frame(width: column + 4).padding(.leading, x(today) - 4)
             .offset(y: page.calendar.timeOfDay(context.date) / 3_600 * hour - 3)
           }
-          .allowsHitTesting(false).accessibilityHidden(true)
         }
+        .allowsHitTesting(false).accessibilityHidden(true)
         if page.isLookingUp {
           ProgressView().frame(maxWidth: .infinity).padding(.leading, gutter)
             .offset(y: opening + 18)

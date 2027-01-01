@@ -348,7 +348,13 @@ public typealias CalendarSignIn =
     calendar.firstWeekday = Calendar.current.firstWeekday
     return calendar
   }
-  var today: CalendarDate { CalendarDate(now(), in: zone) }
+  var today: CalendarDate {
+    access(keyPath: \.today)
+    return CalendarDate(now(), in: zone)
+  }
+
+  /// Tells whatever shows today that another day began.
+  func beginDay() { withMutation(keyPath: \.today) {} }
 
   func date(_ day: CalendarDate) -> Date { day.interval(in: zone)?.start ?? now() }
 

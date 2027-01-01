@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Observation
 import Synchronization
 import Testing
 
@@ -795,6 +796,18 @@ extension CalendarConnection {
       [event("Deploy", 1.5, 3), event("Call", 2.5, 2.75)], in: day, clock: calendar)
     #expect(first.map(\.start) == [5_400, 9_000] && first.map(\.end) == [10_800, 9_900])
     #expect(first.map(\.columns) == [2, 2])
+  }
+
+  @Test func aViewThatShowsTodayLearnsOfANewDay() async {
+    let page = await page(), before = today, told = Mutex(false)
+    let shown = withObservationTracking {
+      page.today
+    } onChange: {
+      told.withLock { $0 = true }
+    }
+    clock.withLock { $0 += 86_400 }
+    page.beginDay()
+    #expect(shown == before && told.withLock(\.self) && page.today == page.day(1, from: before))
   }
 
   @Test func aMissingAccountIsNamedBelowTheEventsOfOthers() {
