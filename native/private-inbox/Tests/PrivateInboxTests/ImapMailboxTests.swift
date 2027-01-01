@@ -145,9 +145,11 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
     let copies = lock.withLock { stored.filter { $0.range(of: Data(messageId.utf8)) != nil } }
     return ImapMatches(uidValidity: 7, uids: [], total: copies.count)
   }
+  var duringAppend: (@MainActor @Sendable () async -> Void)?
   func append(_ folder: String, message: Data, flags: [ImapStoredFlag], date: Date?) async throws
     -> ImapCopy?
   {
+    await duringAppend?()
     lock.withLock { stored.append(message) }
     return nil
   }
@@ -214,6 +216,8 @@ final class ControlledSmtp: SmtpProvider, @unchecked Sendable {
   private var verified: [(SmtpAccount, String)] = []
   private var submitted: [Submission] = []
   var failure: (any Error)?
+  // Runs before the server has the message.
+  var beforeSend: (@MainActor @Sendable () async -> Void)?
   var duringSend: (@MainActor @Sendable () async -> Void)?
 
   func logins() -> [(SmtpAccount, String)] { lock.withLock { verified } }
@@ -228,6 +232,9 @@ final class ControlledSmtp: SmtpProvider, @unchecked Sendable {
   func send(
     _ account: SmtpAccount, password: String, from: String, to: [String], message: Data
   ) async throws {
+    await beforeSend?()
+    // The real client checks this once the server is ready for the message.
+    guard await GmailTransport.submissionAllowed?() != false else { throw SmtpFailure.offline }
     await duringSend?()
     try lock.withLock {
       if let failure { throw failure }

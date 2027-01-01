@@ -560,7 +560,7 @@ extension DraftAccess {
           _ = try await access.store.imapSend(
             segments: [["text": text]], recipients: [alias],
             connection: connection, address: address, generation: generation, verifying: alias,
-            permitted: permitted)
+            permitted: permitted, gate: access.gate)
         case .microsoftGraph:
           let reply = try await access.store.graphSend(
             segments: [["text": text]],
@@ -873,8 +873,11 @@ extension DraftAccess {
       do {
         _ = try await store.imapSend(
           segments: values(segments), recipients: recipients,
-          connection: connection, address: address, generation: generation, permitted: permitted)
+          connection: connection, address: address, generation: generation, permitted: permitted,
+          gate: gate)
       } catch SmtpFailure.authentication {
+        // A new password can replace the refused one while the server answers.
+        _ = try verified(connection, generation: generation, provider: .imap)
         throw RegistrationError.gmailUnavailable
       } catch SmtpFailure.rejected { throw Refusal.rejected }
     }
@@ -890,7 +893,8 @@ extension DraftAccess {
       let address = try verified(connection, generation: generation, provider: .imap)
       _ = try await store.imapAppend(
         connection: connection, address: address, generation: generation,
-        session: session, folder: folder, segments: values(segments), permitted: permitted)
+        session: session, folder: folder, segments: values(segments), permitted: permitted,
+        gate: gate)
     }
   }
 }

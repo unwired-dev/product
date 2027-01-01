@@ -225,6 +225,28 @@ extension RegistrationStore {
     return true
   }
 
+  // Waits for `work` until `deadline` ends and then cancels it, because Google can keep a request, even a
+  // cancelled one, for longer than a removal may wait.
+  private func limited(
+    by deadline: @escaping @MainActor () async -> Void,
+    _ work: @escaping @MainActor () async throws -> Void
+  ) async throws {
+    let (results, result) = AsyncStream.makeStream(of: Result<Void, any Error>.self)
+    let task = Task {
+      do { result.yield(.success(try await work())) } catch { result.yield(.failure(error)) }
+    }
+    let timer = Task {
+      await deadline()
+      result.yield(.failure(CancellationError()))
+    }
+    defer {
+      task.cancel()
+      timer.cancel()
+    }
+    for await ended in results { return try ended.get() }
+    throw CancellationError()
+  }
+
   // Watches the connection's Inbox on `topic`, then proves its ownership to the relay.
   private func watch(
     _ connection: MailboxConnection, _ product: ProductRegistrationReceipt, topic: String
@@ -267,6 +289,8 @@ extension RegistrationStore {
     let stop: Bool = try await relay(
       .query, "pushRelay:shouldStopGmailWatch", ["opaqueConnectionId": relayConnection], product)
     guard stop else { return }
+    // A removal that stopped waiting may be over, and the mailbox connected and watched again.
+    try Task.checkCancellation()
     // A stopped or interrupted stop cannot cover mail if sign-out or deletion is later refused.
     var next = try saved()
     next.update(connection.id) {
@@ -278,6 +302,7 @@ extension RegistrationStore {
     guard gmail.subject == connection.receipt.subject else {
       throw RegistrationError.invalidIdentity
     }
+    try Task.checkCancellation()
     let (status, _) = try await provider.gmail(
       gmail, url: Self.stopURL, body: Data())
     guard (200..<300).contains(status) else { throw RegistrationError.unavailable }
@@ -305,7 +330,11 @@ extension RegistrationStore {
       let connection = saved.connection(id), connection.receipt.mailProvider == .gmail
     else { return nil }
     if let route = connection.pushRoute { wakes.drop([route]) }
-    try await attempt { try await self.stopWatch(connection, product) }
+    try await attempt {
+      try await self.limited(by: self.unwatchDeadline) {
+        try await self.stopWatch(connection, product)
+      }
+    }
     let relayConnection = Self.relayConnection(
       account: product.productAccountId, subject: connection.receipt.subject)
     // Local removal records this locator with its tombstone intent in one durable write.

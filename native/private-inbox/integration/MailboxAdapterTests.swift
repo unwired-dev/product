@@ -1148,7 +1148,7 @@ extension PrivateInboxTests {
   #expect(cold.access(try saved()) == .verified)
 
   // A failed restoration drops the runtime while a retried message is being sent. A new password
-  // waits for that send, and reads the Outbox before the refusal is saved. The next one answers it.
+  // is tried meanwhile, and refused before that refusal is saved. The next one answers it.
   let form = try #require(try adapter.imapRepair(id))
   func repairAgain(_ password: String) async throws {
     _ = try await relaunched.repairIMAP(
@@ -1159,7 +1159,7 @@ extension PrivateInboxTests {
   smtp.duringSend = {
     cold.retire()
     early = Task { try await repairAgain("wrong") }
-    try? await waitUntil { !adapter.vault.gate.waiting.isEmpty }
+    _ = await early?.result
   }
   let retried = try #require(try await cold.outbox.list(profile: "default").first)
   let edited = try await cold.outbox.undo(retried, profile: "default")
@@ -1750,12 +1750,7 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
     [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   _ = try await outbox.admit(revision, profile: "default")
-  // Its time to undo is over.
-  _ = try await repository.update {
-    var rows = try #require($0.delivery["outbox"] as? [[String: Any]])
-    rows[0]["sendAt"] = 0
-    $0.delivery["outbox"] = rows
-  }
+  try await expireUndoDelay(adapter.drafts(account: account))
 
   var renewal: CheckedContinuation<Void, Never>?
   microsoft.beforeRefresh = { await withCheckedContinuation { renewal = $0 } }
@@ -1778,6 +1773,8 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
   }
   var held: CheckedContinuation<Void, Never>?
   microsoft.duringGraph = { await withCheckedContinuation { held = $0 } }
+  // A busy test run must not end the wait for Outlook before it starts.
+  outbox.cleanupLimit = .seconds(600)
   let reviewed = try await session.unsent(connection, for: account)
   #expect(reviewed.messages.map(\.outcome) == [.uncertain])
   let removal = Task {
@@ -1799,6 +1796,81 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
     return
   }
   #expect(after.mailboxes.isEmpty && !requests.contains("POST"))
+}
+
+enum ServerWait: CaseIterable { case connecting, submitting, filing }
+
+/// A mail server keeps a message, or its copy for Sent, while the person removes the mailbox.
+@Test(.timeLimit(.minutes(1)), arguments: ServerWait.allCases)
+@MainActor func aMailServerCannotHoldUpARemoval(while waiting: ServerWait) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  imap.sentFolder = true
+  let smtp = ControlledSmtp()
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  store.deliveryAllowed = { true }
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  let setup = IMAPSetup(
+    address: "alex@example.invalid", host: "imap.example.invalid", port: 993, username: "alex",
+    smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: "")
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(setup, password: "secret"), for: account)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  var draft = Draft(connection: connection, from: "alex@example.invalid", updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await outbox.repository.create(draft, profile: "default")
+  _ = try await outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+
+  var held: CheckedContinuation<Void, Never>?
+  let hold: @MainActor @Sendable () async -> Void = {
+    await withCheckedContinuation { held = $0 }
+  }
+  switch waiting {
+  case .connecting: smtp.beforeSend = hold
+  case .submitting: smtp.duringSend = hold
+  case .filing: imap.duringAppend = hold
+  }
+  let pass = Task { await outbox.resume() }
+  while held == nil { await Task.yield() }
+
+  let reviewed = try await session.unsent(connection, for: account)
+  #expect(reviewed.messages.map(\.outcome) == [waiting == .filing ? .unfiled : .uncertain])
+  guard
+    case .account(let after) = try await session.removeMailbox(
+      connection, discarding: reviewed, for: account)
+  else {
+    Issue.record("Missing account")
+    return
+  }
+  // The server has still not answered.
+  #expect(after.mailboxes.isEmpty)
+  #expect(try store.saved().connections.isEmpty)
+  #expect(smtp.submissions().count == (waiting == .filing ? 1 : 0))
+
+  held?.resume()
+  await pass.value
+  #expect(smtp.submissions().count == (waiting == .connecting ? 0 : 1))
+  #expect(try await outbox.repository.read().document.entries.isEmpty)
+  #expect(try store.saved().connections.isEmpty)
 }
 
 // Answers nothing about the registration once it stored a mailbox's removal.

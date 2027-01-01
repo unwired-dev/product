@@ -110,6 +110,8 @@ protocol SmtpProvider: Sendable {
         if let limit = await server.maximumMessageSizeOctets, limit > 0, message.count > limit {
           throw PrivateInboxError.tooLarge
         }
+        // A removal can discard the message while the server connects.
+        guard await GmailTransport.submissionAllowed?() != false else { throw SmtpFailure.offline }
         try await server.sendRawMessage(
           message, from: EmailAddress(address: from), to: to.map { EmailAddress(address: $0) })
       }
@@ -148,10 +150,12 @@ extension RegistrationStore {
 
   // Submits a message TypeScript composed, without its Bcc field, from the connection's address to
   // `recipients`, with each Draft Asset's verified bytes inserted here. Any failure once its end may
-  // have reached the server is deliveryUnknown; nothing here retries a submission.
+  // have reached the server is deliveryUnknown; nothing here retries a submission. Given the operation
+  // gate it holds, the wait for the server releases it.
   func imapSend(
     segments: [Any], recipients: [String], connection id: String, address: String,
-    generation: String, verifying alias: String? = nil, permitted: @MainActor () -> Bool = { true }
+    generation: String, verifying alias: String? = nil,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     let product = try mailboxAccount(id)
     guard (1...1_000).contains(recipients.count), recipients.allSatisfy(Self.envelopeAddress),
@@ -174,8 +178,16 @@ extension RegistrationStore {
     _ = try mailboxAccount(id)
     guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     if let alias, recipients != [alias] { throw RegistrationError.unavailable }
-    try await smtp.send(
-      account, password: password, from: alias ?? address, to: recipients, message: message)
+    let allowed: @MainActor @Sendable () -> Bool = { [self] in
+      mailboxGeneration(id).uuidString == generation && verifiedMailboxes.contains(id)
+        && (try? mailboxAccount(id)) != nil && permitted() && deliveryAllowed()
+    }
+    try await GmailTransport.$submissionAllowed.withValue(allowed) {
+      try await outside(gate) {
+        try await smtp.send(
+          account, password: password, from: alias ?? address, to: recipients, message: message)
+      }
+    }
     return ["accepted": true]
   }
 }

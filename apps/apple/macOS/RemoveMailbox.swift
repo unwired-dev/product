@@ -16,9 +16,11 @@ extension DesktopWindow {
           return await explainRemoval(
             MailboxRemoval.unchecked(address: account.address, device: "Mac", catalog: catalog))
         }
-      #else
+      #elseif PILOT_TESTING
         let gmail = account.id.rawValue == "personal"
         let unsent = UnsentMail(gmail ? .sample : [], reviewable: gmail)
+      #else
+        let unsent = UnsentMail([])
       #endif
       guard !blocked else { return }
       let removal = MailboxRemoval(

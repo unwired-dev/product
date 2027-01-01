@@ -467,6 +467,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // The platform host withdraws delivered mail alerts at every native cleanup entry point.
   var withdrawNotifications: @MainActor (String?) -> Void = { _ in }
   var wakes = PushWakes.shared
+  /// Ends a mailbox's wait for Gmail to stop watching it, which must not hold up its removal.
+  var unwatchDeadline: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
   // Rechecked after asynchronous credentials/trust work, immediately before provider handoff.
   var deliveryAllowed: @MainActor () -> Bool = {
     #if os(iOS)

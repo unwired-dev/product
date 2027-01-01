@@ -454,6 +454,36 @@ extension PrivateInboxTests {
     #expect(try store.saved().pushDevice == nil)
   }
 
+  // Google can keep the token renewal that stopping the watch needs.
+  @Test(.timeLimit(.minutes(1))) @MainActor func gmailCannotHoldUpARemoval() async throws {
+    let (store, google, relay, keys) = pushDevice()
+    defer { try? keys.remove("registration") }
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let id = MailboxConnection.id(subject: subject)
+    google.gmailResponse = watch(historyId: "1", expiration: 1_000_000_000)
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    relay.requests = []
+    google.gmailRequests = []
+    var renewal: CheckedContinuation<Void, Never>?
+    store.unwatchDeadline = { while renewal == nil, !Task.isCancelled { await Task.yield() } }
+    google.beforeRefresh = { await withCheckedContinuation { renewal = $0 } }
+
+    try await store.removeMailbox(id)
+    #expect(google.gmailRequests.isEmpty)
+    #expect(try store.saved().connection(id) == nil)
+    #expect(relay.requests.map(\.path).contains("pushRelay:removeGmailConnection"))
+
+    // Connected and watched again, the late answer does not stop the new watch.
+    _ = try await store.authorizeGmail()
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    google.gmailRequests = []
+    renewal?.resume()
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(google.gmailRequests.isEmpty)
+    #expect(try store.saved().connection(id)?.pushVerified == true)
+  }
+
   @Test @MainActor func aMailboxAddedAgainKeepsItsRouteWhenItsQueuedRemovalSettles() async throws {
     let backend = SyntheticProductSyncBackend()
     let (store, google, relay, keys) = pushDevice(sync: backend)

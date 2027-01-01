@@ -1635,7 +1635,8 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let (answers, answer) = AsyncStream.makeStream(of: Void.self)
   vault.duringDiscard = { for await _ in answers {} }
   vault.discarded = false
-  await outbox.cleanPrepared(of: connection, within: .milliseconds(20))
+  outbox.cleanupLimit = .milliseconds(20)
+  await outbox.cleanPrepared(of: connection)
   #expect(vault.discards == ["first@example.org"])
 
   vault.removed = true

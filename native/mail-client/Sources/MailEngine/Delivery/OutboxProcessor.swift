@@ -51,6 +51,8 @@ import MailDomain
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
+  /// How long a mailbox's removal waits for its provider drafts to be deleted.
+  var cleanupLimit = Duration.seconds(5)
   /// Told when Try Again fails. No commit reports it to a window that waited for it.
   var retryRefused: (() -> Void)?
 
@@ -604,23 +606,12 @@ import MailDomain
   }
 
   /// Deletes the provider drafts of a mailbox's discarded messages, which only its access allows.
-  /// One that stays is deleted once the mailbox is connected again. Returns after `limit` at the
+  /// One that stays is deleted once the mailbox is connected again. Returns after `cleanupLimit` at the
   /// latest, because a provider that does not answer must not hold up the removal.
-  func cleanPrepared(
-    of connection: MailboxScope.Connection.ID, within limit: Duration = .seconds(5)
-  ) async {
-    let (ended, end) = AsyncStream.makeStream(of: Void.self)
-    let cleanup = Task {
+  func cleanPrepared(of connection: MailboxScope.Connection.ID) async {
+    await wait(atMost: cleanupLimit) { [self] in
       try? await cleanPrepared(of: connection) { [self] in isCurrent && !Task.isCancelled }
-      end.finish()
     }
-    let deadline = Task {
-      try? await Task.sleep(for: limit)
-      end.finish()
-    }
-    for await _ in ended {}
-    cleanup.cancel()
-    deadline.cancel()
   }
 
   private func cleanPrepared(
@@ -880,4 +871,22 @@ import MailDomain
       try await reconcile(recorded.moving(to: .unknown), permitted: permitted)
     }
   }
+}
+
+/// Waits for `work` until `limit`, and then only cancels it: a provider may never answer.
+@MainActor func wait(
+  atMost limit: Duration, for work: @escaping @MainActor () async -> Void
+) async {
+  let (ended, end) = AsyncStream.makeStream(of: Void.self)
+  let task = Task {
+    await work()
+    end.finish()
+  }
+  let deadline = Task {
+    try? await Task.sleep(for: limit)
+    end.finish()
+  }
+  for await _ in ended {}
+  task.cancel()
+  deadline.cancel()
 }
