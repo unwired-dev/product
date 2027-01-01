@@ -358,6 +358,13 @@ extension IMAPReader {
 }
 
 extension IMAPState {
+  /// Whether the change has left the queue and moved nothing, such as for a message that was already
+  /// gone. Every move leaves a relocation, also if the server did not say where the message went.
+  func endedWithoutMove(_ id: UUID, original: InboxMessage) -> Bool {
+    pending?.contains { $0.id == id.uuidString } != true
+      && relocations?.contains { $0.from == original.id } != true
+  }
+
   func permits(_ id: UUID, original: InboxMessage) -> Bool {
     if pending?.contains(where: { $0.id == id.uuidString && $0.attempts == 0 }) == true {
       return true

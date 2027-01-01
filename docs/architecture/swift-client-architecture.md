@@ -2050,7 +2050,8 @@ list before a mailbox has saved its part, the change goes on over all saved mail
 A picked message that only leaves the list still changes: `is:unread` loses one once it is read, and new
 mail can push one off the first page. A
 provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
-except for a message that Delete finds already gone. Edit ▸ Undo then still returns the others. A
+except for a message that Delete finds already gone. Edit ▸ Undo then still returns the others, also if
+another device found that out. A
 stopped change that the person discards ends the toast in the same way, and so does an Undo that one
 of the mailboxes refuses. When the reply to a save is
 lost, the mailbox reads its document again and goes on if it finds its own save. A save that ends a

@@ -1173,6 +1173,42 @@
       await other.close()
     }
 
+    // Another device sends the change and finds the first message already gone. With `unconfirmed`,
+    // the reply to the save is lost too, and that device stops before the second message.
+    @Test(arguments: [false, true])
+    func aMessageThatAnotherDeviceFindsGoneLeavesTheOthersTheirUndo(unconfirmed: Bool) async throws
+    {
+      let store = IMAPFixture(account: "account")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let device = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      await store.allowMoves()
+      await store.present("<second@example.org>", uid: 4)
+      try await worker.refresh(allowBackfill: { false })
+      let list = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [worker])
+      let rows = try await list.project(.inboxes).rows
+      try #require(rows.map(\.message.id) == ["7.4.INBOX", "7.3.INBOX"])
+      await store.expunge(4, in: "INBOX")
+      if unconfirmed {
+        await store.loseCommitReply(unreadable: true) {
+          await store.beforeRequest { request in
+            if case .flags([3]) = request { throw MailboxFailure.unavailable }
+          }
+          try? await device.reconnect()
+          await store.beforeRequest { _ in }
+        }
+      }
+      let outcome = try await list.apply(.trash, to: rows) { _ in }
+      #expect(outcome.changed == 2 && outcome.failures.isEmpty)
+      if !unconfirmed { try await device.reconnect() }
+      _ = await list.send(outcome)
+      #expect(await store.moved == ["3 INBOX -> Bin"])
+      _ = await list.send(try await list.undo())
+      #expect(await store.moved == ["3 INBOX -> Bin", "5 Bin -> INBOX"])
+      await list.close()
+    }
+
     // The mailbox can only be read by the time the change would be saved, so it was not.
     @Test func aChangeThatNeverReachedStorageKeepsTheUndoBeforeIt() async throws {
       let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)

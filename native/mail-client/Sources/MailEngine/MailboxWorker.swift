@@ -1476,8 +1476,16 @@ public actor MailboxWorker {
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
-    guard let (base, state) = try await readable(locally: true), !base.cacheOnly,
-      let current = undoable[inbox.undo], current.id == undo.id, !current.items.isEmpty,
+    guard let (base, state) = try await readable(locally: true), !base.cacheOnly else {
+      return false
+    }
+    // Another device can have ended part of the change, and only the document says so.
+    if let imap = state.imap, let current = undoable[inbox.undo], current.id == undo.id {
+      for item in current.items where imap.endedWithoutMove(item.id, original: item.message) {
+        excludeFromUndo(item.id)
+      }
+    }
+    guard let current = undoable[inbox.undo], current.id == undo.id, !current.items.isEmpty,
       !undoInFlight.contains(undo.id)
     else { return false }
     return current.items.allSatisfy {
