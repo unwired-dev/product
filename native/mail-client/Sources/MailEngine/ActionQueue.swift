@@ -107,6 +107,8 @@ struct Pending: Codable, Equatable, Sendable {
   // The person has asked for this quiet read too, so a refusal does not end it. It is then no
   // longer `quiet`, because the TypeScript client drops this field and announces a refusal.
   var claimed: Bool?
+  // The claims of this read that were saved. Only those hear of its refusal.
+  var claims: [UUID]?
   // The queued change this one reverses. It leaves the queue with a change that never happened.
   var undoes: UUID?
   // Move to Inbox from Trash, which unlike an Undo leaves mail that has since left Trash.
@@ -152,6 +154,9 @@ struct InboxState: Codable, Sendable {
   var transfers: [Transfer]?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
+  /// The latest commits that ended a queued change, so that a later document tells whether one
+  /// without a reply was saved.
+  var endings: [UUID]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
   // A message moving to another connection has left every view of this one.
   func moving(_ id: String) -> Bool { transfers?.contains { $0.message.id == id } == true }
@@ -187,7 +192,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews",
+            "transfers", "previews", "endings",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }

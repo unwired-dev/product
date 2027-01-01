@@ -193,7 +193,7 @@ public actor MailboxWorker {
   var moved = [UUID: Transfer.Moved]()
   private var undoInFlight = Set<UUID>()
   // Who hears of a second refusal, by the ID of the automatic read.
-  // Several windows can claim the same read. Each hears of a refusal unless its claim was not saved.
+  // Several windows can claim the same read. Each hears of a refusal if its claim was saved.
   private var claimedReads = [String: [UUID: RefusalOrigin]]()
   // Each message's automatic reads that were refused, until a person here sets its read state.
   private var refusedReads = [String: Set<String>]()
@@ -330,11 +330,8 @@ public actor MailboxWorker {
     var excluded: (id: UUID, discarded: Bool)?
     var change: UUID? { rejection ?? excluded?.id }
   }
-  // The endings whose commit has no reply yet, by the change that each ends. The commit `save`
-  // replaces the revision `base` with `document`.
-  private var unanswered = [UUID: (save: UUID, base: Int, document: String, ending: Ending)]()
-  // The commits that storage has not answered, each with the revision that it replaces.
-  private var saving = [UUID: Int]()
+  // The commits that end a change and have no reply yet, each with the revision that it replaces.
+  private var unanswered = [UUID: (base: Int, ending: Ending)]()
 
   private func end(_ ending: Ending) {
     if let rejection = ending.rejection {
@@ -346,31 +343,13 @@ public actor MailboxWorker {
     if let (id, discarded) = ending.excluded { excludeFromUndo(id, discarded: discarded) }
   }
 
-  /// A later document tells whether a commit without a reply was saved. Once others have followed
-  /// it, its change is gone. Each ending counts once, whether a read or the reply comes first.
-  /// `earlier` has the saves that were under way when the read of this document began.
-  private func settleUnanswered(
-    _ document: MailboxDocument, _ state: InboxState, earlier: Set<UUID>
-  ) {
-    let revision = document.revision.number
-    // A save that had ended by then, and still does not show, failed.
-    unanswered = unanswered.filter { $1.base != revision || earlier.contains($1.save) }
-    let settled = unanswered.filter { $0.value.base < revision }
-    guard !settled.isEmpty else { return }
-    let queued = Set(
-      (state.pending ?? []).map(\.id) + (state.transfers ?? []).map(\.id)
-        + (state.imap?.pending ?? []).compactMap { UUID(uuidString: $0.id) })
-    for (change, commit) in settled {
-      let saved: Bool
-      if revision == commit.base + 1 {
-        saved = document.document == commit.document
-      } else {
-        // Undo can have withdrawn the change from the same revision instead. Its reply tells.
-        if saving.contains(where: { $0 != commit.save && $1 == commit.base }) { continue }
-        saved = !queued.contains(change)
-      }
-      unanswered[change] = nil
-      if saved { end(commit.ending) }
+  /// A later document names the commits that were saved, also when others have followed them. Each
+  /// ending counts once, whether a read or the reply comes first.
+  private func settleUnanswered(_ document: MailboxDocument, _ state: InboxState) {
+    let endings = state.imap?.endings ?? state.endings ?? []
+    for (save, commit) in unanswered where commit.base < document.revision.number {
+      unanswered[save] = nil
+      if endings.contains(save) { end(commit.ending) }
     }
   }
 
@@ -704,8 +683,8 @@ public actor MailboxWorker {
           folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
             ?? [])
         // An ending that is still undecided can turn out to be a refusal.
-        changeOrigins = changeOrigins.filter {
-          active.contains($0.key) || unanswered[$0.key] != nil
+        changeOrigins = changeOrigins.filter { change, _ in
+          active.contains(change) || unanswered.values.contains { $0.ending.change == change }
         }
       }
       failedRetries.formIntersection(progress.changes.map(\.token))
@@ -767,7 +746,6 @@ public actor MailboxWorker {
     }
     for _ in 0...2 {
       let start = latest.publication
-      let earlier = Set(saving.keys)
       let document = try await locally ? mailbox.readLocally() : mailbox.read()
       guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
       guard document.revision.number >= latest.revision else { throw MailboxFailure.conflict }
@@ -796,7 +774,7 @@ public actor MailboxWorker {
           )
         }
         let saved = state.snapshot()
-        settleUnanswered(document, saved, earlier: earlier)
+        settleUnanswered(document, saved)
         return (document, saved)
       }
       var state = try InboxState.decode(document.document, owner: owner, graph: graph != nil)
@@ -810,7 +788,7 @@ public actor MailboxWorker {
         state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
-      settleUnanswered(document, state, earlier: earlier)
+      settleUnanswered(document, state)
       return (document, state)
     }
     throw MailboxFailure.conflict
@@ -901,18 +879,18 @@ public actor MailboxWorker {
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
-    let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let ending = Ending(rejection: rejection, absent: absent, excluded: excluded)
     let save = UUID()
-    saving[save] = base.revision.number
-    // Another read can find the save before its reply arrives.
-    if let change = ending.change {
-      unanswered[change] = (save, base.revision.number, text, ending)
+    if ending.change != nil {
+      let endings: [UUID] = (folderState?.endings ?? state.endings ?? []).suffix(99) + [save]
+      if folderState == nil { state.endings = endings } else { folderState?.endings = endings }
     }
+    let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
+    // Another read can find the save before its reply arrives.
+    if ending.change != nil { unanswered[save] = (base.revision.number, ending) }
     let revision: MailboxRevision
     var cacheOnly = false
     do {
-      defer { saving[save] = nil }
       if let files {
         guard let store = mailbox as? any GmailHistoryStore,
           let names = state.historyNames
@@ -926,7 +904,7 @@ public actor MailboxWorker {
       }
     } catch {
       guard error as? MailboxFailure != .conflict else {
-        if let change = ending.change { unanswered[change] = nil }
+        unanswered[save] = nil
         throw error
       }
       // The save can have gone through without its reply.
@@ -943,9 +921,7 @@ public actor MailboxWorker {
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
     previews = previews.filter { adopted[$0.key] != $0.value }
-    if let change = ending.change, unanswered.removeValue(forKey: change) != nil { end(ending) }
-    // This commit replaced the same revision, so none of those was saved.
-    unanswered = unanswered.filter { $0.value.base != base.revision.number }
+    if unanswered.removeValue(forKey: save) != nil { end(ending) }
     // What was saved: an IMAP state shows its moves to other connections from its own document.
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: cacheOnly)
     // A later commit under way can have taken the message of later text out of the cached views.
@@ -1280,6 +1256,7 @@ public actor MailboxWorker {
   func claimRead(
     _ message: String, in inbox: Inbox, shown: String? = nil, report: (@Sendable () -> Void)? = nil
   ) async throws -> ReadClaim {
+    let token = UUID()
     func claim(_ state: inout InboxState) -> [String] {
       var ids = [String]()
       for i in (state.pending ?? []).indices {
@@ -1287,6 +1264,7 @@ public actor MailboxWorker {
         else { continue }
         state.pending?[i].quiet = nil
         state.pending?[i].claimed = true
+        state.pending?[i].claims = (read.claims ?? []) + [token]
         ids.append(read.id.uuidString)
       }
       for i in (state.imap?.pending ?? []).indices {
@@ -1294,6 +1272,7 @@ public actor MailboxWorker {
         else { continue }
         state.imap?.pending?[i].quiet = nil
         state.imap?.pending?[i].claimed = true
+        state.imap?.pending?[i].claims = (read.claims ?? []) + [token]
         ids.append(read.id)
       }
       return ids
@@ -1304,7 +1283,6 @@ public actor MailboxWorker {
     guard var published, !claim(&published).isEmpty else { return unclaimed }
     // The commit that settles the read sees the claim, or this one finds the read gone. That can be
     // before the reply to this one, so who hears of a refusal is known first.
-    let token = UUID()
     var asked = Set<String>()
     do {
       let reads = try await update { state in
@@ -1322,15 +1300,16 @@ public actor MailboxWorker {
     }
   }
 
-  private func claimOrigin(_ read: String) -> RefusalOrigin? {
-    guard let claims = claimedReads[read]?.values, var origin = claims.first else { return nil }
+  private func claimOrigin(_ read: String, saved: [UUID]?) -> RefusalOrigin? {
+    let claims = (saved ?? []).compactMap { claimedReads[read]?[$0] }
+    guard var origin = claims.first else { return nil }
     origin.others = Array(claims.dropFirst())
     return origin
   }
 
   /// The read has settled. If it is sent once more as the person's own, its claims follow it.
-  private func moveClaims(of read: String, to repeated: UUID) {
-    changeOrigins[repeated] = claimOrigin(read)
+  private func moveClaims(_ saved: [UUID]?, of read: String, to repeated: UUID) {
+    changeOrigins[repeated] = claimOrigin(read, saved: saved)
     claimedReads[read] = nil
   }
 
@@ -1484,6 +1463,7 @@ public actor MailboxWorker {
     var first = state.pending?.first
     first?.quiet = head.quiet
     first?.claimed = head.claimed
+    first?.claims = head.claims
     guard first != head else { return }
     if head.attempts.isEmpty, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
@@ -1495,6 +1475,7 @@ public actor MailboxWorker {
     var first = state.pending?.first
     first?.quiet = head.quiet
     first?.claimed = head.claimed
+    first?.claims = head.claims
     guard first != head else { return }
     if head.attempts == 0, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
@@ -1700,6 +1681,7 @@ public actor MailboxWorker {
       var followed = true
       let repeated = UUID()
       var removed = false
+      var claims: [UUID]?
       let settled = try await update(
         rejection: refusal ? head.id : nil, absent: gone,
         excluded: removed && (discarding || movedElsewhere) ? (head.id, discarding) : nil
@@ -1726,6 +1708,7 @@ public actor MailboxWorker {
         let cached = latest?.message
         defer {
           let sent = current.pending?.removeFirst()
+          claims = sent?.claims
           removed = true
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
@@ -1749,7 +1732,7 @@ public actor MailboxWorker {
             } else {
               // It has used all its attempts, and Discard may be waiting for it. Report it instead.
               refusal = true
-              changeOrigins[head.id] = claimOrigin(head.id.uuidString)
+              changeOrigins[head.id] = claimOrigin(head.id.uuidString, saved: sent?.claims)
             }
           }
         }
@@ -1773,7 +1756,7 @@ public actor MailboxWorker {
       if !settled { continue }
       if !followed { followable = latest.revision }
       recovery = nil
-      moveClaims(of: head.id.uuidString, to: repeated)
+      moveClaims(claims, of: head.id.uuidString, to: repeated)
     }
   }
 
@@ -3092,6 +3075,7 @@ extension MailboxWorker {
       }
     if case .absent = outcome, let rejection { forgetGone(rejection) }
     let repeated = UUID()
+    var claims: [UUID]?
     try await changeIMAP(settling: settling, rejection: rejection) { current in
       var expected = head
       if head.action.destination != nil && current.pending?.first?.attempts == 1 {
@@ -3119,6 +3103,7 @@ extension MailboxWorker {
         }
       }
       let sent = current.pending?.first
+      claims = sent?.claims
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
       guard case .refused = outcome,
         current.pending?.contains(where: { $0.repeats(head) }) != true
@@ -3135,7 +3120,7 @@ extension MailboxWorker {
     {
       movedInto.insert(destination)
     }
-    moveClaims(of: head.id, to: repeated)
+    moveClaims(claims, of: head.id, to: repeated)
   }
 
   /// One active connection watch. Its owner cancels this call on background or removal.

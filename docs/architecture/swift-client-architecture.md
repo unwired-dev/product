@@ -1727,9 +1727,10 @@ then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it o
 unless a later change already sets the read state. The queued read saves that choice as
 `claimed` in place of `quiet`, so it also survives a restart. That keeps the Undo of a
 later change, and a second refusal is reported unless the app restarted meanwhile. Both
-count towards the read's five attempts. A read
+count towards the read's five attempts. Several windows can choose it: `claims` has the ID of each
+choice that was saved, and only those windows hear of the refusal. A read
 refused on its fifth attempt is reported at once and not sent again. The
-TypeScript client drops `claimed`, so there the read is an ordinary Mark as Read, whose
+TypeScript client drops `claimed` and `claims`, so there the read is an ordinary Mark as Read, whose
 first refusal is announced.
 After 2 seconds counts only time with the app active, and returning starts it again.
 While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
@@ -1973,8 +1974,9 @@ mail can push one off the first page. A
 provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
 except for a message that Delete finds already gone. Edit ▸ Undo then still returns the others. A
 stopped change that the person discards ends the toast in the same way. When the reply to a save is
-lost, the mailbox reads its document again and goes on if it finds its own save. If it cannot tell
-whether a refusal or a discard was saved, a newer document without the change shows that later.
+lost, the mailbox reads its document again and goes on if it finds its own save. A save that ends a
+change with a refusal or a discard also adds its own ID to the document's `endings`, which keeps the
+latest 100. A newer document then shows whether it was saved, also when others have followed it.
 Mark as Read skips messages that were already read
 and, like Pin, has no Undo; its toast says how many messages it changed. If the automatic read of a
 picked message is still being sent, Mark as Read takes it over, as it does for one message. If that
