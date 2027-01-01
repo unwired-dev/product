@@ -1135,7 +1135,10 @@
       model.runSelecting(.selectAll)
       model.changeSelection(.archive)
       if !refused {
-        try await waitUntil { !model.saving && model.blockedChanges.count == 1 }
+        // The stop shows before the window hears that it failed.
+        try await waitUntil {
+          !model.saving && model.blockedChanges.count == 1 && model.otherFailure
+        }
         await store.loseCommitReply(unreadable: unreadable)
         model.recover(try #require(model.blockedChanges.first), .discard)
       }
@@ -1616,10 +1619,6 @@
       #expect(!model.confirmsChange)
       write.open()
       try await waitUntil { model.snapshot?.pending == 0 && model.canUndo }
-      // The window's own send has then ended. The discarded move has nothing left to report.
-      for worker in workers { try await worker.reconnect() }
-      await Task.yield()
-      #expect(!model.otherFailure)
       model.restore()
       try await waitUntil { model.snapshot?.rows.count == 2 && !model.saving }
       // The next change is whole again.
@@ -1627,6 +1626,48 @@
       model.changeSelection(.toggleRead)
       try await waitUntil { model.confirmsChange }
       #expect(!model.changeReduced)
+    }
+
+    // The IMAP server stops its move first, and Gmail answers last. What the person discards
+    // meanwhile has nothing left to report, unless it was another change of that mailbox.
+    @Test(arguments: [false, true])
+    func aSendReportsNoMoveThatWasDiscardedMeanwhile(another: Bool) async throws {
+      let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
+      let imap = MailboxWorker(mailbox: store, profile: "personal"), write = Gate()
+      defer { write.open() }
+      let workers = [imap, await gmail.worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: workers)
+      if another {
+        // The list hides the message of a transfer, so it is not the archived one.
+        let message = InboxMessage(
+          id: "1.99.INBOX", thread: "1.99.INBOX", sender: "Lena", address: "lena@example.org",
+          subject: "Other", preview: "", receivedAt: "2026-10-10T12:00:00Z", labels: ["INBOX"],
+          recipients: nil, attachment: nil, list: nil)
+        let transfer = Transfer(
+          id: UUID(), owner: MailboxOwner(store.scope, profile: "personal"), message: message,
+          destination: .init(
+            account: store.scope.account.id, profile: "personal", folder: "INBOX",
+            connection: "other", epoch: nil),
+          attempts: 5)
+        try await imap.update { @Sendable state in state.transfers = [transfer] }
+      }
+      await gmail.duringWrite { try? await write.hold() }
+      var archived = try await list.apply(.archive, to: try await list.project(.inboxes).rows) {
+        _ in
+      }
+      archived.saved.sort { first, _ in first === imap }
+      let sent = Task { [archived] in await list.send(archived) }
+      await write.entered()
+      let stopped = try #require(
+        await imap.savedCoverage().changes.first {
+          if case .transfer = $0.operation { another } else { !another }
+        })
+      try await imap.recover(stopped.token, .discard)
+      write.open()
+      #expect(await sent.value == (another ? [store.scope: .unavailable] : [:]))
+      await list.close()
     }
 
     // Delete has no Undo outside the Inbox, and its toast still counts every message.
@@ -2115,6 +2156,53 @@
       #expect(window.announced == ["Sending \(saved ? 2 : 1) of 2 messages again"])
       #expect(outgoing.entries.count == (saved ? 2 : 1))
       #expect(outgoing.drafts == window.refused && window.refused.count == (saved ? 0 : 1))
+    }
+
+    // Another window edits the Draft before storage can say what became of the Send.
+    @Test func tryAgainOfSeveralDoesNotCountADraftThatChangedMeanwhile() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault
+      let first = try #require(outgoing.entries.first).draft.subject
+      var said = [String]()
+      outgoing.announce = { said.append($0) }
+      vault.interrupt = { text in
+        guard text.contains("\"waiting\"") else { return false }
+        vault.interrupt = nil
+        vault.beforeRead = {
+          vault.document = vault.document?.replacing("\"\(first)\"", with: "\"Edited\"")
+          vault.revision += 1
+          throw DraftFailure.unavailable
+        }
+        return true
+      }
+      window.pickAll(.sendAgain)
+      try await waitUntil { !said.isEmpty }
+      #expect(said == [outgoing.catalog.text("drafts.sendRefused.conflict")])
+      #expect(window.announced == ["Sending 1 of 2 messages again"])
+      #expect(outgoing.entries.count == 1 && outgoing.drafts.map(\.subject) == ["Edited"])
+      #expect(window.refused.isEmpty)
+    }
+
+    // Storage first does not say whether it saved them, and then still has both Drafts.
+    @Test func everyMessageWhoseSendWasNotSavedSaysWhy() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault
+      vault.interrupt = { text in
+        guard text.contains("\"waiting\"") else { return false }
+        vault.beforeRead = { throw DraftFailure.unavailable }
+        return true
+      }
+      window.pickAll(.sendAgain)
+      try await waitUntil { window.refused.count == 1 }
+      let other = try #require(outgoing.drafts.first { $0 != window.refused[0] })
+      outgoing.open(other)
+      #expect(window.refused.last == other && window.opened.isEmpty)
     }
 
     // Only one of them can open in the composer.

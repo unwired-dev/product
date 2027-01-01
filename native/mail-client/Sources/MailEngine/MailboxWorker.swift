@@ -123,6 +123,8 @@ public actor MailboxWorker {
   }
   private var recovering = [UUID: RecoveryAttempt]()
   private var failedRetries = Set<UUID>()
+  // The stopped changes that a person retried or discarded.
+  private var recovered = Set<UUID>()
   // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
   private var sending: String?
   // The queue has its turn. No destination is read before it stops.
@@ -693,9 +695,7 @@ public actor MailboxWorker {
       // The same document again can still lack what the commit under way takes from it.
       if isNewer { unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil } }
       if !changeOrigins.isEmpty {
-        let active = Set(
-          folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
-            ?? [])
+        let active = Set(queued(state))
         // An ending that is still undecided can turn out to be a refusal.
         changeOrigins = changeOrigins.filter { change, _ in
           active.contains(change) || unanswered.values.contains { $0.ending.change == change }
@@ -1459,6 +1459,7 @@ public actor MailboxWorker {
     // IMAP exposes an opaque window token even when the intent's own ID is a UUID.
     let intent = blockedMove.flatMap { $0.token == id ? UUID(uuidString: $0.id) : nil }
     recovering[id] = .init(action: action, intent: intent ?? id)
+    recovered.insert(intent ?? id)
     failedRetries.remove(id)
     republish()
     defer {
@@ -1477,6 +1478,24 @@ public actor MailboxWorker {
     // The original subscription may no longer exist. Report this command's
     // permanent refusal to its caller even if a later head was also refused.
     if recovering[id]?.refused == true { throw RecoveryRefused() }
+  }
+
+  private func queued(_ state: InboxState) -> [UUID] {
+    state.imap?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id) ?? []
+  }
+
+  /// The changes that a send attempts now. A stopped move to another connection waits for the person.
+  func attempted() -> Set<UUID> {
+    guard let published else { return [] }
+    return Set(
+      queued(published) + (published.transfers ?? []).filter { !$0.isBlocked }.map(\.id))
+  }
+
+  /// Whether a person settled one of these changes, or does so now, and none of them still waits.
+  func settled(_ changes: Set<UUID>) -> Bool {
+    guard !recovered.isDisjoint(with: changes), let published else { return false }
+    let waiting = Set(queued(published) + (published.transfers ?? []).map(\.id))
+    return changes.intersection(waiting).subtracting(recovering.values.map(\.intent)).isEmpty
   }
 
   /// Called by the connection after intake and on reconnect, including without a window.

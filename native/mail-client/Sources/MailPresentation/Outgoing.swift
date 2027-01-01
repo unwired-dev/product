@@ -348,13 +348,9 @@ import SwiftUI
     return (changed, undone)
   }
 
-  /// Why Try Again did not send the Draft again, or nil if it did. Only storage can tell when Send
-  /// was not confirmed, and the reason stays unconfirmed while it cannot be read.
+  /// Why Try Again did not send the Draft again, or nil if it did.
   private func refusal(_ reason: any Error, of draft: Draft) async -> (any Error)? {
-    guard reason is UnconfirmedSend,
-      let saved = try? await outbox.repository.list(profile: profile)
-    else { return reason }
-    return saved.contains { $0.draft == draft } ? DraftFailure.unavailable : nil
+    reason is UnconfirmedSend ? await outbox.unconfirmedSend(of: draft) : reason
   }
 
   private func explain(_ reason: any Error, _ draft: Draft) {

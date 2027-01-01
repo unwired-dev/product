@@ -362,6 +362,19 @@ package struct UnconfirmedSend: Error {}
     }
   }
 
+  /// What became of a Send that storage did not confirm: nil if it was saved. The reason stays
+  /// unconfirmed while storage cannot be read, or has neither the message nor the same Draft.
+  package func unconfirmedSend(of draft: Draft) async -> (any Error)? {
+    guard let document = try? await repository.read().document else { return UnconfirmedSend() }
+    if document.drafts.contains(draft) {
+      #if os(macOS)
+        sendRefusals[draft.id] = (draft, DraftFailure.unavailable)
+      #endif
+      return DraftFailure.unavailable
+    }
+    return (try? document.hasDelivery(draft.id)) == true ? nil : UnconfirmedSend()
+  }
+
   /// Delete. Removes a message that was not sent, or may not have been, and keeps no Draft.
   package func delete(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false)
     async throws
