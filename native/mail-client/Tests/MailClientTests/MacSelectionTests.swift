@@ -2400,6 +2400,40 @@
       #expect(window.refused.count == 3 && window.opened == [other])
     }
 
+    // Another window edits the first one, or says why, while the last is still being checked.
+    @Test(arguments: [false, true])
+    func theComposerSkipsARefusedDraftThatAnotherWindowTook(edited: Bool) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two", "Three"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault
+      let subjects = outgoing.entries.map(\.draft.subject)
+      vault.access = .authorizationRequired
+      let check = Gate()
+      defer { check.open() }
+      var writes = 0
+      vault.interrupt = { _ in
+        writes += 1
+        if writes == 3 { vault.beforeRead = { try await check.hold() } }
+        return false
+      }
+      window.pickAll(.sendAgain)
+      await check.entered()
+      await outgoing.reload()
+      let first = try #require(outgoing.drafts.first { $0.subject == subjects[0] })
+      if edited {
+        vault.document = vault.document?.replacing("\"\(first.subject)\"", with: "\"Edited\"")
+        vault.revision += 1
+      } else {
+        outgoing.explained(first.id)
+      }
+      check.open()
+      try await waitUntil { !window.refused.isEmpty }
+      #expect(window.refused.map(\.subject) == [subjects[1]])
+      #expect(window.opened.isEmpty && outgoing.drafts.count == 3)
+    }
+
     // A message that failed before its claim keeps its ID in the next attempt.
     @Test(arguments: [false, true])
     func sendingOneMessageAgainEndsSelecting(refused: Bool) async throws {
@@ -2462,7 +2496,9 @@
       await outgoing.perform(.edit, on: first)
       #expect(window.opened.map(\.id) == [first.id] && !outgoing.working.isEmpty)
       check.open()
-      try await waitUntil { outgoing.working.isEmpty && outgoing.entries.count == 1 }
+      try await waitUntil { !window.announced.isEmpty }
+      #expect(window.announced == ["Sending 1 of 2 messages again"])
+      #expect(outgoing.entries.count == 1 && outgoing.drafts.map(\.id) == [first.id])
       #expect(outgoing.entries[0].state == .waiting && outgoing.entries[0].id != first.id)
     }
 
@@ -2612,6 +2648,7 @@
       said: [String]
     ) async throws {
       let outgoing = window.outgoing, vault = window.vault
+      let subjects = (outgoing.entries.map(\.draft) + outgoing.drafts).map(\.subject).sorted()
       var spoken = [String](), writes = 0
       outgoing.announce = { spoken.append($0) }
       vault.lostWrite = true
@@ -2636,7 +2673,10 @@
       }
       #expect(window.announced == said && spoken.isEmpty && window.refused.isEmpty)
       #expect(outgoing.partial == nil && outgoing.refused == nil)
-      #expect(outgoing.entries.allSatisfy { command == .sendAgain && $0.state == .waiting })
+      #expect(outgoing.entries.allSatisfy { $0.state == .waiting })
+      #expect(
+        outgoing.entries.map(\.draft.subject).sorted() == (command == .sendAgain ? subjects : []))
+      #expect(outgoing.drafts.map(\.subject).sorted() == (command == .moveToDrafts ? subjects : []))
     }
 
     @Test func severalProvidersAskToCheckEachMailbox() async throws {

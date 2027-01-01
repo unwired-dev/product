@@ -2067,12 +2067,13 @@ Delete. A message whose delivery is unknown can be sent again only by itself, be
 its own check. One question covers the whole selection. If storage refuses some messages, those
 stay picked, and the pane says why. A deletion, Move to Drafts or Send whose reply is lost counts
 once saved storage shows it, at the latest when the list is read again after the action. If Send
-refuses several, the first opens in the composer with the reason, and each of the others gives its
-own once it opens from Drafts, also one whose Send storage could not confirm at first. Such a Send
-counts only once the Outbox shows that attempt. Try Again first returns the message to Drafts. If
-storage cannot confirm that step, the message is not sent, and its Draft says so once storage shows
-it. A message that another window returned to Drafts meanwhile, also under a new ID, does not count
-as deleted. A selection made while an action asks or runs stays as it is.
+refuses several, the first that no other window has opened or edited since opens in the composer
+with the reason, and each of the others gives its own once it opens from Drafts, also one whose Send
+storage could not confirm at first. Such a Send counts only once the Outbox shows that attempt. One
+undone while the others are still being checked does not count. Try Again first returns the message
+to Drafts. If storage cannot confirm that step, the message is not sent, and its Draft says so once
+storage shows it. A message that another window returned to Drafts meanwhile, also under a new ID,
+does not count as deleted. A selection made while an action asks or runs stays as it is.
 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
 the system save panel opens as a sheet, then the offscreen WebKit view writes a

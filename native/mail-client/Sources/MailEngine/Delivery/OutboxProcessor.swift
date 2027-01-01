@@ -56,6 +56,8 @@ package struct UnconfirmedSave: Error {
       [String]: (sequence: Int, choice: InvitationChoice, task: Task<InvitationStatus, any Error>)
     ]()
     @ObservationIgnored var sendRefusals = [Draft.ID: (draft: Draft, reason: any Error)]()
+    /// Messages that returned to Drafts and were not sent since.
+    @ObservationIgnored var returned = Set<Draft.ID>()
     /// The messages being handed to their provider, each until its answer is saved or held.
     @ObservationIgnored var submitting = [UUID: OutboxEntry]()
     /// The answers that are not saved yet.
@@ -285,6 +287,7 @@ package struct UnconfirmedSave: Error {
   private func admitted(_ entry: OutboxEntry, retrying key: UUID?) {
     retryAt[entry.id] = nil
     sendRefusals[entry.id] = nil
+    live.returned.remove(entry.id)
     schedule(at: entry.sendAt)
     guard let key else { return }
     replaced[key]?.attempt = entry
@@ -327,6 +330,7 @@ package struct UnconfirmedSave: Error {
     guard let restored = attempted else { throw DraftFailure.stale }
     retryAt[entry.id] = nil
     sendRefusals[entry.id] = nil
+    live.returned.insert(entry.id)
     repository.scheduleSync()
     if entry.messageId != nil { schedule(at: now()) }
     return restored
@@ -412,9 +416,19 @@ package struct UnconfirmedSave: Error {
       (try? save.isSaved(in: document)) == true
     else { return false }
     for id in save.removed { retryAt[id] = nil }
+    if save.restored != nil { live.returned.formUnion(save.removed) }
     repository.scheduleSync()
     schedule(at: now())
     return true
+  }
+
+  /// Whether the message that Try Again sent returned to Drafts since.
+  package func returned(_ attempt: Draft.ID) -> Bool { live.returned.contains(attempt) }
+
+  /// Whether the Draft is still as Send refused it, and no composer has said why.
+  package func refuses(_ draft: Draft) async -> Bool {
+    let document = await repository.settled()
+    return sendRefusals[draft.id]?.draft == draft && document?.drafts.contains(draft) != false
   }
 
   /// Delete. Removes a message that was not sent, or may not have been, and keeps no Draft.
