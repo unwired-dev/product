@@ -893,6 +893,23 @@ public actor MailboxWorker {
     previews[id] ?? published?.previews?[id] ?? unsavedPreviews[id]
   }
 
+  /// The messages whose saved bodies go with the commit of `next`.
+  private func left(_ next: IMAPState, since earlier: IMAPState, files: [String: String]) async
+    -> Set<String>
+  {
+    guard let store = mailbox as? any IMAPBodyCache & GmailHistoryStore else { return [] }
+    return await next.left(since: earlier, files: files, store: store)
+  }
+
+  /// Whether the saved mail names an IMAP message that a search found on the server. Otherwise
+  /// nothing would remove its body.
+  func lists(_ row: Row) async -> Bool {
+    guard row.searchRevision != nil, row.imap != nil, let state = published?.imap,
+      let store = mailbox as? any GmailHistoryStore
+    else { return true }
+    return await !state.listed([row.message.id], store: store).isEmpty
+  }
+
   /// The saved bodies of the IMAP messages that `left` names go with this commit.
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
@@ -1971,7 +1988,7 @@ public actor MailboxWorker {
             identificationWait = 1 << identificationFailures
             return true
           }
-          let left = await current.left(since: earlier, store: store)
+          let left = await left(current, since: earlier, files: step.files)
           try Task.checkCancellation()
           if wanted == nil { paused = false }
           try await commit(current.snapshot(), over: base, files: step.files, left: left)
@@ -2917,11 +2934,7 @@ extension MailboxWorker {
           let hidden = next.mailboxes.lastIndex { !kept.contains($0.name) }
           next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)
         }
-        var left = await next.left(since: current, store: mailbox as? any GmailHistoryStore)
-        if let folder, let validity = next.cache(folder)?.uidValidity {
-          left.formUnion(
-            changes.filter { $0.value == .departed }.map { "\(validity).\($0.key).\(folder)" })
-        }
+        let left = await left(next, since: current, files: files ?? [:])
         try await commit(next.snapshot(), over: base, files: files, left: left)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.
         func readable(_ state: IMAPState) -> Set<Data> {

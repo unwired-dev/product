@@ -51,7 +51,7 @@ extension IMAPState {
         && segments.allSatisfy { (1...500).contains($0.count) }
     }
 
-    /// Whether it has read this message's place, and so lists the message while its folder does.
+    /// Whether it has read this message's place, and so can list the message.
     func lists(_ message: Message) -> Bool {
       uidValidity == message.uidValidity && folder.utf8.elementsEqual(message.folder.utf8)
         && (message.uid < above || (below..<top).contains(message.uid))
@@ -63,12 +63,19 @@ extension IMAPState {
       corrected(try await read(index, from: store))
     }
 
-    fileprivate func read(_ index: Int, from store: any GmailHistoryStore) async throws
-      -> [Message]
-    {
+    fileprivate var departedIDs: Set<String> {
+      Set((departed ?? []).map { "\(uidValidity).\($0).\(folder)" })
+    }
+
+    fileprivate func read(
+      _ index: Int, from store: any GmailHistoryStore, files: [String: String] = [:]
+    ) async throws -> [Message] {
       guard segments.indices.contains(index) else { return [] }
       let segment = segments[index]
-      let text = try await store.segment(segment.name)
+      let text =
+        if let new = files[segment.name] { new } else {
+          try await store.segment(segment.name)
+        }
       let messages = try JSONDecoder().decode([Message].self, from: Data(text.utf8))
       guard messages.count == segment.count,
         messages.allSatisfy({
@@ -91,32 +98,47 @@ extension IMAPState {
   }
 
   /// The messages of `earlier` that neither a folder's list nor its history names any more.
-  func left(since earlier: Self, store: (any GmailHistoryStore)?) async -> Set<String> {
-    var ids = Set<String>()
-    for box in earlier.mailboxes {
-      let cache = cache(box.name), pass = pass(box.name)
-      let listed =
-        cache?.uidValidity == box.cache.uidValidity ? Set(cache?.messages.map(\.uid) ?? []) : []
-      ids.formUnion(
-        box.cache.messages.filter { !listed.contains($0.uid) && pass?.lists($0) != true }
-          .map(\.id))
-    }
+  /// `files` are the parts of the history that this state saves.
+  func left(
+    since earlier: Self, files: [String: String], store: any GmailHistoryStore
+  ) async -> Set<String> {
+    var ids = Set(earlier.mailboxes.flatMap { $0.cache.messages.map(\.id) })
+    let kept = names
     for old in earlier.history ?? [] {
       if let pass = pass(old.folder), pass.uidValidity == old.uidValidity {
-        let gone = Set(pass.departed ?? []).subtracting(old.departed ?? [])
-        ids.formUnion(gone.map { "\(old.uidValidity).\($0).\(old.folder)" })
-      } else if let store {
-        // The folder's list can still name some of it. A damaged part names nothing: its bodies
-        // stay until their connection goes, or others need the room.
-        let cache = cache(old.folder)
-        let listed = cache?.uidValidity == old.uidValidity ? cache?.messages.map(\.id) ?? [] : []
-        for index in old.segments.indices {
-          let page = try? await old.page(index, from: store)
-          ids.formUnion(Set(page?.map(\.id) ?? []).subtracting(listed))
-        }
+        ids.formUnion(pass.departedIDs.subtracting(old.departedIDs))
+      }
+      // A damaged part names nothing: its bodies stay until their connection goes, or others need
+      // the room.
+      for index in old.segments.indices where !kept.contains(old.segments[index].name) {
+        ids.formUnion((try? await old.read(index, from: store))?.map(\.id) ?? [])
       }
     }
-    return ids
+    return ids.subtracting(await listed(ids, files: files, store: store))
+  }
+
+  /// Those of `ids` that a folder's list or its history names. While a part of a history cannot be
+  /// read, it can name any that did not leave.
+  func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
+    -> Set<String>
+  {
+    var found = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
+    for pass in history ?? [] {
+      var sought = ids.subtracting(found).filter {
+        $0.hasPrefix("\(pass.uidValidity).") && $0.hasSuffix(".\(pass.folder)")
+      }
+      var damaged = false
+      for index in pass.segments.indices where !sought.isEmpty {
+        do {
+          let rows = pass.corrected(try await pass.read(index, from: store, files: files))
+          let named = sought.intersection(rows.filter { $0.left != true }.map(\.id))
+          found.formUnion(named)
+          sought.subtract(named)
+        } catch { damaged = true }
+      }
+      if damaged { found.formUnion(sought.subtracting(pass.departedIDs)) }
+    }
+    return found
   }
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }

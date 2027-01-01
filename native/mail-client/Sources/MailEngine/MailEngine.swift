@@ -374,7 +374,7 @@ extension MailboxWorker {
       {
         return
       }
-      while let current = admission,
+      while let current = admission, await lists(row),
         try await !current.save(body, whole: whole, files: files, in: store)
       { admission = try await bodyAccess(row, in: inbox).admission }
     } catch MailboxFailure.unavailable {}

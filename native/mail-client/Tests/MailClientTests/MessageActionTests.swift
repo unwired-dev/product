@@ -3374,21 +3374,94 @@ func anOpenedIMAPInvitationIsAnsweredOfflineAfterARelaunch(verified: Bool) async
   #expect(try await vault.reopen().list(profile: "personal").first?.invitation?.choice == .accepted)
 }
 
+private func letter(_ uid: UInt32) -> IMAPState.Message {
+  .init(
+    id: "7.\(uid).INBOX", folder: "INBOX", uidValidity: 7, uid: uid, sender: "Pat",
+    address: "pat@example.org", subject: "status", preview: "",
+    receivedAt: "2026-01-01T00:00:00.000Z", unread: false)
+}
+
 // #4936: saving a body must not wait for a second of the connection's two slots.
 @Test(.hangLimit) func twoIMAPMessagesOpenedAtOnceAreBothSaved() async throws {
   let source = ICloudSource(IMAPFixture(account: UUID().uuidString))
   let worker = MailboxWorker(mailbox: source, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
-  let (row, inbox) = try await inboxRow(worker)
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes[0].cache.messages.append(letter(2))
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await snapshots.next()?.rows)
+  try #require(rows.count == 2)
   let server = Gate()
   defer { server.open() }
   await source.duringRead { try? await server.hold() }
-  async let first = worker.presentation(row, in: inbox) { Letters() }
-  async let second = worker.reader(row, in: inbox)
+  async let first = worker.presentation(rows[0], in: inbox) { Letters() }
+  async let second = worker.reader(rows[1], in: inbox)
   for _ in 0..<2 { await server.entered() }
   server.open()
   #expect(try await first.body.plainText == second.plainText)
-  #expect(await source.saved.keys.contains(row.message.id))
+  #expect(await Set(source.saved.keys) == ["7.3.INBOX", "7.2.INBOX"])
+  await worker.close(inbox)
+}
+
+// #4936: a body stays only while the saved mail names its message. Some servers keep a message's
+// UID when it moves, so one can be missing from a history that has read its place.
+@Test func anIMAPBodyStaysWhileTheSavedMailNamesItsMessage() async throws {
+  let store = IMAPFixture()
+  var files = [String: String]()
+  let parts = try [[letter(9), letter(8)], [letter(5), letter(4)]].map {
+    try IMAPState.History.segment($0, files: &files)
+  }
+  func state(_ window: [UInt32], _ parts: [IMAPState.History.Segment], top: UInt32 = 10)
+    -> IMAPState
+  {
+    IMAPState(
+      mailboxes: [
+        .init(
+          name: "INBOX",
+          cache: .init(
+            uidValidity: 7, uidNext: 10, messages: window.map(letter), whole: nil,
+            synchronizedAt: nil))
+      ],
+      history: [
+        .init(
+          folder: "INBOX", uidValidity: 7, top: top, above: 1, below: 1, total: 4, segments: parts)
+      ])
+  }
+  let earlier = state([9, 7], parts)
+  _ = try await store.commit(
+    document: earlier.encoded(over: nil), expectedRevision: store.read().revision, segments: files,
+    keep: earlier.names)
+  // The window drops 9, which history names, and 7, which moved into a place that it had read.
+  #expect(await state([], parts).left(since: earlier, files: [:], store: store) == ["7.7.INBOX"])
+  // A history that starts again names only what it has read, and the window the rest.
+  var next = [String: String]()
+  let fresh = try IMAPState.History.segment([letter(9)], files: &next)
+  #expect(
+    await state([8], [fresh]).left(since: earlier, files: next, store: store)
+      == ["7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
+  // A part that cannot be read can name any of them.
+  #expect(await state([], [fresh]).left(since: earlier, files: [:], store: store).isEmpty)
+}
+
+// #4936: nothing would remove the body of a message that only the server's search names.
+@Test(.hangLimit) func aBodyFoundOnlyByTheServerIsNotSaved() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  let inbox = try await worker.open(profile: "personal")
+  await server.find(2, newest: 3)
+  let rows = try await worker.search("status", in: inbox)
+  for uid: UInt32 in [2, 3] {
+    let row = try #require(rows.first { $0.message.id == "7.\(uid).INBOX" })
+    _ = try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  #expect(await source.saved.keys.elementsEqual(["7.3.INBOX"]))
   await worker.close(inbox)
 }
 
