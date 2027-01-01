@@ -96,6 +96,10 @@ public enum DeviceCalendarFailure: Error {
   case unknownPlace
 }
 
+/// Looks for an event as `DeviceCalendarOperations.find` does.
+public typealias DeviceEventSearch =
+  (_ event: DeviceEvent.ID, _ meeting: Double?) throws(DeviceCalendarFailure) -> DeviceEvent.Found?
+
 /// The calendars of this device. Only `requestAccess` may ask the person for permission.
 public protocol DeviceCalendarOperations: Sendable {
   func access() async -> DeviceCalendarAccess
@@ -103,10 +107,12 @@ public protocol DeviceCalendarOperations: Sendable {
   /// The calendars that take events, and the one that gets new events by default.
   func calendars() async -> (all: [DeviceCalendar], preferred: DeviceCalendar.ID?)
   /// Passes the event's name to `record` before it saves the event, so that an event is known also
-  /// when the app ends meanwhile. It saves nothing when `record` throws.
+  /// when the app ends meanwhile. Recording can take long, so `confirm` then looks at the calendars
+  /// in one step with the save. It saves nothing when either throws.
   func add<Record: Sendable>(
     _ event: DeviceEvent, to calendar: DeviceCalendar.ID,
-    record: @Sendable (DeviceEvent.ID) async throws -> Record
+    record: @Sendable (DeviceEvent.ID) async throws -> Record,
+    confirm: @Sendable (DeviceEventSearch) throws -> Void
   ) async throws -> (event: DeviceEvent.ID, record: Record)
   /// Throws also when the event is not found.
   func remove(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure)

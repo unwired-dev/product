@@ -4075,6 +4075,27 @@ func anEventThatReturnsDuringAnAdditionIsNotDoubled() async throws {
   #expect(try await later.place(of: copy) == place && place != .nowhere)
 }
 
+/// The last check can wait for a mail server.
+@Test(.hangLimit) @MainActor
+func anEventThatReturnsDuringTheLastCheckIsNotDoubled() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let first = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  try await device.remove(event)
+  let checks = Mutex(0)
+  let place = try await calendar.add(reader, titled: "Project review", to: "home") {
+    let last = checks.withLock {
+      $0 += 1; return $0 == 2
+    }
+    if last { await device.restore(event, as: saved) }
+  }
+  #expect(place == first)
+  #expect(await device.events.count == 1)
+}
+
 @Test(.hangLimit) @MainActor
 func anEventThatReturnsOnlyForTheLastCheckIsNotDoubled() async throws {
   let (reader, _, _, observing) = try await openInvitation(invitation)
@@ -4606,8 +4627,8 @@ func aSeriesMovedBeforeItIsRecordedIsNotAddedAgain() async throws {
 }
 
 /// A mailbox of another Mail Profile can join this one while an addition is checked.
-@Test(.hangLimit) @MainActor
-func aMailboxThatJoinsTheProfileBringsItsEvent() async throws {
+@Test(.hangLimit, arguments: [1, 2]) @MainActor
+func aMailboxThatJoinsTheProfileBringsItsEvent(during last: Int) async throws {
   let (reader, _, _, observing) = try await openInvitation(invitation)
   let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
   defer { for task in [observing, watching] { task.cancel() } }
@@ -4619,8 +4640,14 @@ func aMailboxThatJoinsTheProfileBringsItsEvent() async throws {
   let scope = try #require(copy.context).scope
   let saved = try #require(
     await joining.invitationEvents(beside: scope)[scope.connection.id.rawValue]?.document)
+  let checks = Mutex(0)
   let place = try await InvitationCalendar(device, store: store)
     .add(reader, titled: "Project review", to: "work") {
+      guard
+        checks.withLock({
+          $0 += 1; return $0 == last
+        })
+      else { return }
       _ = try await store.saveInvitationEvents(
         saved, of: scope.connection.id.rawValue, beside: scope, expected: 0)
     }

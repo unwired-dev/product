@@ -73,7 +73,8 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
 
   public func add<Record: Sendable>(
     _ meeting: DeviceEvent, to id: DeviceCalendar.ID,
-    record: @Sendable (DeviceEvent.ID) async throws -> Record
+    record: @Sendable (DeviceEvent.ID) async throws -> Record,
+    confirm: @Sendable (DeviceEventSearch) throws -> Void
   ) async throws -> (event: DeviceEvent.ID, record: Record) {
     var calendar = try writable(id)
     let event = EKEvent(eventStore: store)
@@ -101,6 +102,7 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         account: calendar.source?.sourceIdentifier ?? "", shared: nil))
     // Recording can take long enough for the calendar to change.
     calendar = try writable(id)
+    try confirm(find)
     event.calendar = calendar
     do { try store.save(event, span: .futureEvents, commit: true) } catch {
       store.reset()

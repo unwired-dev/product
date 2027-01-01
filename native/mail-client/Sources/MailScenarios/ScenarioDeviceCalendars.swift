@@ -72,7 +72,8 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
 
   public func add<Record: Sendable>(
     _ event: DeviceEvent, to calendar: DeviceCalendar.ID,
-    record: @Sendable (DeviceEvent.ID) async throws -> Record
+    record: @Sendable (DeviceEvent.ID) async throws -> Record,
+    confirm: @Sendable (DeviceEventSearch) throws -> Void
   ) async throws -> (event: DeviceEvent.ID, record: Record) {
     try requireWritable(calendar)
     count += 1
@@ -80,6 +81,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       local: "event-\(count)", calendar: calendar, account: "", shared: nil)
     let record = try await record(id)
     try requireWritable(calendar)
+    try confirm(find)
     guard state != .unsaved else {
       state = .allowed
       throw DeviceCalendarFailure.notSaved

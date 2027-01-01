@@ -25,6 +25,11 @@ struct InvitationEvent: Codable, Equatable {
   func shares(_ invitation: Invitation) -> Bool {
     uid == invitation.uid && organizer.lowercased() == invitation.organizer.lowercased()
   }
+
+  /// The meeting of this series that the invitation is for.
+  func meeting(for invitation: Invitation) -> Double? {
+    recurrence == nil ? invitation.recurrence : nil
+  }
 }
 
 /// Adds invitations to the calendars of this device when the person asks. It sends nothing, and
@@ -43,8 +48,8 @@ public actor InvitationCalendar {
   /// Thrown to every card of the meeting until the event is found.
   public struct Unverified: Error {}
 
-  /// The calendars told something else of the earlier events just before another one was saved, such
-  /// as while a calendar account is synchronized.
+  /// Just before the event was saved, the calendars told something else of the earlier events, such
+  /// as while a calendar account is synchronized, or a mailbox had recorded another one.
   private struct Changed: Error { let found: Found }
 
   private let device: any DeviceCalendarOperations
@@ -86,8 +91,7 @@ public actor InvitationCalendar {
   }
 
   /// Adds the invitation once, also when another window, mailbox or copy has added it since the
-  /// person was asked. Adds nothing when `check` throws, which runs again just before the event is
-  /// saved.
+  /// person was asked. Adds nothing when `check` throws, which runs twice before the event is saved.
   public func add(
     _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID,
     check: @escaping @Sendable () async throws -> Void = {}
@@ -147,6 +151,8 @@ public actor InvitationCalendar {
         _ = try? await write(own.records, of: mailbox, at: context, expected: revision)
       }
     }
+    let earlier = Self.shared(records, by: invitation)
+    let missed = unverified
     let event: DeviceEvent.ID
     var revision: Int
     do {
@@ -155,28 +161,38 @@ public actor InvitationCalendar {
           title: title, location: invitation.location, start: invitation.start,
           end: invitation.end, timeZone: invitation.timeZone,
           lastStart: invitation.weeklyStarts?.last, skipped: skipped),
-        to: calendar
-      ) { event in
-        let revision = try await record(new(event), expected: own.revision)
-        // The mailbox can have been removed meanwhile, and the files that were missing can show
-        // another meeting. The person can open another message during either check.
-        try await reader.requireCurrent()
-        try await check()
-        // A mailbox that added the meeting can have joined the Mail Profile.
-        let earlier = Self.shared(try await read(context), by: invitation, except: event)
-        let found = await look(for: invitation, in: earlier.values.flatMap(\.self))
-        guard found == told, earlier == Self.shared(records, by: invitation) else {
-          throw Changed(found: found)
-        }
-        // Again, for an answer that was given meanwhile. The first check did the slow reads.
-        try await check()
-        try await reader.requireOpen()
-        guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
-        return revision
-      }
+        to: calendar,
+        record: { event in
+          let revision = try await record(new(event), expected: own.revision)
+          // The mailbox can have been removed meanwhile, and the files that were missing can show
+          // another meeting. The person can open another message during the checks.
+          try await reader.requireCurrent()
+          // Again for what changed during the first check, which can wait for a mail server.
+          for _ in 0..<2 {
+            try await check()
+            // A mailbox that added the meeting can have joined the Mail Profile.
+            let now = Self.shared(try await read(context), by: invitation, except: event)
+            guard now == earlier else { throw Changed(found: [:]) }
+          }
+          try await reader.requireOpen()
+          guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
+          return revision
+        },
+        confirm: { find in
+          var found: Found = [:]
+          for record in earlier.values.flatMap(\.self) where found[record.event] == nil {
+            do {
+              found[record.event] = Lookup(
+                try find(record.event, record.meeting(for: invitation)), of: record.event,
+                unverified: missed)
+            } catch { found[record.event] = .unknown }
+          }
+          guard found == told else { throw Changed(found: found) }
+        })
     } catch {
       await forget()
       guard let changed = error as? Changed else { throw error }
+      for case (let event, .found) in changed.found { unverified.remove(event.local) }
       // The meeting can be in a calendar after all.
       if let place = try await held(invitation, in: reader, at: context, after: changed.found).place
       {
@@ -249,6 +265,10 @@ public actor InvitationCalendar {
     case gone
     /// Nothing tells where the event is now.
     case unknown
+
+    init(_ found: DeviceEvent.Found?, of event: DeviceEvent.ID, unverified: Set<String>) {
+      self = found.map(Self.found) ?? (unverified.contains(event.local) ? .unknown : .gone)
+    }
   }
   /// What the calendars tell of each event that an invitation shares, by its recorded name.
   private typealias Found = [DeviceEvent.ID: Lookup]
@@ -260,8 +280,7 @@ public actor InvitationCalendar {
     var found = earlier.filter { $0.value != .unknown }
     // Two mailboxes can have recorded one event.
     for record in records where found[record.event] == nil {
-      found[record.event] = await lookup(
-        record.event, meeting: record.recurrence == nil ? invitation.recurrence : nil)
+      found[record.event] = await lookup(record.event, meeting: record.meeting(for: invitation))
     }
     return found
   }
@@ -283,11 +302,9 @@ public actor InvitationCalendar {
 
   private func lookup(_ event: DeviceEvent.ID, meeting: Double?) async -> Lookup {
     do {
-      guard let found = try await device.find(event, meeting: meeting) else {
-        return unverified.contains(event.local) ? .unknown : .gone
-      }
-      unverified.remove(event.local)
-      return .found(found)
+      let found = try await device.find(event, meeting: meeting)
+      if found != nil { unverified.remove(event.local) }
+      return Lookup(found, of: event, unverified: unverified)
     } catch { return .unknown }
   }
 
