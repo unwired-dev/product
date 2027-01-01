@@ -94,7 +94,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-client != 'true' }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    # About 45 minutes when GitHub has evicted the compilation cache.
+    timeout-minutes: 60
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
