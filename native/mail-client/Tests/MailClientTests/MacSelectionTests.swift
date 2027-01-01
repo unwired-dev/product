@@ -397,11 +397,11 @@
               count += 1
               return count == 2
             }
-            if second { try? await deliver(2) }
+            if second { await #expect(throws: Never.self) { try await deliver(2) } }
           }
         }
       } else {
-        await duringCommandRead(0) { try? await lose(1) }
+        await duringCommandRead(0) { await #expect(throws: Never.self) { try await lose(1) } }
       }
       save.open()
       try await waitUntil { !model.saving && model.canUndo }
@@ -522,7 +522,7 @@
         account: gmail.scope.account, profile: "personal", workers: [worker])
       let id = try #require(try await list.project(.inboxes).rows.first).id
       let opened = try await list.readOpened(id)
-      let rows = try await list.project(.inboxes).rows
+      let shown = try await list.project(.inboxes), rows = shown.rows
       #expect(rows.map(\.message.unread) == [false, true])
       await gmail.failWrite(GmailReply(status: 400, body: ""))
       if claiming {
@@ -530,11 +530,99 @@
       } else {
         _ = await list.send(opened)
       }
-      let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
+      let outcome = try await list.apply(.toggleRead, to: rows, shown: shown.revisions) { _ in }
       #expect(outcome.changed == 2 && outcome.failures.isEmpty)
       _ = await list.send(outcome)
       for id in ["1", "2"] { #expect(await !gmail.state(id).contains("UNREAD")) }
       await list.close()
+    }
+
+    // The refusal is older than the list, which shows that another device has read the message. That
+    // device then marks it unread before the command runs.
+    @Test func markAsReadForgetsARefusalOnceSomeoneElseHasReadTheMessage() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let id = try #require(try await list.project(.inboxes).rows.first).id
+      await gmail.failWrite(GmailReply(status: 400, body: ""))
+      _ = await list.send(try await list.readOpened(id))
+      await gmail.change([id.message], to: ["INBOX"], event: "labelsRemoved")
+      try await worker.refresh()
+      let shown = try await list.project(.inboxes)
+      #expect(shown.rows.map(\.message.unread) == [false, true])
+      await gmail.change([id.message], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+      try await worker.refresh()
+      let outcome = try await list.apply(
+        .toggleRead, to: shown.rows, shown: shown.revisions
+      ) { _ in }
+      #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+      _ = await list.send(outcome)
+      for row in shown.rows {
+        #expect(await gmail.state(row.id.message).contains("UNREAD") == (row.id == id))
+      }
+      await list.close()
+    }
+
+    // Another window opens the first message while the command claims the second one's automatic
+    // read. Gmail then refuses both automatic reads.
+    @Test func markAsReadClaimsAReadThatStartsDuringAnotherClaim() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let model = InboxModel(workers: [worker], readOnOpen: .immediately)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.count == 2 }
+      let first = model.selectable[0], second = model.selectable[1]
+      let write = Gate()
+      defer { write.open() }
+      await gmail.duringWrite {
+        try? await write.hold()
+        await gmail.failWrite(GmailReply(status: 400, body: ""))
+      }
+      model.select(second)
+      await write.entered()
+      try await waitUntil { model.snapshot?.row(second)?.message.unread == false }
+      _ = try await other.project(.inboxes)
+      model.runSelecting(.selectAll)
+      @Sendable func duringClaim(_ action: @escaping @Sendable () async -> Void) async {
+        await gmail.duringRead {
+          if Self.commanding { await action() } else { await duringClaim(action) }
+        }
+      }
+      await duringClaim {
+        await #expect(throws: Never.self) {
+          _ = try await other.readOpened(first)
+          try await waitUntil { await model.snapshot?.pending == 2 }
+        }
+      }
+      Self.$commanding.withValue(true) { model.changeSelection(.toggleRead) }
+      try await waitUntil {
+        let pending = await worker.published?.pending ?? []
+        return pending.count == 2 && pending.allSatisfy { $0.claimed == true }
+      }
+      // The repeated read of the second message goes first, and then the first one's.
+      let refusals = Mutex(0)
+      @Sendable func refuseNext() async {
+        await gmail.duringWrite {
+          let count = refusals.withLock { count in
+            count += 1
+            return count
+          }
+          if count == 2 { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+          if count < 2 { await refuseNext() }
+        }
+      }
+      await refuseNext()
+      write.open()
+      try await waitUntil {
+        refusals.withLock { $0 } == 2 && !model.saving && model.snapshot?.pending == 0
+      }
+      for id in ["1", "2"] { #expect(await !gmail.state(id).contains("UNREAD")) }
+      #expect(!model.actionFailed)
+      await other.close()
     }
 
     // Another window marks a picked message unread after this list showed it as read.
@@ -880,6 +968,23 @@
       inbox.run(.undo)
       try await waitUntil { await window.labels() == before && window.settled() }
       #expect(inbox.model.snapshot?.rows.count == 5)
+    }
+
+    // Gmail refuses one message after both mailboxes saved their part. Undo still returns the rest.
+    @Test func aMessageTheProviderRefusesLeavesTheOthersTheirUndo() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox, before = await window.labels()
+      await window.gmails[1].failWrite(GmailReply(status: 400, body: ""))
+      window.pickAll(.archive)
+      try await waitUntil { inbox.model.actionFailed && window.settled() }
+      let kept = await window.labels().joined().filter { $0.contains("INBOX") }
+      #expect(kept.count == 1 && inbox.allows(.undo))
+      let effects = await window.gmails[1].effects
+      inbox.run(.undo)
+      try await waitUntil { await window.labels() == before && window.settled() }
+      #expect(await window.gmails[1].effects == effects + 1)
+      #expect(inbox.model.snapshot?.rows.count == 5 && !inbox.allows(.undo))
     }
 
     @Test func pinPinsEveryThreadInOneSaveAndThenUnpinsThem() async throws {

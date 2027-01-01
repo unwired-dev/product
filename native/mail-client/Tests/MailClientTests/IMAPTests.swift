@@ -756,13 +756,17 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   var updates = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await updates.next()?.rows.first)
   _ = try await worker.organize(.read, rows: [row], in: inbox, quiet: true)
+  let shown = await worker.savedRevision
   await store.beforeRequest { request in
     if case .mark = request { throw IMAPFailure.rejected }
   }
   try await worker.reconnect()
-  #expect(try await worker.claimRead(row.message.id, in: inbox) == .refused)
+  #expect(try await worker.claimRead(row.message.id, in: inbox, shown: shown) == .refused)
+  // A newer list shows a read that someone else has made.
+  let newer = await worker.savedRevision
+  #expect(try await worker.claimRead(row.message.id, in: inbox, shown: newer) == .none)
   try await worker.organize(.unread, row, in: inbox)
-  #expect(try await worker.claimRead(row.message.id, in: inbox) == .none)
+  #expect(try await worker.claimRead(row.message.id, in: inbox, shown: shown) == .none)
   await worker.close(inbox)
 }
 

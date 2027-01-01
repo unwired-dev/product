@@ -502,5 +502,9 @@ extension MailboxProjection {
   }
 
   package var pending: Int { coverage.reduce(0) { $0 + $1.pending } }
+  /// The saved revision that each mailbox's rows show.
+  package var revisions: [MailboxScope: Int] {
+    coverage.reduce(into: [:]) { $0[$1.scope] = $1.revision }
+  }
   package var cacheOnly: Bool { coverage.allSatisfy(\.cacheOnly) }
 }

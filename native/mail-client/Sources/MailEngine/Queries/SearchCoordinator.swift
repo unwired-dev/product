@@ -847,6 +847,7 @@ public actor SearchCoordinator {
     let action: Action
     /// The messages that Mark as Read changes. It is empty for Mark as Unread.
     let unread: Set<MailboxProjection.ID>
+    let shown: [MailboxScope: Int]
     /// The messages still to change.
     var left: [MailboxProjection.Row]
     /// What to change instead of the listed rows, in a mailbox whose list has lost one of them.
@@ -867,13 +868,14 @@ public actor SearchCoordinator {
   /// list, as `onCurrentList` does for one message. Once a search has closed this list, the messages
   /// still to change follow on all saved mail of the same view, which has the ones that scrolling
   /// revealed. A message that left the view meanwhile, or already has the read state asked for,
-  /// stays as it is.
+  /// stays as it is. `shown` has the revisions of the list that the person chose from.
   package func apply(
-    _ action: Action, to rows: [MailboxProjection.Row],
+    _ action: Action, to rows: [MailboxProjection.Row], shown: [MailboxScope: Int] = [:],
     report: @escaping @Sendable (MailboxScope) -> Void
   ) async throws -> Outcome {
     var batch = Batch(
-      action: action, unread: Set(rows.filter(\.message.unread).map(\.id)), left: rows)
+      action: action, unread: Set(rows.filter(\.message.unread).map(\.id)), shown: shown, left: rows
+    )
     try await advance(&batch, report: report)
     var attempts = 0
     // What is saved keeps its Undo if no new list opens.
@@ -905,10 +907,14 @@ public actor SearchCoordinator {
       guard !closed else { return batch.fail(.invalidated) }
       batch.fail(nil)
       if batch.action == .toggleRead, !batch.unread.isEmpty {
+        // Another window can open a message meanwhile, whose automatic read then needs a claim too.
+        var asked = Set<MailboxProjection.ID>()
+        repeat {
+          try await holdUnlisted(&batch)
+        } while try await claimReads(&batch, asked: &asked, report: report)
+      } else {
         try await holdUnlisted(&batch)
-        try await claimReads(&batch, report: report)
       }
-      try await holdUnlisted(&batch)
       guard !closed else { continue }
       batch.left = batch.left.filter {
         guard let row = savedRow($0.id) else { return false }
@@ -1012,18 +1018,24 @@ public actor SearchCoordinator {
 
   /// Mark as Read of a message whose automatic read is still being sent makes that read the
   /// person's own, as for one message. Any other message that was already read stays as it is, even
-  /// if another window has marked it unread since.
+  /// if another window has marked it unread since. Returns false once no message is left to ask for.
   private func claimReads(
-    _ batch: inout Batch, report: @escaping @Sendable (MailboxScope) -> Void
-  ) async throws {
+    _ batch: inout Batch, asked: inout Set<MailboxProjection.ID>,
+    report: @escaping @Sendable (MailboxScope) -> Void
+  ) async throws -> Bool {
+    let rows = batch.left.filter {
+      !asked.contains($0.id)
+        && (!batch.unread.contains($0.id) || current.row($0.id)?.message.unread == false)
+    }
+    guard !rows.isEmpty else { return false }
+    asked.formUnion(rows.map(\.id))
     var settling = false
-    for row in batch.left
-    where !batch.unread.contains(row.id) || current.row(row.id)?.message.unread == false {
+    for row in rows {
       let scope = row.id.thread.scope
       guard let source = sources[scope] else { continue }
       do {
         let claim = try await source.worker.claimRead(
-          row.id.message, in: source.inbox, report: { report(scope) })
+          row.id.message, in: source.inbox, shown: batch.shown[scope], report: { report(scope) })
         if claim == .claimed || claim == .none && !batch.unread.contains(row.id) {
           batch.left.removeAll { $0.id == row.id }
         } else {
@@ -1044,6 +1056,7 @@ public actor SearchCoordinator {
         await settleActions(in: nil)
       }
     }
+    return true
   }
 
   public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws

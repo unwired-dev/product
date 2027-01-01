@@ -1337,7 +1337,8 @@ import Observation
       guard offersSelection(action) else { return }
       let rows = changing(action), unread = rows.contains(where: \.message.unread)
       // A message can show as read while its automatic read can still be refused.
-      let picked = chosen, view = opened ?? .inboxes, command = Command()
+      let picked = chosen, shown = snapshot?.revisions ?? [:]
+      let view = opened ?? .inboxes, command = Command()
       let report = reject(command)
       selecting = nil
       apply(
@@ -1351,7 +1352,7 @@ import Observation
                 action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
           }
         }, command: command, then: then
-      ) { try await $0.apply(action, to: picked, report: report) }
+      ) { try await $0.apply(action, to: picked, shown: shown, report: report) }
     }
   #endif
 

@@ -186,8 +186,9 @@ public actor MailboxWorker {
   private var undoInFlight = Set<UUID>()
   // Who hears of a second refusal, by the ID of the automatic read.
   private var claimedReads = [String: RefusalOrigin]()
-  // Messages whose automatic read was refused, until someone sets their read state again.
-  private var refusedReads = Set<String>()
+  // The last revision that still had a message's automatic read, which was then refused. Kept until
+  // someone here sets its read state again.
+  private var refusedReads = [String: Int]()
   private(set) var published: InboxState?
   private(set) var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
@@ -304,11 +305,8 @@ public actor MailboxWorker {
     if changeOrigins[id]?.ignoresGone == true { changeOrigins[id] = nil }
   }
 
-  private func invalidateUndo(for id: UUID) {
-    undoable = undoable.filter { !$0.value.items.contains { $0.id == id } }
-  }
-
-  // Another client had already moved or deleted this message. Undo leaves it where it is.
+  // The provider refused this change, the person discarded it, or another client had already moved
+  // or deleted the message. Undo leaves it where it is and still returns the others.
   private func excludeFromUndo(_ id: UUID) {
     for window in undoable.keys { undoable[window]?.items.removeAll { $0.id == id } }
   }
@@ -341,7 +339,7 @@ public actor MailboxWorker {
             refusals.formUnion(windows.keys)
           }
         }
-        invalidateUndo(for: rejected)
+        excludeFromUndo(rejected)
       }
     }
   }
@@ -1125,7 +1123,7 @@ public actor MailboxWorker {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
     }
     if [.read, .unread].contains(change.kind) {
-      refusedReads.subtract(rows.map { $0.message.id })
+      for row in rows { refusedReads[row.message.id] = nil }
     }
     if quiet { return nil }
     undoable[inbox.undo] = nil
@@ -1165,16 +1163,17 @@ public actor MailboxWorker {
     return receipt
   }
 
-  /// What Mark as Read found of a message's automatic read. `refused` left the message unread, and
-  /// nobody has set its read state since.
+  /// What Mark as Read found of a message's automatic read. `refused` left the message unread after
+  /// the person's list had shown it as read, and nobody here has set its read state since.
   enum ReadClaim { case claimed, refused, none }
 
   /// The person chose Mark as Read while the message's automatic read is still being sent. If the
   /// provider refuses that read, it is sent once more as the person's own, unless a later change
-  /// already sets the read state. `report` hears of a second refusal.
-  func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil)
-    async throws -> ReadClaim
-  {
+  /// already sets the read state. `report` hears of a second refusal. `shown` is the revision of the
+  /// list that the person chose from: a later one shows a read that someone else has made.
+  func claimRead(
+    _ message: String, in inbox: Inbox, shown: Int? = nil, report: (@Sendable () -> Void)? = nil
+  ) async throws -> ReadClaim {
     func claim(_ state: inout InboxState) -> [String] {
       var ids = [String]()
       for i in (state.pending ?? []).indices {
@@ -1193,7 +1192,10 @@ public actor MailboxWorker {
       }
       return ids
     }
-    var unclaimed: ReadClaim { refusedReads.contains(message) ? .refused : .none }
+    var unclaimed: ReadClaim {
+      guard let shown, let refused = refusedReads[message] else { return .none }
+      return shown <= refused ? .refused : .none
+    }
     guard var published, !claim(&published).isEmpty else { return unclaimed }
     // The commit that settles the read sees the claim, or this one finds the read gone.
     let reads = try await update(claim)
@@ -1467,7 +1469,7 @@ public actor MailboxWorker {
             // After a refusal there is nothing to reverse. An uncertain write keeps its Undo.
             if head.refused == true { state.pending?.removeAll { $0.undoes == head.id } }
           }
-          invalidateUndo(for: head.id)
+          excludeFromUndo(head.id)
           return
         default: throw failure
         }
@@ -1563,7 +1565,11 @@ public actor MailboxWorker {
         && (!head.silent || recovering[head.id] != nil)
       var followed = true
       let repeated = UUID()
-      let settled = try await update(rejection: refusal ? head.id : nil, absent: gone) { current in
+      var revision = 0
+      let settled = try await update(
+        rejection: refusal ? head.id : nil, absent: gone,
+        checking: { revision = $0.revision.number }
+      ) { current in
         try requireHead(head, current)
         func target(in state: InboxState) -> GmailHistory.Change? {
           let id = head.message.id
@@ -1593,7 +1599,7 @@ public actor MailboxWorker {
             && current.pending?.contains(where: {
               $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
             }) != true
-          if lost, sent?.quiet == true { refusedReads.insert(head.message.id) }
+          if lost, sent?.quiet == true { refusedReads[head.message.id] = revision }
           if lost, sent?.claimed == true {
             if head.count < 5 {
               // In the same commit, so no list shows the message unread meanwhile. It is the same
@@ -1628,8 +1634,7 @@ public actor MailboxWorker {
       }
       if !settled { continue }
       if !followed { followable = latest.revision }
-      if discarding { invalidateUndo(for: head.id) }
-      if movedElsewhere { excludeFromUndo(head.id) }
+      if discarding || movedElsewhere { excludeFromUndo(head.id) }
       recovery = nil
       changeOrigins[repeated] = claimedReads.removeValue(forKey: head.id.uuidString)
     }
@@ -2643,11 +2648,12 @@ extension MailboxWorker {
 
   func changeIMAP(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
-    rejection: UUID? = nil,
+    rejection: UUID? = nil, checking check: (MailboxDocument) throws -> Void = { _ in },
     _ operation: (inout IMAPState) throws -> Void
   ) async throws {
-    try await update(expectedRevision: expectedRevision, settling: settling, rejection: rejection) {
-      state in
+    try await update(
+      expectedRevision: expectedRevision, settling: settling, rejection: rejection, checking: check
+    ) { state in
       guard var current = state.imap else { throw MailboxFailure.invalidated }
       try operation(&current)
       state = current.snapshot()
@@ -2898,7 +2904,10 @@ extension MailboxWorker {
       }
     if case .absent = outcome, let rejection { forgetGone(rejection) }
     let repeated = UUID()
-    try await changeIMAP(settling: settling, rejection: rejection) { current in
+    var revision = 0
+    try await changeIMAP(
+      settling: settling, rejection: rejection, checking: { revision = $0.revision.number }
+    ) { current in
       var expected = head
       if head.action.destination != nil && current.pending?.first?.attempts == 1 {
         expected.attempts = 1
@@ -2929,7 +2938,7 @@ extension MailboxWorker {
       guard case .refused = outcome,
         current.pending?.contains(where: { $0.repeats(head) }) != true
       else { return }
-      if sent?.quiet == true { refusedReads.insert(head.message.id) }
+      if sent?.quiet == true { refusedReads[head.message.id] = revision }
       if sent?.claimed == true {
         current.pending?.insert(
           .init(
