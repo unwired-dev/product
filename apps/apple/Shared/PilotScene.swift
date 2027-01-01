@@ -136,7 +136,7 @@ import SwiftUI
       let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
       if let design = environment["UNWIRED_MAC_DESIGN"] ?? (previewing ? "1" : nil),
         [
-          "1", "sign-in", "removal-pending", "thread", "empty", "no-mail", "delivery",
+          "1", "sign-in", "removal", "removal-pending", "thread", "empty", "no-mail", "delivery",
           "original-offline",
         ].contains(
           design)
@@ -487,7 +487,7 @@ import SwiftUI
       didSet {
         if refresh == nil { gmailWaits.close() }
         #if os(iOS)
-          if refresh == nil { mobile.update(self) }
+          if let refresh { mobile.scenes.save(in: refresh.drafts) } else { mobile.update(self) }
         #endif
         guard refreshChanged != nil else { return }
         // A push can replace workers outside activation. Publish a matching account context.

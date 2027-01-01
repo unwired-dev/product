@@ -177,7 +177,7 @@ struct Recovery: Codable {
     }
   }
 
-  func unsent(of connection: MailboxScope.Connection.ID) async throws -> UnsentMail {
+  public func unsent(of connection: MailboxScope.Connection.ID) async throws -> UnsentMail {
     let document = try await read().document
     let entries = try document.entries.filter { $0.draft.connection == connection }
     let messages = try document.unsent(of: connection)

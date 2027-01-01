@@ -2358,6 +2358,20 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
   withExtendedLifetime(first) {}
 }
 
+// The mailbox that stays after a removal can need a sign-in, so no window opens before the app ends.
+@Test(.hangLimit) @MainActor func unsavedTextIsSavedWithoutAMailboxToShow() async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
+  let next = DraftRepository(windows.vault)
+  windows.scenes.save(in: next)
+  #expect(scene.composer?.closed == false)
+  windows.scenes.retire(for: nil)
+  windows.scenes.save(in: next)
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+  let relaunched = DraftRepository(windows.vault)
+  #expect(try await relaunched.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+}
+
 @Test(.hangLimit, arguments: [-1.0, 1]) @MainActor
 func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async throws {
   let windows = WritingWindows()

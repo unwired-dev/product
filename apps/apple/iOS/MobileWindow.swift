@@ -147,6 +147,8 @@
           case .signedOut, .interrupted, .removing:
             scenes.signOut()
             removalFailure = nil
+          case .account(let current) where !current.pendingDevice:
+            if let refresh = session.refresh { scenes.save(in: refresh.drafts) }
           default: break
           }
         }
@@ -313,20 +315,6 @@
           || ["settings", "password", "alias", "removal", "removal-pending"].contains(Self.mode)
       }
 
-      /// A message that the removal names. Its recipient's domain chooses the provider's answer.
-      private static func draft(_ message: UnsentMail.Message) -> Draft {
-        var draft = Draft(
-          connection: .init(stringLiteral: MobileMailbox.gmail.rawValue),
-          from: MobileMailbox.gmail.address, updatedAt: Date.now.timeIntervalSince1970 * 1000)
-        draft.to = [
-          .init(
-            message.outcome == .uncertain ? "ana@unknown.example" : "ana@offline.example", name: nil
-          )
-        ]
-        draft.subject = message.subject ?? ""
-        return draft
-      }
-
       static func fixtures(mode: String, directory: URL, identifier: String) async throws
         -> [InboxConnection]
       {
@@ -358,7 +346,12 @@
           store.senders = result.flatMap(\.workers).map(\.scope)
           let messages: [Draft] =
             switch mode {
-            case "removal": [UnsentMail.Message].sample.map(draft)
+            case "removal":
+              [UnsentMail.Message].sample.map {
+                .scenario(
+                  $0.subject ?? "", uncertain: $0.outcome == .uncertain,
+                  from: MobileMailbox.gmail.address, of: MobileMailbox.gmail.rawValue)
+              }
             case "outbox": try await store.outbox()
             default: []
             }

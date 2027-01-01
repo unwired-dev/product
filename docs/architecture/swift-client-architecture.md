@@ -2109,7 +2109,8 @@ Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
 launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
 Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
-whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
+whose messages fail, stay unknown and wait, or `UNWIRED_MAC_DESIGN=removal` for the messages that
+the frames' Remove Mailbox question names. Use `UNWIRED_MAC_DESIGN=thread` to open
 Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
 leave Work without a mailbox and check Manage Profiles. With `UNWIRED_MAC_DESIGN=sign-in`
 the iCloud mailbox's server refuses the password, and Email Accounts also lists a refused IMAP and a

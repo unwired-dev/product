@@ -31,8 +31,7 @@ extension DesktopWindow {
             while: listed)
         }
       #elseif PILOT_TESTING
-        let gmail = account.id.rawValue == "personal"
-        let unsent = UnsentMail(gmail ? .sample : [], reviewable: gmail)
+        let unsent = (try? await mail.refresh.drafts.unsent(of: account.id)) ?? UnsentMail([])
       #else
         let unsent = UnsentMail([])
       #endif
