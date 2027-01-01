@@ -151,6 +151,23 @@
       last.navigate(.list(.mailbox(removed.scope, folder: nil)))
       await last.saving?.value
       last.retire()
+      // One that only waits for its mailbox does not open an earlier place, whose save was the last.
+      for earlier in [
+        #"{"profile":"personal","view":{"mailbox":"gone","unified":"PINS"}}"#,
+        #"{"profile":"personal","view":{}}"#,
+      ] {
+        file.saved["one"] = Data(earlier.utf8)
+        let waiting = scene(workers + [work], window: "one", places: file, replacing: last)
+        waiting.reopen()
+        await waiting.reopening?.value
+        #expect(waiting.destination == inbox)
+        waiting.retire()
+        let again = scene(
+          workers + [work, removed], window: "one", places: file, replacing: waiting)
+        again.reopen()
+        #expect(again.destination == .mailbox(removed.scope, folder: nil))
+        await again.saving?.value
+      }
       file.saved["one"] = Data(#"{"profile":"work","view":{}}"#.utf8)
       let rest = scene(workers + [work], window: "one", places: file, replacing: last)
       rest.reopen()
