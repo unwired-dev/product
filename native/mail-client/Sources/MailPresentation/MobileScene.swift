@@ -1394,6 +1394,8 @@ struct InboxFilter: Equatable {
       let before = listing
       searching = false
       inbox.openAgain(relisting: listing != before)
+      // Nothing changed here, but a saved place that did not open would return.
+      keepPlace()
     }
     showsMailboxes = false
   }

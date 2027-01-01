@@ -103,12 +103,16 @@
       pins.reopen()
       await pins.reopening?.value
       #expect(pins.destination == .pins)
-      // The Inbox chosen before the place was read stays open.
+      // The Inbox chosen before the place was read stays open, also in the next launch.
+      let saved = file.saved
       let chosen = scene(workers, window: "one", places: file)
       chosen.reopen()
       chosen.navigate(.list(inbox))
       await chosen.reopening?.value
       #expect(chosen.destination == inbox)
+      await chosen.saving?.value
+      #expect(file.saved != saved)
+      try await opens(scene(workers, window: "one", places: file), at: inbox, nil)
       file.saved["one"] = Data(#"{"profile":"work","view":{"unified":"PINS"}}"#.utf8)
       let other = scene(workers, window: "one", places: file)
       other.reopen()
