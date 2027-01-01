@@ -334,8 +334,9 @@ public actor MailboxWorker {
   // Changes that may be saved while their Undo and origin are not known yet. The queue stops at
   // them, and whoever made them sends it again.
   private var unconfirmed = Set<UUID>()
-  // Those whose save got no reply, and which storage could not show right after it.
-  private var unanswerable = Set<UUID>()
+  // Those whose save got no reply, and which storage could not show right after it. Each has the
+  // revision that it was saved over.
+  private var unanswerable = [UUID: Int]()
   private var refusals = Set<UUID>()
   // Who queued each cross-provider move, by the move's ID.
   var transferOrigins = [UUID: RefusalOrigin]()
@@ -1039,9 +1040,16 @@ public actor MailboxWorker {
           // Others have saved since, and the read has already ended the change.
           if ended(in: state).contains(save) { return }
         }
-        // A copy from before the save cannot tell either.
-        if read?.0.cacheOnly != false {
-          unanswerable.formUnion(unconfirmed.intersection(queued(state)))
+        // Another save can have followed this one. It keeps what this one added to the queue.
+        let added = unconfirmed.intersection(queued(state)).filter {
+          base.document?.contains($0.uuidString) != true
+        }
+        if let (saved, state) = read, !added.isDisjoint(with: queued(state)) {
+          publish(state, revision: saved.revision, cacheOnly: saved.cacheOnly)
+          return
+        }
+        if !unsaved(read, over: base.revision.number) {
+          for id in added { unanswerable[id] = base.revision.number }
         }
         throw error
       }
@@ -1264,7 +1272,7 @@ public actor MailboxWorker {
     unconfirmed.formUnion(queued)
     defer {
       unconfirmed.subtract(queued)
-      unanswerable.subtract(queued)
+      for id in queued { unanswerable[id] = nil }
     }
     do {
       try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
@@ -1344,7 +1352,9 @@ public actor MailboxWorker {
         Set((state.pending ?? []).map(\.id.uuidString) + (state.imap?.pending ?? []).map(\.id))
       }
       guard let (base, state) = read, saved?.isSuperset(of: queued.map(\.uuidString)) == true else {
-        if part != nil, !unanswerable.isDisjoint(with: queued), read?.0.cacheOnly != false {
+        if part != nil, let before = queued.lazy.compactMap({ self.unanswerable[$0] }).first,
+          !unsaved(read, over: before)
+        {
           throw UnconfirmedChange(failure: error as? MailboxFailure ?? .unavailable)
         }
         throw error
@@ -1492,7 +1502,7 @@ public actor MailboxWorker {
     var inverses = [UUID]()
     defer {
       unconfirmed.subtract(inverses)
-      unanswerable.subtract(inverses)
+      for id in inverses { unanswerable[id] = nil }
     }
     let count = try await update { state in
       guard let undo = undoable[inbox.undo], undo.id == undoID, !undo.items.isEmpty else {
@@ -1606,6 +1616,13 @@ public actor MailboxWorker {
     // The original subscription may no longer exist. Report this command's
     // permanent refusal to its caller even if a later head was also refused.
     if recovering[id]?.refused == true { throw RecoveryRefused() }
+  }
+
+  /// Whether storage shows that nothing was saved over `revision`. A cached copy cannot tell, and a
+  /// newer document can follow a change that was saved and has been sent since.
+  private func unsaved(_ read: (MailboxDocument, InboxState)?, over revision: Int) -> Bool {
+    guard let document = read?.0 else { return false }
+    return !document.cacheOnly && document.revision.number <= revision
   }
 
   private func queued(_ state: InboxState) -> [UUID] {

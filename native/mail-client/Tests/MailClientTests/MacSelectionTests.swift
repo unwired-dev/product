@@ -1116,6 +1116,53 @@
       await list.close()
     }
 
+    // One mailbox loses the reply to its save, and another device saves over it. `sent`: that device
+    // has also sent the change by the time storage can be read, so nothing shows that it was saved.
+    @Test(arguments: [false, true])
+    func aPartThatAnotherSaveFollowsIsNotTakenForRefused(sent: Bool) async throws {
+      let gmails = [Gmail(count: 1), Gmail(count: 2)], late = gmails[1]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      let list = try SearchCoordinator(
+        account: late.scope.account, profile: "personal", workers: workers)
+      let device = await late.worker()
+      let other = try SearchCoordinator(
+        account: late.scope.account, profile: "personal", workers: [device])
+      let rows = try await list.project(.inboxes).rows.filter { $0.message.id == "1" }
+      try #require(rows.count == 2)
+      await late.duringCommit {
+        await late.loseCommitReply()
+        await late.beforeRead { () async throws(MailboxFailure) in
+          await late.beforeRead(nil)
+          await #expect(throws: Never.self) {
+            if sent { return try await device.reconnect() }
+            _ = await device.savedInbox()
+            let left = try await other.project(.inboxes).rows
+            _ = try await other.apply(.toggleRead, to: left) { _ in }
+          }
+          if sent { throw .unavailable }
+          await late.duringRead { await late.failReads(true) }
+        }
+      }
+      let outcome = try await list.apply(.archive, to: rows) { _ in }
+      await late.failReads(false)
+      #expect(outcome.hasUndo == !sent && outcome.changed == (sent ? 1 : 2))
+      #expect(outcome.failures == (sent ? [workers[1].scope: .unavailable] : [:]))
+      _ = await list.send(outcome)
+      for gmail in gmails { #expect(await !gmail.state("1").contains("INBOX")) }
+      if sent {
+        await #expect(throws: MailboxFailure.self) { try await list.undo() }
+      } else {
+        _ = await list.send(try await list.undo())
+        for gmail in gmails { #expect(await gmail.state("1").contains("INBOX")) }
+      }
+      await list.close()
+      await other.close()
+    }
+
     // The mailbox can only be read by the time the change would be saved, so it was not.
     @Test func aChangeThatNeverReachedStorageKeepsTheUndoBeforeIt() async throws {
       let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
