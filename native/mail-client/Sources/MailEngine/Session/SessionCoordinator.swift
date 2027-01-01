@@ -112,6 +112,10 @@ extension IMAPLogin {
   public func restore(routed: MailboxScope.Connection.ID? = nil, resuming: Bool = false)
     async throws -> SessionState
   {
+    // Waits for the Keychain reads queued at unlock, so that reading the removals, which needs the
+    // gate free, makes none on the main actor.
+    await vault.beginRestoration()
+    vault.endCommand()
     // While they cannot be read, Settings says so and offers to try again.
     let confirmed = (try? await readRemovals()) ?? []
     let restored = try await perform(queued: true) { state in
@@ -576,14 +580,16 @@ extension IMAPLogin {
   }
 
   public func signOut() async throws -> SessionState {
-    let confirmed: [ConfirmedRemoval]
-    do { confirmed = try await readRemovals() } catch DraftFailure.invalid {
+    let confirmed: Result<[ConfirmedRemoval], any Error>
+    do { confirmed = .success(try await readRemovals()) } catch DraftFailure.invalid {
       // A damaged record never opens again, and the purge below is what deletes it.
-      confirmed = vault.unfinishedRemovals
-    }
+      confirmed = .success(vault.unfinishedRemovals)
+    } catch { confirmed = .failure(error) }
     return try await perform(removing: .signOut) { state in
       if case .signedOut = state { return state }
       if case .interrupted = state { return try await purge(.signOut) }
+      // Only now, as a removed device ends above whether or not they can be read.
+      let confirmed = try confirmed.get()
       let identity = try vault.removalIdentity()
       if identity.provider == .google {
         try await vault.renewGoogle()

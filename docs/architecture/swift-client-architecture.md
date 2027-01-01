@@ -1342,8 +1342,8 @@ always shows a refusal. With `-MobileFixture removal` it checks what **Remove…
 mailbox with and without unsent messages, and that **Review Work** opens the Outbox. The
 fixture removes nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps
 the CPU busy with 150 threads and checks that the Inbox opens on iPhone within six seconds of the
-launch. It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
-and the largest text size.
+launch. It also checks that the iPhone command hint keeps its close button 8pt inside its card,
+at the default and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks

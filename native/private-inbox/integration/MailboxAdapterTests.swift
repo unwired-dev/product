@@ -1579,6 +1579,61 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
   }
 }
 
+/// Another device removed this one, whose confirmed removals cannot be read.
+@Test @MainActor func signingOutOfARemovedDeviceNeedsNoConfirmedRemovals() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, _) = try await interruptedRemoval(in: fixture, cache: cache)
+  unlocked.withLock { $0 = false }
+  let relaunched = SessionCoordinator(adapter)
+  await #expect(throws: (any Error).self) { try await relaunched.signOut() }
+  #expect(try store.load() != nil)
+
+  fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
+  #expect(try await relaunched.signOut() == .signedOut(.revoked))
+  #expect(try store.load() == nil)
+}
+
+/// The Keychain is read again in the background after an unlock. Until then a read on the main
+/// actor could block it (#4357).
+@Test @MainActor func restorationAfterAnUnlockReadsNoKeychainItemOnTheMainThread() async throws {
+  let fixture = SyncFixture()
+  let keychain = RecordingKeychain()
+  fixture.items = .init(keychain)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, _) = try await interruptedRemoval(in: fixture, cache: cache)
+  await store.keys.warm()
+  fixture.items.protectedData(available: false)
+  let reload = DispatchSemaphore(value: 0)
+  DeviceKeychain.Items.queue.async { reload.wait() }
+  fixture.items.protectedData(available: true)
+  let reads = keychain.mainThreadReads
+  let restoring = Task.immediate { try await SessionCoordinator(adapter).restore() }
+  reload.signal()
+  guard case .account(let restored) = try await restoring.value else {
+    throw SessionFailure.unavailable
+  }
+  #expect(restored.mailboxes.isEmpty)
+  #expect(keychain.mainThreadReads == reads)
+}
+
 /// The app ended between the confirmation and the removal, and the person signs out.
 @Test @MainActor func signingOutFinishesAConfirmedRemovalFirst() async throws {
   let fixture = SyncFixture()
