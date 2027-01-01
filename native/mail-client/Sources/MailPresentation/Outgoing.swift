@@ -116,12 +116,15 @@ import SwiftUI
   #endif
 
   func open(_ draft: Draft) {
-    if let refused = unexplained.removeValue(forKey: draft.id), refused.draft == draft {
+    if let refused = unexplained[draft.id], refused.draft == draft {
       openRefused(draft, refused.reason)
     } else {
       show(draft)
     }
   }
+
+  /// The composer shows why Send refused the Draft. Until then, opening it tries again.
+  public func explained(_ draft: Draft) { unexplained[draft.id] = nil }
 
   /// Drafts that need attention come first, each group with its newest edit first.
   var groups: (attention: [Draft], others: [Draft]) {
@@ -354,7 +357,7 @@ import SwiftUI
         } catch { left.insert(entry.id) }
       }
       working.subtract(ids)
-      for refused in refused.dropFirst() { unexplained[refused.draft.id] = refused }
+      for refused in refused { unexplained[refused.draft.id] = refused }
       await settle(
         action, changed: changed, of: chosen.count, left: left, in: .outbox, picked: picked)
       // The composer says why Send refused it. Any other one waits in Drafts and says so there.

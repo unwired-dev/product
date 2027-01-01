@@ -564,9 +564,12 @@
       #expect(outgoing.partialText == "Sending 0 of 2 messages again")
       let other = try #require(outgoing.drafts.first { $0.id != window.refused[0].id })
       outgoing.open(other)
-      #expect(window.refused.last == other && window.opened.isEmpty)
+      // The composer can fail to open, so the reason stays until it was shown.
       outgoing.open(other)
-      #expect(window.refused.count == 2 && window.opened == [other])
+      #expect(window.refused.dropFirst() == [other, other] && window.opened.isEmpty)
+      outgoing.explained(other)
+      outgoing.open(other)
+      #expect(window.refused.count == 3 && window.opened == [other])
     }
 
     // A message that failed before its claim keeps its ID in the next attempt.

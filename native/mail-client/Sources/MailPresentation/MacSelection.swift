@@ -74,8 +74,9 @@
   /// Takes the reader's place while selecting.
   struct MacSelectedPane<Actions: View>: View {
     let title: String
-    let detail: [String]
-    /// What VoiceOver says when the selection changes: this, then what it can do.
+    let detail: String
+    var status: String?
+    /// What VoiceOver says that the selection can do.
     let offers: [String]
     let catalog: InterfaceCatalog
     let colors: MailColors
@@ -90,7 +91,8 @@
           .accessibilityHidden(true)
         Text(title).font(.title2).foregroundStyle(colors.primary)
           .accessibilityAddTraits(.isHeader)
-        ForEach(detail, id: \.self) { Text($0).foregroundStyle(colors.secondary).lineLimit(2) }
+        Text(detail).foregroundStyle(colors.secondary).lineLimit(2)
+        if let status { Text(status).foregroundStyle(colors.secondary).lineLimit(2) }
         Group(subviews: actions) { actions in
           if !actions.isEmpty {
             ViewThatFits(in: .horizontal) {
@@ -115,7 +117,19 @@
       }
     }
 
-    private var spoken: String { ([title] + detail + offers).joined(separator: "\n") }
+    private var spoken: String {
+      var key = "selection.announcement"
+      var values = ["selection": title, "detail": detail]
+      if let status {
+        key += "_status"
+        values["status"] = status
+      }
+      if !offers.isEmpty {
+        key += "_actions"
+        values["actions"] = catalog.list(offers)
+      }
+      return catalog.text(key, values: values)
+    }
   }
 
   /// A button of the pane, no narrower than the frames draw it.
@@ -143,6 +157,12 @@
       }
       .buttonStyle(MacFilledStyle(tone: command == .deleteSelected ? .destructive : .secondary))
       .disabled(!inbox.allows(command))
+    }
+  }
+
+  extension InterfaceCatalog {
+    fileprivate func list(_ names: [String]) -> String {
+      names.formatted(.list(type: .and, width: .narrow).locale(locale))
     }
   }
 
@@ -198,9 +218,8 @@
         title: chosen.isEmpty
           ? catalog.text("selection.selectMessages")
           : catalog.text("selection.selected", count: chosen.count),
-        detail: [
-          chosen.isEmpty ? catalog.text("selection.clickHint") : senders.joined(separator: ", ")
-        ], offers: inbox.selectionOffers, catalog: catalog, colors: colors
+        detail: chosen.isEmpty ? catalog.text("selection.clickHint") : catalog.list(senders),
+        offers: inbox.selectionOffers, catalog: catalog, colors: colors
       ) {
         if !chosen.isEmpty {
           let unread = inbox.hasUnread, pinned = inbox.pinned
@@ -235,12 +254,11 @@
         }
       let detail =
         chosen.isEmpty
-        ? [catalog.text(drafts ? "drafts.selected.click" : "selection.clickHint")]
-        : [chosen.map(model.recipients).joined(separator: ", ")]
-          + [model.selectedDetail].compactMap(\.self)
+        ? catalog.text(drafts ? "drafts.selected.click" : "selection.clickHint")
+        : catalog.list(chosen.map(model.recipients))
       MacSelectedPane(
-        title: title, detail: detail, offers: model.selectionOffers, catalog: catalog,
-        colors: colors
+        title: title, detail: detail, status: chosen.isEmpty ? nil : model.selectedDetail,
+        offers: model.selectionOffers, catalog: catalog, colors: colors
       ) {
         if model.takes(.edit) {
           MacPaneButton(

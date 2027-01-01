@@ -185,13 +185,14 @@ import SwiftUI
         do { try await self.openDraft(.existing(draft)) } catch { self.showFailure() }
       }
     }
-    outgoing.openRefused = { [weak self, weak mail] draft, reason in
+    outgoing.openRefused = { [weak self, weak mail, weak outgoing] draft, reason in
       guard let self, self.mail === mail, profile == id else { return }
       Task {
         guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
         do {
           try await self.openDraft(.existing(draft))
           self.composer?.explainRefusedSend(reason)
+          outgoing?.explained(draft)
         } catch { self.showFailure() }
       }
     }
