@@ -104,15 +104,27 @@
       await pins.reopening?.value
       #expect(pins.destination == .pins)
       // The Inbox chosen before the place was read stays open, also in the next launch.
+      // So does the current Profile.
       let saved = file.saved
-      let chosen = scene(workers, window: "one", places: file)
-      chosen.reopen()
-      chosen.navigate(.list(inbox))
-      await chosen.reopening?.value
-      #expect(chosen.destination == inbox)
-      await chosen.saving?.value
-      #expect(file.saved != saved)
-      try await opens(scene(workers, window: "one", places: file), at: inbox, nil)
+      for route in [MobileScene.Route.list(inbox), .profile("personal")] {
+        file.saved = saved
+        let chosen = scene(workers, window: "one", places: file)
+        chosen.reopen()
+        chosen.navigate(route)
+        await chosen.reopening?.value
+        #expect(chosen.destination == inbox)
+        await chosen.saving?.value
+        #expect(file.saved != saved)
+        try await opens(scene(workers, window: "one", places: file), at: inbox, nil)
+      }
+      // A search that closed before the place was read keeps its list too.
+      file.saved = saved
+      let searched = scene(workers, window: "one", places: file)
+      searched.reopen()
+      searched.navigate(.search)
+      searched.searching = false
+      await searched.reopening?.value
+      #expect(searched.destination == inbox)
       file.saved["one"] = Data(#"{"profile":"work","view":{"unified":"PINS"}}"#.utf8)
       let other = scene(workers, window: "one", places: file)
       other.reopen()

@@ -382,6 +382,7 @@ struct InboxFilter: Equatable {
         showsMailboxes = false
         showsCalendar = false
         if !oldValue {
+          reopening?.cancel()
           recents.read()
           coverReader()
         }
@@ -950,6 +951,7 @@ struct InboxFilter: Equatable {
   /// Saves the place at once, because iOS gives an app that it ends on screen no later chance.
   func keepPlace() {
     guard let place else { return }
+    reopening?.cancel()
     kept = place
     guard let places,
       let owner = connections.first(where: { $0.bookmark() == place.mailbox })
@@ -1297,8 +1299,9 @@ struct InboxFilter: Equatable {
 
   func navigate(_ route: Route) {
     guard !retired, !opening else { return }
-    // Choosing the current Profile again changes nothing, so an open composer stays.
-    if case .profile(activeProfile) = route { return }
+    // Choosing the current Profile again changes nothing, so an open composer stays. A saved place
+    // of another Profile must not open over it.
+    if case .profile(activeProfile) = route { keepPlace(); return }
     palette = false
     editingFilters = false
     guard let composer else { show(route); return }
