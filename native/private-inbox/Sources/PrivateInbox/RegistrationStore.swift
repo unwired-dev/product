@@ -696,7 +696,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func renewIdentity() async throws -> [String: Any] {
     let saved = try saved()
     guard saved.provider == .google else { throw RegistrationError.unavailable }
-    let google = try await answer { try await self.provider.refresh(saved.identityCredential) }
+    let google = try await answer { [credential = saved.identityCredential] in
+      try await self.provider.refresh(credential)
+    }
     let renewed = google.productIdentity
     identity = renewed
     return ["matches": opens(saved, renewed)]
@@ -706,7 +708,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func appleCredentialState() async throws -> String {
     let saved = try saved()
     let apple = try appleProvider()
-    switch try await answer({ await apple.credentialState(saved.subject) }) {
+    switch try await answer({ [subject = saved.subject] in await apple.credentialState(subject) }) {
     case .authorized: return "authorized"
     case .revoked: return "revoked"
     case .unavailable: return "unavailable"
@@ -825,14 +827,19 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let grant: MailboxGrant
     switch connection.receipt.mailProvider {
     case .gmail:
-      let gmail = try await answer { try await self.provider.refresh(connection.credential) }
+      let gmail = try await answer { [credential = connection.credential] in
+        try await self.provider.refresh(credential)
+      }
       guard gmail.subject == connection.receipt.subject else {
         throw RegistrationError.invalidIdentity
       }
       grant = .google(gmail)
     case .microsoftGraph:
       let microsoft = try microsoftProvider()
-      grant = .microsoft(try await answer { try await microsoft.refresh(connection.credential) })
+      grant = .microsoft(
+        try await answer { [credential = connection.credential] in
+          try await microsoft.refresh(credential)
+        })
     // An IMAP password is no token; it never reaches Google or Microsoft.
     case .imap:
       throw RegistrationError.unavailable

@@ -230,7 +230,9 @@ extension RegistrationStore {
     _ connection: MailboxConnection, _ product: ProductRegistrationReceipt, topic: String
   ) async throws -> (Verification, Double) {
     guard connection.receipt.mailProvider == .gmail else { throw RegistrationError.unavailable }
-    let gmail = try await answer { try await self.provider.refresh(connection.credential) }
+    let gmail = try await answer { [credential = connection.credential] in
+      try await self.provider.refresh(credential)
+    }
     guard gmail.subject == connection.receipt.subject else {
       throw RegistrationError.invalidIdentity
     }
@@ -257,30 +259,32 @@ extension RegistrationStore {
     return (verification, expiration)
   }
 
-  // Stops the connection's watch unless another device's route still needs it.
-  private func stopWatch(_ connection: MailboxConnection, _ product: ProductRegistrationReceipt)
+  // Stops a Gmail connection's watch unless another device's route still needs it. It can outlive the
+  // removal that started it, so it waits with nothing but the credential that it sends.
+  private func stopWatch(_ id: String, subject: String, _ product: ProductRegistrationReceipt)
     async throws
   {
-    // Only a Gmail connection has a Gmail watch.
-    guard connection.receipt.mailProvider == .gmail else { return }
     let relayConnection = Self.relayConnection(
-      account: product.productAccountId, subject: connection.receipt.subject)
+      account: product.productAccountId, subject: subject)
     let stop: Bool = try await relay(
       .query, "pushRelay:shouldStopGmailWatch", ["opaqueConnectionId": relayConnection], product)
     guard stop else { return }
     // A removal that stopped waiting may be over, and the mailbox connected and watched again.
     try Task.checkCancellation()
     // A stopped or interrupted stop cannot cover mail if sign-out or deletion is later refused.
-    var next = try saved()
-    next.update(connection.id) {
-      $0.pushExpiration = nil
-      $0.pushVerified = false
+    let credential: Data
+    do {
+      var next = try saved()
+      guard let connection = next.connection(id) else { throw RegistrationError.unavailable }
+      credential = connection.credential
+      next.update(id) {
+        $0.pushExpiration = nil
+        $0.pushVerified = false
+      }
+      try save(next)
     }
-    try save(next)
-    let gmail = try await provider.refresh(connection.credential)
-    guard gmail.subject == connection.receipt.subject else {
-      throw RegistrationError.invalidIdentity
-    }
+    let gmail = try await provider.refresh(credential)
+    guard gmail.subject == subject else { throw RegistrationError.invalidIdentity }
     try Task.checkCancellation()
     let (status, _) = try await provider.gmail(
       gmail, url: Self.stopURL, body: Data())
@@ -310,8 +314,8 @@ extension RegistrationStore {
     else { return nil }
     if let route = connection.pushRoute { wakes.drop([route]) }
     try await attempt {
-      try await limited(by: self.unwatchDeadline) {
-        try await self.stopWatch(connection, product)
+      try await limited(by: self.unwatchDeadline) { [subject = connection.receipt.subject] in
+        try await self.stopWatch(id, subject: subject, product)
       }
     }
     let relayConnection = Self.relayConnection(
@@ -356,7 +360,9 @@ extension RegistrationStore {
     pushRoutingPaused = true
     guard let saved = try load(), let product = saved.product else { return }
     for connection in saved.connections where connection.receipt.mailProvider == .gmail {
-      try await attempt { try await self.stopWatch(connection, product) }
+      try await attempt {
+        try await self.stopWatch(connection.id, subject: connection.receipt.subject, product)
+      }
     }
   }
 

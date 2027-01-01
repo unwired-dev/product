@@ -142,6 +142,22 @@ struct Recovery: Codable {
     processor?.accountEnded()
   }
 
+  /// The text that a Draft had ends with it. Text that it never had stays, to be offered.
+  private func forgetText(of gone: [Draft]) {
+    for draft in gone {
+      let ended = { (unsaved: Unsaved) in
+        unsaved.edit.id == draft.id && (unsaved.wasSaved || unsaved.edit.sameContent(as: draft))
+      }
+      refused.removeAll(where: ended)
+      unstored.removeAll(where: ended)
+      if previous?[draft.id]?.orphaned != true,
+        !(refused + unstored).contains(where: { $0.edit.id == draft.id })
+      {
+        previous?[draft.id] = nil
+      }
+    }
+  }
+
   func read() async throws -> (revision: Int, document: DraftDocument) {
     let opened = try await vault.read()
     return (opened.revision, try DraftDocument(opened.document))
@@ -193,6 +209,10 @@ struct Recovery: Codable {
           consuming: consumed, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
+        let gone = opened.document.drafts.filter { draft in
+          !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
+        }
+        for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
         committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 { continue }
@@ -340,7 +360,10 @@ struct Recovery: Codable {
         orphans.remove(edit.id)
         if edit.sameContent(as: saved) { unsaved.wasSaved = true }
       } else {
-        if unsaved.wasSaved, !document.removedElsewhere(edit.id) { return true }
+        if unsaved.wasSaved, !document.removedElsewhere(edit.id) {
+          previous?[edit.id] = nil
+          return true
+        }
         orphans.insert(edit.id)
       }
       try await readRecovery()

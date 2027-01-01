@@ -1132,7 +1132,9 @@ vault rechecks device trust, the Gmail grant and execution permission at
 submission. A lost claim reply repeats the claim. A durable handoff without a
 saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
 The same processor keeps a live answer in memory after a refused write and
-retries saving it without another submission. `SessionCoordinator.outbox`
+retries saving it without another submission. It knows the message of that answer only
+by a fingerprint, so an answer that arrives after a removal or a sign-out keeps no mail
+in memory. `SessionCoordinator.outbox`
 keeps this processor for the next runtime, also after a failed restoration.
 Adding, removing or moving a mailbox ends its access. Its replacement takes over
 the answers that it cannot save, also one that is still to come. Until that answer,
@@ -2142,7 +2144,12 @@ same account journals it, even if the device locks or further changes replace th
 runtime first. Each window then offers the unsaved Drafts of
 its Profile. Of two windows on one Draft, the newest text is offered. If storing it fails
 for another reason, it is offered from memory, and is lost if the app ends before a later
-write succeeds. Signing out drops the text.
+write succeeds. Signing out drops the text, and text that its Draft already had goes when
+that Draft does.
+
+A mailbox's removal does not wait for a provider that does not answer. It cancels that
+request, which can keep the credential it was sent with in memory until it ends. It keeps no
+other part of the registration.
 
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -64,7 +64,8 @@ import Foundation
   }
 
   // Inside `perform`: a provider's answer, which the operation waits for without releasing custody.
-  // An interrupted or overdue one counts as offline, and its late answer changes nothing.
+  // An interrupted or overdue one counts as offline, and its late answer changes nothing. `work` can
+  // outlive a removal, so it captures only the credential that it sends, never the registration.
   func answer<Value>(_ work: @escaping @MainActor () async throws -> Value) async throws -> Value {
     guard interrupting == 0 else { throw URLError(.timedOut) }
     let id = UUID()

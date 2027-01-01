@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MailContent
 import MailDomain
@@ -30,6 +31,17 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
     return invitation == other.invitation && request == other.unsubscribe && id == other.id
       && message == other.message && epoch == other.epoch && mailboxAddress == other.mailboxAddress
       && sendAt == other.sendAt && draft == other.draft
+  }
+
+  /// The same for entries that match, and tells nothing about the message.
+  var fingerprint: Data {
+    var same = moving(to: .sending)
+    same.claim = nil
+    same.unsubscribe?.answered = nil
+    same.unsubscribe?.predecessorSentAt = nil
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return Data(SHA256.hash(data: (try? encoder.encode(same)) ?? Data()))
   }
 
   func moving(to state: State, _ problem: DeliveryFailure? = nil) -> Self {

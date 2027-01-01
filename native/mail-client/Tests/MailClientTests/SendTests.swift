@@ -2142,6 +2142,52 @@ func anUnansweredSendKeepsNoUnsavedTextAfterSignOut(replaced: Bool, whileStoring
   #expect(vault.submissions.count == 1)
 }
 
+// The answer arrives after the message's mailbox was removed, while another provider does not answer.
+// That request still shares what the account's Outboxes know.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aLateAnswerKeepsNoRemovedMail(signedOut: Bool) async throws {
+  func hold(_ vault: DeliveryFixture) -> (started: AsyncStream<Void>, answer: () -> Void) {
+    let (started, start) = AsyncStream.makeStream(of: Void.self)
+    let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+    vault.duringSubmit = {
+      start.finish()
+      for await _ in answered {}
+    }
+    return (started, { answer.finish() })
+  }
+  let vault = DeliveryFixture()
+  var draft = try vault.draft()
+  draft.subject = "Private"
+  let removed = try await vault.admit(draft)
+  let session = syntheticSession()
+  let first = try session.outbox { DraftRepository(vault, automaticSync: false) }
+  let firstRequest = hold(vault)
+  let sending = Task { await first.resume() }
+  for await _ in firstRequest.started {}
+
+  let next = vault.changeMailboxes()
+  let repository = DraftRepository(next, automaticSync: false)
+  _ = try await repository.update { document in
+    let entry = try #require(try document.entries.first { $0.id == removed.id })
+    try document.replace(entry, with: nil)
+  }
+  _ = try await next.admit()
+  let second = try session.outbox { repository }
+  let secondRequest = hold(next)
+  let waiting = Task { await second.resume() }
+  for await _ in secondRequest.started {}
+  if signedOut { session.accountEnded() }
+
+  firstRequest.answer()
+  await sending.value
+  var kept = ""
+  dump(second.live, to: &kept)
+  #expect(second.live.submitting.count == 1 && !kept.contains("Private"))
+  secondRequest.answer()
+  await waiting.value
+  #expect(next.submissions.count == 1)
+}
+
 enum LateAnswer: CaseIterable {
   case sent, accepted, notSent, refused, unknown
 

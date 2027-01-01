@@ -740,15 +740,17 @@ func restoredTextThatStorageRefusedIsStoredByARetry(checkpointed: Bool) async th
 }
 
 // Two windows made the same correction and one saved it. Storage refused the text of the other, and
-// with `unread` a later attempt cannot tell whether the Draft is gone.
+// with `unread` a later attempt cannot tell whether the Draft is gone. With `lost`, the Discard is
+// stored but fails.
 @Test(
   arguments: [
-    (false, false, false), (false, true, false), (true, true, false), (false, false, true),
+    (false, false, false, false), (false, true, false, false), (true, true, false, false),
+    (false, false, false, true), (false, false, true, true),
   ]) @MainActor
-func refusedTextThatWasSavedEndsWithItsDraft(checkpointed: Bool, openLate: Bool, unread: Bool)
-  async throws
-{
-  let vault = DraftFixture()
+func refusedTextThatWasSavedEndsWithItsDraft(
+  checkpointed: Bool, openLate: Bool, unread: Bool, lost: Bool
+) async throws {
+  let vault = DeliveryFixture()
   let repository = DraftRepository(vault, automaticSync: false)
   let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   _ = try await repository.create(blank, profile: "personal")
@@ -771,17 +773,46 @@ func refusedTextThatWasSavedEndsWithItsDraft(checkpointed: Bool, openLate: Bool,
   let window = try await next.open(id: blank.id, profile: "personal")
   if !openLate { next.adopt([retired], replacing: repository) }
   #expect(try await next.recovered(profile: "personal").isEmpty)
-  try await window.close(discard: true)
+  if lost {
+    vault.lostWrite = true
+    vault.interrupt = { _ in true }
+    await #expect(throws: DraftFailure.unavailable) { try await window.close(discard: true) }
+    vault.interrupt = nil
+  } else {
+    try await window.close(discard: true)
+    #expect(next.previous?.isEmpty == true)
+  }
   vault.refuseJournal = false
   if unread {
     vault.beforeRead = { throw DraftFailure.unavailable }
     #expect(await !next.finishAdopting())
   }
   #expect(await next.finishAdopting())
+  #expect(next.previous?.isEmpty == true)
   for repository in [next, DraftRepository(vault, automaticSync: false)] {
     #expect(try await repository.recovered(profile: "personal").isEmpty)
     #expect(try await repository.list(profile: "personal").isEmpty)
   }
+}
+
+// The same, but storage took the text, so the recovery list only hides it.
+@Test @MainActor func storedTextThatWasSavedEndsWithItsDraft() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Same"
+  try first.edit(edit)
+  try second.edit(edit)
+  _ = try await second.save()
+  repository.takeBack(first.retire())
+  #expect(await repository.finishAdopting())
+  #expect(try await repository.recovered(profile: "personal").isEmpty)
+  try await second.close(discard: true)
+  #expect(repository.previous?.isEmpty == true)
 }
 
 // Sign-out drops the repository while storage still refuses the text of a closed composer. Until

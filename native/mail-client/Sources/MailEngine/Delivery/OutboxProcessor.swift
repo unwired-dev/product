@@ -27,7 +27,7 @@ import MailDomain
     /// Those that may not start their request any more, because a removal discarded their message.
     var stopped = Set<UUID>()
     /// The answers that are not saved yet.
-    var answers = [Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
+    var answers = [Draft.ID: Answer]()
     /// The provider drafts of discarded messages that a late answer tells were not sent, until the
     /// Outbox lists them as abandoned.
     var unsent = [DeliveryCleanup]()
@@ -35,6 +35,19 @@ import MailDomain
     weak var latest: OutboxProcessor?
     /// Opens the Drafts with the access that is left once a removal ended this Outbox's own.
     var reopen: (() throws -> DraftRepository)?
+  }
+  /// It knows its message only by a fingerprint. An answer can arrive after a removal or a sign-out,
+  /// and another request can then keep it in memory.
+  struct Answer {
+    private let message: Data
+    let state: OutboxEntry.State
+    let answer: DeliveryAnswer
+    let at: Double
+    init(_ answer: DeliveryAnswer, to entry: OutboxEntry, at: Double) {
+      (message, state) = (entry.fingerprint, entry.state)
+      (self.answer, self.at) = (answer, at)
+    }
+    func matches(_ entry: OutboxEntry) -> Bool { entry.fingerprint == message }
   }
   private(set) var live = LiveRequests()
   private var running: Task<Void, Never>?
@@ -400,8 +413,10 @@ import MailDomain
     live.answers = live.answers.filter { id, value in
       !answered.contains(id)
         || entries.contains {
-          ($0.state == .sending || $0.state == .unknown
-            || ($0.state == .filing && value.entry.state == .filing)) && $0.matches(value.entry)
+          $0.id == id
+            && ($0.state == .sending || $0.state == .unknown
+              || ($0.state == .filing && value.state == .filing))
+            && value.matches($0)
         }
     }
     // The new attempt may be gone, or its receipt saved without an acknowledgement.
@@ -454,7 +469,14 @@ import MailDomain
           } else if let at = entry.unsubscribe?.sentAt {
             try await completeRequest(entry, at: at)
           } else if let known = live.answers[entry.id] {
-            try await record(known.answer, for: known.entry, permitted: permitted)
+            // The answer can be newer than this pass's copy of the message.
+            guard
+              let answered = try await repository.read().document.entries.first(where: {
+                $0.id == entry.id && known.matches($0)
+              })
+            else { throw DraftFailure.stale }
+            try await record(
+              known.answer, for: answered.moving(to: known.state), permitted: permitted)
           } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
             schedule(at: entry.sendAt)
           } else if entry.state == .sending || entry.state == .unknown {
@@ -525,7 +547,7 @@ import MailDomain
 
   func confirmedAt(_ entry: OutboxEntry) -> Double? {
     if let held = entry.unsubscribe?.sentAt { return held }
-    guard let known = live.answers[entry.id], known.entry.matches(entry), case .sent = known.answer
+    guard let known = live.answers[entry.id], known.matches(entry), case .sent = known.answer
     else { return nil }
     return known.at
   }
@@ -533,7 +555,7 @@ import MailDomain
   /// Whether the provider is known to have this message while the stored row still waits for
   /// that answer. Returning or deleting it then could send it twice or lose its receipt.
   private func isAccepted(_ entry: OutboxEntry) -> Bool {
-    guard let known = live.answers[entry.id], known.entry.matches(entry) else { return false }
+    guard let known = live.answers[entry.id], known.matches(entry) else { return false }
     return switch known.answer {
     case .accepted, .sent: true
     case .failed, .queued, .unknown: false
@@ -543,7 +565,7 @@ import MailDomain
   /// Whether the provider is known not to have this message, while the stored row still waits for
   /// that answer.
   func isRefused(_ entry: OutboxEntry) -> Bool {
-    guard let known = live.answers[entry.id], known.entry.matches(entry) else { return false }
+    guard let known = live.answers[entry.id], known.matches(entry) else { return false }
     return known.answer.isRefusal
   }
 
@@ -891,7 +913,7 @@ import MailDomain
     _ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool
   ) async throws {
     let at = confirmedAt(entry) ?? now().rounded(.down)
-    live.answers[entry.id] = (entry, answer, at)
+    live.answers[entry.id] = Answer(answer, to: entry, at: at)
     if case .sent(let message) = answer,
       let key = replaced.first(where: { $0.value.original.matches(entry) })?.key
     {
