@@ -281,6 +281,15 @@ import Testing
       let adopted = opened(try #require(try store.saved().connections.first), in: store)
       #expect(adopted.epoch == "adopted")
       #expect(try await access.invitationEvents(beside: adopted)[mailbox.id]?.files == files)
+      // The deletion of the account was refused, so its mailboxes and their files stay.
+      try store.recordRemoval(.deletion)
+      store.forgetMailboxAccess()
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.invitationEvents(beside: adopted)
+      }
+      try store.recordRemoval(nil)
+      let kept = opened(try #require(try store.saved().connections.first), in: store)
+      #expect(try await access.invitationEvents(beside: kept)[mailbox.id]?.files == files)
       // What was read before the mailbox was removed is not written once it is connected again.
       try await store.forgetConnection(mailbox.id)
       let again = opened(try #require(try store.saved().connections.first), in: store)

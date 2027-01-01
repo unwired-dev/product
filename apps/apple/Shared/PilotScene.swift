@@ -323,16 +323,20 @@ import SwiftUI
     }
 
     private var calendars: (account: MailboxScope.Account, model: Calendars)?
+    /// Stays when the deletion of the account is refused, because it knows what it could not record.
+    private var invitations: InvitationCalendar?
 
     /// One for the account, whichever mailboxes it has. A new one would judge how old its events are
     /// by the device's clock.
     func calendars(for account: MailboxScope.Account) -> Calendars? {
       if let calendars, calendars.account == account { return calendars.model }
-      guard let operations = try? adapter?.calendars(account: account),
-        let events = try? adapter?.invitationEvents(account: account)
+      guard let adapter, let operations = try? adapter.calendars(account: account)
       else { return nil }
-      let model = Calendars(
-        operations, invitations: InvitationCalendar(AppleDeviceCalendars(), store: events))
+      let invitations =
+        invitations
+        ?? InvitationCalendar(AppleDeviceCalendars(), store: adapter.invitationEvents)
+      self.invitations = invitations
+      let model = Calendars(operations, invitations: invitations)
       calendars = (account, model)
       return model
     }
@@ -447,6 +451,7 @@ import SwiftUI
         reading = nil
         writing = nil
         calendars = nil
+        if case .signedOut = state { invitations = nil }
         assistance?.retire()
         assistance = nil
         return

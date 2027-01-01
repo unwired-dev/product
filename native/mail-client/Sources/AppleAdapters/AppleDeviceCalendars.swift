@@ -4,18 +4,20 @@ import MailDomain
 import PrivateInbox
 
 extension AppleSession {
-  public func invitationEvents(account: MailboxScope.Account) throws -> some InvitationEventStore {
-    try read { AppleInvitationEvents(access: try vault.calendars(account: account.id)) }
-  }
+  /// For whichever account a mailbox is of.
+  public var invitationEvents: some InvitationEventStore { AppleInvitationEvents(vault: vault) }
 }
 
 @MainActor private struct AppleInvitationEvents: InvitationEventStore {
-  let access: CalendarAccess
+  let vault: SessionVault
 
   func invitationEvents(beside mailbox: MailboxScope) async throws
     -> [String: StoredInvitationEvents]
   {
-    do { return try await access.invitationEvents(beside: Self.mailbox(mailbox)) } catch {
+    do {
+      return try await vault.calendars(account: mailbox.account.id)
+        .invitationEvents(beside: Self.mailbox(mailbox))
+    } catch {
       throw AppleSession.sessionFailure(error)
     }
   }
@@ -25,7 +27,7 @@ extension AppleSession {
     expected: Int
   ) async throws -> Int {
     do {
-      return try await access.saveInvitationEvents(
+      return try await vault.calendars(account: mailbox.account.id).saveInvitationEvents(
         document, of: id, files: files, beside: Self.mailbox(mailbox), expected: expected)
     } catch { throw AppleSession.sessionFailure(error) }
   }
