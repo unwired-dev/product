@@ -2,12 +2,22 @@ import Foundation
 
 /// A calendar of this device, from any account the person added to it.
 public struct DeviceCalendar: Identifiable, Hashable, Sendable {
+  /// Two accounts can have the same name, and each a calendar with the same title.
+  public struct Account: Hashable, Sendable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+      self.id = id
+      self.name = name
+    }
+  }
+
   public let id: String
   public let title: String
-  /// The account it belongs to. Two accounts can each have a calendar with the same title.
-  public let account: String
+  public let account: Account
 
-  public init(id: String, title: String, account: String) {
+  public init(id: String, title: String, account: Account) {
     self.id = id
     self.title = title
     self.account = account

@@ -65,7 +65,9 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
 
   private static func calendar(_ calendar: EKCalendar) -> DeviceCalendar {
     DeviceCalendar(
-      id: calendar.calendarIdentifier, title: calendar.title, account: calendar.source?.title ?? "")
+      id: calendar.calendarIdentifier, title: calendar.title,
+      account: .init(
+        id: calendar.source?.sourceIdentifier ?? "", name: calendar.source?.title ?? ""))
   }
 
   public func add<Record: Sendable>(

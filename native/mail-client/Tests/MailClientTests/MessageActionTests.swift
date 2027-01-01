@@ -3878,9 +3878,28 @@ func anOlderInvitationIsNotAdded(answer: String) async throws {
   await letters.answered(answer)
   await addition.add(reader, in: calendar, for: scene)
   let readable = answer.contains("sequence")
-  #expect(addition.state == (readable ? nil : .failed(.unfinished)))
+  #expect(addition.state == (readable ? .older : .failed(.unfinished)))
   #expect(addition.choice == nil && !addition.busy)
   #expect(await device.events.isEmpty)
+}
+
+/// The status of a forwarded copy only says that another address was invited.
+@Test(.hangLimit) @MainActor
+func aForwardedOlderInvitationIsNotOffered() async throws {
+  let (reader, scene, letters, observing) = try await openInvitation(
+    invitation.replacing("from@example.org", with: "lee@example.org"))
+  defer { observing.cancel() }
+  let calendar = InvitationCalendar(
+    ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
+  let addition = InvitationAddition { _ in }
+  await addition.refresh(reader, in: calendar, for: scene)
+  #expect(addition.state == .place(.nowhere))
+  await letters.answered(
+    #"{"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted","at":1793613120000,"message":"m2"}"#
+  )
+  await addition.refresh(reader, in: calendar, for: scene)
+  #expect(addition.state == .older)
+  #expect(addition.notice(organizer: "Pat", catalog: shippedCatalog()) == nil)
 }
 
 /// A newer version of the app can record more. Losing that would lose what was added.
@@ -3899,7 +3918,7 @@ func recordsThatCannotBeReadAddNothing(_ kind: String) async throws {
   let store = ScenarioInvitationEvents([id: (1, document)])
   let calendar = InvitationCalendar(device, store: store)
   let addition = InvitationAddition { _ in }
-  await addition.refresh(reader, in: calendar)
+  await addition.refresh(reader, in: calendar, for: scene)
   #expect(addition.state == nil)
   await addition.begin(reader, in: calendar, for: scene)
   #expect(addition.choice == nil && addition.state == .failed(.unfinished))
@@ -3948,14 +3967,14 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   let refusing = ScenarioDeviceCalendars(.refused)
   var calendar = InvitationCalendar(refusing, store: store)
   var addition = InvitationAddition { spoken.append($0) }
-  await addition.refresh(reader, in: calendar)
+  await addition.refresh(reader, in: calendar, for: scene)
   #expect(await refusing.access() == .undecided)
   #expect(title(addition) == "Not in your calendars")
   await addition.begin(reader, in: calendar, for: scene)
   #expect(addition.choice == nil && title(addition) == "Unwired can’t use your calendars")
   #expect(spoken.last?.hasPrefix("Unwired can’t use your calendars") == true)
   await refusing.set(.on)
-  await addition.refresh(reader, in: calendar)
+  await addition.refresh(reader, in: calendar, for: scene)
   #expect(title(addition) == "Not in your calendars")
 
   // Cancel adds nothing. Two calendars have the same title, so the account tells them apart.
@@ -3967,7 +3986,7 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   // Settings can take the access away while the calendars are on the screen.
   await addition.begin(reader, in: calendar, for: scene)
   await refusing.set(.off)
-  await addition.refresh(reader, in: calendar)
+  await addition.refresh(reader, in: calendar, for: scene)
   #expect(addition.choice == nil && title(addition) == "Unwired can’t use your calendars")
 
   // Without a calendar that takes events, none failed to save one. Try Again looks again.
@@ -3987,6 +4006,16 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   #expect(title(addition) == "Couldn’t add to “Work”")
   #expect(await removed.events.isEmpty)
 
+  // The calendar that did not save the event can be gone by the time of Try Again.
+  let leaving = ScenarioDeviceCalendars(.unsaved)
+  calendar = InvitationCalendar(leaving, store: store)
+  await addition.begin(reader, in: calendar, for: scene)
+  await addition.add(reader, in: calendar, for: scene)
+  #expect(title(addition) == "Couldn’t add the event")
+  await leaving.setWritable(false)
+  await addition.retry(reader, in: calendar, for: scene)
+  #expect(title(addition) == "Couldn’t add to “Work”")
+
   // Try Again adds to the calendar that was chosen, without asking once more.
   let failing = ScenarioDeviceCalendars(.unsaved)
   calendar = InvitationCalendar(failing, store: store)
@@ -3995,7 +4024,7 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   addition.choice?.selected = "home"
   await addition.add(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add the event")
-  await addition.refresh(reader, in: calendar)
+  await addition.refresh(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add the event")
   // An event that cannot be recorded would be added twice, so it is taken back.
   await store.refuse(after: 1)
@@ -4008,13 +4037,13 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   // Once the record cannot be read, nothing tells that the event is still there.
   let mailbox = try #require(reader.context).scope.connection.id.rawValue
   let unreadable = ScenarioInvitationEvents([mailbox: (1, "damaged")])
-  await addition.refresh(reader, in: InvitationCalendar(failing, store: unreadable))
+  await addition.refresh(reader, in: InvitationCalendar(failing, store: unreadable), for: scene)
   #expect(title(addition) == nil)
   // While its account is turned off the event can be there, so none is claimed and none is added.
-  await addition.refresh(reader, in: calendar)
+  await addition.refresh(reader, in: calendar, for: scene)
   #expect(title(addition) == "In your Home calendar")
   await failing.lose(try #require(await failing.events.first?.key))
-  await addition.refresh(reader, in: calendar)
+  await addition.refresh(reader, in: calendar, for: scene)
   #expect(title(addition) == nil)
   await addition.begin(reader, in: calendar, for: scene)
   #expect(addition.choice == nil && title(addition) == "Couldn’t add the event")

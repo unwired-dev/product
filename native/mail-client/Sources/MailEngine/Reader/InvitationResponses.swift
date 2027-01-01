@@ -181,9 +181,13 @@ extension OutboxProcessor {
   /// Whether a newer version of the meeting was answered. Throws when that cannot be told now.
   public func answeredNewer(_ reader: MessageReader) async throws -> Bool {
     guard let context = reader.context, let event = reader.invitation else { return false }
-    if try await latestAnswer(to: event, in: context, after: event.sequence) != nil { return true }
-    guard let sender = try vault.sender(context.scope.connection.id) else { return false }
-    return newer(than: event, in: try await waiting(event, in: context, from: sender)) != nil
+    // A response is saved before it leaves the Outbox, so the Outbox is read first.
+    if let sender = try vault.sender(context.scope.connection.id),
+      newer(than: event, in: try await waiting(event, in: context, from: sender)) != nil
+    {
+      return true
+    }
+    return try await latestAnswer(to: event, in: context, after: event.sequence) != nil
   }
 
   /// The responses to the meeting that the Outbox keeps.

@@ -198,7 +198,7 @@ final class PilotInvitationTests: XCTestCase {
     XCTAssertTrue(confirm.waitForExistence(timeout: 10))
     // iPad's sidebar has a Calendar too, without a value.
     let calendars = app.buttons.matching(
-      NSPredicate(format: "label == 'Calendar' AND value.length > 0")
+      NSPredicate(format: "label == 'Calendar' AND value LIKE '?*'")
     ).firstMatch
     XCTAssertNotEqual(calendars.value as? String, chosen)
     calendars.tap()

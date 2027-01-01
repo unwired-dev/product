@@ -365,8 +365,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   ambiguous invitation, one that cannot be read, and one from a removed mailbox have no section.
 - Only **Add to Calendar…** asks for access to the device's calendars, the first time. Then a sheet
   on iPhone, or a popover on iPad and Mac, shows the meeting and the calendars that take events,
-  under their accounts, with the device's default chosen. **Add** adds the meeting, and **Cancel**
-  adds nothing. Neither sends a response, and responding adds nothing.
+  under their accounts, with the device's default chosen. Accounts with one name each have their own
+  heading, as in the Calendar app. **Add** adds the meeting, and **Cancel** adds nothing. Neither
+  sends a response, and responding adds nothing.
 - The app needs full access, because write-only access can neither list calendars nor find an event
   again. Without it the section reads **Unwired can’t use your calendars** and opens Settings.
 - After **Add** the section reads **In your {calendar} calendar**, or **Already in your {calendar}

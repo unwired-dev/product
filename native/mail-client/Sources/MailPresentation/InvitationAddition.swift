@@ -11,6 +11,8 @@ extension EnvironmentValues {
 /// Whether the open invitation is in a calendar of this device, and the addition under way.
 @Observable final class InvitationAddition {
   enum State: Equatable {
+    /// A newer version of the meeting was answered, so this one is not offered.
+    case older
     case place(InvitationCalendar.Place)
     /// The chosen calendar was removed or takes no events.
     case unavailable(calendar: String)
@@ -28,6 +30,7 @@ extension EnvironmentValues {
   struct Choice {
     let calendars: [DeviceCalendar]
     var selected: DeviceCalendar.ID
+    var calendar: DeviceCalendar? { calendars.first { $0.id == selected } }
   }
 
   private(set) var state: State?
@@ -36,28 +39,35 @@ extension EnvironmentValues {
   @ObservationIgnored private var changed = false
   var choice: Choice?
   /// The calendar that did not save the event, for Try Again.
-  @ObservationIgnored private var refused: DeviceCalendar.ID?
+  @ObservationIgnored private var refused: DeviceCalendar?
   @ObservationIgnored private let announce: (String) -> Void
 
   init(announce: @escaping (String) -> Void = InvitationResponse.announcement) {
     self.announce = announce
   }
 
-  func follow(_ reader: MessageReader, in calendar: InvitationCalendar?) async {
+  func follow(
+    _ reader: MessageReader, in calendar: InvitationCalendar?, for host: any InvitationHost
+  ) async {
     guard let calendar else { return }
     let changes = await calendar.changes()
-    await refresh(reader, in: calendar)
-    for await _ in changes { await refresh(reader, in: calendar) }
+    await refresh(reader, in: calendar, for: host)
+    for await _ in changes { await refresh(reader, in: calendar, for: host) }
   }
 
   /// A failure stays until the meeting is in a calendar or the person acts again.
-  func refresh(_ reader: MessageReader, in calendar: InvitationCalendar) async {
+  func refresh(
+    _ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost
+  ) async {
     guard !busy else { return changed = true }
     let place = try? await calendar.place(of: reader)
+    // Also for a copy that someone forwarded, whose status says nothing about answers.
+    let older = try? await host.outbox?.answeredNewer(reader)
     guard !Task.isCancelled else { return }
     guard !busy else { return changed = true }
     // The person can no longer choose, such as after Settings took the access away.
-    if place != .nowhere { choice = nil }
+    if place != .nowhere || older == true { choice = nil }
+    if older == true { return state = .older }
     // What cannot be read says nothing, neither that the meeting is in a calendar nor that it is
     // in none.
     guard let place else {
@@ -67,7 +77,7 @@ extension EnvironmentValues {
     if place == .nowhere {
       switch state {
       case .failed, .unavailable: return
-      case nil, .place: break
+      case nil, .older, .place: break
       }
     }
     state = .place(place)
@@ -98,25 +108,24 @@ extension EnvironmentValues {
   func add(_ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost)
     async
   {
-    guard !busy, let id = choice?.selected ?? refused, let invitation = reader.invitation else {
-      return
-    }
-    let name = choice?.calendars.first { $0.id == id }?.title
+    guard !busy, let chosen = choice?.calendar ?? refused, let invitation = reader.invitation
+    else { return }
     choice = nil
     refused = nil
     await act(on: reader, in: calendar, for: host) {
       do {
         // A newer version can have been answered since the card was read, which then says so.
-        if try await host.outbox?.answeredNewer(reader) == true { return nil }
+        if try await host.outbox?.answeredNewer(reader) == true { return .older }
         return .place(
           try await calendar.add(
-            reader, titled: invitation.summary ?? host.catalog.text("invitation.untitled"), to: id))
+            reader, titled: invitation.summary ?? host.catalog.text("invitation.untitled"),
+            to: chosen.id))
       } catch DeviceCalendarFailure.accessOff {
         return .place(.accessOff)
       } catch DeviceCalendarFailure.calendarUnavailable {
-        return name.map(State.unavailable) ?? .failed(.unsaved)
+        return .unavailable(calendar: chosen.title)
       } catch {
-        self.refused = id
+        self.refused = chosen
         return .failed(error as? DeviceCalendarFailure == .notSaved ? .unsaved : .unfinished)
       }
     }
@@ -155,7 +164,7 @@ extension EnvironmentValues {
         announce(notice.spoken(host.catalog))
       }
     }
-    if changed { await refresh(reader, in: calendar) }
+    if changed { await refresh(reader, in: calendar, for: host) }
   }
 
   func notice(organizer: String, catalog: InterfaceCatalog) -> InvitationNotice? {
@@ -163,7 +172,7 @@ extension EnvironmentValues {
       catalog.text("invitation.calendar." + key, values: values)
     }
     return switch state {
-    case nil: nil
+    case nil, .older: nil
     case .place(.nowhere):
       .init("calendar.badge.plus", .accent, text("absent"), text("absentDetail"))
     case .place(.accessOff):
@@ -315,9 +324,9 @@ struct InvitationCalendarPrompt: View {
           .frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
         Menu {
           // A picker in a menu drops the titles of its sections.
-          ForEach(accounts, id: \.name) { account in
+          ForEach(accounts, id: \.account) { account, calendars in
             Section(account.name) {
-              ForEach(account.calendars) { calendar in
+              ForEach(calendars) { calendar in
                 Toggle(
                   calendar.title,
                   isOn: Binding(
@@ -340,15 +349,14 @@ struct InvitationCalendarPrompt: View {
     #endif
   }
 
-  private var chosen: String {
-    choice.calendars.first { $0.id == choice.selected }?.title ?? ""
-  }
+  private var chosen: String { choice.calendar?.title ?? "" }
 
-  /// Two accounts can each have a calendar with the same title.
-  private var accounts: [(name: String, calendars: [DeviceCalendar])] {
+  private var accounts: [(account: DeviceCalendar.Account, calendars: [DeviceCalendar])] {
     let order = KeyPathComparator(\DeviceCalendar.title, comparator: .localizedStandard)
     return Dictionary(grouping: choice.calendars.sorted(using: order), by: \.account)
-      .sorted(using: KeyPathComparator(\.key, comparator: .localizedStandard))
+      .sorted(using: [
+        KeyPathComparator(\.key.name, comparator: .localizedStandard), KeyPathComparator(\.key.id),
+      ])
       .map { ($0.key, $0.value) }
   }
 }
@@ -375,7 +383,7 @@ struct InvitationCalendarPrompt: View {
   /// SwiftUI's pop-up is as wide as its longest calendar, and takes no shape, menu width, title
   /// weight or text color.
   private struct CalendarPopUp: NSViewRepresentable {
-    let accounts: [(name: String, calendars: [DeviceCalendar])]
+    let accounts: [(account: DeviceCalendar.Account, calendars: [DeviceCalendar])]
     let label: String
     @Binding var selected: DeviceCalendar.ID
 
@@ -422,12 +430,12 @@ struct InvitationCalendarPrompt: View {
 
     func makeNSView(context: Context) -> NSPopUpButton {
       let scheme = context.environment.colorScheme
-      let items = accounts.flatMap { account in
+      let items = accounts.flatMap { account, calendars in
         let heading = NSMenuItem.sectionHeader(title: account.name)
         heading.attributedTitle = Self.title(
           account.name, color: NSColor(MailColors(scheme: scheme).menuHeading))
         return [heading]
-          + account.calendars.map {
+          + calendars.map {
             let item = NSMenuItem(title: $0.title, action: nil, keyEquivalent: "")
             item.representedObject = $0.id
             item.attributedTitle = Self.title($0.title, color: Self.ink)

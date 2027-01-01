@@ -11,9 +11,9 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   }
 
   public static let calendars = [
-    DeviceCalendar(id: "work", title: "Work", account: "iCloud"),
-    DeviceCalendar(id: "home", title: "Home", account: "iCloud"),
-    DeviceCalendar(id: "shared", title: "Work", account: "Northwind"),
+    DeviceCalendar(id: "work", title: "Work", account: .init(id: "icloud", name: "iCloud")),
+    DeviceCalendar(id: "home", title: "Home", account: .init(id: "icloud", name: "iCloud")),
+    DeviceCalendar(id: "shared", title: "Work", account: .init(id: "northwind", name: "Northwind")),
   ]
 
   private var state: State
@@ -71,7 +71,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     record: @Sendable (DeviceEvent.ID) async throws -> Record
   ) async throws -> (event: DeviceEvent.ID, record: Record) {
     guard permission == .on else { throw DeviceCalendarFailure.accessOff }
-    guard state != .readOnly, Self.calendars.contains(where: { $0.id == calendar }) else {
+    guard state != .readOnly, writable.contains(where: { $0.id == calendar }) else {
       throw DeviceCalendarFailure.calendarUnavailable
     }
     count += 1
