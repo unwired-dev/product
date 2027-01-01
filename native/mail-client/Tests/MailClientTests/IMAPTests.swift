@@ -1393,6 +1393,29 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(await store.changes == ["copy", "delete 3"])
 }
 
+// The server renumbers the folder before the connection returns, so the copy can still be there.
+// Undo says that it cannot return the message, and does not pass over it.
+@Test func imapUndoReportsACopyWhoseFolderWasRenumbered() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.expunge(3, in: "INBOX")
+  await store.resetArchive()
+  try await worker.reconnect()
+  let refusals = Mutex(0)
+  #expect(
+    try await worker.undo(undo, in: inbox) { refusals.withLock { $0 += 1 } } == 1)
+  try await worker.reconnect()
+  #expect(refusals.withLock { $0 } == 1)
+  #expect(await store.changes == ["copy", "delete 3"])
+}
+
 @Test func imapExpungeCanSucceedWithoutRemovingTheSource() async throws {
   let store = IMAPFixture()
   await store.useCopy()

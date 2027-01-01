@@ -239,7 +239,8 @@ extension IMAPReader {
   }
 
   /// Whether the copy that the server confirmed is still live in its folder. Nil proves neither,
-  /// such as after the folder was renumbered.
+  /// such as after the folder was renumbered. Once the source is gone, only false means that the
+  /// message is gone too. Undo of any other copy reports it if it cannot return it.
   private func holds(_ copy: IMAPState.Copy, in folder: String, _ session: Session)
     async throws -> Bool?
   {
@@ -267,7 +268,7 @@ extension IMAPReader {
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
       guard let current = reply.flags.first(where: { $0.uid == source.uid }) else {
-        return try await holds(copy, in: destination, session) == true ? .applied(copy) : .absent
+        return try await holds(copy, in: destination, session) == false ? .absent : .applied(copy)
       }
       if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) {
         throw MailboxFailure.unavailable
@@ -294,7 +295,7 @@ extension IMAPReader {
       }
       let protectDrafts = item.action.kind == .spam || item.spamUndo == true
       var destinationValid = true
-      // Only `destinationValid` allows another deletion. A live copy proves the move by itself.
+      // Only `destinationValid` allows another deletion. It says nothing about the copy.
       var live: Bool?
       if let destination = item.action.destination {
         let listing = try await session.listing()
@@ -322,7 +323,7 @@ extension IMAPReader {
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
       guard let source = try await flags(message.uid) else {
-        return live == true ? .applied(item.copied) : .absent
+        return item.copied == nil || live == false ? .absent : .applied(item.copied)
       }
       let draft = protectDrafts && source.contains { $0.lowercased() == "\\draft" }
       if draft {
