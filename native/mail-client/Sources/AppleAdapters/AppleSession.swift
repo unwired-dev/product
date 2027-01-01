@@ -216,8 +216,8 @@ import PrivateInbox
     }
   }
   public func pauseSetup(_ reason: String) throws { try read { try vault.pauseSetup(reason) } }
-  public func removeMailbox(_ id: MailboxScope.Connection.ID) async throws {
-    try await run { try await vault.removeMailbox(id.rawValue) }
+  public func removeMailbox(_ id: MailboxScope.Connection.ID, pending: Bool) async throws {
+    try await run { try await vault.removeMailbox(id.rawValue, pending: pending) }
   }
 
   public func removalIdentity() throws -> (

@@ -431,22 +431,34 @@ extension IMAPLogin {
     }
   }
 
-  /// Whether a Pending Device still has to finish a confirmed removal. Call it inside a command.
-  private func holdsConfirmedRemoval() async throws -> Bool {
+  /// The confirmed removals of a Pending Device. Call it inside a command.
+  private func readPendingRemovals() async throws -> [ConfirmedRemoval] {
     do {
-      let (document, removable) = try await vault.pendingDrafts()
-      return try DraftDocument.removals(in: document).contains(where: removable.contains)
-    } catch DraftFailure.invalid {
-      // A damaged record never opens again.
-      return !vault.unfinishedRemovals.isEmpty
+      vault.unfinishedRemovals = try await vault.pendingRemovals()
+      vault.removalsUnread = false
+    } catch {
+      vault.removalsUnread = true
+      // A damaged record never opens again, so what this launch knows is all there is.
+      guard case DraftFailure.invalid = error else { throw error }
     }
+    return vault.unfinishedRemovals
   }
 
+  /// A Pending Device finishes its own here too, because another device can admit it at any time,
+  /// which opens the mailboxes that are still saved.
   private func finish(_ removals: [ConfirmedRemoval]) async throws {
     guard case .account(let account) = try vault.state() else { return }
+    let pending = account.pendingDevice
+    let named =
+      pending
+      ? try await readPendingRemovals()
+      : removals.filter { account.mailboxes.contains(where: $0.names) }
     var failure: (any Error)?
-    for removal in removals where account.mailboxes.contains(where: removal.names) {
-      do { try await vault.removeMailbox(removal.connection) } catch {
+    for removal in named {
+      do {
+        try await vault.removeMailbox(removal.connection, pending: pending)
+        vault.unfinishedRemovals.removeAll { $0 == removal }
+      } catch {
         if Self.endsAccess(error) { throw error }
         failure = error
       }
@@ -581,7 +593,7 @@ extension IMAPLogin {
     return try await perform(interrupting: true) { _ in
       guard let mailbox = try connected(connection, for: account) else { return try vault.state() }
       guard mailbox.epoch == reviewed.epoch else { throw DraftFailure.stale }
-      do { try await vault.removeMailbox(connection) } catch {
+      do { try await vault.removeMailbox(connection, pending: false) } catch {
         // The removal can be saved before a later step fails. Restoration finishes that step.
         guard !Self.endsAccess(error), try connected(connection, for: account) == nil else {
           throw error
@@ -607,8 +619,10 @@ extension IMAPLogin {
       let identity = try vault.removalIdentity()
       if case .account = state, identity.pending {
         // The purge deletes the only record of it, which only a Trusted Device can publish.
-        let unfinished = try await holdsConfirmedRemoval()
-        guard !identity.unpublished, !unfinished else { throw SessionFailure.removalUnpublished }
+        try await finish(confirmed)
+        guard try !vault.removalIdentity().unpublished else {
+          throw SessionFailure.removalUnpublished
+        }
       }
       if identity.provider == .google {
         try await vault.renewGoogle()

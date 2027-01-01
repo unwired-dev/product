@@ -1667,9 +1667,10 @@ func aPendingDeviceKeepsARemovalTheOthersDoNotKnowOf(confirmedOnly: Bool) async 
   // A new launch knows only what is saved.
   let (reopened, _, relaunched) = fixture.device(
     reopening: store, cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
-  _ = try await relaunched.restore()
   await #expect(throws: SessionFailure.removalUnpublished) { try await relaunched.signOut() }
-  #expect(try reopened.saved().product?.pending == true)
+  let kept = try reopened.saved()
+  #expect(kept.product?.pending == true)
+  #expect(kept.connections.isEmpty && kept.mailboxRemovals?.count == 1)
 
   var left: SavedRegistration?
   fixture.onRequest = { path in
@@ -1679,6 +1680,62 @@ func aPendingDeviceKeepsARemovalTheOthersDoNotKnowOf(confirmedOnly: Bool) async 
   #expect(try await relaunched.signOut() == .signedOut(.signOut))
   let registration = try #require(left)
   #expect(registration.connections.isEmpty && !registration.mailboxRemovalPending)
+}
+
+/// Another device admits this one before its next launch, which knows of the confirmed removal only
+/// from what is saved, or cannot read it at first. Nothing signs out.
+@Test(arguments: [false, true]) @MainActor
+func anAdmittedDeviceDoesNotReopenAConfirmedRemoval(locked: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let recovery = try #require(store.publishedVault().recoveryKey.map { try RecoveryKey(bytes: $0) })
+  let (_, _, other) = fixture.device()
+  _ = try await other.signIn(.google)
+  _ = try await other.synchronize(.recover(recovery.display), for: account)
+
+  // A confirmed removal that can be read would finish before the device enrolls again.
+  try store.keys.remove(store.deviceKeyAccount(account.id))
+  unlocked.withLock { $0 = false }
+  _ = try? await SessionCoordinator(adapter).synchronize(for: account)
+  let pending = try store.saved()
+  #expect(pending.product?.pending == true && pending.connections.count == 1)
+  let code = try #require(adapter.backupPrompt(account: account).enrollment)
+  _ = try await other.synchronize(
+    .approve(request: #require(pending.product?.trustedDeviceId), code: code), for: account)
+
+  unlocked.withLock { $0 = !locked }
+  let imap = ControlledImap()
+  let (reopened, _, relaunched) = fixture.device(
+    reopening: store, cache: cache, imap: imap, smtp: ControlledSmtp())
+  guard case .account(var opened) = try await relaunched.restore() else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!opened.pendingDevice)
+  if locked {
+    #expect(opened.mailboxes.count == 1 && opened.removalNotice == "mailboxes.removal.unread")
+    unlocked.withLock { $0 = true }
+    guard case .account(let finished) = try await relaunched.finishRemoval(for: account) else {
+      Issue.record("Missing account")
+      return
+    }
+    opened = finished
+  } else {
+    #expect(imap.requests().isEmpty)
+  }
+  #expect(opened.mailboxes.isEmpty && opened.removalNotice == nil)
+  let saved = try reopened.saved()
+  #expect(saved.connections.isEmpty && !saved.mailboxRemovalPending)
 }
 
 /// The Keychain is read again in the background after an unlock. Until then a read on the main

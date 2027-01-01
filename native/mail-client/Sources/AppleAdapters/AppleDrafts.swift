@@ -79,13 +79,11 @@ extension AppleSession {
     }
   }
 
-  public func pendingDrafts() async throws -> (document: String?, removable: [ConfirmedRemoval]) {
+  public func pendingRemovals() async throws -> [ConfirmedRemoval] {
     do {
-      let (document, mailboxes) = try await vault.pendingDrafts()
-      return (
-        document,
-        try mailboxes.map { .init(connection: try Self.connection($0.id), epoch: $0.epoch) }
-      )
+      return try await vault.pendingRemovals().map {
+        .init(connection: try Self.connection($0.connection), epoch: $0.epoch)
+      }
     } catch PrivateInboxError.invalidStore { throw DraftFailure.invalid } catch {
       throw Self.sessionFailure(error)
     }

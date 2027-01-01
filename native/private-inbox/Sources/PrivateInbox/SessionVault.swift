@@ -87,17 +87,31 @@ import Foundation
     try DraftAccess(store: store, gate: gate, account: account)
   }
 
-  /// A Pending Device may not open its Drafts, but their record can hold a mailbox removal that it
-  /// must keep. Call it inside a command.
-  public func pendingDrafts() async throws -> (
-    document: String?, mailboxes: [(id: String, epoch: String)]
-  ) {
-    let saved = try store.saved()
-    guard store.mailCache != nil, saved.product?.pending == true else { return (nil, []) }
-    let (_, opened) = try await store.draftWork(pending: true) {
-      try $0.openDraftDocument(owner: $1)
+  /// The confirmed removals of the mailboxes still saved on a Pending Device, which may not open its
+  /// Drafts, so nothing else of their record leaves the vault. Call it inside a command.
+  public func pendingRemovals() async throws -> [(connection: String, epoch: String)] {
+    struct Record: Decodable {
+      struct Removal: Decodable {
+        let connection: String
+        let epoch: String?
+      }
+      let version: Int
+      let mailboxRemovals: [Removal]?
     }
-    return (opened.document, saved.connections.map { ($0.id, $0.epoch ?? "legacy") })
+    guard store.mailCache != nil, try store.saved().product?.pending == true else { return [] }
+    let (_, removals) = try await store.draftWork(pending: true) { cache, owner in
+      guard let document = try cache.openDraftDocument(owner: owner).document else {
+        return [(String, String?)]()
+      }
+      // What is stored is intact, so a later version may read it.
+      guard let record = try? JSONDecoder().decode(Record.self, from: Data(document.utf8)),
+        record.version == 1
+      else { throw PrivateInboxError.unavailable }
+      return (record.mailboxRemovals ?? []).map { ($0.connection, $0.epoch) }
+    }
+    return try store.saved().connections.map { ($0.id, $0.epoch ?? "legacy") }.filter { saved in
+      removals.contains { $0.0 == saved.0 && $0.1 == saved.1 }
+    }
   }
 
   public func downloads(account: String, clearing confirmed: PrivateInboxStore.Downloads? = nil)

@@ -1067,8 +1067,10 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 
   // Removes a connection from this Product Account: its credential and cached mail leave this
   // device, its synchronized descriptor is marked removed, and its Gmail mail is untouched.
-  func removeMailbox(_ id: String) async throws {
-    guard try saved().product?.pending != true else { throw RegistrationError.unavailable }
+  func removeMailbox(_ id: String, pending: Bool = false) async throws {
+    guard try (saved().product?.pending == true) == pending else {
+      throw RegistrationError.unavailable
+    }
     // Stop with its credential, but keep relay deletion behind the synchronized tombstone.
     let routeRemoval = try await unroute(id, deferRemoval: productSync != nil)
     var saved = try saved()

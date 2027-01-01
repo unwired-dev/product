@@ -105,9 +105,9 @@ public enum SessionState: Sendable, Equatable {
   /// Whether the last attempt to read the confirmed removals failed.
   var removalsUnread: Bool { get set }
   func drafts(account: MailboxScope.Account) throws -> any DraftOperations
-  /// The Drafts record of a Pending Device, which may not open its Drafts, and the removals that it
-  /// could confirm of the mailboxes saved here. `DraftFailure.invalid` means that it is damaged.
-  func pendingDrafts() async throws -> (document: String?, removable: [ConfirmedRemoval])
+  /// The confirmed removals of the mailboxes still saved on a Pending Device, whose state lists none.
+  /// `DraftFailure.invalid` means that their record is damaged.
+  func pendingRemovals() async throws -> [ConfirmedRemoval]
   func checkRevocation() async throws
   func beginRestoration() async
   /// While `work` waits for other commands, none of them waits for a provider.
@@ -132,7 +132,8 @@ public enum SessionState: Sendable, Equatable {
   func pauseSetup(_ reason: String) throws
   /// Deletes the mailbox's credential and saved mail here, and records its removal for the other
   /// devices until a synchronization publishes it.
-  func removeMailbox(_ id: MailboxScope.Connection.ID) async throws
+  /// `pending` finishes a confirmed removal on a Pending Device, which starts none.
+  func removeMailbox(_ id: MailboxScope.Connection.ID, pending: Bool) async throws
   /// `unpublished`: the other devices do not know yet that a mailbox was removed here.
   func removalIdentity() throws -> (
     provider: ProductProvider, appleLinked: Bool, pending: Bool, unpublished: Bool

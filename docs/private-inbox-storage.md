@@ -593,7 +593,9 @@ yet provide it.
 and excluded from backups. Draft access requires the signed-in, admitted Product
 Account with no removal under way; a save prepared for another account or a stale
 storage revision is refused.
-A pending device or an account being removed has no Drafts. Another account's
+A pending device or an account being removed has no Drafts. In the Swift clients a
+pending device reads only which of its saved mailboxes have a confirmed removal, so
+that it can finish that removal. Another account's
 document reads as empty, and its first save replaces it. A save whose encrypted
 file, with every Draft Asset file and composer recovery record still on the device,
 would exceed the **Outgoing Content Store**'s 100 MB limit is refused rather than evicting anything. An asset
