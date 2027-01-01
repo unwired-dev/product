@@ -363,6 +363,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   It reads **Not in your calendars** · _Adding doesn’t send a response._ and offers
   **Add to Calendar…**, whoever was invited and whatever was answered. A cancelled, older or
   ambiguous invitation, one that cannot be read, and one from a removed mailbox have no section.
+  A Gmail or Microsoft mailbox keeps one answer for all organizers that use one UID, so its card can
+  call another organizer's invitation older. The calendar section tells the organizers apart, and
+  still offers that meeting.
 - Only **Add to Calendar…** asks for access to the device's calendars, the first time. Then a sheet
   on iPhone, or a popover on iPad and Mac, shows the meeting and the calendars that take events,
   under their accounts, with the device's default chosen. Accounts with one name each have their own

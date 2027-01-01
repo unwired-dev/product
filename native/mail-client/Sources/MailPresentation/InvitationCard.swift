@@ -947,9 +947,9 @@ struct InvitationCard: View {
   #endif
 
   /// Only a meeting that can still take place, from a mailbox that is still here. Adding does not
-  /// depend on the response.
+  /// depend on the response, and `addition` itself leaves out a version that is not the newest.
   private func offersCalendar(_ event: MessageReader.Event) -> Bool {
-    guard !event.cancelled, !event.ambiguous, !older else { return false }
+    guard !event.cancelled, !event.ambiguous else { return false }
     // Until the status is read, a newer version can have been answered.
     guard response.status != nil || response.failure != nil else { return false }
     if response.failure == .mailbox { return false }

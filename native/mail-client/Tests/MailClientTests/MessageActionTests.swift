@@ -126,7 +126,10 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   private var lags = false
   private var older: MailboxDocument?
   func lag() { lags = true }
+  private(set) var remoteReads = 0
+  func readLocally() throws(MailboxFailure) -> MailboxDocument { try current() }
   func read() async throws(MailboxFailure) -> MailboxDocument {
+    remoteReads += 1
     if let older {
       self.older = nil
       return older
@@ -762,6 +765,39 @@ func followedInvitationReportsARefusedMailbox() async throws {
 }
 
 #if os(macOS)
+  /// The mailbox keeps one answer for both organizers, so the card calls this invitation older.
+  @Test(.hangLimit) @MainActor func theCardOffersAnotherOrganizersMeeting() async throws {
+    let (reader, scene, letters, observing) = try await openInvitation(invitation)
+    defer { observing.cancel() }
+    await letters.receive(invitation.replacing("pat@example.org", with: "sam@example.org"))
+    await letters.answered(
+      """
+      {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
+      "at":1793613120000,"message":"m2"}
+      """)
+    let device = ScenarioDeviceCalendars(.undecided)
+    let content = NSHostingView(
+      rootView: InvitationCard(
+        reader: reader, host: scene, mailbox: try #require(scene.readerMailbox), compact: false
+      ).frame(width: 600).environment(
+        \.invitationCalendar, InvitationCalendar(device, store: ScenarioInvitationEvents())))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = content
+    window.orderFront(nil)
+    // Only Add to Calendar… asks for access, and it ends the last row.
+    try await waitUntil {
+      content.layoutSubtreeIfNeeded()
+      for y in stride(from: 4, to: content.bounds.height, by: 12) {
+        try click(window, at: NSPoint(x: 540, y: y))
+      }
+      return await device.access() == .on
+    }
+  }
+
   @Test(.hangLimit, arguments: ["Work", String(repeating: "Engineering reviews ", count: 5)])
   @MainActor func theCalendarPickerStaysInItsPopover(title: String) async throws {
     let (reader, _, _, observing) = try await openInvitation(invitation)
@@ -781,6 +817,17 @@ func followedInvitationReportsARefusedMailbox() async throws {
     #expect(content.bounds.width == 300)
     #expect(content.convert(button.bounds, from: button).maxX <= 300 - MailSpacing.l)
     #expect(button.itemTitles.contains(title))
+  }
+
+  @MainActor private func click(_ window: NSWindow, at point: NSPoint) throws {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      window.sendEvent(
+        try #require(
+          NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+    }
   }
 
   @Test(.hangLimit) @MainActor func refusedGmailCardOffersSignIn() async throws {
@@ -807,15 +854,7 @@ func followedInvitationReportsARefusedMailbox() async throws {
     try await waitUntil {
       content.layoutSubtreeIfNeeded()
       for y in stride(from: 4, to: content.bounds.height, by: 12) where asked.isEmpty {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-          window.sendEvent(
-            try #require(
-              NSEvent.mouseEvent(
-                with: type, location: NSPoint(x: 40, y: y), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                pressure: 1)))
-        }
+        try click(window, at: NSPoint(x: 40, y: y))
       }
       return !asked.isEmpty
     }
@@ -3976,7 +4015,10 @@ func anAnswerToAnotherOrganizerKeepsTheOffer(another: Bool) async throws {
   let calendar = InvitationCalendar(
     ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
   let addition = InvitationAddition { _ in }
+  // The calendars can change often, also without a connection.
+  let reads = await letters.remoteReads
   await addition.refresh(reader, in: calendar, for: scene)
+  #expect(await letters.remoteReads == reads)
   #expect(addition.state == (another ? .place(.nowhere) : .older))
 }
 

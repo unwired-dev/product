@@ -74,8 +74,10 @@ extension MailboxScope.Connection {
 }
 
 extension MailboxStore {
-  func invitationHistory() async throws -> (MailboxDocument, [InvitationRecord]) {
-    let base = try await read()
+  func invitationHistory(locally: Bool = false) async throws -> (
+    MailboxDocument, [InvitationRecord]
+  ) {
+    let base = try await locally ? readLocally() : read()
     guard base.revision.scope == scope, let text = base.document,
       let fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       fields["version"] as? Int == 1
@@ -188,7 +190,7 @@ extension OutboxProcessor {
       return true
     }
     return try await latestAnswer(
-      to: event, in: context, after: event.sequence, organizers: true) != nil
+      to: event, in: context, after: event.sequence, forCalendar: true) != nil
   }
 
   /// The responses to the meeting that the Outbox keeps.
@@ -236,19 +238,20 @@ extension OutboxProcessor {
 
   /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID,
   /// and an answer whose organizer is not known counts only without one that is this meeting's.
-  /// `organizers` also tells them apart where the mailbox keeps one answer for all of them.
+  /// `forCalendar` also tells them apart where the mailbox keeps one answer for all of them. It asks
+  /// the backend nothing, because every change of the device's calendars looks again.
   private func latestAnswer(
     to event: Invitation, in context: MessageReader.Context, after sequence: Int = -1,
-    organizers: Bool = false
+    forCalendar: Bool = false
   ) async throws -> InvitationRecord? {
     let message = context.row.message.id, mailbox = context.worker.mailbox
-    var left = try await mailbox.invitationHistory().1.filter {
+    var left = try await mailbox.invitationHistory(locally: forCalendar).1.filter {
       $0.sequence > sequence && $0.matches(event, in: message)
     }
     while let sequence = left.map(\.sequence).max() {
       var unproven: InvitationRecord?
       for record in left where record.sequence == sequence {
-        if record.message == message || !organizers && context.row.imap == nil { return record }
+        if record.message == message || !forCalendar && context.row.imap == nil { return record }
         let organizer = try await organizer(of: record, in: mailbox)
         if organizer?.lowercased() == event.organizer.lowercased() { return record }
         if organizer == nil, unproven == nil { unproven = record }
