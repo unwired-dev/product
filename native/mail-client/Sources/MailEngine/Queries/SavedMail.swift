@@ -572,12 +572,14 @@ extension MailboxWorker {
     guard textsForgotten == forgotten else { return nil }
     // The search before this one can have read some of them.
     let batch = ids.filter { isUnread($0, retrying: retrying) }
-    var unreadable = [String](), gone = false
+    var unreadable = [String](), gone = Set<String>()
     let saves = bodySaves
     readingTexts = Set(batch)
     defer {
       readingTexts = []
       hold([:], unlessForgottenSince: textsForgotten)
+      // Another window can still list them, also when this search ends early.
+      bodiesGone(gone)
     }
     // Another operation on the mailbox, such as the list of a new search, waits for five at most.
     for start in stride(from: 0, to: batch.count, by: 5) {
@@ -597,13 +599,11 @@ extension MailboxWorker {
         guard current else { continue }
         switch text {
         case .unreadable: unreadable.append(id)
-        case .missing: gone = true
+        case .missing: gone.insert(id)
         case .read: break
         }
       }
     }
-    // Another window can still list one that is gone.
-    if gone { bodiesEvicted() }
     return unreadable
   }
 

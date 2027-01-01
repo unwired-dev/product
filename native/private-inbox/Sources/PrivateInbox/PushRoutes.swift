@@ -240,7 +240,8 @@ extension RegistrationStore {
     let body = try JSONSerialization.data(withJSONObject: [
       "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
     ])
-    let (status, data) = try await mailReply(connection.id, refuses: GmailTransport.refusesWatch) {
+    // A 403 can also refuse only the topic, for which an open search just reads its bodies again.
+    let (status, data) = try await mailReply(connection.id, refuses: GmailTransport.refuses) {
       try await provider.gmail(gmail, url: Self.watchURL, body: body)
     }
     guard status == 200, let watch = try? JSONDecoder().decode(Watch.self, from: data),

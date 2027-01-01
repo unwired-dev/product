@@ -315,14 +315,15 @@ extension MailboxWorker {
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
+    let saves = bodySaves
     let body = try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
       try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
     }
-    // The read removes a body that is damaged, which a search that lists it is not told. The text it
-    // read can be forgotten by now.
+    // The read removes a body that is damaged, and a search can still list it.
     if body == nil {
       forgetText(of: id)
-      bodiesEvicted()
+      if saves == bodySaves { _ = keep([id: .missing], unlessForgottenSince: textsForgotten) }
+      bodiesGone([id])
     }
     return body
   }

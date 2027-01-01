@@ -26,7 +26,8 @@ public actor SearchCoordinator {
 
   private enum Update: Sendable {
     case subscribe(Source)
-    case rescan(MailboxScope)
+    // The saved bodies of the messages in `gone` are, or any of them can have changed.
+    case rescan(MailboxScope, gone: Set<String>? = nil)
     // A search can list what it finds in the saved bodies it has read. It can still read `more`.
     // Those that `failed` it does not read again.
     case bodies(MailboxScope, more: Bool, failed: Set<String> = [])
@@ -1220,7 +1221,7 @@ extension SearchCoordinator {
             await source.worker.retainUnified(role, in: inbox)
           }
           if filter != nil {
-            await source.worker.observeBodies(in: inbox) { sink.yield(.rescan(scope)) }
+            await source.worker.observeBodies(in: inbox) { sink.yield(.rescan(scope, gone: $0)) }
           }
           group.addTask {
             for await snapshot in inbox.snapshots { sink.yield(.snapshot(snapshot)) }
@@ -1248,11 +1249,20 @@ extension SearchCoordinator {
           }
           reload = [scope]
         case .listed: reload = []
-        case .rescan(let scope):
+        case .rescan(let scope, let gone):
+          if let gone {
+            let rows = parts[scope]?.rows ?? []
+            guard
+              rows.contains(where: {
+                ($0.matchedBody || $0.savedBody == true) && gone.contains($0.id.message)
+              }) || gone.contains(where: { answers[scope]?.bodies[$0] == true })
+            else { continue }
+          } else {
+            parts[scope]?.scan?.bodies = nil
+            parts[scope]?.unreadBodies = nil
+          }
           changed = scope
           answers[scope]?.bodiesChanged = true
-          parts[scope]?.scan?.bodies = nil
-          parts[scope]?.unreadBodies = nil
           guard !usesSnapshot || holding?.scope == scope else { continue }
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):

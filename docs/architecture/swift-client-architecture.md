@@ -744,7 +744,9 @@ refusal of Microsoft's categories or import is not one. An open search of a mail
 read the text again.
 `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app right after. The
 text of a body that the cache no longer holds goes with the next search, and at once when the
-person clears the downloads (`downloadsCleared`). All mailboxes share the cache's
+person clears the downloads (`downloadsCleared`). A read that finds no body tells only the open
+searches that list that message (`bodiesGone`), and they keep what they know of the others: a search
+that cannot list the saved bodies would otherwise read them all again without end. All mailboxes share the cache's
 limit, so an open search also checks its bodies after another mailbox of the account saved one, and
 its next list after any attempt to save one (`BodyWrites`), such as one that failed or read ahead.
 Bodies read ahead are announced together once the pass ends or is stopped (`announceSavesAhead`). A

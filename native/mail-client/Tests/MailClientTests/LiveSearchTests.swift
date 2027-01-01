@@ -2111,12 +2111,42 @@ private final class TypingPause: Sendable {
     await window.close()
   }
 
-  enum Finder: CaseIterable { case reader, readerAfterFailedList, otherWindow }
+  // Without the list of the saved bodies, a search reads all of them, and finds those that are not
+  // there. That starts no other list, which would fail too.
+  @Test func aSearchThatCannotListTheSavedBodiesEnds() async throws {
+    let gmail = Gmail(count: 60, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    await gmail.failBodyLists(.max)
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.map(\.id.message) == ["1"]
+        && shown.last?.coverage.first?.searchPending == false
+    }
+    // The fixed sleep gives another list the time to start.
+    try await Task.sleep(for: .milliseconds(200))
+    let read = await gmail.bodyBatches.flatMap(\.self)
+    #expect(read.count == Set(read).count)
+    #expect(shown.last?.coverage.first?.searchPending == false)
+    await window.close()
+  }
+
+  enum Finder: CaseIterable { case reader, readerAfterFailedList, otherWindow, cancelledWindow }
   // The read for a reader removes a saved body that is damaged. Another window that could not list
   // the saved bodies has then forgotten the text, or finds itself that the body is gone.
   @Test(arguments: Finder.allCases)
   func aReadThatFindsNoSavedBodyEndsItsMatch(finder: Finder) async throws {
-    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let gmail = Gmail(count: 7, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -2138,14 +2168,25 @@ private final class TypingPause: Sendable {
     let row = try #require(
       try await worker.historyPage(0, in: other).first { $0.message.id == "1" })
     if finder == .otherWindow { await gmail.evictBody("1") }
-    if finder != .reader {
+    if finder == .readerAfterFailedList || finder == .otherWindow {
       await gmail.failBodyLists(2)
       let query = finder == .otherWindow ? "timetable" : "from:nobody timetable"
       let found = try await worker.saved(
         .inboxes, in: other, query: SavedQuery(query), pins: [])
       #expect(found.coverage.first?.bodyFailure == true && found.rows.isEmpty)
     }
-    if finder != .otherWindow {
+    if finder == .cancelledWindow {
+      await worker.forgetText(of: "1")
+      await gmail.evictBody("1")
+      // The search ends while it reads the next five.
+      let next = Gate()
+      await gmail.beforeBody(skipping: 1) { try await next.hold() }
+      let reading = Task { try await worker.readTexts((1...7).map(String.init)) }
+      await next.entered()
+      reading.cancel()
+      next.open()
+      await #expect(throws: (any Error).self) { try await reading.value }
+    } else if finder != .otherWindow {
       await gmail.evictBody("1")
       await gmail.failBody("1", .init(status: 503, body: ""))
       await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: other) }
@@ -2266,7 +2307,8 @@ private final class TypingPause: Sendable {
     }
     batch.open()
     _ = try await reading.value
-    #expect(Array(worker.texts.keys) == ["2"])
+    let read = worker.texts.filter { if case .read = $0.value { true } else { false } }
+    #expect(Array(read.keys) == ["2"])
   }
 
   // Gmail can send an alternative only when the reader asks again. A search that read the first

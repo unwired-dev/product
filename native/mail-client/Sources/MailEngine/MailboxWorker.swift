@@ -192,7 +192,7 @@ public actor MailboxWorker {
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var shownViews = [UUID: MailboxSelection]()
   private let viewOpenings = WaitLine()
-  private var bodyObservers = [UUID: @Sendable () -> Void]()
+  private var bodyObservers = [UUID: @Sendable (Set<String>?) -> Void]()
   private var searches = [UUID: UUID]()
   // By window, or by subscription for one that no window opened.
   private var undoable = [UUID: Undo]()
@@ -572,7 +572,8 @@ public actor MailboxWorker {
 
   func forgetUndo(of window: UUID) { undoable[window] = nil }
 
-  func observeBodies(in inbox: Inbox, changed: @escaping @Sendable () -> Void) {
+  /// `changed` gets the messages whose saved bodies are gone, or nil when any body can have changed.
+  func observeBodies(in inbox: Inbox, changed: @escaping @Sendable (Set<String>?) -> Void) {
     if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
   }
 
@@ -591,8 +592,15 @@ public actor MailboxWorker {
   }
 
   /// Open searches list the saved bodies again, and forget the text of those that are gone.
-  func bodiesEvicted() {
-    for changed in bodyObservers.values { changed() }
+  private func bodiesEvicted() {
+    for changed in bodyObservers.values { changed(nil) }
+  }
+
+  /// A read found no saved body for these messages. What is known of the others stays, so that a
+  /// search that cannot list the saved bodies does not read them all again.
+  func bodiesGone(_ ids: Set<String>) {
+    guard !ids.isEmpty else { return }
+    for changed in bodyObservers.values { changed(ids) }
   }
 
   /// The body was saved again. A read that is still running does not keep its earlier text.
@@ -852,7 +860,7 @@ public actor MailboxWorker {
     // Texts read ahead are listed several at a time.
     guard !ahead, preview != earlier ?? message.preview else { return }
     publishPreviews()
-    for changed in bodyObservers.values { changed() }
+    bodiesEvicted()
   }
 
   /// No revision of its own: that would withdraw search rows from the reader that just opened.

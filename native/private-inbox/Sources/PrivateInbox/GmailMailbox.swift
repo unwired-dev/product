@@ -1031,25 +1031,6 @@ enum GmailTransport {
 
   // Gmail's documented 403 usage limits, read as mailbox-read.ts reads them.
   static func usageLimited(_ data: Data) -> Bool {
-    let reasons: Set = ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"]
-    let given = self.reasons(data)
-    return !given.isEmpty && given.allSatisfy(reasons.contains)
-  }
-
-  /// Whether Gmail refuses the mailbox. An answer that was cut off has no text.
-  static func refuses(_ status: Int, _ data: Data?) -> Bool {
-    status == 401 || (status == 403 && !(data.map(usageLimited) ?? false))
-  }
-
-  /// A 403 for a watch can also refuse only its topic, with the reason `forbidden`.
-  static func refusesWatch(_ status: Int, _ data: Data?) -> Bool {
-    let given = data.map(reasons) ?? []
-    return status == 401
-      || (status == 403
-        && given.contains { ["insufficientPermissions", "domainPolicy"].contains($0) })
-  }
-
-  private static func reasons(_ data: Data) -> [String] {
     struct Answer: Decodable {
       struct Failure: Decodable {
         struct Reason: Decodable { let reason: String }
@@ -1057,7 +1038,16 @@ enum GmailTransport {
       }
       let error: Failure
     }
-    return (try? JSONDecoder().decode(Answer.self, from: data))?.error.errors.map(\.reason) ?? []
+    let reasons: Set = ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"]
+    guard let errors = try? JSONDecoder().decode(Answer.self, from: data).error.errors,
+      !errors.isEmpty
+    else { return false }
+    return errors.allSatisfy { reasons.contains($0.reason) }
+  }
+
+  /// Whether Gmail refuses the mailbox. An answer that was cut off has no text.
+  static func refuses(_ status: Int, _ data: Data?) -> Bool {
+    status == 401 || (status == 403 && !(data.map(usageLimited) ?? false))
   }
 
   // Failures that prove the request never left this device: no connection, no host, or a secure
