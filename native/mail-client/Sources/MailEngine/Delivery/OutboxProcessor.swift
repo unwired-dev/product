@@ -896,7 +896,6 @@ import Observation
     }
     live.answers[entry.id] = nil
     guard let recorded else { return }
-    if case .sent = answer, checking.contains(entry.id) { live.receipted.insert(entry.id) }
     if case .accepted = answer, permitted() {
       try await file(recorded.moving(to: .filing), permitted: permitted)
     }

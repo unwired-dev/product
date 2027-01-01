@@ -1120,6 +1120,47 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
   #expect(card.failure == nil && !card.follows(outgoing))
 }
 
+// A mailbox change during Check Again leaves only the replacement able to save what it found.
+@Test(.hangLimit) @MainActor func aCheckHearsWhatTheReplacementFound() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  await InvitationResponse { _ in }.update(reader: reader, in: scene, choice: .accepted)
+  vault.time += 10_000
+  let first = try #require(scene.outbox)
+  await first.resume()
+  let unknown = try #require(try await first.list(profile: "personal").first)
+  let (looked, look) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  defer { answer.finish() }
+  await vault.server.beforeRequest { _ in
+    look.finish()
+    for await _ in answered {}
+  }
+  let check = Task { await first.check(unknown) }
+  for await _ in looked {}
+
+  let next = vault.changeMailboxes()
+  next.time = vault.time
+  let server = MailboxWorker(mailbox: next.server, profile: "personal")
+  try await server.refresh(allowBackfill: { false })
+  await next.server.copies(1)
+  first.pause()
+  let outbox = next.reopen()
+  outbox.keepAnswers(of: first)
+  defer { outbox.pause() }
+  await outbox.resume()
+  #expect(try await outbox.list(profile: "personal").isEmpty)
+  answer.finish()
+  #expect(await check.value == .confirmed)
+  #expect(outbox.handled.contains(unknown.id) && outbox.live.receipted.isEmpty)
+}
+
 @Test(.hangLimit) @MainActor
 func failedFirstAliasReadStillAllowsReplies() async throws {
   let letters = Letters()
