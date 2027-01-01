@@ -1016,6 +1016,13 @@ extension MailboxWorker {
     #expect(model.snapshot?.online.contains(where: \.found) == false)
     // Only the one that the server found goes under From mail servers (ADR 0006).
     #expect(model.snapshot?.online.map(\.belowServers) == [false, true])
+    // So does one that arrives once all bodies are read.
+    await gmail.saveBody("14", text: "The timetable is attached")
+    await gmail.deliver("14", from: "a@example.org", subject: "Latest")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.savedRows.contains { $0.id.message == "14" } == true }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11"])
+    #expect(model.snapshot?.online.map(\.id.message) == ["12", "13", "14"])
   }
 
   @Test func aServerMatchThatTheBodiesReplaceTakesCommands() async throws {
@@ -1147,6 +1154,10 @@ extension MailboxWorker {
     try await search()
     _ = await worker.unreadable(MailboxFailure.locked)
     #expect(worker.texts.isEmpty)
+    // Signing out or removing the mailbox retires its runtime.
+    try await search()
+    runtime.retire()
+    #expect(worker.texts.isEmpty)
   }
 
   @Test func aRemovedDeviceKeepsNoBodyText() async throws {
@@ -1264,6 +1275,45 @@ extension MailboxWorker {
     #expect(found.rows.map(\.id.message) == (failures == 1 ? ["1"] : []))
     #expect(coverage.checkedBodies == (failures == 1 ? 2 : 0))
     #expect(coverage.bodyFailure == (failures == 2))
+  }
+
+  @Test func aSearchForgetsABodyThatTheCacheNoLongerHolds() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    func found() async throws -> [String] {
+      try await worker.saved(.inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
+        .rows.map(\.id.message)
+    }
+    #expect(try await found() == ["1"])
+    await gmail.evictBody("1")
+    #expect(try await found() == [])
+    // Without the list of saved bodies, a search falls back on the text that it knows.
+    await gmail.failBodyLists(2)
+    #expect(try await found() == [])
+  }
+
+  // Typing another letter stops a search between two bodies.
+  @Test func aStoppedSearchKeepsTheBodiesItHasRead() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable is attached") }
+    let second = Gate()
+    defer { second.open() }
+    // The batch fails, so the bodies are read one by one.
+    await gmail.beforeBody {
+      await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+      throw MailboxFailure.unavailable
+    }
+    let reading = Task { try await worker.readTexts(["1", "2"]) }
+    await second.entered()
+    reading.cancel()
+    second.open()
+    await #expect(throws: CancellationError.self) { try await reading.value }
+    #expect(Array(worker.texts.keys) == ["1"])
   }
 
   // Pins ask no server, so only the saved bodies can still match.

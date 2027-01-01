@@ -1385,14 +1385,15 @@ extension SearchCoordinator {
         // The reader and the actions read `current` meanwhile, so replace it only once complete.
         var next = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
-        // No match moves while the bodies are read: what they add goes below all that is listed, or
-        // takes the place of the same match from the server.
+        // No match moves for what the bodies add: it goes below all that is listed, or takes the
+        // place of the same match from the server. Once all are read, a listed match whose body
+        // gets saved, as when it is opened, joins the saved ones.
         let inBodies = next.rows.filter(\.matchedBody)
         for row in inBodies where bodyMatches[row.id] == nil {
           bodyMatches[row.id] = bodyMatches.count
-          guard !searched.contains(row.id.thread.scope), !current.online.isEmpty else { continue }
+          guard !current.online.isEmpty else { continue }
           if current.online.contains(where: { $0.id == row.id }) {
-            besideServers.insert(row.id)
+            if !searched.contains(row.id.thread.scope) { besideServers.insert(row.id) }
           } else {
             belowServers.insert(row.id)
           }

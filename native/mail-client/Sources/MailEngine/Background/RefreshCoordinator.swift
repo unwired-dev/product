@@ -151,6 +151,7 @@ import Synchronization
 
   private func cancelPasses(keeping kept: [MailboxWorker]) {
     for worker in all where !kept.contains(where: { $0 === worker }) {
+      worker.forgetTexts()
       running[worker.scope.connection.id]?.cancel()
     }
     previous?.cancelPasses(keeping: kept)

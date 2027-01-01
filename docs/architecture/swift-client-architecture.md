@@ -713,10 +713,12 @@ readable text from both alternatives in memory. It asks Unwired's server about t
 list the saved bodies, then `readTexts` reads those of the messages that do not match by sender,
 address or subject, 50 at a time and without asking again. Never read one body per message there:
 each separate read asks the server ([#4927](https://github.com/unwired-dev/product/issues/4927)).
-The worker keeps the readable text in memory for the next search until the mailbox or the device
-locks, this device is removed or the session ends. `RefreshCoordinator.lock` drops it synchronously,
-because iOS can suspend the app right after. The text of a Microsoft draft is read again after a
-body was saved. Pass connectivity with the query.
+The worker keeps the readable text in memory for the next search until the mailbox locks, the iPhone
+or iPad locks, this device is removed or its runtime retires, as when the person signs out or removes
+the mailbox. A locked Mac screen does not drop it. `RefreshCoordinator.lock` drops it synchronously,
+because iOS can suspend the app right after. The text of a body that the cache no longer holds goes
+with the next search, and that of a Microsoft draft is read again after a body was saved. Pass
+connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
 once half a second passes after the last edit
@@ -726,7 +728,8 @@ recorded. Only then does each search its downloaded history, whose matches join 
 read its saved bodies, newest first and beside the window's updates, so that a server's answer does
 not wait for them. What the bodies add moves no listed match: it joins below the other saved ones,
 in place of the same match from a server, or, once servers' matches show, below them under **Saved
-on this device** (`Row.belowServers`). Until all is read `Coverage.searchPending` keeps the search
+on this device** (`Row.belowServers`). Once all are read, a server match whose body gets saved, as when
+it is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search
 reading as Searching. Before the first matches, `InboxModel.displayed` stands in for the list, which
 then already reads as Searching. `MailboxProjection.online` holds the server's matches that saved
 mail does not list and the saved ones listed among them, and each connection's `server` coverage

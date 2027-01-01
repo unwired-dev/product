@@ -571,6 +571,11 @@ public actor MailboxWorker {
     savedTexts.withLock { $0 = ([:], $0.forgotten + 1) }
   }
 
+  /// The cache no longer holds these bodies.
+  func forgetTexts(of ids: Set<String>) {
+    savedTexts.withLock { saved in saved.texts = saved.texts.filter { !ids.contains($0.key) } }
+  }
+
   func keepTexts(where keeps: (BodyText) -> Bool) {
     savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
   }

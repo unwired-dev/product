@@ -1091,13 +1091,13 @@ struct MailWindow<Document: View, Settings: View>: View {
                 ) {
                   let below = snapshot.online.filter(\.belowServers)
                   ForEach(snapshot.online.filter { !$0.belowServers }) {
-                    messageRow($0, separator: true)
+                    messageRow($0, separator: true, dated: true)
                   }
                   if !below.isEmpty {
                     ResultsHeading(
                       title: catalog.text("search.saved"), colors: colors, compact: compact,
                       scale: scale, spaced: true)
-                    ForEach(below) { messageRow($0, separator: true) }
+                    ForEach(below) { messageRow($0, separator: true, dated: true) }
                   }
                 }
               }
@@ -1309,7 +1309,10 @@ struct MailWindow<Document: View, Settings: View>: View {
     return Text(text)
   }
 
-  private func messageRow(_ row: MailboxProjection.Row, separator: Bool) -> some View {
+  /// A `dated` row has no heading with its day above it.
+  private func messageRow(
+    _ row: MailboxProjection.Row, separator: Bool, dated: Bool = false
+  ) -> some View {
     let message = row.message
     var strongSender = model.loadedQuery == "" && (message.unread || compact)
     let selected = !compact && model.selection == row.id
@@ -1346,8 +1349,8 @@ struct MailWindow<Document: View, Settings: View>: View {
       let pinned = mobile?.pins.state(row) == true
     #else
       strongSender = message.unread
-      // Saved rows show the weekday below a heading with their date. A server's matches have none.
-      let stamp = row.found ? message.received.map { catalog.rowDate($0, now: .now) } : nil
+      // Saved rows show the weekday below a heading with their date.
+      let stamp = dated ? message.received.map { catalog.rowDate($0, now: .now) } : nil
       let time = stamp?.visible ?? message.listTime(catalog)
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true

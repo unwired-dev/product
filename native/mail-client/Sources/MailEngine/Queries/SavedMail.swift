@@ -337,6 +337,7 @@ extension MailboxWorker {
         if let saved {
           coverage.checkedBodies = ids.count
           coverage.savedBodies = saved.count
+          forgetTexts(of: Set(ids).subtracting(saved))
           others.removeAll { !saved.contains($0.message.id) }
         } else {
           // What an earlier read found still matches.
@@ -407,17 +408,23 @@ extension MailboxWorker {
       let since = (saves: bodySaves, forgotten: textsForgotten)
       var read = [String: BodyText]()
       let bodies = try await readBodies(batch)
-      for (index, id) in batch.enumerated() {
-        // One unreadable body does not hide the others.
-        let body = if let bodies { bodies[index] } else { try await readBodies([id])?.first ?? nil }
-        try Task.checkCancellation()
-        read[id] = try await text(of: body)
-      }
+      var stopped: (any Error)?
+      do {
+        for (index, id) in batch.enumerated() {
+          // One unreadable body does not hide the others.
+          let body =
+            if let bodies { bodies[index] } else { try await readBodies([id])?.first ?? nil }
+          try Task.checkCancellation()
+          read[id] = try await text(of: body)
+        }
+      } catch { stopped = error }
       if since.saves != bodySaves {
         read = read.filter { if case .read(_, final: true) = $1 { true } else { false } }
       }
-      // The mailbox can have locked meanwhile.
-      guard keep(read, unlessForgottenSince: since.forgotten) else { return }
+      // The mailbox can have locked meanwhile. A search that stops keeps what it has read.
+      let kept = keep(read, unlessForgottenSince: since.forgotten)
+      if let stopped { throw stopped }
+      guard kept else { return }
       for case .read(let text, _) in read.values where query?.matches(text: text) == true {
         matched = true
       }
