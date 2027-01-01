@@ -223,6 +223,14 @@ private struct ProfileState {
 }
 
 extension SavedRegistration {
+  // The Profiles removed on this or another device. One whose definition is missing is not proof.
+  func removedProfiles() throws -> Set<String> {
+    Set(
+      try ProfileState(profiles).definitions.filter {
+        $0["pendingRemoval"] != nil || ($0["version"] != nil && $0["name"] == nil)
+      }.compactMap { $0["id"] as? String })
+  }
+
   // A sending preference changes new messages, never the ownership of open mail or Drafts.
   // Neither does a Profile's name or style, so only what decides a mailbox's Profile remains.
   func accessProfiles() throws -> Data? {

@@ -339,11 +339,19 @@ extension RegistrationStore {
 
   func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity
   {
+    try await signIn(
+      hint: hint,
+      scopes: (mail ? [RegistrationStore.gmailScope] : [])
+        + (settings ? [RegistrationStore.gmailSettingsScope] : []))
+  }
+
+  func signInCalendar(hint: String?) async throws -> GoogleRegistrationIdentity {
+    try await signIn(hint: hint, scopes: RegistrationStore.calendarScopes.sorted())
+  }
+
+  private func signIn(hint: String?, scopes: [String]) async throws -> GoogleRegistrationIdentity {
     GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
     let nonce = UUID().uuidString + UUID().uuidString
-    let scopes =
-      (mail ? [RegistrationStore.gmailScope] : [])
-      + (settings ? [RegistrationStore.gmailSettingsScope] : [])
     // The SDK's transient cache is cleared after copying into our device-only Keychain.
     defer { GIDSignIn.sharedInstance.signOut() }
     let result: GIDSignInResult

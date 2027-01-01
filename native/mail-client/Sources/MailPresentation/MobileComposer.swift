@@ -270,7 +270,7 @@
   }
 
   /// A symbol in a circle of the system's glass.
-  private struct GlassSymbol: View {
+  struct GlassSymbol: View {
     let symbol: String
     let diameter: CGFloat
     @Environment(\.colorScheme) private var scheme

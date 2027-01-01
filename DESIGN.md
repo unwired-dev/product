@@ -1648,6 +1648,46 @@ app follows under the issue named:
   its anchor, where the frames draw 6 pt, and above Send in the Inbox window's
   composer, whose Send sits at the window's bottom. iPhone and iPad offer it
   (#2979).
+- **Swift Calendar:** the Swift apps read Google calendars only
+  ([#1703](https://github.com/unwired-dev/product/issues/1703)), so what the frames
+  (iPhone 3659:227562, 1167:26650 and 3659:227468, iPad 3659:228141, 3661:34295 and
+  3661:33801, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
+  - iPad and Mac show one day, with Previous Day and Next Day where the frames draw Day,
+    Week and Month and a time zone. Those wait for #1745 on the Mac and #1746 on iPad. The
+    small month marks the shown day, not its week. An event's popover opens above or below the
+    event, which is as wide as the day, without an arrow on iPad.
+  - iPhone's page adds Calendars, a button for the choice that iPad and Mac have beside the
+    month, and Today once another day shows. Today's heading says so.
+  - Consent and Settings name reading alone, until the app adds events (#1749). Settings
+    lists each Mail Profile's calendars with a switch, Disconnect and Connect Calendar.
+    Its Display group waits for #1754.
+  - Apple Calendar, Show Invitation and Join Meeting are not offered. Ask About Calendar
+    waits for #1756.
+  - Hours and dates follow the region, such as 2 PM. The day opens at 8:00, as on the Mac, or
+    at an earlier event, where the iPad frames open at 9:00. An early event that arrives later
+    moves only a day that the person has not scrolled. The hours scroll on to midnight, where
+    the Mac frames end at 18:00. More than four all-day events scroll above the hours, and
+    more than two on iPad, 44pt apart, so that each can be tapped.
+  - A chosen calendar's checkmark is white only where that reaches 3:1 on Google's color.
+    Otherwise it is black, inside the outline of an unselected box: the frames' white
+    reaches 2.4:1 on their green, and less on the paler colors that Google offers. In Dark,
+    an event's time takes `text/primary` where `text/secondary` misses 4.5:1 on its fill. The
+    hour lines show through an event as in the frames, but not behind its text, and not on a day
+    that is not fully read.
+  - iPhone's list draws its text in `text/primary` and `text/secondary` and its lines in the
+    separator token. The frames' #3D3D42 at 60% reaches only 3.3:1 on the group in Light, and
+    their other text and Dark lines differ from the tokens by a few percent.
+  - The system draws a sheet's grabber, about 60 × 4pt and fainter, 6pt below its top, for 36 × 5pt
+    in `text/secondary` 10pt below, and dims the page behind to #CCCCCC and #101010 for #C7C7C7 and
+    #121212. It scales iPhone's inset sheets, and what they hold, to 386/402 of their size.
+  - The Mac's toolbar places its buttons 4pt higher and 9pt further right than the frames, on its
+    own glass, which is #3B3B3B in Dark. The Mac popover's shadow is the system's, which is fainter.
+    The Mac consent sheet has no Close, because Not Now and Escape cancel it.
+  - After the last mailbox is removed, iPhone and iPad have no Settings to open, so Add a Mailbox
+    adds a plain Calendar link with Privacy & Data. It opens the Settings page as Privacy & Data
+    does, pushed on iPhone and over the step on iPad.
+  - In the consent, SwiftUI moves one word to the last line, so that “mail access.” stays together
+    where the frame leaves “access.” alone. The line count stays the same.
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131;
   in the Swift clients it also waits for System Categorization (#4469). The
   approved frames select All Messages.

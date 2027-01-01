@@ -302,6 +302,18 @@ import SwiftUI
       return model
     }
 
+    private var calendars: (account: MailboxScope.Account, model: Calendars)?
+
+    /// One for the account, whichever mailboxes it has. A new one would judge how old its events are
+    /// by the device's clock.
+    func calendars(for account: MailboxScope.Account) -> Calendars? {
+      if let calendars, calendars.account == account { return calendars.model }
+      guard let operations = try? adapter?.calendars(account: account) else { return nil }
+      let model = Calendars(operations)
+      calendars = (account, model)
+      return model
+    }
+
     private func openInstallation() async {
       guard adapter == nil else { return }
       #if os(iOS)
@@ -321,6 +333,7 @@ import SwiftUI
             self?.refresh = nil
             AppleSession.withdrawNotifications(connection)
             guard connection == nil else { return }
+            self?.calendars = nil
             self?.coordinator?.accountEnded()
             // Losing the account, also from another device, turns reporting off right after this
             // call. An open page then shows it.
@@ -410,10 +423,13 @@ import SwiftUI
       guard case .account(let session) = state, !session.pendingDevice else {
         reading = nil
         writing = nil
+        calendars = nil
         assistance?.retire()
         assistance = nil
         return
       }
+      // Profiles or connections can be gone, also where no mailbox opens a window.
+      calendars(for: session.account)?.clean()
       if let assistance, assistance.accountID == session.account.id {
         do { return try assistance.refresh() } catch MailboxFailure.invalidated {} catch {
           reporting.record(error)
@@ -799,10 +815,10 @@ import SwiftUI
     }
 
     /// An `interrupting` operation, a mailbox's removal, does not wait for the providers of others.
-    func perform(
+    func perform<Value>(
       in anchor: ASPresentationAnchor, interrupting: Bool = false,
-      _ operation: (SessionCoordinator) async throws -> SessionState
-    ) async throws -> SessionState {
+      _ operation: (SessionCoordinator) async throws -> Value
+    ) async throws -> Value {
       await openInstallation()
       // Both hold the session gate at times, which would refuse the command.
       func finishRunning() async {
