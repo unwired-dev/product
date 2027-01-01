@@ -2598,8 +2598,11 @@ extension MailboxWorker {
     found.revision = base.revision
     var bodies = [String: Bool]()
     let ids = rows.map(\.message.id)
-    if let saved = try await savedBodies(ids) {
-      keepTexts(of: saved, among: ids)
+    let saved = try await savedBodies(ids)
+    // Without the list of the saved bodies, reading every one tells which they are.
+    if saved != nil || readingBodies {
+      keepTexts(of: saved ?? [], among: ids)
+      let saved = saved ?? Set(ids)
       if readingBodies { try await readTexts(ids.filter(saved.contains)) }
       for id in ids { bodies[id] = hasBody(id, in: saved) }
     }

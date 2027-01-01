@@ -1655,6 +1655,27 @@ private final class TypingPause: Sendable {
     #expect(coverage.bodyFailure == (failures == 2))
   }
 
+  @Test func aFailedBodyListHidesNoSavedServerMatch() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["1", "2"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("2", text: "Attached")
+    let reply = Gate()
+    defer { reply.open() }
+    await gmail.beforeSearchReply { try? await reply.hold() }
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "invoice") }
+    defer { observing.cancel() }
+    await reply.entered()
+    try await waitUntil { model.snapshot?.coverage.first?.searchPending == false }
+    await gmail.failBodyLists(2)
+    reply.open()
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    let saved = model.snapshot?.online.map { [$0.message.id: $0.savedBody] }
+    #expect(Set(saved ?? []) == [["1": false], ["2": true]])
+  }
+
   @Test func aSearchForgetsABodyThatTheCacheNoLongerHolds() async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     let worker = await gmail.worker()

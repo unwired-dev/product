@@ -56,7 +56,10 @@ import Testing
       guard let next else { return }
       do {
         try await worker.organize(next.isMultiple(of: 2) ? .unstar : .star, other, in: inbox)
-      } catch { Issue.record(error) }
+      } catch {
+        // The test can end the search whose read this is.
+        if !Task.isCancelled { Issue.record(error) }
+      }
       commits.withLock { $0.busy = false }
     }
     await gmail.duringCommit { commits.withLock { $0.busy = false } }
