@@ -1358,8 +1358,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     let message = row.message
     var strongSender = model.loadedQuery == "" && (message.unread || compact)
     let selected = !compact && model.selection == row.id
-    // A server's match is not in the saved list, so it cannot be picked.
-    let chosen = row.found ? nil : model.selecting.map { $0.chosen.contains(row.id) }
+    let chosen = model.selecting.map { $0.chosen.contains(row.id) }
     let dot: CGFloat = compact ? 9 : 8 * scale
     #if os(iOS)
       let dense = listSettings?.choice == .density(.compact)

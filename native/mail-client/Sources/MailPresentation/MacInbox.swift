@@ -306,6 +306,10 @@
     public var selectionCount: Int? {
       outgoing?.folder == nil && model.selecting != nil ? model.chosen.count : nil
     }
+    /// The picked messages, or nil outside selecting.
+    public var selectedIDs: Set<MailboxProjection.ID>? {
+      outgoing?.folder == nil ? model.selecting?.chosen : nil
+    }
     /// How many rows of the list on screen are picked and can be, or nil outside selecting.
     var picked: (count: Int, total: Int)? {
       if let outgoing, outgoing.folder != nil {
@@ -793,6 +797,8 @@
       case .exportPDF: exportMessage()
       case .showOriginal: if let original { showOriginal(original) }
       case .selectMessages, .selectAll, .extendDown, .extendUp, .clearSelection:
+        // The message of a restored window no longer opens once it can be read.
+        pending = nil
         model.runSelecting(command)
       case .moveToDrafts, .sendAgain, .deleteSelected: break
       }

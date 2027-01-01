@@ -144,7 +144,7 @@ struct CommandPanel: View {
     let go = catalog.text("commands.navigation")
     if let inbox = host.inbox {
       let message = inbox.selectedMessage
-      let target = inbox.selectedID
+      let target = inbox.selectedID, picked = inbox.selectedIDs
       let section =
         message.map { catalog.text("commands.selectionWith", values: ["subject": $0.subject]) }
         ?? inbox.selectionCount.map { catalog.text("selection.selected", count: $0) }
@@ -171,7 +171,7 @@ struct CommandPanel: View {
           picker: action == .moveTo
         ) {
           guard host.inbox === inbox, host.allows(action),
-            group != nil || inbox.selectedID == target
+            group != nil || (inbox.selectedID == target && inbox.selectedIDs == picked)
           else { return }
           if let run { run() } else { host.run(action) }
         }
@@ -411,6 +411,7 @@ struct CommandPanel: View {
       if let selection = host.moveSelection { await host.inbox?.loadMoveTargets(for: selection) }
     }
     .onChange(of: host.inbox?.selectedID) { moved = true }
+    .onChange(of: host.inbox?.selectedIDs) { moved = true }
     .onChange(of: host.inbox?.removed) { moved = true }
     .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
     .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }

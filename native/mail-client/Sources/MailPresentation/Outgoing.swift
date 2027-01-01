@@ -317,7 +317,9 @@ import SwiftUI
       if let entry = chosen.first, chosen.count == 1, action != .edit || editsOne {
         let changed = await changes(action, on: entry)
         // A new attempt can keep the ID of the one it repeats.
-        if picks == picked, changed || chosenEntries.isEmpty { selecting = nil }
+        if picks == picked {
+          leave(changed ? [] : Set(entries.map(\.id)).intersection([entry.id]))
+        }
         // An edited message opens in the composer instead.
         if changed, action != .edit {
           announce(result(of: action, in: .outbox, changed: 1, of: 1))
@@ -388,6 +390,14 @@ import SwiftUI
         picked: picked)
     }
 
+    /// Ends selecting, or picks the ones left again, which a failed read of the list had dropped.
+    private func leave(_ left: Set<Draft.ID>) {
+      guard !left.isEmpty else { return selecting = nil }
+      var next = selecting ?? ListSelection()
+      next.selectAll(Array(left))
+      selecting = next
+    }
+
     /// Ends selecting, or keeps the ones left picked to say so. A selection made meanwhile stays.
     private func settle(
       _ action: Action, changed: Int, of count: Int, left: Set<Draft.ID>, in folder: Folder,
@@ -396,7 +406,7 @@ import SwiftUI
       await reload()
       let left = picks == picked ? left.intersection(listed) : []
       if picks == picked {
-        if left.isEmpty { selecting = nil } else { selecting?.keep(Array(left)) }
+        leave(left)
         // The pane says that these stayed, so the next Delete is for what they are now.
         for draft in drafts where left.contains(draft.id) { seen[draft.id] = draft }
       }

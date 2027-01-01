@@ -21,9 +21,13 @@ import Observation
   private(set) var snapshot: MailboxProjection? {
     didSet {
       guard selecting != nil else { return }
-      let listed = snapshot?.rows.map(\.id) ?? []
+      let listed = listedIDs
       if listed.isEmpty { selecting = nil } else { selecting?.keep(listed) }
     }
+  }
+  /// Every listed message, with the mail servers' matches below the saved ones.
+  private var listedIDs: [MailboxProjection.ID] {
+    snapshot.map { ($0.rows + $0.online).map(\.id) } ?? []
   }
   /// The listed messages a person picks on the Mac for one change, or nil outside selecting.
   private(set) var selecting: ListSelection<MailboxProjection.ID>?
@@ -597,9 +601,8 @@ import Observation
 
   /// A listed message, then the other rows, nearest first and the one below before the one above.
   private func nearest(to id: MailboxProjection.ID) -> [MailboxProjection.ID]? {
-    guard let ids = snapshot.map({ ($0.rows + $0.online).map(\.id) }),
-      let index = ids.firstIndex(of: id)
-    else { return nil }
+    let ids = listedIDs
+    guard let index = ids.firstIndex(of: id) else { return nil }
     func distance(_ other: Int) -> Int { 2 * abs(other - index) + (other < index ? 1 : 0) }
     return ids.indices.sorted { distance($0) < distance($1) }.map { ids[$0] }
   }
@@ -1286,13 +1289,14 @@ import Observation
     /// The picked messages, in list order.
     var chosen: [MailboxProjection.Row] {
       guard let selecting, let snapshot else { return [] }
-      return snapshot.rows.filter { selecting.chosen.contains($0.id) }
+      return (snapshot.rows + snapshot.online).filter { selecting.chosen.contains($0.id) }
     }
 
-    /// Whether every picked message takes the change. Mark as Read passes over those already read.
+    /// Whether every picked message takes the change. Mark as Read passes over those already read,
+    /// but a mail server's match takes none.
     func offersSelection(_ action: SearchCoordinator.Action) -> Bool {
       let rows = changing(action)
-      return !rows.isEmpty
+      return !rows.isEmpty && !chosen.contains(where: \.found)
         && rows.allSatisfy {
           switch action {
           case .archive: canArchive($0)
@@ -1487,7 +1491,7 @@ import Observation
 
 #if os(macOS)
   extension InboxModel: SelectableList {
-    var selectable: [MailboxProjection.ID] { snapshot?.rows.map(\.id) ?? [] }
+    var selectable: [MailboxProjection.ID] { listedIDs }
     var openRow: MailboxProjection.ID? { selection }
 
     func pick(_ next: ListSelection<MailboxProjection.ID>?) {

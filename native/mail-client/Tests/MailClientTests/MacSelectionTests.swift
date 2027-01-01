@@ -493,7 +493,9 @@
       let inbox = window.inbox
       window.pickAll(.archive)
       try await waitUntil { inbox.allows(.undo) && window.settled() }
-      inbox.run(.goToArchive)
+      inbox.go(.mailbox(window.workers[0].scope, folder: "ARCHIVED"))
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
       try await waitUntil { inbox.model.snapshot?.rows.count == 3 && inbox.allows(.selectAll) }
       window.pickAll(.delete)
       try await waitUntil {
@@ -531,6 +533,85 @@
       #expect(inbox.selectionCount == 2)
       inbox.run(.clearSelection)
       #expect(inbox.selectionCount == nil && !inbox.allows(.clearSelection))
+    }
+
+    // Only the saved copy of a message can change, but a mail server's match has a Thread to pin.
+    @Test(arguments: [false, true])
+    func selectAllPicksTheMailServersMatchesToo(mixed: Bool) async throws {
+      let gmail = Gmail(count: 3), worker = await gmail.worker()
+      await gmail.find(["2", "1"])
+      try await worker.refresh()
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}]))
+      inbox.search("invoice")
+      let model = inbox.model
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.online.count == 2 }
+      if mixed {
+        // Opening a match saves it.
+        model.select(model.snapshot?.online.first?.id)
+        try await waitUntil { model.snapshot?.rows.count == 1 && model.snapshot?.online.count == 1 }
+      }
+      let ids = model.selectable
+      inbox.run(.selectAll)
+      #expect(ids.map(\.message) == ["2", "1"] && model.selecting?.chosen == Set(ids))
+      #expect(inbox.selectionCount == 2 && inbox.picked?.total == 2 && !inbox.allows(.selectAll))
+      for command in [MacInbox.Command.archive, .delete, .toggleRead] {
+        #expect(!inbox.allows(command), "\(command)")
+      }
+      // A list read again keeps them.
+      await gmail.deliver("4", from: "Lena <lena@example.org>", subject: "New", labels: ["INBOX"])
+      try await worker.refresh()
+      #expect(inbox.selectionCount == 2)
+      inbox.run(.clearSelection)
+      inbox.run(.selectMessages)
+      model.toggle(ids[0], extending: false)
+      #expect(inbox.allows(.archive) == mixed && inbox.allows(.delete) == mixed)
+      model.toggle(ids[1], extending: true)
+      #expect(model.selecting?.chosen == Set(ids))
+      let vault = Pins(worker.scope.account)
+      inbox.collections = MailCollections(vault, profile: "personal", workers: [worker])
+      inbox.pinsChanged = { Task { await inbox.refreshCollections() } }
+      await inbox.refreshCollections()
+      inbox.run(.pin)
+      try await waitUntil {
+        inbox.selectionCount == nil
+          && model.snapshot.map { ($0.rows + $0.online).allSatisfy(inbox.isPinned) } == true
+      }
+      #expect(vault.saves == 1)
+    }
+
+    // The window reopens with a message whose mailbox cannot be read yet.
+    @Test(arguments: [[], [.selectAll], [.selectAll, .clearSelection]] as [[MacInbox.Command]])
+    func aRestoredMessageYieldsToSelecting(commands: [MacInbox.Command]) async throws {
+      let gmails = [Gmail(count: 2), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      await gmails[1].lock(true)
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal",
+          connections: workers.map { InboxConnection(address: "a", worker: $0) {} },
+          restoring: MacPlace(
+            profile: "personal", view: .init(mailbox: nil),
+            selected: .init(
+              mailbox: workers[1].scope.connection.id, id: "1", epoch: nil, receivedAt: nil))))
+      let model = inbox.model
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.count == 2 }
+      #expect(inbox.place?.selected?.id == "1" && model.selection == nil)
+      commands.forEach(inbox.run)
+      await gmails[1].lock(false)
+      await inbox.refresh()
+      try await waitUntil { model.snapshot?.rows.count == 4 }
+      #expect(model.selection?.message == (commands.isEmpty ? "1" : nil))
+      #expect(inbox.selectionCount == (commands == [.selectAll] ? 2 : nil))
     }
 
     @Test func anotherFolderEndsSelecting() async throws {
@@ -853,6 +934,37 @@
       #expect(outgoing.selecting?.chosen == Set(outgoing.entries.map(\.id)))
       #expect(
         outgoing.selectedDetail == "Couldn’t delete this message. It’s still in the Outbox.")
+    }
+
+    // The list fails to load while the question is open, and loads again with what is left.
+    @Test(arguments: [(1, 0), (2, 0), (2, 1)])
+    func aFailedReadMeanwhileKeepsWhatIsLeftPicked(count: Int, deleted: Int) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"].suffix(count), .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing
+      var writes = 0
+      window.vault.interrupt = { _ in
+        writes += 1
+        return writes > deleted
+      }
+      outgoing.confirm = { _ in
+        window.vault.beforeRead = { throw DraftFailure.unavailable }
+        await outgoing.reload()
+        #expect(outgoing.failed && outgoing.selecting == nil)
+        return true
+      }
+      window.pickAll(.deleteSelected)
+      try await waitUntil { outgoing.working.isEmpty && writes == count && !outgoing.failed }
+      #expect(outgoing.entries.count == count - deleted)
+      #expect(outgoing.selecting?.chosen == Set(outgoing.entries.map(\.id)))
+      if count == 1 {
+        #expect(outgoing.refusedText != nil)
+      } else {
+        #expect(outgoing.partialText == (deleted == 0 ? nil : "Deleted 1 of 2 messages"))
+        #expect(outgoing.selectedDetail?.hasPrefix("Couldn’t delete") == true)
+      }
     }
 
     /// A pane wider than a small window's reader column made AppKit lay out until it crashed.

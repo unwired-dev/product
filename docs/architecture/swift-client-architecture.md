@@ -1941,22 +1941,23 @@ supported commands. [#4369](https://github.com/unwired-dev/product/issues/4369),
 [#4380](https://github.com/unwired-dev/product/issues/4380) track what the approved
 frames show beyond them in the composer, Settings and message commands.
 
-**Select** in the header of the Inbox, Drafts and Outbox lists picks several rows for one
-change ([#4436](https://github.com/unwired-dev/product/issues/4436)). The keys are those of the
-[Mac client](../macos-client.md), and Extend Selection works in Drafts and the Outbox too.
+**Select** in the header of the Inbox, Drafts and Outbox lists picks several rows for one change
+([#4436](https://github.com/unwired-dev/product/issues/4436)). The keys are those of the [Mac
+client](../macos-client.md), and Extend Selection works in Drafts and the Outbox too.
 [ListSelection](../../native/mail-client/Sources/MailPresentation/ListSelection.swift) holds the
 picked rows, and drops one that leaves its list. The pane in the reader's place, the toolbar, the
 menus and the Command Palette all ask `MacInbox.allows`, which offers a change only when every
-picked message takes it. `SearchCoordinator` asks each mailbox once for its own messages and
-offers one Undo for all that changed. A mailbox that refuses leaves the others' changes and their
-Undo. If a search closes the list before a mailbox has saved its part, the change goes on over all
-saved mail of the same view. A provider that permanently refuses one of the messages later ends the
-toast and reports its mailbox, except for a message that Delete finds already gone. Mark as Read
-skips messages already read and, like Pin, has no Undo; its toast says how many messages it
-changed. If the automatic read of a picked message is still being sent, Mark as Read takes it over,
-as it does for one message. VoiceOver hears the count and what the picked messages
-take whenever either changes, and then what the change did or that it failed. A window that shows
-another Profile by then stays silent, because that text can name a message.
+picked message takes it. A search also picks the mail servers' matches, which take only Pin.
+`SearchCoordinator` asks each mailbox once for its own messages and offers one Undo for all that
+changed. A mailbox that refuses leaves the others' changes and their Undo. If a search closes the
+list before a mailbox has saved its part, the change goes on over all saved mail of the same view. A
+provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
+except for a message that Delete finds already gone. Mark as Read skips messages already read and,
+like Pin, has no Undo; its toast says how many messages it changed. If the automatic read of a
+picked message is still being sent, Mark as Read takes it over, as it does for one message.
+VoiceOver hears the count and what the picked messages take whenever either changes, and then what
+the change did or that it failed. A window that shows another Profile by then stays silent, because
+that text can name a message.
 
 Deleting several Drafts asks once and removes only those still as they were when the person picked
 them, even if the list has shown a later edit since. The Outbox
