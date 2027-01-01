@@ -30,6 +30,31 @@ final class PilotLaunchTests: XCTestCase {
     XCTAssertLessThan(elapsed, .seconds(6))
   }
 
+  /// #4886: the close button of the iPhone command hint hung 8pt out of its card.
+  @MainActor func testTheCommandHintKeepsItsCloseButtonInside() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    defer { app.terminate() }
+    for size in ["L", "AccessibilityXXXL"] {
+      app.launchArguments = [
+        "-AppleLanguages", "(en)", "-interfaceLanguage", "en",
+        "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)",
+        // An earlier run can have dismissed the hint.
+        "-dev.unwired.preference.command-palette-hint", "",
+      ]
+      app.launch()
+      let close = app.buttons["Dismiss hint"].firstMatch
+      XCTAssertTrue(close.waitForExistence(timeout: 60), size)
+      XCTAssertEqual(close.frame.width, 44, accuracy: 0.5, size)
+      XCTAssertEqual(close.frame.height, 44, accuracy: 0.5, size)
+      // The card ends 16pt from the screen's edge.
+      let card = app.windows.firstMatch.frame.maxX - 16
+      XCTAssertEqual(card - close.frame.maxX, 8, accuracy: 0.5, size)
+      app.terminate()
+    }
+  }
+
   /// #4817: iPad adds the sidebar and search bar after the first pass. Flushing that pass closed the
   /// sidebar and kept it closed on later launches.
   @MainActor func testTheIPadSidebarAndSearchFollowTheList() throws {

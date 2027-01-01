@@ -377,8 +377,10 @@ extension MailboxProjection {
     }
   }
 
-  /// A label's list moves its message out of that label and keeps the others.
+  /// A label's list moves its message out of that label and keeps the others. An IMAP message is in
+  /// one folder, whatever list shows it.
   func moveSource(_ row: Row, in view: MailboxSelection) -> String {
+    if let folder = row.source.imap?.folder { return folder }
     guard case .folder(_, let label) = view, row.message.labels.contains(label) else {
       return "INBOX"
     }
@@ -475,11 +477,18 @@ extension MailboxProjection {
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
+  /// The message's own folders or labels that it can move to. Mail in Spam or Trash has none,
+  /// because Move to Inbox takes it out. Gmail and Microsoft offer only their own labels and
+  /// folders, never the Inbox.
   package func destinations(for row: Row) -> [GmailLabel] {
-    guard !row.found, row.message.draft != true, row.message.inView("INBOX"),
+    guard !row.found, row.message.draft != true,
+      row.message.inView("INBOX") || removalSource(row) != nil,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil
     else { return [] }
+    if let folder = row.source.imap?.folder {
+      return status.destinations.filter { !$0.id.utf8.elementsEqual(folder.utf8) }
+    }
     return status.destinations.filter { $0.id != "INBOX" && !row.message.labels.contains($0.id) }
   }
 

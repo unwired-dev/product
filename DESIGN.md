@@ -701,7 +701,8 @@ form accessories, keyboards, status bar).
   where it can be reversed (#2814). Move to Inbox from Trash has no Undo: in the
   Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none.
   Star and Remove Star follow the same rule in the Swift clients: the Mac's toast says
-  Starred or Star Removed, and iPhone and iPad only announce it. Window preferences follow the
+  Starred or Star Removed, and iPhone and iPad only announce it. So does a move that has no
+  Undo, such as archived Gmail mail to a label. Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows
@@ -1290,6 +1291,8 @@ decides for what cannot be customized in a provided control:
   Back, Refresh and Settings keep the system's size, weight and color. On a large iPhone in
   landscape, which no frame shows, the reader's Archive, Move, Reply and More keep the system's
   glass, because the buttons of one system group part when they are tinted.
+- **Swift command hint on iPhone:** the system breaks the title before "for", so that no line holds
+  a single word. The frames (114:6859, 114:7641) break it after "for".
 - **Swift Command Palette glass on Mac and iPad:** in Dark, over the same #1E1E1E reader, the
   frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
   Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The panel's 1pt rim is the

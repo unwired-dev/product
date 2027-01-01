@@ -16,14 +16,20 @@ import MailDomain
   /// False once the account, its mailboxes or their Profiles changed.
   public var isCurrent: Bool { vault.isCurrent }
   let now: () -> Double
-  /// The requests that go out beside the passes. A replacement shares them, so that it neither
-  /// repeats one whose answer is still to come nor misses that answer.
+  /// The requests of this app process. A replacement shares them, so that it neither repeats one
+  /// whose answer is still to come nor misses that answer.
   @MainActor final class LiveRequests {
     var confirming = Set<[String]>()
     var confirmedMessages = Set<[String]>()
     var responding = Set<[String]>()
-    /// The attempts that may still start their request. Each leaves when a removal discards it.
-    var submitting = [UUID: MailboxScope.Connection.ID]()
+    /// The messages being handed to their provider, each until its answer is saved or held.
+    var submitting = [UUID: OutboxEntry]()
+    /// Those that may not start their request any more, because a removal discarded their message.
+    var stopped = Set<UUID>()
+    /// The answers that are not saved yet.
+    var answers = [Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
+    /// The latest Outbox, the only one that can still save an answer after a mailbox change.
+    weak var latest: OutboxProcessor?
   }
   private(set) var live = LiveRequests()
   private var running: Task<Void, Never>?
@@ -33,7 +39,6 @@ import MailDomain
   private var needsPass = false
   private var active = false
   private var generation = 0
-  private var answers = [Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
   /// A message that Try Again replaced. A Sent lookup that was already running can still find it.
   /// Held until that pass ends or, once the lookup finds it, until the new attempt is withdrawn.
   struct Replaced {
@@ -58,19 +63,20 @@ import MailDomain
     self.now = now
   }
 
-  /// Takes over the answers that `previous` could not save because its access ended first, also those
-  /// that withdraw a Try Again. Each still applies only to the exact message that it answered.
+  /// Takes over the answers that `previous` cannot save because its access ended, also those still to
+  /// come and those that withdraw a Try Again. Each applies only to the exact message it answered.
   func keepAnswers(of previous: OutboxProcessor) {
     guard vault.accountID == previous.vault.accountID else { return }
-    answers = previous.answers
     live = previous.live
+    live.latest = self
     replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
   }
 
   /// Keeps the attempts of a mailbox that is being removed from starting a request, such as one that
   /// waits for a new access token. An answer to a request that started is still recorded.
   func stopSubmitting(from connection: MailboxScope.Connection.ID) {
-    live.submitting = live.submitting.filter { $0.value != connection }
+    live.stopped.formUnion(
+      live.submitting.filter { $0.value.draft.connection == connection }.keys)
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
@@ -361,8 +367,10 @@ import MailDomain
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
       readFailed = true
-      // Only an attempt admitted before this read is certain to appear in it.
+      // Only an attempt admitted before this read is certain to appear in it, and only a message
+      // answered before it is certain to appear as sending.
       let confirmed = replaced.filter { $0.value.sent != nil && $0.value.attempt != nil }
+      let answered = Set(live.answers.keys)
       let document = try await repository.read().document
       readFailed = false
       let entries = try document.entries
@@ -372,11 +380,12 @@ import MailDomain
       retryAt = retryAt.filter { ids.contains($0.key) }
       // A write can commit and lose its acknowledgement. Once queued again,
       // the entry follows its normal deadline instead of replaying the answer.
-      answers = answers.filter { _, value in
-        entries.contains {
-          ($0.state == .sending || $0.state == .unknown
-            || ($0.state == .filing && value.entry.state == .filing)) && $0.matches(value.entry)
-        }
+      live.answers = live.answers.filter { id, value in
+        !answered.contains(id)
+          || entries.contains {
+            ($0.state == .sending || $0.state == .unknown
+              || ($0.state == .filing && value.entry.state == .filing)) && $0.matches(value.entry)
+          }
       }
       // The new attempt may be gone, or its receipt saved without an acknowledgement.
       for (id, value) in confirmed
@@ -387,6 +396,10 @@ import MailDomain
       }
       for entry in entries {
         guard permitted() else { return }
+        // The Outbox that this one replaced still waits for the answer, and then starts a pass here.
+        if entry.state == .sending, live.submitting.values.contains(where: { $0.matches(entry) }) {
+          continue
+        }
         let original = replaced.first { $0.value.attempt?.matches(entry) == true }
         let sent = original?.value.sent
         // A timer services only its due work. It must not bypass another
@@ -408,7 +421,7 @@ import MailDomain
             repository.scheduleSync()
           } else if let at = entry.unsubscribe?.sentAt {
             try await completeRequest(entry, at: at)
-          } else if let known = answers[entry.id] {
+          } else if let known = live.answers[entry.id] {
             try await record(known.answer, for: known.entry, permitted: permitted)
           } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
             schedule(at: entry.sendAt)
@@ -487,7 +500,7 @@ import MailDomain
 
   func confirmedAt(_ entry: OutboxEntry) -> Double? {
     if let held = entry.unsubscribe?.sentAt { return held }
-    guard let known = answers[entry.id], known.entry.matches(entry), case .sent = known.answer
+    guard let known = live.answers[entry.id], known.entry.matches(entry), case .sent = known.answer
     else { return nil }
     return known.at
   }
@@ -495,7 +508,7 @@ import MailDomain
   /// Whether the provider is known to have this message while the stored row still waits for
   /// that answer. Returning or deleting it then could send it twice or lose its receipt.
   private func isAccepted(_ entry: OutboxEntry) -> Bool {
-    guard let known = answers[entry.id], known.entry.matches(entry) else { return false }
+    guard let known = live.answers[entry.id], known.entry.matches(entry) else { return false }
     return switch known.answer {
     case .accepted, .sent: true
     case .failed, .queued, .unknown: false
@@ -504,7 +517,7 @@ import MailDomain
 
   private func knownSent(_ entry: OutboxEntry) -> Bool {
     entry.unsubscribe?.retries?.contains { id in
-      if case .sent = answers[id]?.answer { return true }
+      if case .sent = live.answers[id]?.answer { return true }
       return false
     } == true
   }
@@ -687,10 +700,17 @@ import MailDomain
     }
     let envelope = mailbox.provider == .imap ? try entry.envelope() : nil
     let sending = entry.moving(to: .sending)
-    // Before the write, because a removal can discard the message as soon as it is saved.
-    let attempt = UUID()
-    live.submitting[attempt] = mailbox.connection
-    defer { live.submitting[attempt] = nil }
+    // Registered before it is stored as sending, or a replacement could take it for interrupted.
+    let request = UUID()
+    live.submitting[request] = sending
+    defer {
+      live.submitting[request] = nil
+      live.stopped.remove(request)
+      if let latest = live.latest, latest !== self {
+        latest.retryAt[entry.id] = nil
+        latest.schedule(at: latest.now())
+      }
+    }
     if entry.unsubscribe?.retries != nil {
       let (_, proceed) = try await repository.update { document in
         guard !knownSent(entry) else { throw DraftFailure.busy }
@@ -715,7 +735,7 @@ import MailDomain
     let result: Submission
     if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
       let allowed = { @MainActor [self] in
-        permitted() && live.submitting[attempt] != nil && !knownSent(entry)
+        permitted() && !live.stopped.contains(request) && !knownSent(entry)
           && (try? vault.sender(mailbox.connection)) == mailbox
       }
       if let envelope {
@@ -812,7 +832,7 @@ import MailDomain
     _ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool
   ) async throws {
     let at = confirmedAt(entry) ?? now().rounded(.down)
-    answers[entry.id] = (entry, answer, at)
+    live.answers[entry.id] = (entry, answer, at)
     if case .sent(let message) = answer,
       let key = replaced.first(where: { $0.value.original.matches(entry) })?.key
     {
@@ -821,7 +841,7 @@ import MailDomain
     }
     if case .sent = answer, !entry.editable {
       try await completeRequest(entry, at: at)
-      answers[entry.id] = nil
+      live.answers[entry.id] = nil
       return
     }
     let (_, recorded) = try await repository.update { document -> OutboxEntry? in
@@ -850,7 +870,7 @@ import MailDomain
       }
       return current
     }
-    answers[entry.id] = nil
+    live.answers[entry.id] = nil
     guard let recorded else { return }
     if case .accepted = answer, permitted() {
       try await file(recorded.moving(to: .filing), permitted: permitted)
