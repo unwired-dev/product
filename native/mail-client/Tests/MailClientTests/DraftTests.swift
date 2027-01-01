@@ -1616,6 +1616,56 @@ func aMovedWindowKeepsItsRecordDuringARemoval(refused: Bool, closes: Bool) async
   #expect(opened?.closed != true)
 }
 
+// The first window moved to its conflict copy and stored its text there. It left the record of the
+// original, because the second window had the same text, which that one then undid. It may show Bcc
+// instead. A mailbox can be removed before it stores that, and storage can then refuse the copy.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func textThatTheLastWindowUndidDoesNotReturnAfterAMove(copies: Bool, removed: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  var undone = draft
+  undone.subject = "Undone"
+  try first.edit(undone)
+  try await first.checkpoint()
+  var latest = first.value
+  latest.subject = "Latest"
+  try first.edit(latest)
+  repository.follow(draft, to: copy)
+  vault.journalFailures = [DraftFailure.unavailable]
+  await #expect(throws: DraftFailure.unavailable) { try await first.checkpoint() }
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  try second.edit(undone)
+  repository.retryAutosaves()
+  try await waitUntil { vault.recovery[copy.id] != nil }
+  #expect(vault.recovery[draft.id]?.document.contains("Undone") == true)
+  var edit = draft
+  edit.copies = copies ? true : nil
+  try second.edit(edit)
+  if removed {
+    vault.refusedTexts = [copy.id.rawValue]
+    let replacement = DraftRepository(vault, automaticSync: false)
+    replacement.adopt(try [first, second].map { try #require($0.retire()) }, replacing: repository)
+    #expect(await !replacement.finishAdopting())
+  } else {
+    try await second.checkpoint()
+  }
+  let left = edit
+  try await waitUntil {
+    let offered = try await DraftRepository(vault, automaticSync: false)
+      .recovered(profile: "personal")
+    return offered.count == (copies ? 2 : 1) && offered.contains { $0.subject == "Latest" }
+      && offered.contains(left) == copies
+  }
+  #expect(first.closed == removed && second.closed == removed)
+}
+
 // An input method can hold text that a closing editor cannot report, so the record stays.
 @Test(arguments: [false, true]) @MainActor
 func textThatAClosingEditorCannotReportStays(copies: Bool) async throws {

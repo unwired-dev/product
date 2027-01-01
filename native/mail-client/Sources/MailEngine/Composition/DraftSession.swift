@@ -222,8 +222,15 @@ public struct UnsavedDraft {
   /// old one only until the next one is stored.
   func unsaved(in id: Draft.ID) -> Draft? {
     guard !closed, changed else { return nil }
-    return value.id == id || needed.contains(id) ? value : nil
+    return value.id == id || !isStored && needed.contains(id) ? value : nil
   }
+
+  /// Its Draft has a record of this window, so it needs none of the Drafts that it moved from.
+  private var isStored: Bool { records.values.contains { $0.id == value.id } }
+
+  /// It has a record that it no longer needs, of a Draft that it moved from. It left that one to
+  /// another window.
+  var hasLeftRecord: Bool { (isStored || !changed) && needed.contains { $0 != value.id } }
 
   /// The Drafts whose record this window wrote or was given, or can have written.
   private var needed: Set<Draft.ID> {

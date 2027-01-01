@@ -79,7 +79,8 @@ struct Recovery: Codable {
     var records = Set<String>()
     /// The writes of its window that got no reply. Storage can have kept the record of one of them.
     var writes = [Draft]()
-    /// Its Draft and the ones that its window moved from. The same text in another Draft is unrelated.
+    /// Its Draft and, until that has a record, the ones that its window moved from. The same text in
+    /// another Draft is unrelated.
     let ids: Set<Draft.ID>
     init(_ edit: Draft, base: Draft, ids: Set<Draft.ID>? = nil) {
       (self.edit, self.base, self.ids) = (edit, base, ids ?? [edit.id])
@@ -458,9 +459,11 @@ struct Recovery: Codable {
           unanswered += writes.filter { !$0.sameContent(as: edit) }
         }
         guard isStorable, !isUndone else { continue }
-        let text = Unsaved(edit, base: base, ids: draft.session.ids)
+        let isStored = records.values.contains { $0.id == edit.id }
+        let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
-        (text.records, text.writes) = (Set(records.keys), writes)
+        text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
+        text.writes = writes.filter { text.ids.contains($0.id) }
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: text))
         storing.append(text)
@@ -960,11 +963,12 @@ struct Recovery: Codable {
     }
   }
 
-  /// A window no longer needs the record of its Draft.
+  /// A window no longer needs the record of its Draft, which another one waits to write or remove.
   func resumeAutosaves() {
-    if editors.contains(where: { $0.value?.closed == false && $0.value?.gaveWay == true }) {
-      retryAutosaves()
+    let waits = editors.compactMap(\.value).contains {
+      !$0.closed && ($0.gaveWay || $0.hasLeftRecord)
     }
+    if waits { retryAutosaves() }
   }
 
   /// Collects the text of every editor before the first retry, because a retry must know what the
