@@ -1746,6 +1746,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await vault.run() == nil && vault.submissions.count == 1)
   vault.quarantined = []
   #expect(try await vault.run()?.unsubscribe?.sentAt == vault.time)
+  #expect(
+    try await outbox.repository.unsent(of: entry.draft.connection).messages.map(\.outcome)
+      == [.unfiled])
   let later = Letters(header: mailto)
   await later.newerMessage()
   let fresh = try await outbox.unsubscribe(later.open()) { _, _ in true }

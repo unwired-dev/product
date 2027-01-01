@@ -156,8 +156,8 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   mailbox changes waiting to finish, and retry without reopening the removed mailbox.
   In the Swift clients, **Remove…** in Settings › Email Accounts also discards the
   mailbox's messages in this device's [Outbox](outbox.md). It says how many wait to
-  send and names those that were or may have been sent, and **Review Work** opens the
-  Outbox instead, unless that Outbox lists none of them. iPhone and iPad show no
+  send or were not sent, and names those that were or may have been sent.
+  **Review Work** opens the Outbox instead, unless that Outbox lists none of them. iPhone and iPad show no
   Outbox for a Profile whose mailboxes all wait for sign-in, so there it asks to sign in
   first. An Outbox that cannot be read removes nothing. Its Drafts stay. Offline, the
   mailbox leaves this device at once and the other devices after a later

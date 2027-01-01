@@ -213,7 +213,7 @@ extension DraftDocument {
     let discarded = Set(unsent.filter { reviewed.contains($0.message) }.map(\.id))
     let kept = try rows.filter { !discarded.contains($0["id"] as? String ?? "") }
     delivery["outbox"] = kept.isEmpty ? nil : kept
-    let uncertain = Set(unsent.filter { $0.message.outcome != .waiting }.map(\.id))
+    let uncertain = Set(unsent.filter { !$0.message.outcome.isCertainlyUnsent }.map(\.id))
       .subtracting(refused)
     for intent in try cleanup
     where discarded.intersection(uncertain).contains(intent.id.rawValue) {

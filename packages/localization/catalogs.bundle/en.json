@@ -621,6 +621,8 @@
       "review": "Review Work",
       "waiting_one": "{{count}} message waiting to send in the Outbox on this {{device}}.",
       "waiting_other": "{{count}} messages waiting to send in the Outbox on this {{device}}.",
+      "notSent_one": "{{count}} message in the Outbox on this {{device}} that was not sent.",
+      "notSent_other": "{{count}} messages in the Outbox on this {{device}} that were not sent.",
       "uncertain_one": "{{count}} send with an unknown outcome: {{subjects}} may have been sent.",
       "uncertain_other": "{{count}} sends with an unknown outcome: {{subjects}} may have been sent.",
       "uncertainUnnamed_one": "{{count}} send with an unknown outcome. It may have been sent.",

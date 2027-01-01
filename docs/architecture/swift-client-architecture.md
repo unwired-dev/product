@@ -2155,7 +2155,9 @@ check or a submission its message, and each request the credential it was sent w
 Gmail and Graph, a renewal of access is sent with the saved credential, and every other
 request with an access token only. The removal cancels refreshes, which ends their HTTP
 requests at once. Any other HTTP request ends after 30 seconds without data, and an IMAP
-command at its own timeout. The result is dropped.
+command at its own timeout. A renewal of Gmail access is the exception: Google's SDK sends
+it, does not pass the cancellation on, and ends it after 60 seconds without data. The result
+is dropped.
 
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

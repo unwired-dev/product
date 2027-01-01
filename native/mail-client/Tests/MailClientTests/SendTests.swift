@@ -1898,12 +1898,26 @@ func aRefusalDuringTheRemovalsWriteStillDeletesTheOutlookDraft(startsOver: Bool)
     UnsentMail.Message(entry.moving(to: state, problem)).outcome
   }
   #expect([.waiting, .queued].map { outcome($0) } == [.waiting, .waiting])
-  #expect(outcome(.failed, .refused) == .waiting)
+  // The app does not try it again by itself.
+  #expect(outcome(.failed, .refused) == .failed)
   // Another device claimed it.
   #expect(outcome(.failed, .claimed) == .uncertain)
   #expect([.sending, .unknown].map { outcome($0) } == [.uncertain, .uncertain])
   // The server accepted it, and only its copy in Sent is missing.
   #expect(outcome(.filing) == .unfiled)
+  // The provider confirmed the request, and only its receipt could not be saved.
+  var confirmed = entry
+  confirmed.unsubscribe = ListRequest(
+    account: "account", profile: "personal", list: "list", message: "1", identity: nil)
+  #expect(UnsentMail.Message(confirmed.moving(to: .unknown)).outcome == .uncertain)
+  let asked = UnsentMail.Message(confirmed.moving(to: .unknown))
+  confirmed.unsubscribe?.sentAt = 1
+  #expect(UnsentMail.Message(confirmed.moving(to: .unknown)).outcome == .unfiled)
+  // What the person was told is no longer true, unlike when a waiting message fails.
+  #expect(UnsentMail.Message(confirmed.moving(to: .unknown)) != asked)
+  #expect(
+    UnsentMail.Message(entry.moving(to: .failed, .refused))
+      == UnsentMail.Message(entry.moving(to: .waiting)))
 }
 
 @Test @MainActor func removingAMailboxTellsWhatItKnows() {
@@ -1942,6 +1956,19 @@ func aRefusalDuringTheRemovalsWriteStillDeletesTheOutlookDraft(startsOver: Bool)
   #expect(!removal([sent]).message.contains("trying again"))
   let closed = removal([sent], opensOutbox: false)
   #expect(!closed.offersReview && closed.message.contains("sign in to from@example.org again"))
+
+  let unsent = removal(
+    [.waiting, .failed, .failed].enumerated().map {
+      .init(id: "\($0.offset)", subject: "Plan", outcome: $0.element)
+    })
+  #expect(
+    unsent.message.hasPrefix(
+      """
+      1 message waiting to send in the Outbox on this Mac.
+      2 messages in the Outbox on this Mac that were not sent.
+
+      """))
+  #expect(!unsent.message.contains("trying again"))
 
   let counted = removal(
     [.uncertain, .unfiled].map { .init(id: "\($0)", subject: nil, outcome: $0) },

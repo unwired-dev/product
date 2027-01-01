@@ -57,6 +57,7 @@ public struct MailboxRemoval: Identifiable {
       }
       let work =
         lines(.waiting, "removal.waiting")
+        + lines(.failed, "removal.notSent")
         + lines(.uncertain, "removal.uncertain", unnamed: "removal.uncertainUnnamed")
         + lines(.unfiled, "removal.unfiled", unnamed: "removal.unfiledUnnamed")
         + lines(.unreadable, "removal.unreadable")
