@@ -10,7 +10,11 @@ public enum MailboxSelection: Sendable, Equatable {
     case spam = "SPAM"
     case trash = "TRASH"
   }
-  case inboxes, pins, unified(Role), folder(connection: MailboxScope.Connection.ID, name: String)
+  case inboxes, pins, snoozed, unified(Role)
+  case folder(connection: MailboxScope.Connection.ID, name: String)
+
+  /// Whether it lists what this product keeps of saved mail, which no mail server can search.
+  package var isProductOwned: Bool { self == .pins || self == .snoozed }
 }
 
 extension MailboxWorker.Row {
@@ -161,7 +165,8 @@ public struct MailboxProjection: Sendable {
 
   public internal(set) var rows = [Row]()
   public internal(set) var online = [Row]()
-  /// Whether this is a search that also asks the mail servers. Pins search saved mail alone.
+  /// Whether this is a search that also asks the mail servers. Pins and Snoozed search saved mail
+  /// alone.
   package internal(set) var searchesServers = false
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
@@ -217,7 +222,7 @@ extension InboxState {
       isGraph
       ? graphViews.union(custom) : Set(custom + ["ALL_MAIL", "ARCHIVED", "SENT", "SPAM", "TRASH"])
     switch view {
-    case .inboxes: return ["INBOX"]
+    case .inboxes, .snoozed: return ["INBOX"]
     case .pins:
       if let folders { return folders.map(\.name) }
       return ["INBOX"] + offered.sorted().filter { $0 != "INBOX" }

@@ -395,7 +395,9 @@ public actor SearchCoordinator {
         let local = try await localMail(
           view, source: source, filter: filter, pins: pins, token: token)
         guard var coverage = local.coverage.first else { throw MailboxFailure.unavailable }
-        if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty, view != .pins {
+        if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty,
+          !view.isProductOwned
+        {
           coverage.server = .searching
           remote.append(source)
         }
@@ -1131,7 +1133,7 @@ extension SearchCoordinator {
     }
     let filter =
       query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
-    let searchesServers = filter != nil && view != .pins
+    let searchesServers = filter != nil && !view.isProductOwned
     // Each edit of the query observes again, so the servers are asked once typing pauses.
     let due = ContinuousClock.now.advanced(by: .milliseconds(500))
     answers = [:]
@@ -1259,7 +1261,7 @@ extension SearchCoordinator {
           // Saved rows show first. The provider read commits, and its snapshots list it here. A
           // failed read marks the folder in the coverage.
           switch view {
-          case .inboxes, .pins: break
+          case .inboxes, .pins, .snoozed: break
           case .folder, .unified:
             group.addTask {
               try? await source.worker.openView(view, in: inbox, automatic: automatic)

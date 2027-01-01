@@ -296,7 +296,7 @@ extension MailboxWorker {
     let first = query != nil && bodies == .none && !(state.isGraph && view == .pins)
     if first && state.isGraph { coverage.draftsUnknown = true }
     // Without a page limit, count both passes and the changes the list cannot scroll to yet.
-    let scan = !first && (query != nil || view == .pins || pages == .max)
+    let scan = !first && (query != nil || view.isProductOwned || pages == .max)
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : first ? 0 : min(coverage.pages, pages)
     var departed: String?
@@ -330,6 +330,21 @@ extension MailboxWorker {
       candidates = matching(
         match.id, thread: match.thread, in: candidates, imap: state.imap,
         departed: departed, coverage: coverage)
+    }
+    let snoozed = snoozed(in: state)
+    if match == nil, !byConversation {
+      if view == .snoozed {
+        candidates = candidates.filter { snoozed[$0.value.message.conversation] != nil }
+        // One row stands for its Thread. A search names the message that matched.
+        if query == nil {
+          candidates = Dictionary(
+            Dictionary(grouping: candidates.values, by: \.message.conversation).values
+              .compactMap { $0.min { InboxMessage.newer($0.message, $1.message) } }
+              .map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+      } else if query == nil, coverage.folders == ["INBOX"], !snoozed.isEmpty {
+        candidates = candidates.filter { snoozed[$0.value.message.conversation] == nil }
+      }
     }
     var matched = [Row](), others = [Row](), inBodies = [Row]()
     for row in candidates.values {
@@ -437,7 +452,7 @@ extension MailboxWorker {
     func list(_ rows: [Row], matchedBody: Bool) -> [MailboxProjection.Row] {
       rows.map { row in
         .init(
-          listed(row), scope: scope, profile: owner.profile,
+          listed(row, snoozed), scope: scope, profile: owner.profile,
           savedBody: saved.flatMap { hasBody(row.message.id, in: $0) },
           matchedBody: matchedBody)
       }

@@ -164,11 +164,13 @@ extension [InboxMessage] {
 
 extension MailboxWorker {
   /// A row with what this device knows of its message beside the provider's own data.
-  func listed(_ row: Row) -> Row {
+  func listed(_ row: Row, _ snoozed: [String: ThreadSnooze]? = nil) -> Row {
     var row = row
     row.readerPreview = readerPreview(row.message.id)
     shown[row.message.id] = row.message.receivedAt
     row.assignment = assignments?.value.messages[row.message.id] ?? .init()
+    row.snooze =
+      (snoozed ?? published.map(self.snoozed) ?? [:])[row.message.conversation]
     return row
   }
 

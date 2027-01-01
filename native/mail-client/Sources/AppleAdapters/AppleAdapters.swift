@@ -236,6 +236,12 @@ extension AppleMailbox: WritableBodyStore {
   }
 }
 
+extension AppleMailbox: SnoozeStore {
+  public func snoozes() async throws(MailboxFailure) -> StoredPreferences {
+    do { return try await access.snoozes() } catch { throw failure(error) }
+  }
+}
+
 extension AppleMailbox: CategorySync {
   public func pullCategories(_ messages: [String]) async throws -> (
     records: [CollectionRecord], unreadable: [String]

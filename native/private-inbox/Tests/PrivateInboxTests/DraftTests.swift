@@ -645,6 +645,34 @@ struct DraftTests {
     #expect(!session.exists("pins.enc"))
   }
 
+  // Snoozes are kept like Pins, in their own sealed file that the Pins document does not open as.
+  @Test @MainActor func snoozesStayEncryptedWithTheirProductAccount() async throws {
+    let session = AssetSession()
+    defer { session.remove() }
+    let (store, cache) = (session.store, session.cache)
+    let owner = try await session.owner()
+    let document = #"{"snoozes":[{"connection":"c1","thread":"private-thread-id"}]}"#
+    #expect(
+      try cache.commitSnoozeDocument(owner: owner, expectedRevision: 0, document: document) == 1)
+    #expect(throws: PrivateInboxError.conflict) {
+      _ = try cache.commitSnoozeDocument(owner: owner, expectedRevision: 0, document: "{}")
+    }
+    let file = session.directory.appending(path: "snoozes.enc")
+    #expect(try Data(contentsOf: file).range(of: Data("private-thread-id".utf8)) == nil)
+    #expect(try cache.openSnoozeDocument(owner: owner) == (1, document))
+    #expect(try cache.openSnoozeDocument(owner: "another-account") == (1, nil))
+
+    _ = try cache.commitPinDocument(owner: owner, expectedRevision: 0, document: document)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.copyItem(at: session.directory.appending(path: "pins.enc"), to: file)
+    #expect(throws: PrivateInboxError.invalidStore) {
+      _ = try cache.openSnoozeDocument(owner: owner)
+    }
+
+    _ = try await store.purge(notice: "signed-out")
+    #expect(!session.exists("snoozes.enc"))
+  }
+
   // Reading preferences are kept like Inbox preferences, in their own sealed file that the Inbox
   // preferences document does not open as.
   @Test @MainActor func readingPreferencesStayEncryptedWithTheirProductAccount() async throws {

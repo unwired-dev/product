@@ -13,6 +13,7 @@ public actor MailboxWorker {
     var source: (segment: String?, original: InboxMessage)?
     // The Categories this row shows, which a correction is made against.
     var assignment = CategoryAssignments.Assignment()
+    var snooze: ThreadSnooze?
     var categories: Set<SystemCategory> { assignment.categories }
     // The message itself keeps the provider's preview, also in the changes queued for it.
     var readerPreview: String?
@@ -146,6 +147,11 @@ public actor MailboxWorker {
   // Message Categories, saved apart from the mailbox document. Nil until they are read.
   var assignments: (revision: Int, value: CategoryAssignments)?
   let assignmentChanges = WaitLine()
+  // This connection's Snoozes, in the Product Account's own document. No revision until it is read.
+  var snoozes: (revision: Int, value: [ThreadSnooze]) = (-1, [])
+  // Those that a new message ended, until the document says so, by record.
+  var answered = [String: ThreadSnooze]()
+  var snoozeDue: Task<Void, Never>?
   var categoryFailure: MailboxFailure?
   // New mail whose Category needs a body this device has not saved, and the history pages that
   // hold it, until another body is saved.
@@ -418,6 +424,7 @@ public actor MailboxWorker {
   func open(profile: String, undo: WindowUndo?, locally: Bool = false) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
     await loadCategories()
+    await loadSnoozes()
     let (document, state) = try await read(displayOnly: true, locally: locally)
     try Task.checkCancellation()
     let id = UUID()
@@ -449,7 +456,7 @@ public actor MailboxWorker {
       result.destinations = state.labels ?? []
     }
     result.sectionFolders = sectionFolders(state, choices: choices)
-    result.unread["INBOX"] = state.projected.count { $0.unread }
+    result.unread["INBOX"] = inbox(state).count { $0.unread }
     if state.imap == nil {
       // Gmail's local Archive has no count, as Favorites' Archive has none.
       for view in state.views ?? []
@@ -532,7 +539,7 @@ public actor MailboxWorker {
       if !windows.isEmpty {
         publish(state, revision: base.revision, cacheOnly: base.cacheOnly, status: status)
       }
-      return (status, state.projected.count { $0.unread })
+      return (status, inbox(state).count { $0.unread })
     } catch {
       // A scheduled read can lose protected storage after a window opened.
       // Withdraw its rows, even when no new revision could be committed.
@@ -708,7 +715,7 @@ public actor MailboxWorker {
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     if isNewer { resumeAwaiting() }
-    let visible = state.projected
+    let visible = inbox(state)
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
     // Another process can have taken the message out of the cached views.
@@ -739,7 +746,7 @@ public actor MailboxWorker {
         Snapshot(
           revision: revision,
           rows: visible.map { row in
-            listed(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }))
+            listed(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }), [:])
           },
           pending: progress.pending,
           blocked: progress.changes.first?.token,
@@ -1739,6 +1746,7 @@ public actor MailboxWorker {
     let previous = gmailPause?.id
     try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
+    await loadSnoozes()
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
       if !scheduled && !windows.isEmpty { _ = await savedInbox() }

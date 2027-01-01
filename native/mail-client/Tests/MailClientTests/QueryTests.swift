@@ -2942,7 +2942,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 #endif
 
 // Simulate two installations. The v1 bytes and record versions survive reopening either store.
-@Observable @MainActor private final class Collections: CollectionOperations {
+@Observable @MainActor final class Collections: CollectionOperations {
   let account: MailboxScope.Account
   var files = [MailCollection: StoredPreferences]()
   var records = [MailCollection: [CollectionRecord]]()

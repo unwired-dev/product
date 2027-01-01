@@ -137,6 +137,23 @@ struct PinsRecord: SyncedRecord, Equatable {
   }
 }
 
+// One Thread's Snooze record: its latest Snooze or the end of it, as JSON. The record's id names the
+// connection and the Thread, inside the sealed payload only.
+struct ThreadSnoozeRecord: SyncedRecord, Equatable {
+  static let kind = "thread-snooze"
+  static let field = "snooze"
+  static let schemaVersion = 1
+  let id: String
+  let version: Int
+  let snooze: String?
+  var content: String? { snooze }
+  init(id: String, version: Int, content: String?) {
+    self.id = id
+    self.version = version
+    snooze = content
+  }
+}
+
 // One message's Categories record: what System Categorization assigned and the person changed, as
 // JSON. The record's id names the connection and the message, inside the sealed payload only.
 struct MessageCategoriesRecord: SyncedRecord, Equatable {

@@ -308,6 +308,29 @@ struct DraftSyncTests {
     #expect(pinsRecords.first?["id"] as? String == "gmail-1")
     #expect(pinsRecords.first?["pins"] as? String == pins)
 
+    // A Thread's Snooze is ciphertext under an identifier that names neither its connection nor the
+    // Thread, and another kind of record moved there does not open.
+    let snoozed = "gmail-1\nthread-42", snooze = #"{"thread":"thread-42","at":1}"#
+    #expect(
+      try await phone.writeRecord(
+        ThreadSnoozeRecord(id: snoozed, version: 1, content: snooze), expected: nil) != nil)
+    let snoozeIdentifier = try phone.identifier(ThreadSnoozeRecord.self, snoozed)
+    #expect(snoozeIdentifier.hasPrefix("thread-snooze."))
+    #expect(!snoozeIdentifier.contains("gmail-1") && !snoozeIdentifier.contains("thread-42"))
+    let sealedSnooze = try #require(backend.records[owner]?[snoozeIdentifier])
+    #expect(
+      try #require(Data(base64Encoded: sealedSnooze.encryptedPayload.ciphertextBase64))
+        .range(of: Data("thread-42".utf8)) == nil)
+    let movedSnooze = try phone.identifier(ThreadSnoozeRecord.self, "gmail-1\nthread-43")
+    backend.records[owner]?[movedSnooze] = StoredPayload(
+      payloadIdentifier: movedSnooze, encryptedPayload: sealedPins.encryptedPayload,
+      updatedAt: updatedAt)
+    let pulledSnoozes = try await mac.readRecords(
+      ThreadSnoozeRecord.self, known: ["gmail-1\nthread-43"])
+    #expect(pulledSnoozes.unreadable == ["gmail-1\nthread-43"])
+    #expect(pulledSnoozes.records.map(\.id) == [snoozed])
+    #expect(pulledSnoozes.records.map(\.draft) == [snooze])
+
     // One message's Categories are ciphertext under an identifier that names neither the
     // connection, the message nor a Category. Only the asked messages are read.
     let message = "gmail-1\nmessage-42", other = "gmail-1\nmessage-43"

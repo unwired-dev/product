@@ -218,6 +218,13 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  /// The Product Account's Snoozes, which `DraftAccess` saves and synchronizes.
+  public func snoozes() async throws -> (revision: Int, document: String?) {
+    try await perform(preflight: false) {
+      try await store.draftWork { try $0.openSnoozeDocument(owner: $1) }.1
+    }
+  }
+
   public func categories() async throws -> (revision: Int, document: String?) {
     try await perform(preflight: false) {
       try await store.readCategories(

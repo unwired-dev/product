@@ -5,12 +5,13 @@ import MailDomain
 private struct StoredView: Codable, Equatable {
   var mailbox, folder: String?
   var unified: MailboxSelection.Role?
-  var pins: Bool?
+  var pins, snoozed: Bool?
 
   init(_ view: MailboxSelection) {
     switch view {
     case .inboxes: break
     case .pins: pins = true
+    case .snoozed: snoozed = true
     case .unified(let role): unified = role
     case .folder(let connection, let name): mailbox = connection.rawValue; folder = name
     }
@@ -19,14 +20,18 @@ private struct StoredView: Codable, Equatable {
   var view: MailboxSelection? {
     if let mailbox {
       guard let connection = MailboxScope.Connection.ID(rawValue: mailbox), folder != "",
-        unified == nil,
-        pins != true
+        unified == nil, pins != true, snoozed != true
       else { return nil }
       return .folder(connection: connection, name: folder ?? "INBOX")
     }
     guard folder == nil else { return nil }
-    if let unified { return pins == true ? nil : .unified(unified) }
-    return pins == true ? .pins : .inboxes
+    switch (unified, pins == true, snoozed == true) {
+    case (let unified?, false, false): return .unified(unified)
+    case (nil, true, false): return .pins
+    case (nil, false, true): return .snoozed
+    case (nil, false, false): return .inboxes
+    default: return nil
+    }
   }
 }
 
@@ -158,12 +163,12 @@ private struct Pins: Codable {
   }
 }
 
-private func encoded(_ value: some Encodable) throws -> String {
+func encoded(_ value: some Encodable) throws -> String {
   String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
 }
 
 // Reject unknown fields before replacing a whole document, especially a narrower view from a newer client.
-private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
+func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
   let data = Data(text.utf8)
   let value = try JSONDecoder().decode(type, from: data)
   let original = try JSONSerialization.jsonObject(with: data) as? NSObject
@@ -175,7 +180,7 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
 @MainActor public final class MailCollections {
   // Profiles in one account edit a single encrypted document. Hold this queue
   // only from local read to commit, never across a network request.
-  @MainActor private final class PinWrites {
+  @MainActor final class Writes {
     var busy = false
     var pending = [CheckedContinuation<Void, Never>]()
 
@@ -188,24 +193,25 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     }
   }
 
-  private var writes = PinWrites()
-  private let vault: any CollectionOperations
-  private let profile: String
-  private let scopes: [MailboxScope]
+  private(set) var writes = Writes()
+  let vault: any CollectionOperations
+  let profile: String
+  let workers: [MailboxWorker]
+  private var scopes: [MailboxScope] { workers.map(\.scope) }
 
   public init(_ vault: any CollectionOperations, profile: String, workers: [MailboxWorker]) {
     self.vault = vault
     self.profile = profile
-    scopes = workers.filter {
+    self.workers = workers.filter {
       $0.scope.account == vault.account && $0.owner.profile == profile
         && ($0.scope.profile ?? profile) == profile
-    }.map(\.scope)
+    }
   }
 
   package static func forAccount(_ vault: any CollectionOperations, workers: [MailboxWorker])
     -> [String: MailCollections]
   {
-    let writes = PinWrites()
+    let writes = Writes()
     let profiles = Set(
       workers.filter { $0.scope.account == vault.account }.map { $0.owner.profile })
     return Dictionary(
@@ -337,6 +343,7 @@ extension MailCollections {
       revision = try await vault.save(.searches, document: encoded(doc), expected: revision)
     }
     try await synchronizePins()
+    try await synchronizeSnoozes()
   }
 
   package func synchronizePins() async throws {
