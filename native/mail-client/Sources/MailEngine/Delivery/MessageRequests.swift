@@ -431,15 +431,18 @@ extension OutboxProcessor {
       }
       let store = try smtp.imap(sender)
       let (_, history) = try await store.invitationHistory()
-      let organizer = entry.draft.to.first?.address ?? ""
+      let organizer = entry.draft.to.first?.address
+      if let message = answer.message, let organizer {
+        live.organizers[store.scope.connection.answered(message)] = organizer
+      }
       var previous: InvitationRecord?, others = [InvitationRecord]()
       for record in history
       where record.sequence == answer.sequence && record.sameMeeting(as: answer) {
         var same = record.message == answer.message
-        if !same, previous == nil {
-          same = (try? await isAnswer(record, to: organizer, in: store)) == true
+        if !same, previous == nil, let known = try? await self.organizer(of: record, in: store) {
+          same = known.lowercased() == organizer?.lowercased()
         }
-        // An answer to another organizer stays, as does one that cannot be told apart now.
+        // An answer to another organizer stays, as does one that cannot be told apart.
         if same, previous == nil { previous = record } else { others.append(record) }
       }
       if previous?.choice != answer.choice || previous?.sent != true

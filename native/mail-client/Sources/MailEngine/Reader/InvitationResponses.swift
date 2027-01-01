@@ -68,6 +68,11 @@ public enum InvitationStatus: Sendable, Equatable {
   case unknownElsewhere(InvitationRecord)
 }
 
+extension MailboxScope.Connection {
+  /// The key of an answered message in `LiveRequests.organizers`.
+  func answered(_ message: String) -> [String] { [id.rawValue, epoch ?? "legacy", message] }
+}
+
 extension MailboxStore {
   func invitationHistory() async throws -> (MailboxDocument, [InvitationRecord]) {
     let base = try await read()
@@ -212,49 +217,66 @@ extension OutboxProcessor {
     return .unanswered
   }
 
-  /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID.
+  /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID,
+  /// and an answer whose organizer is not known counts only without one that is this meeting's.
   private func latestAnswer(
     to event: Invitation, in context: MessageReader.Context
   ) async throws -> InvitationRecord? {
     let message = context.row.message.id, mailbox = context.worker.mailbox
     var left = try await mailbox.invitationHistory().1.filter { $0.matches(event, in: message) }
-    while let latest = left.max(by: { $0.sequence < $1.sequence }) {
-      if context.row.imap == nil || latest.message == message {
-        return latest
+    while let sequence = left.map(\.sequence).max() {
+      var unproven: InvitationRecord?
+      for record in left where record.sequence == sequence {
+        if context.row.imap == nil || record.message == message { return record }
+        let organizer = try await organizer(of: record, in: mailbox)
+        if organizer?.lowercased() == event.organizer.lowercased() { return record }
+        if organizer == nil, unproven == nil { unproven = record }
       }
-      if try await isAnswer(latest, to: event.organizer, in: mailbox) { return latest }
-      left.removeAll { $0 == latest }
+      if let unproven { return unproven }
+      left.removeAll { $0.sequence == sequence }
     }
     return nil
   }
 
-  /// Whether a saved answer went to this organizer. The record names none, but the message it
-  /// answered does. One that left the mailbox cannot show another organizer, so its answer counts.
-  /// Throws when the message cannot be read now.
-  func isAnswer(
-    _ record: InvitationRecord, to organizer: String, in mailbox: any MailboxStore
-  ) async throws -> Bool {
-    guard let message = record.message else { return true }
-    let connection = mailbox.scope.connection
-    let key = [connection.id.rawValue, connection.epoch ?? "legacy", message]
-    if live.organizers[key] == nil {
-      var calendar = try await CachedBody.read(mailbox, id: message, readOnly: true)?.calendar
-      if calendar == nil, let store = mailbox as? any IMAPBodyStore,
+  /// Whose meeting a saved answer is about. The record does not say, but the message it answered
+  /// does. Nil once that message or its folder is gone. Throws when it cannot be told now.
+  func organizer(
+    of record: InvitationRecord, in mailbox: any MailboxStore
+  ) async throws -> String? {
+    guard let message = record.message else { return nil }
+    let key = mailbox.scope.connection.answered(message)
+    if let known = live.organizers[key] { return known }
+    var calendar = try await CachedBody.read(mailbox, id: message, readOnly: true)?.calendar
+    if calendar == nil {
+      guard let store = mailbox as? any IMAPBodyStore,
         let id = IMAPMessageID(message, scope: mailbox.scope)
-      {
-        let source = try await store.source()
-        do {
-          calendar = try await BodyReads.shared.load(mailbox.scope) {
-            try await MessageReader.read(id, from: source).calendar()
-          }
-        } catch is MIMEFailure {} catch MailboxFailure.invalidated {
-          try await source.validate()
+      else { return nil }
+      let source = try await store.source()
+      do {
+        calendar = try await BodyReads.shared.load(mailbox.scope) {
+          try await MessageReader.read(id, from: source).calendar()
         }
+      } catch let failure as MailboxFailure {
+        switch failure {
+        case .invalidated: try await source.validate()
+        case .unavailable:
+          // The server refuses to open a folder that was renamed or deleted.
+          let listing = try await IMAPReader(transport: store).session { try await $0.listing() }
+          var budget = 1 << 24
+          guard listing.folders.contains(where: { $0.name == "INBOX" }),
+            !listing.retains(id.folder, budget: &budget)
+          else { throw failure }
+        default: throw failure
+        }
+        live.organizers[key] = .some(nil)
+        return nil
       }
-      live.organizers[key] = .some(calendar.flatMap { try? Invitation($0) }?.organizer)
     }
-    guard case .some(.some(let answered)) = live.organizers[key] else { return true }
-    return answered.lowercased() == organizer.lowercased()
+    guard let organizer = calendar.flatMap(Invitation.organizer) else {
+      throw MailboxFailure.unavailable
+    }
+    live.organizers[key] = organizer
+    return organizer
   }
 
   // The record names no organizer, but the message it answered does while this device keeps its

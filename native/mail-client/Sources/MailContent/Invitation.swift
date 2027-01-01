@@ -140,6 +140,13 @@ public struct Invitation: Hashable, Sendable {
       && fields.contains("METHOD:REPLY")
   }
 
+  /// Who sent an invitation, also one that is otherwise not understood.
+  package static func organizer(_ calendar: String) -> String? {
+    unfold(calendar).split(separator: "\n").lazy
+      .filter { $0.prefix(9).uppercased() == "ORGANIZER" }
+      .compactMap { try? Line($0) }.first { $0.name == "ORGANIZER" }?.address
+  }
+
   private static func unfold(_ calendar: String) -> String {
     calendar.replacing("\r\n", with: "\n").replacing(#/\n[ \t]/#, with: "")
   }

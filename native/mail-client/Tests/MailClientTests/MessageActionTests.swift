@@ -2662,6 +2662,7 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
 
 extension IMAPFixture: CachedBodyStore {
   func body(id: String, readOnly: Bool) throws -> String? {
+    guard id != "gone message" else { return nil }
     var event = invitation.replacing("SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
     if let invitationOrganizer {
       event.replace("mailto:pat@example.org", with: "mailto:" + invitationOrganizer)
@@ -2771,13 +2772,18 @@ func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(_ answered: Answ
     vault.answer = .response(.init(status: 200, body: ""))
     vault.time += 10_000
     let accepted = vault.time
-    #expect(try await vault.run()?.state == .filing)
+    await outbox.resume()
+    #expect(try await outbox.list(profile: "personal").map(\.state) == [.filing])
     vault.time += 3_600_000
-    #expect(try await vault.run() == nil)
+    await outbox.resume()
+    outbox.pause()
+    #expect(try await outbox.list(profile: "personal").isEmpty)
     let records = try await vault.server.invitationHistory().1
     let record = try #require(records.first)
     #expect(record.message == row.message.id && record.acceptedAt == accepted + 0.5)
     #expect(records == [record, sent])
+    // The delivery tells whose answer it is, also once its message is gone.
+    #expect(try await outbox.organizer(of: record, in: vault.server) == "pat@example.org")
     _ = try await outbox.respond(.declined, to: reader)
     vault.answer = .response(.init(status: 400, body: ""))
     vault.time += 10_000
@@ -2788,28 +2794,60 @@ func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(_ answered: Answ
   await worker.close(inbox)
 }
 
+// Another organizer's newer answer, whose message is gone, does not hide this meeting's own.
+@Test(.hangLimit) @MainActor func anAnswerOfUnknownOrganizerCountsOnlyAlone() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen(), event = try #require(reader.invitation)
+  let gone = event.answer(.declined, in: "gone message").confirmed(2_000, accepted: true)
+  try await vault.server.saveResponse(gone, replacing: nil, revision: gone)
+  #expect(try await outbox.invitationStatus(reader) == .sent(gone))
+  for message in ["another message", row.message.id] {
+    let own = event.answer(.accepted, in: message).confirmed(1_000, accepted: true)
+    try await vault.server.saveResponse(own, replacing: nil, revision: own, beside: [gone])
+    try await vault.server.saveResponse(gone, replacing: gone, revision: gone, beside: [own])
+    #expect(try await vault.server.invitationHistory().1 == [gone, own])
+    #expect(try await outbox.invitationStatus(reader) == .sent(own))
+    try await vault.server.saveResponse(nil, replacing: own, revision: own, beside: [gone])
+  }
+  await worker.close(inbox)
+}
+
 // IMAP keeps no message bodies, so the message that an answer names is read from the server.
-@Test(.hangLimit, arguments: [nil, MailboxFailure.unavailable, .invalidated]) @MainActor
-func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?) async throws {
+@Test(
+  .hangLimit, arguments: [nil, MailboxFailure.unavailable, .invalidated], ["Saved", "Renamed"])
+@MainActor
+func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?, folder: String)
+  async throws
+{
+  // Swift cannot read this invitation, which another app may have answered.
+  let long =
+    "DESCRIPTION:" + String(repeating: "\r\n " + String(repeating: "a", count: 70), count: 120)
+  let event = invitation.replacing("\n", with: "\r\n").replacing("SEQUENCE:1", with: long)
+  #expect(throws: (any Error).self) { try Invitation(event) }
   let mime = "From: pat@example.org\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n"
   let source = ICloudSource(
-    IMAPFixture(), bytes: Data((mime + invitation.replacing("\n", with: "\r\n")).utf8),
-    firstFailure: failure)
+    IMAPFixture(), bytes: Data((mime + event).utf8), firstFailure: failure)
   let outbox = DeliveryFixture().reopen()
-  let answer = try Invitation(invitation).answer(.accepted, in: "7.3.INBOX.Old")
-  if failure == .unavailable {
+  let answer = try Invitation(invitation).answer(.accepted, in: "7.3." + folder)
+  let gone = failure == .invalidated || failure == .unavailable && folder == "Renamed"
+  if failure == .unavailable, !gone {
     await #expect(throws: MailboxFailure.unavailable) {
-      try await outbox.isAnswer(answer, to: "pat@example.org", in: source)
+      try await outbox.organizer(of: answer, in: source)
     }
   }
-  #expect(try await outbox.isAnswer(answer, to: "Pat@example.org", in: source))
-  // A message that is gone shows no other organizer.
-  #expect(
-    try await outbox.isAnswer(answer, to: "sam@example.org", in: source)
-      == (failure == .invalidated))
+  for _ in 0..<2 {
+    #expect(try await outbox.organizer(of: answer, in: source) == (gone ? nil : "pat@example.org"))
+  }
   let reads = await source.reads
-  #expect(reads.count == (failure == .unavailable ? 2 : 1))
-  #expect(reads.first?.folder == "INBOX.Old" && reads.first?.uid == 3)
+  #expect(reads.count == (failure == .unavailable && !gone ? 2 : 1))
+  #expect(reads.first?.folder == folder && reads.first?.uid == 3)
 }
 
 // Each window lists the Outbox again only when it hears of a write.

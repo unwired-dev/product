@@ -285,7 +285,7 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   earlier one leaves the Outbox. A response to another organizer's meeting with the
   same UID stays there and never shows on this card. A saved answer names no organizer, so the
   Swift apps read the message it answered from the mail server and keep one answer for each
-  organizer. An answer whose message has left that folder counts as this meeting's. While the
+  organizer. Without that message, an answer counts as this meeting's unless another one is. While the
   message can't be read, the card reads **Couldn’t check your response** and nothing is sent.
   **Not sent** says the mail
   server refused the response and leaves every choice; a response to an organizer

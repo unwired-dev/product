@@ -41,7 +41,7 @@ import Observation
     /// The messages under check whose receipt was saved, also when it cannot be read back.
     @ObservationIgnored var receipted = Set<Draft.ID>()
     @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
-    /// Whose meeting each answered message was about, or nil for one that no longer says.
+    /// Whose meeting each answered message was about, or nil for one that is gone.
     @ObservationIgnored var organizers = [[String]: String?]()
   }
   private(set) var live = LiveRequests()
