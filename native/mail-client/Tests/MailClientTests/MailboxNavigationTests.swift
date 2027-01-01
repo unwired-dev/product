@@ -47,8 +47,12 @@
 
     private final class PlaceFile: PlaceOperations {
       var saved = [String: Data]()
+      var fails = false
       func place(window: String) -> Data? { saved[window] }
-      func save(_ place: Data, window: String) { saved[window] = place }
+      func save(_ place: Data, window: String) throws {
+        if fails { throw MailboxFailure.unavailable }
+        saved[window] = place
+      }
     }
 
     /// #4930: iOS saves scene storage only when the app leaves the screen.
@@ -145,29 +149,32 @@
       await back.reopening?.value
       #expect(back.destination == .pins && back.activeProfile == "work")
 
-      // A window whose mailbox was removed reads the saved place, which keeps its Profile.
+      // A place that only waits for its mailbox, and could not be saved, does not give way to an
+      // earlier one, also where another mailbox was removed from that.
       let removed = MailboxWorker(mailbox: Gmail(count: 1, profile: "work"), profile: "work")
       let last = scene(workers + [work, removed], window: "one", places: file)
+      file.fails = true
       last.navigate(.list(.mailbox(removed.scope, folder: nil)))
       await last.saving?.value
-      last.retire()
-      // One that only waits for its mailbox does not open an earlier place, whose save was the last.
       for earlier in [
         #"{"profile":"personal","view":{"mailbox":"gone","unified":"PINS"}}"#,
-        #"{"profile":"personal","view":{}}"#,
+        #"{"profile":"work","view":{}}"#,
       ] {
         file.saved["one"] = Data(earlier.utf8)
         let waiting = scene(workers + [work], window: "one", places: file, replacing: last)
         waiting.reopen()
         await waiting.reopening?.value
         #expect(waiting.destination == inbox)
-        waiting.retire()
         let again = scene(
           workers + [work, removed], window: "one", places: file, replacing: waiting)
         again.reopen()
         #expect(again.destination == .mailbox(removed.scope, folder: nil))
         await again.saving?.value
       }
+      // A window whose mailbox was removed reads the saved place, which keeps its Profile.
+      file.fails = false
+      last.keepPlace()
+      await last.saving?.value
       file.saved["one"] = Data(#"{"profile":"work","view":{}}"#.utf8)
       let rest = scene(workers + [work], window: "one", places: file, replacing: last)
       rest.reopen()

@@ -732,7 +732,7 @@ struct InboxFilter: Equatable {
   private let places: (any PlaceOperations)?
   /// The window's last place, also from the account's last runtime. It may not be saved yet, and
   /// it outlives the open message, which closes when the window hides its mail.
-  @ObservationIgnored private var kept: (place: Place, profile: String)?
+  @ObservationIgnored private var kept: (place: Place, saved: Bool)?
   @ObservationIgnored private(set) var reopening: Task<Void, Never>?
   @ObservationIgnored private var unsaved: Data?
   @ObservationIgnored private(set) var saving: Task<Void, Never>?
@@ -959,7 +959,7 @@ struct InboxFilter: Equatable {
   func keepPlace() {
     guard let place else { return }
     reopening?.cancel()
-    kept = (place, activeProfile)
+    kept = (place, false)
     guard let places,
       let owner = connections.first(where: { $0.bookmark() == place.mailbox })
     else { return }
@@ -976,7 +976,8 @@ struct InboxFilter: Equatable {
     saving = Task {
       while let next = unsaved {
         unsaved = nil
-        try? await places.save(next, window: window)
+        let saved = (try? await places.save(next, window: window)) != nil
+        if unsaved == nil { kept?.saved = saved }
       }
       saving = nil
     }
@@ -996,9 +997,9 @@ struct InboxFilter: Equatable {
         let saved = try? JSONDecoder().decode(SavedPlace.self, from: data),
         // The person can already have gone elsewhere, or chosen the list that is open.
         !Task.isCancelled, place == start, !searching,
-        // Removing a mailbox leaves its place only the Profile. Any other saved place can be older
-        // than the one that waits here for its mailbox.
-        kept == nil || saved.view.mailbox == nil && saved.profile == kept?.profile
+        // Only a removal takes the mailbox from a saved place. Any other place that did not open
+        // waits for its mailbox, and one that was not saved has only earlier places here.
+        kept.map({ $0.saved && saved.view.mailbox == nil }) ?? true
       else { return }
       let peers = connections(in: saved.profile)
       let named = peers.first { $0.worker.scope.connection.id.rawValue == saved.view.mailbox }
@@ -1008,7 +1009,7 @@ struct InboxFilter: Equatable {
           mailbox: named?.bookmark(), unifiedProfile: unified ? peers.first?.profileBookmark : nil,
           view: unified ? saved.view.unified : saved.view.folder, reader: saved.selected?.id,
           pages: saved.selected?.pages ?? 0))
-      if reopened, let place { kept = (place, activeProfile) }
+      if reopened, let place { kept = (place, true) }
     }
   }
 
