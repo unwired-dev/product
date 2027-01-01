@@ -250,10 +250,20 @@ import SwiftUI
     } catch {
       if action == .undo {
         await reload()
+        let unacknowledged = error as? DraftFailure == .unacknowledged
+        let held =
+          unacknowledged
+          ? try? await outbox.list(profile: profile) : failed ? [entry] : entries
         // One that has left meanwhile was not refused, and one whose Undo has ended cannot repeat it.
-        if let left = failed ? entry : entries.first(where: { $0.id == entry.id }) {
+        if let left = held?.first(where: { $0.id == entry.id }) {
           if outbox.shown(left).state == .waiting { outbox.undoRefused.insert(entry.id) }
           if inOutbox { say(status(left)) }
+        } else if held == nil {
+          // Nothing says whether Undo took it back.
+          outbox.undoRefused.remove(entry.id)
+          if inOutbox { say(catalog.text("outbox.listFailed")) }
+        } else if unacknowledged, inOutbox {
+          say(catalog.text("outbox.undone", values: ["subject": title(entry)]))
         }
       } else {
         refusal = (entry, action)

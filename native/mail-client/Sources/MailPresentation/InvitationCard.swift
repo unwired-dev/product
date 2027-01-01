@@ -329,6 +329,8 @@ extension InboxConnection {
   private struct Reading: Equatable {
     let counts: [Int?]
     let answers: [OutboxEntry]
+    /// An Outbox that can be read again can say what a failed read left open.
+    let failed: Bool
   }
 
   /// Reads the status, and again after each commit to the mailbox, change to an answer in the
@@ -340,15 +342,18 @@ extension InboxConnection {
       guard self.free else { return nil }
       // Another window can answer, or take the answer back.
       let answers = host.outgoing?.entries.filter { $0.invitation != nil } ?? []
+      let failed = host.outgoing?.failed == true
       // A row with a revision refuses reads until its reader has followed the commit. The Inbox's
       // first page lists rows without one, whose reader follows nothing.
       let inbox = host.inbox, row = inbox.selected
       guard let row, row.readerRevision == nil else {
-        return Reading(counts: [self.actions, inbox.readings], answers: answers)
+        return Reading(
+          counts: [self.actions, inbox.readings], answers: answers, failed: failed)
       }
       let coverage = inbox.snapshot?.coverage.first { $0.scope == row.id.thread.scope }
       return Reading(
-        counts: [self.actions, inbox.readings, coverage?.revision], answers: answers)
+        counts: [self.actions, inbox.readings, coverage?.revision], answers: answers,
+        failed: failed)
     }
     var seen: Reading?
     for await change in changes {
@@ -461,6 +466,10 @@ extension InboxConnection {
       status = nil
       failure = error as? DeliveryFailure ?? .locked
       ended = host.catalog.text("outbox.undone", values: ["subject": outgoing.title(entry)])
+    case .failure(let error) where !outgoing.refusedUndo(entry):
+      // Nothing says where the response is, so the card claims neither.
+      status = nil
+      failure = error as? DeliveryFailure ?? .locked
     case .failure: break
     }
     speak(reader: reader, in: host, acted: true, ended: ended)

@@ -268,7 +268,10 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   Outbox. Choose Try Again to undo it._ **Try Again** replaces **Undo** and asks
   again; **View in Outbox** stays and the choices stay unavailable. The notice
   clears when the response leaves the waiting state. There is no toast
-  ([#2462](https://github.com/unwired-dev/product/issues/2462)).
+  ([#2462](https://github.com/unwired-dev/product/issues/2462)). When storage
+  neither confirms Undo nor can be read since, as when the device locks, the Swift
+  card claims neither: it reads **Couldn’t check your response** until the Outbox
+  can be read again.
 - **Accepted** (or the other choice) names the mail server's acceptance time and
   checks the chosen button; another choice changes it. The Outbox keeps that time
   while it files the copy in Sent. Where that time is not known, the card reads

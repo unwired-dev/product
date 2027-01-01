@@ -917,6 +917,64 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(response.status == .unanswered && response.failure == nil)
 }
 
+// The device locks after storage removed the response and before it says so.
+@Test(.hangLimit) @MainActor func anUndoOfUnknownOutcomeClaimsNothing() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outgoing = try #require(scene.outgoing)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  let watching = Task { await response.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  }
+  vault.lostWrite = true
+  for inOutbox in [false, true] {
+    await response.update(reader: reader, in: scene, choice: .accepted)
+    await outgoing.reload()
+    let entry = try #require(outgoing.entries.first)
+    // An earlier refusal must not speak for this attempt.
+    outgoing.outbox.undoRefused.insert(entry.id)
+    vault.interrupt = { _ in
+      refuseReads()
+      return true
+    }
+    if inOutbox {
+      outgoing.folder = .outbox
+      outgoing.announce = { spoken.append($0) }
+      await outgoing.perform(.undo, on: entry)
+      #expect(spoken.last == catalog.text("outbox.listFailed"))
+    } else {
+      await response.undo(entry, reader: reader, in: scene)
+      #expect(response.status == nil)
+      #expect(spoken.last == "Couldn’t check your response. Choose Try Again.")
+    }
+    #expect(outgoing.failed && outgoing.undoRefused.isEmpty)
+    // The next read of the Outbox that succeeds settles the card.
+    vault.interrupt = nil
+    vault.beforeRead = nil
+    await outgoing.reload()
+    // The window has left the response for its Outbox, which closes once empty.
+    if !inOutbox {
+      try await waitUntil { response.status == .unanswered && response.failure == nil }
+    }
+    #expect(outgoing.entries.isEmpty && vault.submissions.isEmpty)
+  }
+}
+
 // The window where the person acts says how that ends. A card in another window follows in silence.
 @Test(.hangLimit) @MainActor
 func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {

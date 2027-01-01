@@ -339,18 +339,23 @@ extension OutboxProcessor {
         || (entry.unsubscribe?.account == vault.accountID && entry.unsubscribe?.profile == profile)
     else { throw DraftFailure.stale }
     live.handled.insert(entry.id)
+    var attempted = false
     do {
       _ = try await repository.update { document in
         guard now() < entry.sendAt, try vault.profile(entry.draft.connection) == profile,
           try vault.sender(entry.draft.connection)?.epoch == entry.epoch
         else { throw DraftFailure.stale }
         try document.replace(entry, with: nil)
+        attempted = true
       }
     } catch {
       // The write may have committed even if the acknowledgement was lost.
-      guard let document = try? await repository.read().document,
-        (try? document.hasDelivery(entry.id)) == false
-      else {
+      guard let document = try? await repository.read().document else {
+        live.handled.remove(entry.id)
+        // A stale write is known to have changed nothing.
+        throw attempted && error as? DraftFailure != .stale ? DraftFailure.unacknowledged : error
+      }
+      guard (try? document.hasDelivery(entry.id)) == false else {
         live.handled.remove(entry.id)
         throw error
       }
