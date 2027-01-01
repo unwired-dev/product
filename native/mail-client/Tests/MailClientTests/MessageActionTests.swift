@@ -74,6 +74,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func answered(_ record: String) {
     text = text.replacing(#""messages":["#, with: #""responses":[\#(record)],"messages":["#)
   }
+  func takeBack(_ record: String) { text = text.replacing(record, with: "") }
   private var cacheOnly = false
   func offline() { cacheOnly = true }
   private var writes = Int.max
@@ -3883,23 +3884,36 @@ func anOlderInvitationIsNotAdded(answer: String) async throws {
   #expect(await device.events.isEmpty)
 }
 
-/// The status of a forwarded copy only says that another address was invited.
+/// The status of a forwarded copy only says that another address was invited. Another window or
+/// device can answer the newer version, and take the answer back, while this copy is open.
 @Test(.hangLimit) @MainActor
-func aForwardedOlderInvitationIsNotOffered() async throws {
-  let (reader, scene, letters, observing) = try await openInvitation(
-    invitation.replacing("from@example.org", with: "lee@example.org"))
-  defer { observing.cancel() }
+func aForwardedInvitationIsOfferedUntilANewerOneIsAnswered() async throws {
+  let letters = Letters(
+    calendar: invitation.replacing("from@example.org", with: "lee@example.org"))
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: DeliveryFixture(), catalog: shippedCatalog())
+  let reader = try #require(scene.inbox.presentation)
   let calendar = InvitationCalendar(
     ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
-  let addition = InvitationAddition { _ in }
-  await addition.refresh(reader, in: calendar, for: scene)
-  #expect(addition.state == .place(.nowhere))
-  await letters.answered(
-    #"{"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted","at":1793613120000,"message":"m2"}"#
-  )
-  await addition.refresh(reader, in: calendar, for: scene)
-  #expect(addition.state == .older)
+  let response = InvitationResponse { _ in }, addition = InvitationAddition { _ in }
+  let reading = Task { await response.refresh(reader: reader, in: scene) }
+  let following = Task {
+    await addition.follow(reader, in: calendar, for: scene, after: response)
+  }
+  defer { for task in [observing, reading, following] { task.cancel() } }
+  try await waitUntil { addition.state == .place(.nowhere) }
+  let answer = """
+    {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
+    "at":1793613120000,"message":"m2"}
+    """
+  await letters.answered(answer)
+  try await letters.publish(worker, to: reader, in: scene)
+  try await waitUntil { addition.state == .older }
   #expect(addition.notice(organizer: "Pat", catalog: shippedCatalog()) == nil)
+  await letters.takeBack(answer)
+  try await letters.publish(worker, to: reader, in: scene)
+  try await waitUntil { addition.state == .place(.nowhere) }
 }
 
 /// A newer version of the app can record more. Losing that would lose what was added.
@@ -4012,6 +4026,9 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   await addition.begin(reader, in: calendar, for: scene)
   await addition.add(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add the event")
+  // Without an event there is no record that could hide the offer later.
+  let scope = try #require(reader.context).scope
+  #expect(await store.invitationEvents(beside: scope).values.map(\.document) == ["[]"])
   await leaving.setWritable(false)
   await addition.retry(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add to “Work”")

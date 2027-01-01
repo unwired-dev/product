@@ -278,6 +278,8 @@ extension InboxConnection {
   @ObservationIgnored private var said: InvitationNotice?
   // Counts the person's actions. Each one makes a new read due and replaces one under way.
   private var actions = 0
+  /// Counts the reads that reached the card, also those that left the status as it was.
+  private(set) var reads = 0
   @ObservationIgnored private let announce: (String) -> Void
 
   init(
@@ -384,6 +386,7 @@ extension InboxConnection {
       guard reason != nil || status == nil else { return false }
       failure = reason ?? .locked
     }
+    reads += 1
     speak(reader: reader, in: host, after: before)
     return true
   }
@@ -782,6 +785,9 @@ struct InvitationCard: View {
       }
       .modifier(surface)
       .task(id: ObjectIdentifier(reader)) { await addition.follow(reader, in: calendar, for: host) }
+      .task(id: ObjectIdentifier(reader)) {
+        await addition.follow(reader, in: calendar, for: host, after: response)
+      }
       .onReceive(NotificationCenter.default.publisher(for: Self.activation)) { _ in
         // The person can have changed the permission in Settings.
         guard let calendar else { return }

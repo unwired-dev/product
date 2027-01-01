@@ -37,6 +37,8 @@ extension EnvironmentValues {
   private(set) var busy = false
   /// The calendars changed during an action, so what they have is read after it.
   @ObservationIgnored private var changed = false
+  /// Counts the reads of what the calendars have. Only the latest one reaches the card.
+  @ObservationIgnored private var reads = 0
   var choice: Choice?
   /// The calendar that did not save the event, for Try Again.
   @ObservationIgnored private var refused: DeviceCalendar?
@@ -50,9 +52,19 @@ extension EnvironmentValues {
     _ reader: MessageReader, in calendar: InvitationCalendar?, for host: any InvitationHost
   ) async {
     guard let calendar else { return }
-    let changes = await calendar.changes()
-    await refresh(reader, in: calendar, for: host)
-    for await _ in changes { await refresh(reader, in: calendar, for: host) }
+    for await _ in await calendar.changes() { await refresh(reader, in: calendar, for: host) }
+  }
+
+  /// Reads after each read of the card's status: what was answered decides whether this version
+  /// can be added.
+  func follow(
+    _ reader: MessageReader, in calendar: InvitationCalendar?, for host: any InvitationHost,
+    after response: InvitationResponse
+  ) async {
+    guard let calendar else { return }
+    for await _ in Observations({ response.reads }) {
+      await refresh(reader, in: calendar, for: host)
+    }
   }
 
   /// A failure stays until the meeting is in a calendar or the person acts again.
@@ -60,10 +72,12 @@ extension EnvironmentValues {
     _ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost
   ) async {
     guard !busy else { return changed = true }
+    reads += 1
+    let read = reads
     let place = try? await calendar.place(of: reader)
     // Also for a copy that someone forwarded, whose status says nothing about answers.
     let older = try? await host.outbox?.answeredNewer(reader)
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, read == reads else { return }
     guard !busy else { return changed = true }
     // The person can no longer choose, such as after Settings took the access away.
     if place != .nowhere || older == true { choice = nil }

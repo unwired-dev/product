@@ -112,34 +112,51 @@ public actor InvitationCalendar {
       !$0.shares(invitation) || $0.recurrence != invitation.recurrence
     }
     let names = Self.names(reader, at: context)
+    @Sendable func write(_ records: [InvitationEvent], expected: Int) async throws -> Int {
+      try await store.saveInvitationEvents(
+        String(decoding: try JSONEncoder().encode(records), as: UTF8.self),
+        in: context.scope, expected: expected)
+    }
     @Sendable func record(_ event: DeviceEvent.ID, expected: Int) async throws -> Int {
       let record = InvitationEvent(
         uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
         recurrence: invitation.recurrence, message: names, event: event)
-      return try await store.saveInvitationEvents(
-        String(decoding: try JSONEncoder().encode(others + [record]), as: UTF8.self),
-        in: context.scope, expected: expected)
+      return try await write(others + [record], expected: expected)
     }
-    let (event, revision) = try await device.add(
-      DeviceEvent(
-        title: title, location: invitation.location, start: invitation.start,
-        end: invitation.end, timeZone: invitation.timeZone,
-        lastStart: invitation.weeklyStarts?.last, skipped: skipped),
-      to: calendar
-    ) { event in
-      let revision = try await record(event, expected: own.revision)
-      // The mailbox can have been removed meanwhile, and the files that were missing can show
-      // another meeting.
-      try await reader.requireCurrent()
-      guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
-      return revision
+    // No calendar has the event, so its record must not say later that one may have it.
+    func forget() async {
+      let revision = try? await read(context)[context.scope.connection.id.rawValue]?.revision
+      if let revision, revision != own.revision { _ = try? await write(others, expected: revision) }
+    }
+    let event: DeviceEvent.ID, revision: Int
+    do {
+      (event, revision) = try await device.add(
+        DeviceEvent(
+          title: title, location: invitation.location, start: invitation.start,
+          end: invitation.end, timeZone: invitation.timeZone,
+          lastStart: invitation.weeklyStarts?.last, skipped: skipped),
+        to: calendar
+      ) { event in
+        let revision = try await record(event, expected: own.revision)
+        // The mailbox can have been removed meanwhile, and the files that were missing can show
+        // another meeting.
+        try await reader.requireCurrent()
+        guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
+        return revision
+      }
+    } catch {
+      await forget()
+      throw error
     }
     do {
       _ = try await record(event, expected: revision)
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
       try? await device.remove(event)
-      if try await device.calendar(of: event, meeting: nil) == nil { throw error }
+      if try await device.calendar(of: event, meeting: nil) == nil {
+        await forget()
+        throw error
+      }
     }
     guard let place = try await device.calendar(of: event, meeting: nil) else {
       throw DeviceCalendarFailure.notSaved
