@@ -114,6 +114,18 @@
     #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
   }
 
+  @Test @MainActor func aRemovedGmailMailboxStillSaysThatItsProviderRefusedTheMessage()
+    async throws
+  {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: "")))
+    window.vault.uncarried = ["to@example.org"]
+    window.vault.removed = true
+    #expect(outgoing.status(entry).contains("refused this message"))
+  }
+
   @Test(arguments: [true, false]) @MainActor
   func tryAgainWithoutAnAnswerFromStorageOpensOnlyADraftThatItStillHas(saved: Bool) async throws {
     let window = Window()

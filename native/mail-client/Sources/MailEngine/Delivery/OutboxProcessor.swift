@@ -179,19 +179,20 @@ package struct UnconfirmedSend: Error {}
       && aliases.contains { $0.lowercased() == address.lowercased() }
   }
 
-  /// The addresses that keep this Draft's mailbox from sending it, or nil if SMTP carries them all.
-  /// A mailbox that was removed can have been an IMAP one, whose address the message `saved`.
-  private func uncarried(_ draft: Draft, saved: String? = nil) -> UncarriedAddress? {
-    let mailbox = try? vault.sender(draft.connection)
-    guard let smtp = vault as? any SMTPDelivery, (mailbox?.provider ?? .imap) == .imap
-    else { return nil }
-    guard smtp.carries(mailbox?.address ?? saved ?? draft.from) else { return .sender }
+  /// The addresses that keep an IMAP mailbox from sending this Draft, or nil if SMTP carries them.
+  private func uncarried(_ draft: Draft, from address: String) -> UncarriedAddress? {
+    guard let smtp = vault as? any SMTPDelivery else { return nil }
+    guard smtp.carries(address) else { return .sender }
     let refused = (draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) }
     return refused.isEmpty ? nil : .recipients(Set(refused))
   }
 
   package func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
-    uncarried(entry.draft, saved: entry.mailboxAddress)
+    let mailbox = try? vault.sender(entry.draft.connection)
+    // Once the mailbox is removed, the missing Message-ID still tells a Gmail message apart.
+    guard mailbox.map({ $0.provider == .imap }) ?? (entry.messageId != nil) else { return nil }
+    return uncarried(
+      entry.draft, from: mailbox?.address ?? entry.mailboxAddress ?? entry.draft.from)
   }
 
   // The composer supplies its acknowledged Save. A competing edit must
@@ -210,7 +211,9 @@ package struct UnconfirmedSend: Error {}
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
     guard try await allows(draft.from, on: mailbox) else { throw DraftFailure.stale }
-    if let uncarried = uncarried(draft) { throw uncarried }
+    if mailbox.provider == .imap, let uncarried = uncarried(draft, from: mailbox.address) {
+      throw uncarried
+    }
     try await requireKnownSent(mailbox)
     for asset in draft.assets {
       guard asset.state == .complete, let digest = asset.digest,
@@ -636,15 +639,15 @@ package struct UnconfirmedSend: Error {}
       repository.scheduleSync()
     }
     guard permitted() else { return }
+    // Before the mailbox is verified, because being offline must not make this message wait.
+    guard provider(entry) != .imap || uncarried(entry) == nil else {
+      return try await transition(entry, to: entry.moving(to: .failed, .refused))
+    }
     let mailbox: DeliveryMailbox
     do { mailbox = try await verified(entry) } catch let failure as DeliveryFailure
       where failure == .authorization || failure == .mailbox
     {
       return try await transition(entry, to: entry.moving(to: .failed, failure))
-    }
-    guard permitted() else { return }
-    guard uncarried(entry) == nil else {
-      return try await transition(entry, to: entry.moving(to: .failed, .refused))
     }
     if entry.claim != .held {
       if entry.claim == nil {

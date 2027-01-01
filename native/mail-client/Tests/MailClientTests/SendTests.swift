@@ -712,10 +712,13 @@ func aSendWithoutAnAnswerFromStorageIsSentOnlyIfItWasSaved(saved: Bool) async th
 }
 
 // SMTP refuses such an address before the mail server sees it, so waiting could never send it.
-@Test(arguments: [
-  String(repeating: "a", count: 65) + "@example.org", "pat@example.xn--p1ai", "from@example.org",
-]) @MainActor
-func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(address: String) async throws {
+@Test(
+  arguments: [
+    String(repeating: "a", count: 65) + "@example.org", "pat@example.xn--p1ai", "from@example.org",
+  ], [SessionMailbox.Access.verified, .cached]) @MainActor
+func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(
+  address: String, access: SessionMailbox.Access
+) async throws {
   #expect(DraftAccess.carries(address) == (address == "from@example.org"))
   let vault = DeliveryFixture()
   vault.provider = .imap
@@ -725,6 +728,8 @@ func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(address: String) as
   // An earlier version let it into the Outbox.
   let waiting = try await vault.admit(draft)
   vault.uncarried = [address]
+  // A cached mailbox cannot be verified while the device is offline.
+  vault.access = access
   vault.time = waiting.sendAt
   let processor = vault.reopen()
   defer { processor.pause() }
@@ -1596,8 +1601,10 @@ enum LostAnswer: CaseIterable { case saved, unsaved, conflict }
 func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(write: LostAnswer) async throws {
   let vault = DeliveryFixture()
   var held = false
+  // Saving a sync would also settle the background time.
+  let drafts = DraftRepository(vault, automaticSync: false)
   let runtime = RefreshCoordinator(
-    outbox: vault.reopen(), workers: [],
+    outbox: OutboxProcessor(drafts, delivery: vault, now: { vault.time }), workers: [],
     hold: { _ in
       held = true
       return true
