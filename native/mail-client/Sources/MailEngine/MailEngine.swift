@@ -355,10 +355,10 @@ extension MailboxWorker {
     -> Value?
   {
     do {
-      return try await BodyReads.shared.load(scope, operation: read)
+      return try await forgettingTextsOnceLocked {
+        try await BodyReads.shared.load(scope, operation: read)
+      }
     } catch let error as MailboxFailure where error != .unavailable {
-      // The next search can still use what was read before one stopped or was overtaken.
-      if error != .cancelled && error != .conflict { forgetTexts() }
       throw error
     } catch is CancellationError {
       throw CancellationError()

@@ -1417,8 +1417,10 @@ private final class TypingPause: Sendable {
     #expect(await worker.takeBody("1") == nil)
     // Another read finds the lock.
     try await search()
-    _ = await worker.unreadable(MailboxFailure.locked)
+    await gmail.lock(true)
+    await #expect(throws: MailboxFailure.locked) { try await worker.historyPage(0, in: inbox) }
     #expect(worker.texts.isEmpty)
+    await gmail.lock(false)
     // Signing out or removing the mailbox retires its runtime.
     try await search()
     runtime.retire()
@@ -1681,10 +1683,12 @@ private final class TypingPause: Sendable {
     #expect(await gmail.bodyBatches == [["2"], ["1"]])
   }
 
-  // Two windows can search one mailbox. The one without the list of the saved bodies trusts no text
-  // that the other reads, which then reads it again, for saved mail and for a server's match.
-  @Test(arguments: [false, true])
-  func aFailedBodyListInAnotherWindowHidesNoMatch(server: Bool) async throws {
+  enum OtherWindow: CaseIterable { case failedList, removedFolder, failedServer, closed }
+  // Two windows can search one mailbox. What fails in one ends no read of the other, for saved mail
+  // and for a server's match. Without the list of the saved bodies, one trusts no text that the
+  // other reads, which then reads it again.
+  @Test(arguments: [false, true], OtherWindow.allCases)
+  func aFailureInAnotherWindowHidesNoMatch(server: Bool, failure: OtherWindow) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find(["1"])
     let worker = await gmail.worker()
@@ -1703,9 +1707,30 @@ private final class TypingPause: Sendable {
       return Dictionary(uniqueKeysWithValues: rows.map { ($0.id.message, $0.savedBody == true) })
     }
     await batch.entered()
-    await gmail.failBodyLists(2)
-    _ = try await worker.saved(
-      .inboxes, in: inbox, query: SavedQuery("from:nobody timetable"), pins: [])
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    switch failure {
+    case .failedList:
+      await gmail.failBodyLists(2)
+      let found = try await window.project(.inboxes, query: "from:nobody timetable")
+      #expect(found.coverage.first?.bodyFailure == true)
+    case .removedFolder:
+      let found = try await window.project(
+        .folder(connection: gmail.scope.connection.id, name: "removed"), query: "timetable")
+      #expect(found.coverage.first?.failure == .invalidated)
+    case .failedServer:
+      await gmail.failSearch(.invalidated)
+      let found = try await window.project(
+        .inboxes, query: "from:nobody timetable", online: true)
+      #expect(found.coverage.first?.failure == .invalidated)
+    case .closed:
+      let closed = try await worker.open(profile: "personal")
+      await worker.close(closed)
+      await #expect(throws: MailboxFailure.invalidated) {
+        try await worker.historyPage(0, in: closed)
+      }
+    }
+    await window.close()
     batch.open()
     #expect(try await reading.value == ["1": true])
   }

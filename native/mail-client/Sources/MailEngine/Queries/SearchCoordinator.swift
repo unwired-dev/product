@@ -434,7 +434,7 @@ public actor SearchCoordinator {
         guard let index = result.coverage.firstIndex(where: { $0.scope == scope }) else { continue }
         result.coverage[index].server = status
         if case .failed(let reason) = status, [.invalidated, .locked].contains(reason) {
-          workers.first { $0.scope == scope }?.forgetTexts()
+          if reason == .locked { workers.first { $0.scope == scope }?.forgetTexts() }
           result.rows.removeAll { $0.id.thread.scope == scope }
           result.coverage[index].failure = reason
           result.coverage[index].complete = false

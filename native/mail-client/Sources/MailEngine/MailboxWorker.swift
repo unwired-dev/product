@@ -504,9 +504,6 @@ public actor MailboxWorker {
     status.failure = error as? MailboxFailure ?? .unavailable
     status.syncFailure = reportedFailure
     status.limits = waits[scope].limits.count
-    if !(error is CancellationError), status.failure != .cancelled, status.failure != .conflict {
-      forgetTexts()
-    }
     return status
   }
 
@@ -614,7 +611,8 @@ public actor MailboxWorker {
     savedTexts.withLock { $0 = ([:], [:], $0.forgotten + 1) }
   }
 
-  /// Any read or commit can be the first to find that this device lost access to the mailbox.
+  /// Any read or commit can be the first to find that this device lost access to the mailbox. Only
+  /// that forgets the texts: a folder or a window that is gone ends no other window's search.
   func forgettingTextsOnceLocked<Value>(_ work: () async throws -> Value) async throws -> Value {
     do { return try await work() } catch let error as MailboxFailure
       where [.locked, .deviceRevoked, .invalidated].contains(error)
@@ -1993,13 +1991,17 @@ public actor MailboxWorker {
   public func historyPage(_ index: Int, in inbox: Inbox, folder: String = "INBOX") async throws
     -> [Row]
   {
-    try await forgettingTextsOnceLocked { try await page(index, in: inbox, folder: folder) }
-  }
-
-  private func page(_ index: Int, in inbox: Inbox, folder: String) async throws -> [Row] {
     guard windows[inbox.id] != nil, let store = mailbox as? any GmailHistoryStore else {
       throw MailboxFailure.invalidated
     }
+    return try await forgettingTextsOnceLocked {
+      try await page(index, from: store, in: inbox, folder: folder)
+    }
+  }
+
+  private func page(
+    _ index: Int, from store: any GmailHistoryStore, in inbox: Inbox, folder: String
+  ) async throws -> [Row] {
     let (base, state) = try await read(displayOnly: true)
     if let current = state.imap {
       guard let history = current.pass(folder) else { return [] }

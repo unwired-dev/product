@@ -648,7 +648,10 @@ extension MailboxWorker {
               guard let store else { throw MailboxFailure.unavailable }
               // An unrequested FETCH could save a UID in two segments of the React Native app, which
               // then corrected one. A copy that left its folder, or else a draft, counts.
-              for var row in try await pass.page(index, from: store) {
+              let rows = try await forgettingTextsOnceLocked {
+                try await pass.page(index, from: store)
+              }
+              for var row in rows {
                 let other = saved[row.id]
                 if other?.left == true { continue }
                 if other?.draft == true { row.draft = true }
@@ -725,7 +728,10 @@ extension MailboxWorker {
               try Task.checkCancellation()
               do {
                 guard let store else { throw MailboxFailure.unavailable }
-                for row in try await segment.read(from: store) { saved[row.id] = row }
+                let rows = try await forgettingTextsOnceLocked {
+                  try await segment.read(from: store)
+                }
+                for row in rows { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
                 if state.isGraph { coverage.draftsUnknown = true }
@@ -739,11 +745,10 @@ extension MailboxWorker {
               try Task.checkCancellation()
               do {
                 guard let store else { throw MailboxFailure.unavailable }
-                for (row, _) in try await history.page(
-                  index, from: store, includingNewerChanges: true)
-                {
-                  saved[row.id] = row
+                let rows = try await forgettingTextsOnceLocked {
+                  try await history.page(index, from: store, includingNewerChanges: true)
                 }
+                for (row, _) in rows { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
               }
