@@ -13,7 +13,7 @@
     "catalog": {
       "@csstools/css-parser-algorithms": "4.0.3",
       "@csstools/css-tokenizer": "4.0.3",
-      "@effect/vitest": "4.2.1",
+      "@effect/vitest": "4.2.3",
       "@exodus/bytes": "1.16.0",
       "@noble/ciphers": "2.5.0",
       "@noble/curves": "2.5.0",
@@ -43,7 +43,7 @@
       "happy-dom": "21.0.4",
       "convex": "^1.51.1",
       "dependency-cruiser": "^18.9.1",
-      "effect": "4.2.1",
+      "effect": "4.2.3",
       "i18next": "27.2.11",
       "jose": "^6.3.1",
       "react-i18next": "18.0.3",
