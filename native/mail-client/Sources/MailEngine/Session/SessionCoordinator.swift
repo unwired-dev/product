@@ -67,6 +67,7 @@ extension IMAPLogin {
     refusals.clear()
     // A request can still wait for its answer, which must not reach the same account's next one.
     outbox?.live.reopen = nil
+    outbox?.repository.accountEnded()
     outbox = nil
     vault.unfinishedRemovals = []
     vault.removalsUnread = false

@@ -2059,6 +2059,53 @@ func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   #expect(vault.submissions == [entry.message, next.message])
 }
 
+// The send keeps its repository until the provider answers. With `replaced`, a mailbox's removal
+// opened another one meanwhile, which does not have the text yet.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func anUnansweredSendKeepsNoUnsavedTextAfterSignOut(replaced: Bool, whileStoring: Bool) async throws
+{
+  let vault = DeliveryFixture()
+  _ = try await vault.admit()
+  let session = syntheticSession()
+  let outbox = try session.outbox { DraftRepository(vault, automaticSync: false) }
+  let repository = outbox.repository
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let sending = Task { await outbox.resume() }
+  for await _ in submitted {}
+
+  let saved = try vault.draft()
+  _ = try await repository.create(saved, profile: "personal")
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Private"
+  try editor.edit(edit)
+  let text = editor.retire()
+  vault.journalFailures = Array(repeating: DraftFailure.unavailable, count: 9)
+  if replaced {
+    let next = vault.changeMailboxes()
+    let current = try session.outbox { DraftRepository(next, automaticSync: false) }
+    #expect(current !== outbox)
+  }
+  if whileStoring { vault.beforeJournal = { session.accountEnded() } }
+  repository.takeBack(text)
+  if !whileStoring {
+    #expect(await !repository.finishAdopting())
+    session.accountEnded()
+  }
+  #expect(await repository.finishAdopting())
+  #expect(((try? await repository.recovered(profile: "personal")) ?? []).isEmpty)
+  // A window can open too late for the account.
+  repository.takeBack(text)
+  #expect(await repository.finishAdopting())
+  answer.finish()
+  await sending.value
+}
+
 enum LateAnswer: CaseIterable {
   case sent, accepted, notSent, refused, unknown
 

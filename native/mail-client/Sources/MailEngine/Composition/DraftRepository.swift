@@ -81,6 +81,8 @@ struct Recovery: Codable {
   private final class Holders {
     var editors = [WeakEditor]()
     var unsaved = [WeakUnsaved]()
+    let repositories = NSHashTable<DraftRepository>.weakObjects()
+    var accountEnded = false
   }
   private var holders = Holders()
   private var writes = [Draft.ID: (started: Int, running: Int)]()
@@ -110,11 +112,27 @@ struct Recovery: Codable {
     self.vault = vault
     self.automaticSync = automaticSync
     latest.repository = self
+    holders.repositories.add(self)
   }
 
   /// Call it before the first commit, with the repository of the same account that opened the editors.
   func keepAssets(of other: DraftRepository) {
-    if other.vault.accountID == vault.accountID { holders = other.holders }
+    guard other.vault.accountID == vault.accountID else { return }
+    holders = other.holders
+    holders.repositories.add(self)
+  }
+
+  /// Drops the unsaved text that this repository and the ones it replaced keep in memory, now and
+  /// later. A send without an answer can keep each of them after a sign-out.
+  func accountEnded() {
+    holders.accountEnded = true
+    for repository in holders.repositories.allObjects { repository.forgetText() }
+  }
+
+  private func forgetText() {
+    refused = []
+    unstored = []
+    previous = nil
   }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
@@ -233,6 +251,7 @@ struct Recovery: Codable {
   // edits here, before any window lists recoveries, so the same question offers them back.
   // `replaced` may be replaced before it journals its own edits, so take over those as well.
   public func adopt(_ unsaved: [UnsavedDraft], replacing replaced: DraftRepository? = nil) {
+    guard !holders.accountEnded else { return }
     let replaced = replaced.flatMap {
       $0 !== self && $0.vault.accountID == vault.accountID ? $0 : nil
     }
@@ -269,6 +288,8 @@ struct Recovery: Codable {
       unstored = []
       for edit in newest where await !adopt(edit) { refused.append(edit) }
       self.refused = refused
+      // The account can end during these writes.
+      if holders.accountEnded { forgetText() }
     }
   }
 
@@ -371,6 +392,7 @@ struct Recovery: Codable {
   private func readRecovery() async throws {
     guard previous == nil else { return }
     let records = try await records()
+    guard !holders.accountEnded else { throw DraftFailure.stale }
     guard previous == nil else { return }
     previous = records
     unstored.forEach(offer)
@@ -665,6 +687,7 @@ struct Recovery: Codable {
       }
       try await vault.forget(id: id, token: token)
       unstored.removeAll { $0.edit.id == id }
+      if previous?[id]?.token == token { previous?[id] = nil }
     } catch {
       Self.discarded.remove(token)
       throw error
