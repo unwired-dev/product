@@ -1361,9 +1361,13 @@ func anEditWithoutNewTextSurvivesARelaunch(signature: Bool, other action: OtherW
   try second.edit(draft)
   try await second.checkpoint()
   try third.edit(new)
+  var asked = 0
+  second.collectText = {
+    asked += 1; return true
+  }
   _ = try await third.save()
-  // The retry of the second window is over.
-  for _ in 0..<100 { await Task.yield() }
+  // The retry of the second window asks once more after it found the record, and then gives way.
+  try await waitUntil { asked > 1 }
   _ = try await first.save()
   try await first.close()
   let kept = draft
@@ -1696,8 +1700,10 @@ func newTextIsRecordedOnceAnotherWindowUndoesItsText(copies: Bool) async throws 
     retries += 1; return true
   }
   repository.retryAutosaves()
+  try await waitUntil { retries > 0 }
+  // This only shows that the retries do not go on.
   try await Task.sleep(for: .milliseconds(200))
-  #expect(retries > 0 && retries < 20)
+  #expect(retries < 20)
   #expect(try await repository.vault.recoveries().count == 1)
   #expect(!second.closed)
 }
@@ -1729,6 +1735,8 @@ func newTextIsRecordedOnceAnotherWindowUndoesItsText(copies: Bool) async throws 
   }
   count()
   repository.retryAutosaves()
+  try await waitUntil { attempts > 0 }
+  // This only shows that no other attempt follows.
   try await Task.sleep(for: .milliseconds(200))
   #expect(attempts == 1)
   #expect(!first.closed && !second.closed)
