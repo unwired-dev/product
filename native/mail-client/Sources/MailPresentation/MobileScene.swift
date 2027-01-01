@@ -987,8 +987,8 @@ struct InboxFilter: Equatable {
   func reopen() {
     if let kept {
       restore(kept)
-      if reopened { keepPlace() }
-      return
+      if reopened { keepPlace(); return }
+      // Removing its mailbox cleared it from the saved place, which still names the Profile.
     }
     guard let places else { return }
     let start = place

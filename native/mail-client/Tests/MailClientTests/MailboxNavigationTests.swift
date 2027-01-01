@@ -144,6 +144,18 @@
       back.reopen()
       await back.reopening?.value
       #expect(back.destination == .pins && back.activeProfile == "work")
+
+      // A window whose mailbox was removed reads the saved place, which keeps its Profile.
+      let removed = MailboxWorker(mailbox: Gmail(count: 1, profile: "work"), profile: "work")
+      let last = scene(workers + [work, removed], window: "one", places: file)
+      last.navigate(.list(.mailbox(removed.scope, folder: nil)))
+      await last.saving?.value
+      last.retire()
+      file.saved["one"] = Data(#"{"profile":"work","view":{}}"#.utf8)
+      let rest = scene(workers + [work], window: "one", places: file, replacing: last)
+      rest.reopen()
+      await rest.reopening?.value
+      #expect(rest.allInboxes && rest.activeProfile == "work")
     }
 
     @Test func inboxHeadingNamesItsOldestUpdate() async throws {
