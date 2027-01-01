@@ -267,6 +267,13 @@ import Testing
         try await access.saveInvitationEvents(
           "Other", of: mailbox.id, beside: earlier, expected: 1)
       }
+      // The provider gives the same account another address.
+      google.address = "renamed@example.invalid"
+      _ = try await store.authorizeGmail()
+      let connection = try #require(try store.saved().connections.first)
+      #expect(connection.id == mailbox.id && connection.receipt.address == google.address)
+      let renamed = try await access.invitationEvents(beside: opened(connection, in: store))
+      #expect(renamed[mailbox.id]?.document == "Private event")
       try await store.purge(notice: "signed-out")
       #expect(!FileManager.default.fileExists(atPath: file.path))
     }

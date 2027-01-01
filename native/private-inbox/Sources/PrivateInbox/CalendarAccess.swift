@@ -260,16 +260,11 @@ struct CalendarGrant: Codable {
     -> [String: (revision: Int, document: String?)]
   {
     try await gate.perform {
-      let mailboxes = try connections(beside: mailbox).map {
-        ($0.id, $0.receipt.address, $0.receipt.subject)
-      }
+      let mailboxes = try connections(beside: mailbox).map { ($0.id, $0.receipt.subject) }
       return try await store.draftWork { store, _ in
         try Dictionary(
-          uniqueKeysWithValues: mailboxes.map { id, address, subject in
-            (
-              id,
-              try store.readInvitationEvents(connection: id, address: address, subject: subject)
-            )
+          uniqueKeysWithValues: mailboxes.map { id, subject in
+            (id, try store.readInvitationEvents(connection: id, subject: subject))
           })
       }.1
     }

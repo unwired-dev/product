@@ -706,8 +706,9 @@ Which invitations the Swift client [added to a calendar](invitation-responses.md
 ([#1280](https://github.com/unwired-dev/product/issues/1280)) is kept for each connection, in a
 sealed `invitation-events.enc` beside its `categories.enc`: the meeting's UID, organizer and
 instance, the message, and the event's identifiers and calendar on this device.
-Only mailboxes of the same Mail Profile read it. It never leaves the device, and removing the
-mailbox or the account removes it.
+Only mailboxes of the same Mail Profile read it. Unlike the categories, it stays when the provider
+gives the account another address. It never leaves the device, and removing the mailbox or the
+account removes it.
 
 The account's **Send Reminders**
 ([#2074](https://github.com/unwired-dev/product/issues/2074)) are kept like its

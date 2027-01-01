@@ -492,13 +492,14 @@ public final class PrivateInboxStore: Sendable {
   }
 
   // Which of the connection's invitations the person added to a calendar on this device. Removing
-  // the mailbox removes them.
-  func readInvitationEvents(connection: String, address: String, subject: String) throws
+  // the mailbox removes them. They stay when the account's address changes, because nothing else
+  // tells what is in the calendar.
+  func readInvitationEvents(connection: String, subject: String) throws
     -> (revision: Int, document: String?)
   {
     try readConnectionDocument(
       "invitation-events.enc", authenticating: invitationEventsAssociatedData,
-      connection: connection, address: address, subject: subject)
+      connection: connection, address: nil, subject: subject)
   }
 
   func writeInvitationEvents(
@@ -511,12 +512,14 @@ public final class PrivateInboxStore: Sendable {
   }
 
   private func readConnectionDocument(
-    _ name: String, authenticating: Data, connection: String, address: String, subject: String
+    _ name: String, authenticating: Data, connection: String, address: String?, subject: String
   ) throws -> (revision: Int, document: String?) {
     try transaction {
       let stored = try readMailbox(
         file: try connectionPath(connection, name), authenticating: authenticating)
-      let owned = stored.flatMap { $0.address == address && $0.subject == subject ? $0 : nil }
+      let owned = stored.flatMap {
+        $0.address == address ?? $0.address && $0.subject == subject ? $0 : nil
+      }
       return (stored?.revision ?? 0, owned?.document)
     }
   }
