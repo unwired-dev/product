@@ -101,7 +101,8 @@ as the window's Profile.
 - **Overlapping events** share the width of their day.
 - **Clock changes:** every event is where clocks show its time, because the seven days
   share one column of hours. A skipped hour stays empty, and the two passes of a repeated hour
-  share one place. The one-day view counts the hours that really pass instead.
+  share one place, all of which an event from one pass into the other takes up. The one-day
+  view counts the hours that really pass instead.
 - **Incomplete weeks:** the days that an account has not read are shaded and name that
   account, and the events of other calendars stay visible on them. The line below
   the calendars that says how old the events are leaves out accounts that could not refresh:

@@ -674,7 +674,18 @@ extension CalendarConnection {
     #expect(blocks.map(\.columns) == [2, 2, 2, 1])
   }
 
-  @Test func aWeekReadInPartNamesItsMissingDays() async throws {
+  @Test func theMonthReachesTheWeekBeforeIt() async {
+    let page = await page()
+    // One of them begins with a week, whichever day the region's weeks begin on.
+    for month in 1...12 {
+      page.day = CalendarDate(year: 2026, month: month, day: 1)
+      #expect(page.month[0][0] < page.day && page.month[5][6].month != month)
+    }
+  }
+
+  // A week that begins on the day a block does, or the day after, misses none or one of its days.
+  @Test(.enabled(if: !(4...6).contains(Calendar.current.firstWeekday)))
+  func aWeekReadInPartNamesItsMissingDays() async throws {
     let directory = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
     let page = await page(catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
@@ -701,7 +712,7 @@ extension CalendarConnection {
     let first = try name(missing.first), last = try name(missing.last)
     #expect(
       page.missing(on: missing)
-        == "Google · mara@example.invalid hasn’t loaded for \(first) to \(last). Other calendars are shown."
+        == "Google · mara@example.invalid hasn’t loaded for \(first) to \(last)."
     )
     #expect(
       page.notices.first?.detail
@@ -745,6 +756,27 @@ extension CalendarConnection {
       title: "Night", location: nil, time: .timed(start: start + 3_600, end: start + 4 * 3_600))
     let block = DayBlock.blocks([night], in: interval, clock: calendar).first
     #expect(block?.start == 3_600 && block?.end == (28 - hours) * 3_600)
+  }
+
+  @Test func eventsInTheHourThatClocksRepeatShareTheWidth() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
+    let day = try #require(
+      CalendarDate(year: 2027, month: 10, day: 31).interval(in: calendar.timeZone))
+    func event(_ id: String, _ from: Double, _ to: Double) -> CalendarEvent {
+      CalendarEvent(
+        id: .init(calendar: .init(connection: "grant", calendar: "mara"), event: id), title: id,
+        location: nil,
+        time: .timed(start: day.start + from * 3_600, end: day.start + to * 3_600))
+    }
+    // From the first 2:45 to the second 2:15, a call at the second 2:05, and breakfast at 3:00.
+    let blocks = DayBlock.blocks(
+      [event("Deploy", 2.75, 3.25), event("Call", 3 + 1 / 12, 3.5), event("Breakfast", 4, 5)],
+      in: day, clock: calendar)
+    #expect(blocks.map(\.event.title) == ["Deploy", "Call", "Breakfast"])
+    #expect(blocks.map(\.start) == [7_200, 7_500, 10_800])
+    #expect(blocks.map(\.end) == [10_800, 9_000, 14_400])
+    #expect(blocks.map(\.columns) == [2, 2, 1])
   }
 
   @Test func arrowsReachEveryEventOfTheWeek() throws {

@@ -378,7 +378,11 @@ public typealias CalendarSignIn =
 
   /// The weeks that show the day's month, which can begin and end in its neighbours.
   var month: [[CalendarDate]] {
-    let first = CalendarDate(year: day.year, month: day.month, day: 1)
+    var first = CalendarDate(year: day.year, month: day.month, day: 1)
+    #if os(macOS)
+      // Its days are the Mac's only way to an earlier week, also from a month that begins with one.
+      first = self.day(-1, from: first)
+    #endif
     return (0..<6).map { days(inWeekOf: self.day($0 * 7, from: first)) }
   }
 
@@ -626,9 +630,14 @@ public typealias CalendarSignIn =
     else { return nil }
     let days = run.filter { day in incomplete(on: [day]).contains { $0.id == waiting.id } }
     let stopped = waiting.needsSignIn || failures.contains(waiting.id)
-    return naming(
+    let message = naming(
       days, stopped ? "calendar.missing" : "calendar.loading",
       ["address": catalog.source(waiting.address)])
+    let unread = incomplete(on: days).map(\.id)
+    let others = sources.contains {
+      !unread.contains($0.id) && !parts($0.connection, on: days).isEmpty
+    }
+    return others ? catalog.text("calendar.othersShown", values: ["message": message]) : message
   }
 
   /// A message about one day or several neighbors, by the names of the first and the last.
@@ -929,10 +938,20 @@ nonisolated struct DayBlock: Identifiable, Equatable {
     }
     var blocks = events.compactMap { event -> DayBlock? in
       guard case .timed(let start, let end) = event.time else { return nil }
-      let from = max(0, offset(start))
-      // An hour that the clock repeats can end an event where it began. It keeps its length then.
-      let last = offset(end) > from ? offset(end) : from + end.timeIntervalSince(start)
-      let to = min(length, max(last, from + shortest))
+      var from = offset(start)
+      var to = offset(end)
+      // An event that runs while clocks go back takes up all of the hour that they repeat.
+      if let clock,
+        let change = clock.timeZone.nextDaylightSavingTimeTransition(
+          after: max(start, day.start)), change < min(end, day.end)
+      {
+        let zone = clock.timeZone
+        let repeated = zone.secondsFromGMT(for: change - 1) - zone.secondsFromGMT(for: change)
+        from = min(from, offset(change))
+        to = max(to, offset(change) + TimeInterval(repeated))
+      }
+      from = max(0, from)
+      to = min(length, max(to, from + shortest))
       return DayBlock(event: event, start: min(from, length - shortest), end: to)
     }.sorted { ($0.start, $1.end) < ($1.start, $0.end) }
     var group = 0..<0
