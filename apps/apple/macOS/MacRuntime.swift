@@ -89,7 +89,7 @@ import Observation
                 }),
             startupProfile: "personal", places: storage.places, reading: sampleReading,
             writing: sampleWriting,
-            collections: storage, calendars: Calendars(ScenarioCalendars(profile: "personal")),
+            collections: storage, calendars: sampleCalendars(),
             assistance: sampleAssistance)
           // The populated frames show two Saved Searches in Personal.
           if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],

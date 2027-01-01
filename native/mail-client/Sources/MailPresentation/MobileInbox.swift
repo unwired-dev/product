@@ -385,6 +385,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     public var body: some View {
       mailboxWindow
+        .environment(\.invitationCalendar, scene.calendars?.invitations)
         .fullScreenCover(
           isPresented: Binding(
             get: { scene.presentsSettingsCover },

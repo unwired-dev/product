@@ -285,8 +285,8 @@
     }
   }
 
-  /// Send, and the Link Editor's Apply, on iPhone.
-  private struct FilledSymbol: View {
+  /// Send, and the Apply of a small sheet, on iPhone.
+  struct FilledSymbol: View {
     let symbol: String
     let enabled: Bool
     @Environment(\.colorScheme) private var scheme

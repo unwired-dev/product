@@ -1245,7 +1245,30 @@
     "declinedSubject": "Declined: {{summary}}",
     "acceptedText": "{{address}} accepted this invitation.",
     "tentativeText": "{{address}} tentatively accepted this invitation.",
-    "declinedText": "{{address}} declined this invitation."
+    "declinedText": "{{address}} declined this invitation.",
+    "calendar": {
+      "title": "Add to Calendar",
+      "calendar": "Calendar",
+      "add": "Add",
+      "offer": "Add to Calendar…",
+      "event": "{{title}} · {{when}}",
+      "upkeep": "Unwired keeps this event up to date when {{name}} changes or cancels the meeting.",
+      "absent": "Not in your calendars",
+      "absentDetail": "Adding doesn’t send a response.",
+      "accessOff": "Unwired can’t use your calendars",
+      "accessOffDetail": "Calendar access is off. Your response isn’t affected.",
+      "openSettings": "Open Settings",
+      "openSettings_mac": "Open System Settings",
+      "added": "In your {{calendar}} calendar",
+      "addedDetail": "Unwired keeps it up to date when {{name}} changes or cancels the meeting.",
+      "already": "Already in your {{calendar}} calendar",
+      "alreadyDetail": "You added this meeting from another copy of the invitation. Unwired won’t add it twice.",
+      "show": "Show in Calendar",
+      "unavailable": "Couldn’t add to “{{calendar}}”",
+      "unavailableDetail": "That calendar was removed or is read-only. Nothing was added.",
+      "failed": "Couldn’t add the event",
+      "failedDetail": "Your calendar didn’t save it. Nothing was added."
+    }
   },
   "summary": {
     "summarize": "Summarize",

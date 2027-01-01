@@ -5,8 +5,9 @@
 send an [Invitation Response](domain/organization.md) to a single Gmail meeting
 invitation, and [#1815](https://github.com/unwired-dev/product/issues/1815) brings
 the same card to the iPhone and iPad reader. [Microsoft](#microsoft) and
-[IMAP](#imap) mailboxes follow; Add to Calendar
-([#1280](https://github.com/unwired-dev/product/issues/1280)) and organizer
+[IMAP](#imap) mailboxes follow. The Swift apps also
+[add an invitation to a calendar](#add-to-calendar)
+([#1280](https://github.com/unwired-dev/product/issues/1280)); organizer
 updates ([#1281](https://github.com/unwired-dev/product/issues/1281)) follow
 separately.
 
@@ -350,8 +351,41 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   sending, nor stand out while an IMAP response waits in the Outbox; the status row does. The
   Mac card's buttons are AppKit push buttons, which hold no spinner, and the iPhone and iPad
   card matches the Mac. The Swift clients show both, as the frames do.
-- The Swift cards do not offer **Add to Calendar…**, which the frames show under the response
-  ([#1280](https://github.com/unwired-dev/product/issues/1280)).
+- The Expo and React Native macOS cards do not offer **Add to Calendar…**.
+- The card and the prompt say that Unwired keeps an added event up to date, as the approved frames
+  do. That holds only once [#1281](https://github.com/unwired-dev/product/issues/1281) ships. Until
+  then an update or a cancellation leaves the event as it was added.
+
+## Add to Calendar
+
+- In the Swift apps the card of a Gmail, Microsoft or IMAP invitation ends with a calendar section.
+  It reads **Not in your calendars** · _Adding doesn’t send a response._ and offers
+  **Add to Calendar…**, whoever was invited and whatever was answered. A cancelled, older or
+  ambiguous invitation, one that cannot be read, and one from a removed mailbox have no section.
+- Only **Add to Calendar…** asks for access to the device's calendars, the first time. Then a sheet
+  on iPhone, or a popover on iPad and Mac, shows the meeting and the calendars that take events,
+  under their accounts, with the device's default chosen. **Add** adds the meeting, and **Cancel**
+  adds nothing. Neither sends a response, and responding adds nothing.
+- The app needs full access, because write-only access can neither list calendars nor find an event
+  again. Without it the section reads **Unwired can’t use your calendars** and opens Settings.
+- After **Add** the section reads **In your {calendar} calendar**, or **Already in your {calendar}
+  calendar** when another copy of the invitation was added, such as one in another mailbox. Both
+  offer **Show in Calendar**. Unwired adds a meeting once: it matches the UID, the organizer and the
+  `RECURRENCE-ID`, and a weekly series holds each of its meetings. A series leaves out the meetings
+  that were added on their own.
+- **Couldn’t add to “{calendar}”** means that the calendar was removed or became read-only.
+  **Couldn’t add the event** means that it was not saved, and **Try Again** uses the same calendar.
+  Nothing was added in either case. An event that Unwired cannot record is removed again.
+- An event that is deleted in the Calendar app can be added again.
+- What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
+  removing the mailbox removes the record but keeps the event. Nothing about calendars or events
+  reaches the backend or Private Sync, so another device can add the meeting again. A calendar
+  account, such as iCloud, syncs the event itself.
+
+The pilot's invitation fixtures add to synthetic calendars. Launch with `-DeviceCalendarFixture` and
+`undecided`, `refused`, `readOnly` or `unsaved` for the other states, or `device` for the real
+calendars of the device. The [invitation test](../apps/apple/Tests/PilotInvitationTests.swift) uses
+`device` on a simulator.
 
 ## iPhone and iPad
 

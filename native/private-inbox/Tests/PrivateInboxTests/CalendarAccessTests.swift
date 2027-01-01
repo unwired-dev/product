@@ -232,4 +232,25 @@ import Testing
       await #expect(throws: PrivateInboxError.mailboxInvalidated) { _ = try await access.cache() }
     }
   }
+
+  @Test func addedInvitationsAreEncryptedAndLeaveWithTheirMailbox() async throws {
+    try await registered { store, access in
+      let mailbox = try #require(try store.saved().connections.first)
+      #expect(try await access.invitationEvents().keys.sorted() == [mailbox.id])
+      #expect(
+        try await access.saveInvitationEvents("Private event", mailbox: mailbox.id, expected: 0)
+          == 1)
+      await #expect(throws: PrivateInboxError.conflict) {
+        try await access.saveInvitationEvents("Older", mailbox: mailbox.id, expected: 0)
+      }
+      #expect(try await access.invitationEvents()[mailbox.id]?.document == "Private event")
+      let file = directory.appending(path: "mailboxes/\(mailbox.id)/invitation-events.enc")
+      #expect(try Data(contentsOf: file).range(of: Data("Private event".utf8)) == nil)
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        try await access.saveInvitationEvents("Other", mailbox: "gone", expected: 0)
+      }
+      try await store.purge(notice: "signed-out")
+      #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+  }
 }

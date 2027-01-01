@@ -1384,8 +1384,7 @@ decides for what cannot be customized in a provided control:
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-75786) and
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-40051)): the frames count
   "4 responses" and draw the View Toggle, Select and iPhone's More. The app keeps the Outbox's own
-  header, "2 waiting · 2 need attention", because responses share the list with messages. The card
-  has no calendar section until [#1280](https://github.com/unwired-dev/product/issues/1280).
+  header, "2 waiting · 2 need attention", because responses share the list with messages.
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in

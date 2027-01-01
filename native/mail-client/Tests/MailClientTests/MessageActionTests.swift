@@ -1,6 +1,7 @@
 import Foundation
 import MailContent
 import MailDomain
+import MailScenarios
 @testable import MailEngine
 @testable import MailPresentation
 import Synchronization
@@ -3670,4 +3671,159 @@ func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   }
   #expect(try await reader.attachmentBytes(at: 0) == Data("abc".utf8))
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in false } == .cancelled)
+}
+
+/// Opens the one message of a synthetic mailbox.
+@MainActor private func openInvitation(
+  _ calendar: String, in provider: DeliveryProvider = .gmail
+) async throws -> (MessageReader, Letters, Task<Void, Never>) {
+  let letters = Letters(provider, calendar: calendar)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: DeliveryFixture(), catalog: shippedCatalog())
+  return (try #require(scene.inbox.presentation), letters, observing)
+}
+
+@Test(.hangLimit) @MainActor
+func anInvitationIsAddedToOneCalendarOnceForAllItsCopies() async throws {
+  let (reader, _, observing) = try await openInvitation(invitation)
+  let (copy, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  // Another organizer can use the same UID.
+  let (other, _, waiting) = try await openInvitation(
+    invitation.replacing("pat@example.org", with: "sam@example.org"), in: .microsoft)
+  defer { for task in [observing, watching, waiting] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+
+  // Two windows can add at the same time.
+  async let first = calendar.add(reader, titled: "Project review", to: "work")
+  async let second = calendar.add(copy, titled: "Project review", to: "home")
+  let places = try await [first, second]
+  let event = try #require(await device.events.first)
+  #expect(await device.events.count == 1)
+  let added = places.compactMap { place -> Bool? in
+    guard case .added(_, event.key, let here) = place else { return nil }
+    return here
+  }
+  #expect(added.count == 2 && added.contains(false))
+  #expect(event.value.event.timeZone == "America/Los_Angeles")
+  #expect(
+    try #require(event.value.event.end?.at) - event.value.event.start.at == 3_600_000)
+
+  // The record outlives the app, and each copy tells where the event came from.
+  let relaunched = InvitationCalendar(device, store: store)
+  var here = [Bool]()
+  for message in [reader, copy] {
+    guard case .added(_, event.key, let own) = try await relaunched.place(of: message) else {
+      Issue.record("The added event was not found")
+      continue
+    }
+    here.append(own)
+  }
+  #expect(here.count { $0 } == 1)
+  #expect(try await relaunched.place(of: other) == .nowhere)
+
+  // Whoever deletes the event in Calendar can add it again.
+  await device.remove(event.key)
+  #expect(try await relaunched.place(of: reader) == .nowhere)
+  _ = try await relaunched.add(reader, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar) == ["home"])
+}
+
+@Test(.hangLimit) @MainActor
+func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
+  let series = invitation.replacing(
+    "DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3")
+  // The second week, moved by an hour.
+  let meeting = invitation.replacing("20261103T120000", with: "20261110T130000").replacing(
+    "DURATION:PT1H",
+    with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000")
+  let later = meeting.replacing("20261110", with: "20261117")
+  let (whole, _, observing) = try await openInvitation(series)
+  let (second, _, watching) = try await openInvitation(meeting)
+  let (third, _, waiting) = try await openInvitation(later)
+  defer { for task in [observing, watching, waiting] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(second, titled: "Project review", to: "work")
+  #expect(try await calendar.place(of: whole) == .nowhere)
+  #expect(try await calendar.place(of: third) == .nowhere)
+  _ = try await calendar.add(whole, titled: "Project review", to: "work")
+  let starts = try #require(whole.invitation?.weeklyStarts)
+  let added = await device.events.values.map(\.event).first { $0.lastStart != nil }
+  #expect(added?.lastStart == starts[2] && added?.skipped == [starts[1]])
+  // The series has the third week.
+  _ = try await calendar.add(third, titled: "Project review", to: "work")
+  #expect(await device.events.count == 2)
+}
+
+@Test(.hangLimit) @MainActor
+func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
+  let (reader, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let catalog = shippedCatalog()
+  let store = ScenarioInvitationEvents()
+  var spoken = [String]()
+  func title(_ addition: InvitationAddition) -> String? {
+    addition.notice(organizer: "Pat", catalog: catalog)?.title
+  }
+
+  // Opening the message asks for nothing. The refusal stays until Settings allows access.
+  let refusing = ScenarioDeviceCalendars(.refused)
+  var calendar = InvitationCalendar(refusing, store: store)
+  var addition = InvitationAddition { spoken.append($0) }
+  await addition.refresh(reader, in: calendar)
+  #expect(await refusing.access() == .undecided)
+  #expect(title(addition) == "Not in your calendars")
+  await addition.begin(reader, in: calendar, catalog: catalog)
+  #expect(addition.choice == nil && title(addition) == "Unwired can’t use your calendars")
+  #expect(spoken.last?.hasPrefix("Unwired can’t use your calendars") == true)
+  await refusing.set(.on)
+  await addition.refresh(reader, in: calendar)
+  #expect(title(addition) == "Not in your calendars")
+
+  // Cancel adds nothing. Two calendars have the same title, so the account tells them apart.
+  await addition.begin(reader, in: calendar, catalog: catalog)
+  #expect(addition.choice?.selected == "work")
+  addition.choice = nil
+  await addition.add(reader, in: calendar, catalog: catalog)
+  #expect(await refusing.events.isEmpty)
+
+  let removed = ScenarioDeviceCalendars(.readOnly)
+  calendar = InvitationCalendar(removed, store: store)
+  await addition.begin(reader, in: calendar, catalog: catalog)
+  await addition.add(reader, in: calendar, catalog: catalog)
+  #expect(title(addition) == "Couldn’t add to “Work”")
+  #expect(await removed.events.isEmpty)
+
+  // Try Again adds to the calendar that was chosen, without asking once more.
+  let failing = ScenarioDeviceCalendars(.unsaved)
+  calendar = InvitationCalendar(failing, store: store)
+  addition = InvitationAddition { spoken.append($0) }
+  await addition.begin(reader, in: calendar, catalog: catalog)
+  addition.choice?.selected = "home"
+  await addition.add(reader, in: calendar, catalog: catalog)
+  #expect(title(addition) == "Couldn’t add the event")
+  await addition.refresh(reader, in: calendar)
+  #expect(title(addition) == "Couldn’t add the event")
+  // An event that cannot be recorded would be added twice, so it is taken back.
+  await store.refuseNext()
+  await addition.retry(reader, in: calendar, catalog: catalog)
+  #expect(title(addition) == "Couldn’t add the event")
+  #expect(await failing.events.isEmpty)
+  await addition.retry(reader, in: calendar, catalog: catalog)
+  #expect(addition.choice == nil && title(addition) == "In your Home calendar")
+  #expect(spoken.last?.hasPrefix("In your Home calendar") == true)
+
+  // A mailbox that is gone adds nothing.
+  await letters.replace()
+  let empty = ScenarioDeviceCalendars(.allowed)
+  calendar = InvitationCalendar(empty, store: ScenarioInvitationEvents())
+  addition = InvitationAddition { spoken.append($0) }
+  await addition.begin(reader, in: calendar, catalog: catalog)
+  await addition.add(reader, in: calendar, catalog: catalog)
+  #expect(title(addition) == "Couldn’t add the event")
+  #expect(await empty.events.isEmpty)
 }

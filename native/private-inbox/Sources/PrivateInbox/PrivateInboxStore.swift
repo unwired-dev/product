@@ -74,6 +74,8 @@ public final class PrivateInboxStore: Sendable {
   private let associatedData = Data("dev.unwired.private-inbox.v1".utf8)
   private let mailboxAssociatedData = Data("dev.unwired.private-inbox.mailbox.v1".utf8)
   private let categoriesAssociatedData = Data("dev.unwired.private-inbox.categories.v1".utf8)
+  private let invitationEventsAssociatedData = Data(
+    "dev.unwired.private-inbox.invitation-events.v1".utf8)
   private let draftsAssociatedData = Data("dev.unwired.private-inbox.drafts.v1".utf8)
   private let mailTemplatesAssociatedData = Data("dev.unwired.private-inbox.mail-templates.v1".utf8)
   private let sendRemindersAssociatedData = Data(
@@ -476,21 +478,56 @@ public final class PrivateInboxStore: Sendable {
   func readCategories(connection: String, address: String, subject: String) throws
     -> (revision: Int, document: String?)
   {
-    try transaction {
-      let stored = try readMailbox(
-        file: try connectionPath(connection, "categories.enc"),
-        authenticating: categoriesAssociatedData)
-      let owned = stored.flatMap { $0.address == address && $0.subject == subject ? $0 : nil }
-      return (stored?.revision ?? 0, owned?.document)
-    }
+    try readConnectionDocument(
+      "categories.enc", authenticating: categoriesAssociatedData, connection: connection,
+      address: address, subject: subject)
   }
 
   func writeCategories(
     connection: String, address: String, subject: String, expectedRevision: Int, document: String
   ) throws -> Int {
+    try writeConnectionDocument(
+      "categories.enc", authenticating: categoriesAssociatedData, connection: connection,
+      address: address, subject: subject, expectedRevision: expectedRevision, document: document)
+  }
+
+  // Which of the connection's invitations the person added to a calendar on this device. Removing
+  // the mailbox removes them.
+  func readInvitationEvents(connection: String, address: String, subject: String) throws
+    -> (revision: Int, document: String?)
+  {
+    try readConnectionDocument(
+      "invitation-events.enc", authenticating: invitationEventsAssociatedData,
+      connection: connection, address: address, subject: subject)
+  }
+
+  func writeInvitationEvents(
+    connection: String, address: String, subject: String, expectedRevision: Int, document: String
+  ) throws -> Int {
+    try writeConnectionDocument(
+      "invitation-events.enc", authenticating: invitationEventsAssociatedData,
+      connection: connection, address: address, subject: subject,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  private func readConnectionDocument(
+    _ name: String, authenticating: Data, connection: String, address: String, subject: String
+  ) throws -> (revision: Int, document: String?) {
     try transaction {
-      let file = try connectionPath(connection, "categories.enc")
-      let stored = try readMailbox(file: file, authenticating: categoriesAssociatedData)
+      let stored = try readMailbox(
+        file: try connectionPath(connection, name), authenticating: authenticating)
+      let owned = stored.flatMap { $0.address == address && $0.subject == subject ? $0 : nil }
+      return (stored?.revision ?? 0, owned?.document)
+    }
+  }
+
+  private func writeConnectionDocument(
+    _ name: String, authenticating: Data, connection: String, address: String, subject: String,
+    expectedRevision: Int, document: String
+  ) throws -> Int {
+    try transaction {
+      let file = try connectionPath(connection, name)
+      let stored = try readMailbox(file: file, authenticating: authenticating)
       guard (stored?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
       let key = try writingKey(replacing: stored != nil)
       try FileManager.default.createDirectory(
@@ -498,8 +535,7 @@ public final class PrivateInboxStore: Sendable {
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       let next = MailboxCache(
         revision: expectedRevision + 1, address: address, subject: subject, document: document)
-      try write(
-        JSONEncoder().encode(next), file: file, key: key, authenticating: categoriesAssociatedData)
+      try write(JSONEncoder().encode(next), file: file, key: key, authenticating: authenticating)
       return next.revision
     }
   }

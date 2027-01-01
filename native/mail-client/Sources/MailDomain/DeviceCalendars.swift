@@ -1,0 +1,86 @@
+import Foundation
+
+/// A calendar of this device, from any account the person added to it.
+public struct DeviceCalendar: Identifiable, Hashable, Sendable {
+  public let id: String
+  public let title: String
+  /// The account it belongs to. Two accounts can each have a calendar with the same title.
+  public let account: String
+
+  public init(id: String, title: String, account: String) {
+    self.id = id
+    self.title = title
+    self.account = account
+  }
+}
+
+/// A meeting to save in a calendar of this device.
+public struct DeviceEvent: Equatable, Sendable {
+  public let title: String
+  public let location: String?
+  public let start: MeetingTime
+  public let end: MeetingTime?
+  /// Nil when the meeting was written in UTC or has no time.
+  public let timeZone: String?
+  /// When the last meeting of a weekly series starts, in milliseconds since 1970.
+  public let lastStart: Double?
+  /// The starts of the meetings in the series that the calendar already has on their own.
+  public let skipped: Set<Double>
+
+  public init(
+    title: String, location: String?, start: MeetingTime, end: MeetingTime?, timeZone: String?,
+    lastStart: Double? = nil, skipped: Set<Double> = []
+  ) {
+    self.title = title
+    self.location = location
+    self.start = start
+    self.end = end
+    self.timeZone = timeZone
+    self.lastStart = lastStart
+    self.skipped = skipped
+  }
+
+  /// How the calendar names a saved event. A calendar server can replace the first name.
+  public struct ID: Codable, Hashable, Sendable {
+    public let local: String
+    public let shared: String?
+
+    public init(local: String, shared: String?) {
+      self.local = local
+      self.shared = shared
+    }
+  }
+}
+
+public enum DeviceCalendarAccess: Sendable { case undecided, off, on }
+
+public enum DeviceCalendarFailure: Error {
+  case accessOff
+  /// The chosen calendar is gone or takes no events.
+  case calendarUnavailable
+  case notSaved
+}
+
+/// The calendars of this device. Only `requestAccess` may ask the person for permission.
+public protocol DeviceCalendarOperations: Sendable {
+  func access() async -> DeviceCalendarAccess
+  func requestAccess() async -> DeviceCalendarAccess
+  /// The calendars that take events, and the one that gets new events by default.
+  func calendars() async -> (all: [DeviceCalendar], preferred: DeviceCalendar.ID?)
+  func add(_ event: DeviceEvent, to calendar: DeviceCalendar.ID) async throws(DeviceCalendarFailure)
+    -> DeviceEvent.ID
+  func remove(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure)
+  /// The calendar that has the event, or nil once the event is gone.
+  func calendar(of event: DeviceEvent.ID) async -> DeviceCalendar?
+  /// Opens the event in the device's calendar app.
+  func link(to event: DeviceEvent.ID) async -> URL?
+  /// Yields when another app, a calendar account or the person changed the calendars.
+  func changes() async -> AsyncStream<Void>
+}
+
+/// Which invitations were added to a calendar of this device, by the mailbox they came to. It never
+/// leaves the device.
+public protocol InvitationEventStore: Sendable {
+  func invitationEvents() async throws -> [String: StoredPreferences]
+  func saveInvitationEvents(_ document: String, mailbox: String, expected: Int) async throws -> Int
+}

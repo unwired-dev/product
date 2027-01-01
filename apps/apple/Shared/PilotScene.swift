@@ -18,6 +18,16 @@ import SwiftUI
   let sampleReading = MarkReadSettings(
     PreferenceStore(ScenarioPreferences(), account: MacInboxFixture.personal.scope.account))
 
+  /// `-DeviceCalendarFixture device` adds to the real calendars of the device.
+  @MainActor func sampleCalendars() -> Calendars {
+    let device: any DeviceCalendarOperations =
+      UserDefaults.standard.string(forKey: "DeviceCalendarFixture") == "device"
+      ? AppleDeviceCalendars() : ScenarioDeviceCalendars()
+    return Calendars(
+      ScenarioCalendars(profile: "personal"),
+      invitations: InvitationCalendar(device, store: ScenarioInvitationEvents()))
+  }
+
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
   @MainActor private var workers: Task<[InboxConnection], any Error>?
 
@@ -298,8 +308,11 @@ import SwiftUI
     /// by the device's clock.
     func calendars(for account: MailboxScope.Account) -> Calendars? {
       if let calendars, calendars.account == account { return calendars.model }
-      guard let operations = try? adapter?.calendars(account: account) else { return nil }
-      let model = Calendars(operations)
+      guard let operations = try? adapter?.calendars(account: account),
+        let events = try? adapter?.invitationEvents(account: account)
+      else { return nil }
+      let model = Calendars(
+        operations, invitations: InvitationCalendar(AppleDeviceCalendars(), store: events))
       calendars = (account, model)
       return model
     }

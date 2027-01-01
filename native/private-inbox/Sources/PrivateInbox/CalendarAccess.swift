@@ -226,6 +226,37 @@ struct CalendarGrant: Codable {
     }
   }
 
+  /// What this device recorded of the events added from each mailbox's invitations.
+  public func invitationEvents() async throws -> [String: (revision: Int, document: String?)] {
+    try await gate.perform {
+      let mailboxes = try saved().connections.map {
+        ($0.id, $0.receipt.address, $0.receipt.subject)
+      }
+      return try await store.draftWork { store, _ in
+        try Dictionary(
+          uniqueKeysWithValues: mailboxes.map { id, address, subject in
+            (
+              id,
+              try store.readInvitationEvents(connection: id, address: address, subject: subject)
+            )
+          })
+      }.1
+    }
+  }
+
+  public func saveInvitationEvents(_ document: String, mailbox id: String, expected: Int)
+    async throws -> Int
+  {
+    try await gate.perform {
+      guard let mailbox = try saved().connection(id)?.receipt else { throw Failure.removed }
+      return try await store.draftWork { store, _ in
+        try store.writeInvitationEvents(
+          connection: id, address: mailbox.address, subject: mailbox.subject,
+          expectedRevision: expected, document: document)
+      }.1
+    }
+  }
+
   private static func component(_ value: String) -> String {
     value.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
   }

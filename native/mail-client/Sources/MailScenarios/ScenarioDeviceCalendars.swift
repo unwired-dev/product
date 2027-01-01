@@ -1,0 +1,116 @@
+import Foundation
+import MailDomain
+
+/// The calendars of a synthetic device, without its Calendar app or its permission alert.
+public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
+  public enum State: String, Sendable {
+    /// `undecided` allows access when asked, and `refused` does not. `readOnly` loses the chosen
+    /// calendar before it adds, and `unsaved` fails the first time.
+    case allowed, undecided, refused, readOnly, unsaved
+  }
+
+  public static let calendars = [
+    DeviceCalendar(id: "work", title: "Work", account: "iCloud"),
+    DeviceCalendar(id: "home", title: "Home", account: "iCloud"),
+    DeviceCalendar(id: "shared", title: "Work", account: "Northwind"),
+  ]
+
+  private var state: State
+  private var permission: DeviceCalendarAccess
+  public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
+  private var count = 0
+  private var listeners: [AsyncStream<Void>.Continuation] = []
+
+  /// The state comes from the launch argument `-DeviceCalendarFixture`.
+  public init() {
+    self.init(
+      UserDefaults.standard.string(forKey: "DeviceCalendarFixture").flatMap(State.init)
+        ?? .allowed)
+  }
+
+  public init(_ state: State) {
+    self.state = state
+    permission =
+      switch state {
+      case .undecided, .refused: .undecided
+      default: .on
+      }
+  }
+
+  public func access() -> DeviceCalendarAccess { permission }
+
+  public func requestAccess() -> DeviceCalendarAccess {
+    if permission == .undecided { permission = state == .refused ? .off : .on }
+    return permission
+  }
+
+  /// What the person chose in Settings.
+  public func set(_ access: DeviceCalendarAccess) {
+    permission = access
+    changed()
+  }
+
+  public func calendars() -> (all: [DeviceCalendar], preferred: DeviceCalendar.ID?) {
+    (Self.calendars, "work")
+  }
+
+  public func add(_ event: DeviceEvent, to calendar: DeviceCalendar.ID)
+    throws(DeviceCalendarFailure) -> DeviceEvent.ID
+  {
+    guard permission == .on else { throw .accessOff }
+    guard state != .readOnly, Self.calendars.contains(where: { $0.id == calendar }) else {
+      throw .calendarUnavailable
+    }
+    guard state != .unsaved else {
+      state = .allowed
+      throw .notSaved
+    }
+    count += 1
+    let id = DeviceEvent.ID(local: "event-\(count)", shared: nil)
+    events[id] = (event, calendar)
+    changed()
+    return id
+  }
+
+  public func remove(_ event: DeviceEvent.ID) {
+    events[event] = nil
+    changed()
+  }
+
+  public func calendar(of event: DeviceEvent.ID) -> DeviceCalendar? {
+    events[event].flatMap { saved in Self.calendars.first { $0.id == saved.calendar } }
+  }
+
+  public func link(to event: DeviceEvent.ID) -> URL? { nil }
+
+  public func changes() -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream<Void>.makeStream()
+    listeners.append(continuation)
+    return stream
+  }
+
+  private func changed() { for listener in listeners { listener.yield() } }
+}
+
+/// What a synthetic device records of the events it added, until the process ends.
+public actor ScenarioInvitationEvents: InvitationEventStore {
+  private var documents: [String: StoredPreferences]
+  /// Refuses the next write, as for a mailbox that was just removed.
+  public var refuses = false
+
+  public init(_ documents: [String: StoredPreferences] = [:]) { self.documents = documents }
+
+  public func invitationEvents() -> [String: StoredPreferences] { documents }
+
+  public func refuseNext() { refuses = true }
+
+  public func saveInvitationEvents(_ document: String, mailbox: String, expected: Int) throws -> Int
+  {
+    guard !refuses, documents[mailbox]?.revision ?? 0 == expected else {
+      refuses = false
+      throw MailboxFailure.conflict
+    }
+    documents[mailbox] = (expected + 1, document)
+    return expected + 1
+  }
+}

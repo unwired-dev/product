@@ -1361,6 +1361,8 @@ On an 11-inch iPad only, `-MobileFixture invitation` checks in both orientations
 time and the response address wrap to a second line under a short message. On iPhone and iPad,
 `-MobileFixture response` answers the invitation from an iCloud mailbox through the app's own Outbox.
 Its in-memory mail server takes Accept, never confirms Maybe and refuses Decline.
+With `-DeviceCalendarFixture device` another test allows access in the system's alert, adds the
+invitation to the simulator's own calendar and opens it in Calendar.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.
@@ -1748,9 +1750,13 @@ the original UID and decodes calendar addresses once for matching and delivery.
 The mobile reader shows the meeting and response above the message body.
 A different organizer zone adds a second time. Responses use the open
 mailbox only, including in All Inboxes. Changing the selection invalidates
-the old card’s actions. The [J1 decision](https://github.com/unwired-dev/product/issues/4290#issuecomment-7822761053)
-leaves Add to Calendar to #1280 and automatic organizer changes to #1281.
-Reading an invitation or responding requires no Calendar access.
+the old card’s actions. Reading an invitation or responding requires no Calendar access.
+[InvitationCalendar](../../native/mail-client/Sources/MailEngine/Calendars/InvitationCalendar.swift)
+[adds an invitation](../invitation-responses.md#add-to-calendar) when the person asks. One per
+account serves all its windows and adds one event at a time, so that two windows cannot add a
+meeting twice. Only
+[AppleDeviceCalendars](../../native/mail-client/Sources/AppleAdapters/AppleDeviceCalendars.swift)
+uses EventKit. Automatic organizer changes are #1281.
 As in the maintained reader, a cancellation without a meeting start falls back
 to the unreadable invitation state and offers no reply. A newer IMAP answer
 supersedes unsent older revisions of the same occurrence. Gmail and Graph

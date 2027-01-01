@@ -702,6 +702,12 @@ calendars. The [Calendar grants](google-calendar.md#permission) are in the devic
 Keychain, apart from the Gmail credentials. Neither leaves the device, and every
 account purge removes both.
 
+Which invitations the Swift client [added to a calendar](invitation-responses.md#add-to-calendar)
+([#1280](https://github.com/unwired-dev/product/issues/1280)) is kept for each connection, in a
+sealed `invitation-events.enc` beside its `categories.enc`: the meeting's UID, organizer and
+instance, the message, and the event's identifier on this device. It never leaves the device, and
+removing the mailbox or the account removes it.
+
 The account's **Send Reminders**
 ([#2074](https://github.com/unwired-dev/product/issues/2074)) are kept like its
 Mail Templates, in their own sealed document that neither the Drafts nor the Mail
