@@ -2151,6 +2151,10 @@ private final class TypingPause: Sendable {
     let worker = await gmail.worker()
     try await worker.refresh()
     await gmail.saveBody("1", text: "The timetable is attached")
+    // Before the search starts, which would list again for a window that opens.
+    let other = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.historyPage(0, in: other).first { $0.message.id == "1" })
     let window = try SearchCoordinator(
       account: worker.scope.account, profile: "personal", workers: [worker])
     var shown = [MailboxProjection]()
@@ -2164,9 +2168,6 @@ private final class TypingPause: Sendable {
       shown.last?.rows.count == 1 && shown.last?.coverage.first?.searchPending == false
         && shown.last?.coverage.first?.server == .complete
     }
-    let other = try await worker.open(profile: "personal")
-    let row = try #require(
-      try await worker.historyPage(0, in: other).first { $0.message.id == "1" })
     if finder == .otherWindow { await gmail.evictBody("1") }
     if finder == .readerAfterFailedList || finder == .otherWindow {
       await gmail.failBodyLists(2)
