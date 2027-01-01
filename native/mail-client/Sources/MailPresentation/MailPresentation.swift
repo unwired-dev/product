@@ -213,8 +213,8 @@ import Observation
       }
     }
   #endif
-  /// Whether to say that mail left Trash or Spam, or that its star changed. Without an Undo, the
-  /// toast leaves on its own.
+  /// Whether to say that mail moved or left Trash or Spam, or that its star changed. Without an
+  /// Undo, the toast leaves on its own.
   var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
   func actionRefused() { failures.insert(nil) }
   private let comparison: Bool
@@ -1359,10 +1359,15 @@ import Observation
       // Undo still belongs to the last change that went through.
       if outcome.changed > 0, let action {
         last.action = action
-        // Before the next command can start. No list shows the star, so a search does not end it.
-        let star = if case .star = action { true } else { false }
-        if !command.refused, star || self.window === window {
-          if star || action == .restore { last.confirm(command) }
+        // Before the next command can start. No list shows the star or where mail went, so a
+        // search does not end them.
+        let unseen =
+          switch action {
+          case .star, .move: true
+          default: false
+          }
+        if !command.refused, unseen || self.window === window {
+          if unseen || action == .restore { last.confirm(command) }
           then?()
         }
       }

@@ -1090,6 +1090,7 @@ public actor MailboxWorker {
           items.append(Undo.Item(id: id, message: message, change: .init(.spam)))
         } else if change.kind == .spam
           || (message.inView("INBOX") && change.remove.contains("INBOX"))
+          || (row.imap != nil && change.kind == .move)
         {
           let original =
             state.isGraph
@@ -1124,9 +1125,10 @@ public actor MailboxWorker {
         }
       }
     }
-    // No list shows the star, so a refusal would otherwise go unseen.
+    // No list shows the star, so a refusal would otherwise go unseen. A move can have no Undo whose
+    // toast a refusal ends.
     let origin =
-      reported || change.kind == .star || change.kind == .unstar
+      reported || [.star, .unstar, .move].contains(change.kind)
       ? RefusalOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
     if let origin {
       for id in queued { changeOrigins[id] = origin }

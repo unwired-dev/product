@@ -641,7 +641,10 @@ extension MailboxWorker {
         ]
     }
     moved[item.id] = .init(transfer: item, copy: copy, trash: trash)
-    transferOrigins[item.id] = nil
+    // The source can still refuse its Trash, which ends the move's Undo.
+    var origin = transferOrigins.removeValue(forKey: item.id)
+    origin?.ignoresGone = true
+    changeOrigins[trash] = origin
   }
 
   // Exactly one Message-ID that a provider search can carry; otherwise no copy can be proven ours.

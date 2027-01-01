@@ -1190,6 +1190,35 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     #expect(!mac.moveTargets(for: id).isEmpty)
     await source.close(inbox)
   }
+
+  // Another device can archive the open message, which its own labels still take.
+  @Test(.hangLimit) @MainActor func archivedMailOffersNoOtherConnection() async throws {
+    let (gmail, source, _, target) = try await connections()
+    let mac = try #require(
+      MacInbox(
+        profile: "personal",
+        connections: [
+          InboxConnection(address: "pat@gmail.com", worker: source) {},
+          InboxConnection(address: "pat@icloud.com", worker: target) {},
+        ]))
+    mac.go(.unified(.all))
+    let observing = Task { await mac.observe() }
+    defer { observing.cancel() }
+    let model = mac.model
+    func row() -> MailboxProjection.Row? {
+      model.snapshot?.rows.first { $0.id.thread.scope == source.scope }
+    }
+    try await waitUntil { row() != nil }
+    let id = try #require(row()).id
+    model.select(id)
+    await mac.loadMoveTargets(for: id)
+    #expect(!mac.moveTargets(for: id).isEmpty)
+    await gmail.change(["1"], to: ["UNREAD"], event: "labelsRemoved")
+    try await source.refresh()
+    try await waitUntil { model.selected?.message.labels.contains("INBOX") == false }
+    #expect(mac.selectedID == id && mac.allows(.moveTo))
+    #expect(mac.moveTargets(for: id).isEmpty)
+  }
 #endif
 
 // The move copies the message only once its own change is sent.
@@ -1242,6 +1271,36 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
   try await waitUntil { model.actionFailed }
   #expect(await icloud.appended.isEmpty)
   #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// The copy exists by then, so the message stays in both mailboxes and nothing may still say Moved.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func refusedSourceTrashEndsTheMovesConfirmation(imapSource: Bool) async throws {
+  let source: MailboxWorker, target: MailboxWorker
+  let copies: () async -> Int
+  if imapSource {
+    let account = UUID().uuidString
+    let server: IMAPFixture, gmail: Gmail
+    (server, _, source) = try await icloudSource(account: account)
+    (gmail, target) = try await gmailDestination(account: account)
+    await server.refuseMoves()
+    copies = { await gmail.imported.count }
+  } else {
+    let gmail: Gmail, icloud: IMAPFixture
+    (gmail, source, icloud, target) = try await connections()
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    copies = { await icloud.appended.count }
+  }
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  model.move(id, to: try #require(await model.moveTargets(for: id).last))
+  try await waitUntil { model.actionFailed && !model.saving }
+  #expect(!model.confirmsChange)
+  try await waitUntil { model.snapshot?.row(id) != nil }
+  #expect(await copies() == 1)
 }
 
 enum Unsent: CaseIterable { case unavailable, otherMessage, overtaken }

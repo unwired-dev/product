@@ -1927,7 +1927,11 @@ requires a complete attachment list and is unavailable for messages with
 resolved inline images. The reader checks again after loading response
 metadata so a newly resolved image cannot disappear from the forwarded copy.
 Move checks the destination against the receiving mailbox again before
-enqueueing. Draft commands use the window’s active editor.
+enqueueing. A message outside the Inbox can move too, except from Drafts, Spam
+and Trash. An IMAP message is offered every other selectable folder, including the
+Inbox, and leaves its own. Gmail and Microsoft offer their own labels and folders, not
+the Inbox ([#4926](https://github.com/unwired-dev/product/issues/4926)). A move to
+another connection is still offered only in the Inbox. Draft commands use the window’s active editor.
 
 A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
@@ -2365,7 +2369,8 @@ Pin edits and share a sync pass. An edit during that pass requests another
 pass, and foreground polling retries offline edits across all Profiles.
 The synthetic pilot keeps
 Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the same
-Move picker, as V does on iPad. The button is disabled while a Draft is open, or when
+Move picker, as V does on iPad. Where the list shows beside the reader, the open
+message's row menu offers it too, while the button is enabled. The button is disabled while a Draft is open, or when
 the message has no folder or Archive and its mailbox cannot give it to another
 connection. Snooze remains unavailable.
 The pilot has no delivery service or access to personal files.

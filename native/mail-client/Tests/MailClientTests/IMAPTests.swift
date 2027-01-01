@@ -117,6 +117,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   }
   func undeleteBeforeExpunge() { clearBeforeExpunge = true }
   func allowMoves() { acceptsMoves = true }
+  private var rejectMoves = false
+  func refuseMoves() { rejectMoves = true }
   // While held, a MOVE signals `moving` and waits for the returned continuation.
   private var moveGate: AsyncStream<Void>?
   nonisolated let moving = AsyncStream.makeStream(of: Void.self)
@@ -372,6 +374,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         moving.continuation.yield()
         for await _ in gate { break }
       }
+      if rejectMoves { throw IMAPFailure.rejected }
       changes.append("move")
       moved.append("\(source) \(session.flatMap { selected[$0] } ?? "?") -> \(destination)")
       if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
