@@ -1398,14 +1398,15 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(await store.changes == ["copy", "delete 3"])
 }
 
-enum LostCopyFolder: CaseIterable {
-  case gone, goneAndSourceReadOnly, noLongerTheOnlyTrash, noLongerTheOnlyTrashAndUnreadable
-}
+// The last two are still listed, but no longer as the only Trash.
+enum LostCopyFolder: CaseIterable { case gone, replaced, unopenable, unreadable }
 
 // The connection drops once the source is gone, and the folder that has the copy can then no longer
 // be checked. The changes after this one must still be sent.
-@Test(arguments: LostCopyFolder.allCases)
-func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(_ lost: LostCopyFolder) async throws {
+@Test(arguments: LostCopyFolder.allCases, [false, true])
+func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(
+  _ lost: LostCopyFolder, sourceReadOnly: Bool
+) async throws {
   let store = IMAPFixture()
   await store.useCopy()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1414,8 +1415,7 @@ func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(_ lost: LostCopyFolder) async
   var updates = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await updates.next()?.rows.first)
   let other = try #require(try await worker.folder("Filed", in: inbox).first)
-  let unreadable = lost == .noLongerTheOnlyTrashAndUnreadable
-  let trash = unreadable || lost == .noLongerTheOnlyTrash
+  let trash = lost == .unopenable || lost == .unreadable
   _ = try await worker.organize(trash ? .trash : .archive, row, in: inbox)
   try await worker.organize(.read, other, in: inbox)
   await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
@@ -1424,9 +1424,11 @@ func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(_ lost: LostCopyFolder) async
   await store.beforeRequest { request in
     switch request {
     // What the Apple adapter reports if a folder is gone, has no UIDVALIDITY or refuses the read.
-    case .examine(trash ? "Bin" : "Saved") where !unreadable: throw MailboxFailure.unavailable
-    case .flags([20]) where unreadable: throw MailboxFailure.unavailable
-    case .select("INBOX") where lost == .goneAndSourceReadOnly: throw IMAPFailure.rejected
+    // The name of the replaced one opens another folder, which has a message with the same UID.
+    case .examine("Saved") where lost == .gone: throw MailboxFailure.unavailable
+    case .examine("Bin") where lost == .unopenable: throw MailboxFailure.unavailable
+    case .flags([20]) where lost == .unreadable: throw MailboxFailure.unavailable
+    case .select("INBOX") where sourceReadOnly: throw IMAPFailure.rejected
     default: break
     }
   }

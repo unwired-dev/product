@@ -243,12 +243,17 @@ extension IMAPReader {
   /// Whether the copy that the server confirmed is still live in its folder. Nil proves neither,
   /// such as after the folder was renumbered.
   ///
-  /// A folder that is gone, has no UIDVALIDITY or refuses the read fails like a lost connection. Only
-  /// a deletion is worth another try then. Otherwise read the source next: that fails if the
+  /// The name of a folder that is no longer listed can open another one, in another namespace.
+  ///
+  /// A folder that has no UIDVALIDITY or refuses the read fails like a lost connection. Only a
+  /// deletion is worth another try then. Otherwise read the source next: that fails if the
   /// connection is lost.
   private func holds(
-    _ copy: IMAPState.Copy, in folder: String, deleting: Bool, _ session: Session
+    _ copy: IMAPState.Copy, in folder: String, of folders: [IMAPState.Folder], deleting: Bool,
+    _ session: Session
   ) async throws -> Bool? {
+    guard folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) })
+    else { return nil }
     do {
       let target: Selected = try await session.read(.examine(folder))
       guard target.uidValidity == copy.uidValidity else { return nil }
@@ -268,7 +273,8 @@ extension IMAPReader {
     guard let copy = item.copied, let destination = item.action.destination else { return .refused }
     let source = item.message
     return try await session { session in
-      let live = try await holds(copy, in: destination, deleting: false, session)
+      let folders = try await session.listing().folders
+      let live = try await holds(copy, in: destination, of: folders, deleting: false, session)
       let selected: Selected
       do { selected = try await session.read(.examine(source.folder)) } catch IMAPFailure
         .missingFolder
@@ -324,7 +330,8 @@ extension IMAPReader {
           } ?? true)
         if let copy = item.copied {
           if !capabilities.contains("UIDPLUS") { destinationValid = false }
-          live = try await holds(copy, in: destination, deleting: destinationValid, session)
+          live = try await holds(
+            copy, in: destination, of: listing.folders, deleting: destinationValid, session)
           if live != true { destinationValid = false }
         } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) {
           return .refused
