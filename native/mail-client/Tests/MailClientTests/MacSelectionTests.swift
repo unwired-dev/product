@@ -1090,6 +1090,46 @@
       await list.close()
     }
 
+    // One mailbox saves its part, but says so only later. Undo must not return only the other's.
+    @Test func aPartThatIsConfirmedLateLeavesNoUndo() async throws {
+      let gmails = [Gmail(count: 1), Gmail(count: 1)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      let list = try SearchCoordinator(
+        account: gmails[0].scope.account, profile: "personal", workers: workers)
+      let rows = try await list.project(.inboxes).rows, late = gmails[1]
+      await late.duringCommit {
+        await late.loseCommitReply()
+        await late.failReads(true)
+      }
+      let outcome = try await list.apply(.archive, to: rows) { _ in }
+      #expect(outcome.changed == 1 && !outcome.hasUndo)
+      #expect(outcome.failures == [workers[1].scope: .unavailable])
+      _ = await list.send(outcome)
+      await late.failReads(false)
+      try await workers[1].reconnect()
+      for gmail in gmails { #expect(await !gmail.state("1").contains("INBOX")) }
+      await #expect(throws: MailboxFailure.self) { try await list.undo() }
+      await list.close()
+    }
+
+    // The mailbox can only be read by the time the change would be saved, so it was not.
+    @Test func aChangeThatNeverReachedStorageKeepsTheUndoBeforeIt() async throws {
+      let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
+      _ = await list.send(try await list.apply(.archive, to: [rows[0]]) { _ in })
+      let left = try await list.project(.inboxes).rows
+      await gmail.useCache(true)
+      let outcome = try await list.apply(.archive, to: left) { _ in }
+      #expect(outcome.changed == 0 && outcome.failures == [worker.scope: .unavailable])
+      await gmail.useCache(false)
+      _ = await list.send(try await list.undo())
+      for row in rows { #expect(await gmail.state(row.message.id).contains("INBOX")) }
+      await list.close()
+    }
+
     // One mailbox's storage refuses the Undo. The toast would still count what the other returned.
     @Test func anUndoOfOnlyOneMailboxEndsTheToast() async throws {
       let window = try await Window(mailboxes: 2)
@@ -1616,6 +1656,30 @@
       await other.close()
     }
 
+    // Another window makes the change first, while this one is being saved.
+    @Test(arguments: [
+      (MacInbox.Command.toggleRead, "Marked 0 Messages as Read"), (.archive, "Archived 0 Messages"),
+    ])
+    func aChangeThatNoMessageStillNeedsIsAnnounced(
+      _ command: MacInbox.Command, _ said: String
+    ) async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let gmail = window.gmails[0]
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: window.workers)
+      let rows = try await other.project(.inboxes).rows
+      await gmail.duringCommit {
+        await #expect(throws: Never.self) {
+          _ = try await other.apply(command == .archive ? .archive : .toggleRead, to: rows) { _ in }
+        }
+      }
+      window.pickAll(command)
+      try await waitUntil { !window.announced.isEmpty && !window.inbox.model.saving }
+      #expect(window.announced == [said] && !window.inbox.model.actionFailed)
+      await other.close()
+    }
+
     // Another window reads every picked message first, so this command changes nothing.
     @Test func markAsReadThatFindsNothingUnreadKeepsTheUndoBeforeIt() async throws {
       let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
@@ -1771,7 +1835,7 @@
       await gmail.duringCommit { try? await save.hold() }
       var announced = false
       model.runSelecting(.selectAll)
-      model.changeSelection(.archive) { announced = true }
+      model.changeSelection(.archive) { _, _ in announced = true }
       await save.entered()
       try await waitUntil {
         try? await imap.reconnect()

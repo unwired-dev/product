@@ -909,11 +909,9 @@
     }
 
     private func changeSelection(_ action: SearchCoordinator.Action) {
-      model.changeSelection(action) { [model, catalog, announce] in
+      model.changeSelection(action) { [catalog, announce] in
         // The pane that VoiceOver was in closes with the selection.
-        if let selection = model.lastSelection {
-          announce(ChangeLabel.text(action, selection, catalog))
-        }
+        announce(ChangeLabel.text(action, ($0, $1), catalog))
       }
     }
 

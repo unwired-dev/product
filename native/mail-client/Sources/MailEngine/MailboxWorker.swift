@@ -334,6 +334,8 @@ public actor MailboxWorker {
   // Changes that may be saved while their Undo and origin are not known yet. The queue stops at
   // them, and whoever made them sends it again.
   private var unconfirmed = Set<UUID>()
+  // Those whose save got no reply, and which storage could not show right after it.
+  private var unanswerable = Set<UUID>()
   private var refusals = Set<UUID>()
   // Who queued each cross-provider move, by the move's ID.
   var transferOrigins = [UUID: RefusalOrigin]()
@@ -1037,6 +1039,10 @@ public actor MailboxWorker {
           // Others have saved since, and the read has already ended the change.
           if ended(in: state).contains(save) { return }
         }
+        // A copy from before the save cannot tell either.
+        if read?.0.cacheOnly != false {
+          unanswerable.formUnion(unconfirmed.intersection(queued(state)))
+        }
         throw error
       }
     }
@@ -1254,13 +1260,15 @@ public actor MailboxWorker {
     // These moves exclude Drafts and report a refusal to the window that asked.
     let reported = change.kind == .spam || change.kind == .restore
     let queued = rows.map { _ in UUID() }
-    var items = [Undo.Item](), tried = false
+    var items = [Undo.Item]()
     unconfirmed.formUnion(queued)
-    defer { unconfirmed.subtract(queued) }
+    defer {
+      unconfirmed.subtract(queued)
+      unanswerable.subtract(queued)
+    }
     do {
       try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
         items = []
-        tried = false
         if graph != nil {
           guard change.graphValid else { throw MailboxFailure.invalidated }
           if let folder = change.destination {
@@ -1328,19 +1336,16 @@ public actor MailboxWorker {
           }
         }
         if let folderState { state = folderState.snapshot() } else { state.pending = pending }
-        tried = true
       }
     } catch {
-      let failure = error as? MailboxFailure ?? .unavailable
       // The change may be saved even if its reply was lost.
       let read = try await readable()
       let saved = read.map { _, state in
         Set((state.pending ?? []).map(\.id.uuidString) + (state.imap?.pending ?? []).map(\.id))
       }
       guard let (base, state) = read, saved?.isSuperset(of: queued.map(\.uuidString)) == true else {
-        // A copy from before the change cannot tell either.
-        if part != nil, tried, failure != .conflict, read?.0.cacheOnly != false {
-          throw UnconfirmedChange(failure: failure)
+        if part != nil, !unanswerable.isDisjoint(with: queued), read?.0.cacheOnly != false {
+          throw UnconfirmedChange(failure: error as? MailboxFailure ?? .unavailable)
         }
         throw error
       }
@@ -1485,7 +1490,10 @@ public actor MailboxWorker {
     defer { undoInFlight.remove(undo.id) }
     let undoID = undo.id
     var inverses = [UUID]()
-    defer { unconfirmed.subtract(inverses) }
+    defer {
+      unconfirmed.subtract(inverses)
+      unanswerable.subtract(inverses)
+    }
     let count = try await update { state in
       guard let undo = undoable[inbox.undo], undo.id == undoID, !undo.items.isEmpty else {
         throw MailboxFailure.invalidated

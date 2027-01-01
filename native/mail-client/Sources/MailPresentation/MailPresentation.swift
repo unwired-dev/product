@@ -1344,7 +1344,10 @@ import Observation
     }
 
     /// Makes one change with one Undo to every picked message, and ends selecting.
-    func changeSelection(_ action: SearchCoordinator.Action, then: (() -> Void)? = nil) {
+    /// `then` hears how many messages changed, also when none still needed it.
+    func changeSelection(
+      _ action: SearchCoordinator.Action, then: ((_ count: Int, _ unread: Bool) -> Void)? = nil
+    ) {
       guard offersSelection(action) else { return }
       let rows = changing(action), unread = rows.contains(where: \.message.unread)
       // A message can show as read while its automatic read can still be refused.
@@ -1362,7 +1365,8 @@ import Observation
               : list.previewing(
                 action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
           }
-        }, command: command, then: then
+        }, command: command, then: { [last] in then?(last.selection?.count ?? 0, unread) },
+        unchanged: { then?(0, unread) }
       ) { try await $0.apply(action, to: picked, reads: reads, report: report) }
     }
   #endif
@@ -1410,7 +1414,7 @@ import Observation
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
     unread: Bool? = nil,
     preview: ((MailboxProjection) -> MailboxProjection)? = nil, command: Command = Command(),
-    then: (() -> Void)? = nil,
+    then: (() -> Void)? = nil, unchanged: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window, !last.changing else { return }
@@ -1454,6 +1458,7 @@ import Observation
         return await last.check()
       }
       if self.window === window { endPreview(saved: outcome.changed > 0) }
+      if outcome.changed == 0 && outcome.failures.isEmpty { unchanged?() }
       if action == .toggleRead {
         if outcome.changed == 0 && outcome.failures.isEmpty {
           last.changing = false

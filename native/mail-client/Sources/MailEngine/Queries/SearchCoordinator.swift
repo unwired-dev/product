@@ -872,6 +872,8 @@ public actor SearchCoordinator {
     var total = Outcome()
     var change: UUID?
     var receipts = [MailboxScope: WindowUndo.Receipt]()
+    /// Whether a mailbox can have saved messages that nobody has counted.
+    var unconfirmed = false
     /// Why messages that are no longer in `left` were not changed. Asking again changes nothing here.
     var missed = [MailboxScope: MailboxFailure]()
 
@@ -929,7 +931,9 @@ public actor SearchCoordinator {
       await list.close()
     }
     batch.total.failures.merge(batch.missed) { $1 }
-    if let change = batch.change { await keep(batch.receipts, of: change, in: &batch.total) }
+    if let change = batch.change {
+      await keep(batch.unconfirmed ? [:] : batch.receipts, of: change, in: &batch.total)
+    }
     return batch.total
   }
 
@@ -983,6 +987,7 @@ public actor SearchCoordinator {
           batch.action, kind, selected, of: change, together: true, report: report)
         // The change before keeps its Undo if storage refused all of this one. Otherwise Undo could
         // reverse that one while the list shows this one as the latest.
+        if unconfirmed { batch.unconfirmed = true }
         if batch.change == nil, part.changed > 0 || unconfirmed {
           batch.change = await latest.begin(change)
         }
