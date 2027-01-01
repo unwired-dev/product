@@ -75,8 +75,7 @@ public actor InvitationCalendar {
       case .off: return .accessOff
       case .undecided: return .nowhere
       case .on:
-        return try await held(
-          invitation, in: reader, among: located(invitation, at: context)) ?? .nowhere
+        return try await recorded(invitation, in: reader, at: context).place ?? .nowhere
       }
     }
   }
@@ -112,22 +111,19 @@ public actor InvitationCalendar {
       let context = reader.context
     else { throw DeviceCalendarFailure.notSaved }
     guard await device.access() == .on else { throw DeviceCalendarFailure.accessOff }
-    let records = try await located(invitation, at: context)
-    if let place = try await held(invitation, in: reader, among: records) { return place }
+    let (place, records) = try await recorded(invitation, in: reader, at: context)
+    if let place { return place }
 
     // The meetings of a series that were added on their own.
     let alone = records.values.flatMap(\.records).filter { record in
       record.shares(invitation)
         && record.recurrence.map { invitation.weeklyStarts?.contains($0) == true } == true
     }
-    var skipped: Set<Double> = []
+    var kept: Set<DeviceEvent.ID> = []
     for record in alone where record.gone != true {
-      if let meeting = record.recurrence,
-        try await device.calendar(of: record.event, meeting: nil) != nil
-      {
-        skipped.insert(meeting)
-      }
+      if try await device.current(record.event) != nil { kept.insert(record.event) }
     }
+    let skipped = Set(alone.filter { kept.contains($0.event) }.compactMap(\.recurrence))
     // What an account that was just turned on can bring back before the event is saved.
     let returning = records.mapValues { saved in
       var saved = saved
@@ -162,7 +158,7 @@ public actor InvitationCalendar {
           end: invitation.end, timeZone: invitation.timeZone,
           lastStart: invitation.weeklyStarts?.last, skipped: skipped),
         to: calendar
-      ) { event in
+      ) { [kept] event in
         let revision = try await record(event, expected: own.revision)
         // The mailbox can have been removed meanwhile, and the files that were missing can show
         // another meeting. The person can open another message during either check.
@@ -171,9 +167,9 @@ public actor InvitationCalendar {
         if (try? await held(invitation, in: reader, among: returning)) != nil { throw Returned() }
         for record in alone {
           // What cannot be looked up now is taken to be as it was.
-          let gone: Bool
-          do { gone = try await device.current(record.event) == nil } catch { continue }
-          guard gone == (record.gone == true) else { throw DeviceCalendarFailure.notSaved }
+          let there: Bool
+          do { there = try await device.current(record.event) != nil } catch { continue }
+          guard there == kept.contains(record.event) else { throw DeviceCalendarFailure.notSaved }
         }
         try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
@@ -181,10 +177,8 @@ public actor InvitationCalendar {
       }
     } catch {
       await forget()
-      // Recorded before the card shows it, as in `located`.
       if error is Returned,
-        let place = try await held(
-          invitation, in: reader, among: located(invitation, at: context))
+        let place = try await recorded(invitation, in: reader, at: context).place
       {
         return place
       }
@@ -231,6 +225,20 @@ public actor InvitationCalendar {
     try await store.saveInvitationEvents(
       String(decoding: try JSONEncoder().encode(records), as: UTF8.self),
       of: mailbox, beside: context.scope, expected: expected)
+  }
+
+  /// Where the meeting is, once the open mailbox has recorded it. An account that was turned on
+  /// between both lookups has an event that is not recorded yet, and the next read records it.
+  private func recorded(
+    _ invitation: Invitation, in reader: MessageReader, at context: MessageReader.Context
+  ) async throws -> (place: Place?, records: Saved) {
+    let saved = try await located(invitation, at: context)
+    let place = try await held(invitation, in: reader, among: saved)
+    if case .added(_, let event, _, _) = place {
+      let own = saved[context.scope.connection.id.rawValue]?.records ?? []
+      guard own.contains(where: { $0.event == event }) else { throw Unverified() }
+    }
+    return (place, saved)
   }
 
   /// The records, with the events of this meeting as the calendars name them now. The old name of

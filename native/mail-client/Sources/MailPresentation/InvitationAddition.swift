@@ -118,7 +118,7 @@ extension EnvironmentValues {
       guard let first = calendars.first(where: { $0.id == preferred }) ?? calendars.first else {
         return .failed(.noCalendar)
       }
-      if host.inbox.presentation === reader.current {
+      if host.inbox.presentation === reader.current, reader.keepsInvitation {
         self.choice = Choice(calendars: calendars, selected: first.id)
       }
       return nil
@@ -174,7 +174,8 @@ extension EnvironmentValues {
     }
   }
 
-  /// Shows and says how an action of the person's ends, unless another message is open by then.
+  /// Shows and says how an action of the person's ends, unless another message or meeting is open
+  /// by then.
   private func act(
     on reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost,
     _ action: () async throws -> State?
@@ -185,7 +186,7 @@ extension EnvironmentValues {
     let ended: State?
     do { ended = try await action() } catch { ended = .failed(.unfinished) }
     busy = false
-    guard host.inbox.presentation === reader.current else { return }
+    guard host.inbox.presentation === reader.current, reader.keepsInvitation else { return }
     if let ended {
       state = ended
       if let event = reader.invitation,

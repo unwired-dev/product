@@ -75,9 +75,7 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     _ meeting: DeviceEvent, to id: DeviceCalendar.ID,
     record: @Sendable (DeviceEvent.ID) async throws -> Record
   ) async throws -> (event: DeviceEvent.ID, record: Record) {
-    guard access() == .on else { throw DeviceCalendarFailure.accessOff }
-    guard let calendar = store.calendar(withIdentifier: id), calendar.allowsContentModifications
-    else { throw DeviceCalendarFailure.calendarUnavailable }
+    var calendar = try writable(id)
     let event = EKEvent(eventStore: store)
     event.calendar = calendar
     event.title = meeting.title
@@ -101,6 +99,9 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       DeviceEvent.ID(
         local: event.calendarItemIdentifier, calendar: id,
         account: calendar.source?.sourceIdentifier ?? "", shared: nil))
+    // Recording can take long enough for the calendar to change.
+    calendar = try writable(id)
+    event.calendar = calendar
     do {
       // One commit, so the calendar never has a meeting both in the series and on its own.
       try store.save(event, span: .futureEvents, commit: false)
@@ -113,10 +114,18 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       try store.commit()
     } catch {
       store.reset()
+      _ = try writable(id)
       throw DeviceCalendarFailure.notSaved
     }
     // Saving gives the event the name that its copies share.
     return (Self.name(event, in: calendar), record)
+  }
+
+  private func writable(_ id: DeviceCalendar.ID) throws(DeviceCalendarFailure) -> EKCalendar {
+    guard access() == .on else { throw .accessOff }
+    guard let calendar = store.calendar(withIdentifier: id), calendar.allowsContentModifications
+    else { throw .calendarUnavailable }
+    return calendar
   }
 
   private static func name(_ event: EKEvent, in calendar: EKCalendar) -> DeviceEvent.ID {

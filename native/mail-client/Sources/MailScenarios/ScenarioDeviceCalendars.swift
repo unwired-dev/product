@@ -22,6 +22,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
   private var count = 0
   private var lost: Set<DeviceEvent.ID> = []
+  private var lookups: [Lookup] = []
   private var moved: [DeviceEvent.ID: DeviceEvent.ID] = [:]
   private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
@@ -71,14 +72,12 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     _ event: DeviceEvent, to calendar: DeviceCalendar.ID,
     record: @Sendable (DeviceEvent.ID) async throws -> Record
   ) async throws -> (event: DeviceEvent.ID, record: Record) {
-    guard permission == .on else { throw DeviceCalendarFailure.accessOff }
-    guard state != .readOnly, writable.contains(where: { $0.id == calendar }) else {
-      throw DeviceCalendarFailure.calendarUnavailable
-    }
+    try requireWritable(calendar)
     count += 1
     let id = DeviceEvent.ID(
       local: "event-\(count)", calendar: calendar, account: "", shared: nil)
     let record = try await record(id)
+    try requireWritable(calendar)
     guard state != .unsaved else {
       state = .allowed
       throw DeviceCalendarFailure.notSaved
@@ -86,6 +85,13 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     events[id] = (event, calendar)
     changed()
     return (id, record)
+  }
+
+  private func requireWritable(_ calendar: DeviceCalendar.ID) throws(DeviceCalendarFailure) {
+    guard permission == .on else { throw .accessOff }
+    guard state != .readOnly, writable.contains(where: { $0.id == calendar }) else {
+      throw .calendarUnavailable
+    }
   }
 
   public func remove(_ event: DeviceEvent.ID) {
@@ -116,6 +122,11 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   /// The calendar account is turned on again.
   public func find(_ event: DeviceEvent.ID) { lost.remove(event) }
 
+  public enum Lookup: Sendable { case found, absent, unknown }
+
+  /// What the next lookups tell while a calendar account is synchronized.
+  public func answer(_ lookups: [Lookup]) { self.lookups = lookups }
+
   public func calendar(of event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
     -> DeviceCalendar?
   {
@@ -137,6 +148,11 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   }
 
   public func current(_ event: DeviceEvent.ID) throws(DeviceCalendarFailure) -> DeviceEvent.ID? {
+    switch lookups.isEmpty ? .found : lookups.removeFirst() {
+    case .found: break
+    case .absent: return nil
+    case .unknown: throw .unknownPlace
+    }
     if lost.contains(event) { throw .unknownPlace }
     let id = moved[event] ?? event
     return events[id] == nil || lost.contains(id) ? nil : id

@@ -4086,6 +4086,71 @@ func aSeriesHasAMeetingThatIsDeletedWhileItIsAdded() async throws {
   #expect(await device.events.values.map(\.event.skipped) == [[]])
 }
 
+/// A calendar account that is synchronized can miss an event for a moment.
+@Test(.hangLimit) @MainActor
+func aMeetingThatALookupMissesIsNotDoubledByItsSeries() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+  let (first, _, _, watching) = try await openInvitation(
+    invitation.replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261103T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(first, titled: "Project review", to: "work")
+  await device.answer([.found, .absent])
+  await #expect(throws: DeviceCalendarFailure.notSaved) {
+    try await calendar.add(whole, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
+}
+
+/// The mailbox that recorded the event can be removed, so a copy shows it only once its own
+/// mailbox has recorded it too.
+@Test(.hangLimit) @MainActor
+func aCopyShowsOnlyAnEventThatItsMailboxRecorded() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let scope = try #require(copy.context).scope
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  await device.answer([.unknown])
+  await #expect(throws: InvitationCalendar.Unverified.self) { try await calendar.place(of: copy) }
+  await device.answer([.unknown])
+  await #expect(throws: InvitationCalendar.Unverified.self) {
+    try await calendar.add(copy, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
+  #expect(try await calendar.place(of: copy) != .nowhere)
+  #expect(await store.invitationEvents(beside: scope)[scope.connection.id.rawValue] != nil)
+}
+
+/// Recording the event can take long enough for the calendar to change.
+@Test(.hangLimit) @MainActor
+func aCalendarThatIsLostDuringAnAdditionIsNamed() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  await #expect(throws: DeviceCalendarFailure.calendarUnavailable) {
+    try await calendar.add(reader, titled: "Project review", to: "work") {
+      await device.setWritable(false)
+    }
+  }
+  await device.setWritable(true)
+  await #expect(throws: DeviceCalendarFailure.accessOff) {
+    try await calendar.add(reader, titled: "Project review", to: "work") {
+      await device.set(.off)
+    }
+  }
+  await device.set(.on)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+}
+
 /// A calendar account tells nothing of its events once it is turned off.
 @Test(.hangLimit) @MainActor
 func aDeletedEventCanBeAddedAgainAfterItsAccountIsOff() async throws {
@@ -4455,6 +4520,38 @@ func anInvitationIsNotAddedOnceItsFilesShowAnother(another: Bool) async throws {
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
   _ = try? await calendar.add(reader, titled: "Project review", to: "work")
   #expect(await device.events.isEmpty == another)
+}
+
+/// The files can also show another meeting while the added event is recorded.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anAdditionSpeaksOnlyOfTheMeetingOnTheScreen(another: Bool) async throws {
+  let letters = Letters(calendar: invitation)
+  try await letters.missFiles(remote: false)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: DeliveryFixture(), catalog: shippedCatalog())
+  defer { observing.cancel() }
+  let inbox = scene.inbox, open = try #require(inbox.open)
+  let reader = try #require(inbox.presentation)
+  await open.reading?.value
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = EndingInvitationEvents()
+  defer { Task { await store.end() } }
+  let calendar = InvitationCalendar(device, store: store)
+  var spoken = [String]()
+  let addition = InvitationAddition { spoken.append($0) }
+  await addition.begin(reader, in: calendar, for: scene)
+  let adding = Task { await addition.add(reader, in: calendar, for: scene) }
+  try await waitUntil { await !device.events.isEmpty }
+  if another { await letters.reviseInvitation("UID:event-1", to: "UID:another") }
+  await letters.findFiles(remote: false)
+  inbox.loadAttachments(of: open)
+  try await waitUntil { inbox.attachmentFailure(of: open) == nil }
+  #expect(inbox.presentation !== reader)
+  await store.end()
+  await adding.value
+  #expect(await device.events.count == 1)
+  #expect(spoken.isEmpty == another && (addition.state == nil) == another)
 }
 
 @Test(.hangLimit) @MainActor
