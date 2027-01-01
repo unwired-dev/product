@@ -1,0 +1,1091 @@
+import Foundation
+import MailDomain
+@testable import MailEngine
+@testable import MailPresentation
+import Testing
+
+// Counts UIDs once for the whole account, as Seznam does: a moved message keeps its UID, so it
+// arrives below the UIDNEXT that its new folder reported before.
+private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
+  nonisolated let scope = MailboxScope(
+    account: "a", connection: "imap", epoch: "original", generation: "session",
+    profile: "personal")
+  nonisolated let isIMAP = true
+  nonisolated let imapChoices = [String: String]()
+  // Whether MOVE names the UID in COPYUID.
+  let names: Bool
+  // Messages that a folder counts but never lists.
+  let unlisted: Int
+  // How many messages a page of history lists. The vault lists 500.
+  let limit: Int
+  private var folders: [String: Set<UInt32>]
+  private var next: UInt32
+  private(set) var pages = 0
+  private(set) var segmentReads = 0
+  private var readable = true
+  // How many of the next segment reads fail.
+  var failures = 0
+  func fail(_ count: Int) { failures = count }
+  // What happens after each page of the next reread of a folder.
+  private var steps: (folder: String, next: [Step]) = ("", [])
+  typealias Step = @Sendable (isolated KeptUIDServer) -> Void
+  private(set) var documents = [String]()
+  private var selected = [IMAPSession.ID: String]()
+  private var saved: (revision: Int, document: String?) = (0, nil)
+  private var files = [String: String]()
+
+  init(_ folders: [String: Set<UInt32>], names: Bool = true, unlisted: Int = 0, limit: Int = 100) {
+    self.folders = folders
+    self.names = names
+    self.unlisted = unlisted
+    self.limit = limit
+    next = (folders.values.joined().max() ?? 0) + 1
+  }
+
+  /// A move by another mail client.
+  func move(_ uid: UInt32, from: String, to: String) {
+    folders[from]?.remove(uid)
+    folders[to]?.insert(uid)
+  }
+
+  // The folders that were opened to read their newest messages.
+  private(set) var opened = [String]()
+  private var unavailable: String?
+  func fail(_ folder: String?) { unavailable = folder }
+  private var opening: Gate?, held: String?
+  func hold(_ gate: Gate?, of folder: String? = nil) { (opening, held) = (gate, folder) }
+  private var unread: (folder: String, gate: Gate, failure: any Error)?
+  /// The history of a folder fails once the gate opens.
+  func failHistory(of folder: String, after gate: Gate, with failure: any Error) {
+    unread = (folder, gate, failure)
+  }
+  func readHistory() { unread = nil }
+  private var heldMove: (uid: UInt32, gate: Gate)?
+  func hold(_ gate: Gate, moving uid: UInt32) { heldMove = (uid, gate) }
+  private var lookup: Gate?
+  /// Holds the next read of the saved mailbox.
+  func holdLookup(_ gate: Gate) { lookup = gate }
+  private var lost: UInt32?
+  func loseMove(of uid: UInt32) { lost = uid }
+  private var offline = false
+  func setOffline(_ value: Bool) { offline = value }
+  private var locked = false
+  func lock() { locked = true }
+
+  func afterPages(of folder: String, _ next: [Step]) { steps = (folder, next) }
+
+  func setReadable(_ value: Bool) { readable = value }
+
+  func read() async throws(MailboxFailure) -> MailboxDocument {
+    if let gate = lookup {
+      lookup = nil
+      do { try await gate.hold() } catch { throw .cancelled }
+    }
+    return try stored()
+  }
+
+  private func stored() throws(MailboxFailure) -> MailboxDocument {
+    if locked { throw .locked }
+    return .init(
+      revision: .init(scope: scope, number: saved.revision), document: saved.document,
+      cacheOnly: offline)
+  }
+
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+    -> MailboxRevision
+  {
+    guard expectedRevision == (try stored()).revision else { throw .conflict }
+    saved = (saved.revision + 1, document)
+    documents.append(document)
+    return try stored().revision
+  }
+
+  func segment(_ name: String) throws(MailboxFailure) -> String {
+    segmentReads += 1
+    if failures > 0 {
+      failures -= 1
+      throw .unavailable
+    }
+    guard readable, let file = files[name] else { throw .unavailable }
+    return file
+  }
+
+  func commit(
+    document: String, expectedRevision: MailboxRevision, segments: [String: String],
+    keep: Set<String>
+  ) throws(MailboxFailure) -> MailboxRevision {
+    let revision = try commit(document: document, expectedRevision: expectedRevision)
+    files = files.merging(segments) { $1 }.filter { keep.contains($0.key) }
+    return revision
+  }
+
+  func closeIMAP(_ session: IMAPSession.ID) { selected[session] = nil }
+
+  func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
+    func json(_ value: [String: Any]) throws -> Data {
+      try JSONSerialization.data(withJSONObject: value)
+    }
+    func rows(_ uids: some Sequence<UInt32>) -> [[String: Any]] {
+      uids.map {
+        [
+          "uid": $0, "flags": [String](), "received": Int($0) * 1000, "sender": "Pat",
+          "address": "pat@example.org", "subject": "\($0)", "recipients": [String](),
+          "messageId": "<\($0)@example.org>",
+        ]
+      }
+    }
+    var open: Set<UInt32> { session.flatMap { selected[$0] }.flatMap { folders[$0] } ?? [] }
+    switch request {
+    case .open: return try json(["session": UUID().uuidString])
+    case .capabilities: return try json(["capabilities": ["MOVE", "UIDPLUS"]])
+    case .list:
+      let roles = ["Archive": "\\Archive", "Spam": "\\Junk", "Trash": "\\Trash"]
+      return try json([
+        "folders": folders.keys.sorted().map {
+          ["name": $0, "attributes": roles[$0].map { [$0] } ?? []]
+        }, "skippable": [String](),
+      ])
+    case .examine(let folder), .select(let folder):
+      if case .examine = request {
+        opened.append(folder)
+        if folder != "INBOX", held == nil || held == folder { try await opening?.hold() }
+        if folder == unavailable { throw MailboxFailure.unavailable }
+      }
+      selected[try #require(session)] = folder
+      return try json([
+        "uidValidity": 7, "uidNext": next, "messages": open.count + unlisted,
+      ])
+    case .mark: return try json([:])
+    case .newest(let count, let total):
+      // As the vault does.
+      guard (1...200).contains(count), total > 0 else { throw MailboxFailure.unavailable }
+      return try json(["messages": rows(open.sorted().suffix(count))])
+    case .from(let uid): return try json(["messages": rows(open.filter { $0 >= uid })])
+    case .flags(let uids):
+      return try json([
+        "flags": uids.filter(open.contains).map { ["uid": $0, "flags": [String]()] }
+      ])
+    case .move(let uid, let destination, _):
+      if uid == lost { throw MailboxFailure.unavailable }
+      if let heldMove, heldMove.uid == uid { try await heldMove.gate.hold() }
+      move(uid, from: selected[try #require(session)] ?? "", to: destination)
+      return try json(names ? ["uidValidity": 7, "uid": uid] : [:])
+    case .history(let folder, let above, let below, let known):
+      if let unread, unread.folder == folder {
+        try await unread.gate.hold()
+        throw unread.failure
+      }
+      pages += 1
+      defer {
+        if folder == steps.folder, above < below ?? next, !steps.next.isEmpty {
+          steps.next.removeFirst()(self)
+        }
+      }
+      let held = folders[folder] ?? []
+      let found = held.filter { $0 >= above && $0 < below ?? next }.sorted().suffix(limit)
+      return try json([
+        "uidValidity": 7, "uidNext": next, "total": held.count + unlisted,
+        "messages": rows(found), "below": found.count == limit ? found.first ?? above : above,
+        "present": known.filter(held.contains),
+      ])
+    default: throw MailboxFailure.unavailable
+    }
+  }
+}
+
+extension MailboxWorker {
+  /// The UIDs that a view lists after it loaded so many pages of saved history.
+  fileprivate func uids(_ view: MailboxSelection, in inbox: Inbox, pages: Int = 1) async throws
+    -> [UInt32]
+  {
+    try await saved(view, in: inbox, query: nil, pins: [], pages: pages).rows
+      .compactMap(\.source.imap?.uid).sorted()
+  }
+}
+
+@Test(arguments: [MailboxSelection.Role.archive, .spam, .trash], [true, false])
+private func imapListsMailThatKeptItsUID(role: MailboxSelection.Role, named: Bool) async throws {
+  let server = KeptUIDServer(
+    ["INBOX": [1, 4, 6], "Archive": [2, 9], "Spam": [3, 10], "Trash": [5, 11]], names: named)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let view = MailboxSelection.unified(role)
+  let before = try await worker.uids(view, in: inbox, pages: .max)
+
+  // The second round moves it under IDs that it had before. UID 1 has nothing below it.
+  for uid: UInt32 in [4, 4, 1] {
+    let others = [1, 4, 6].filter { $0 != uid }
+    let listed = try await worker.saved(
+      .inboxes, in: inbox, query: nil, pins: [], pages: 1)
+    let row = try #require(listed.rows.first { $0.source.imap?.uid == uid }).source
+    let action: GmailAction = role == .archive ? .archive : role == .spam ? .spam : .trash
+    try await worker.organize(action, row, in: inbox)
+    try await worker.reconnect()
+    try await worker.refresh()
+    #expect(try await worker.uids(view, in: inbox, pages: .max) == (before + [uid]).sorted())
+    #expect(try await worker.uids(.inboxes, in: inbox) == others)
+
+    let moved = try await worker.saved(view, in: inbox, query: nil, pins: [], pages: .max)
+    let source = try #require(moved.rows.first { $0.source.imap?.uid == uid }).source
+    try await worker.organize(
+      .restore(from: try #require(source.imap?.folder)), source, in: inbox)
+    try await worker.reconnect()
+    try await worker.refresh()
+    #expect(try await worker.uids(view, in: inbox, pages: .max) == before)
+    #expect(try await worker.uids(.inboxes, in: inbox) == [1, 4, 6])
+  }
+}
+
+@Test private func imapFindsMailThatAnotherClientMovedInUnderItsUID() async throws {
+  // An Inbox larger than the 200 messages of its window, and a folder of several history pages.
+  let server = KeptUIDServer([
+    "INBOX": Set((1001...1250).filter { $0 != 1200 }), "Archive": Set(2...450).union([1200]),
+    "Trash": [1],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  #expect(try await !worker.uids(.inboxes, in: inbox, pages: 0).contains(1200))
+
+  await server.move(1200, from: "Archive", to: "INBOX")
+  try await worker.refresh()
+  // The Inbox shows it without a page of history.
+  #expect(try await worker.uids(.inboxes, in: inbox, pages: 0).contains(1200))
+
+  await server.move(1240, from: "INBOX", to: "Archive")
+  await server.move(1241, from: "INBOX", to: "Archive")
+  try await worker.refresh()
+  // The first page lists them.
+  #expect(try await worker.uids(.unified(.archive), in: inbox).suffix(2) == [1240, 1241])
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(2...450) + [
+      1240, 1241,
+    ])
+  #expect(try await worker.uids(.inboxes, in: inbox, pages: 0).contains(1200))
+
+  // Below everything saved, which takes every page of the folder, once.
+  await server.move(1, from: "Trash", to: "Archive")
+  let commits = await server.documents.count
+  try await worker.refresh()
+  // The React Native app downloads again whatever `above` and `below` still cover.
+  let passes = try await server.documents.dropFirst(commits).compactMap {
+    try IMAPState.decode($0).pass("Archive")
+  }
+  #expect(passes.contains { $0.rereading != nil })
+  #expect(passes.allSatisfy { $0.above == $0.below })
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450) + [
+      1240, 1241,
+    ])
+  let pages = await server.pages
+  try await worker.refresh()
+  #expect(await server.pages == pages + 3)
+}
+
+@Test private func imapReadsAFolderOnceMoreForMailItsServerNeverLists() async throws {
+  let server = KeptUIDServer(["INBOX": [1], "Archive": Set(2...250), "Trash": [300]], unlisted: 2)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  var pages = await server.pages
+  try await worker.refresh()
+  #expect(await server.pages == pages + 3)
+
+  // That shortfall does not hide a message that comes later.
+  await server.move(300, from: "Trash", to: "Archive")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  #expect(try await worker.uids(.unified(.archive), in: inbox).last == 300)
+  pages = await server.pages
+  try await worker.refresh()
+  #expect(await server.pages == pages + 3)
+}
+
+@Test private func imapRefreshesAnInboxThatEmptiedAgainAfterAMessageReturned() async throws {
+  let server = KeptUIDServer(["INBOX": [4], "Archive": [2, 9], "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows[0]
+  try await worker.organize(.archive, row.source, in: inbox)
+  try await worker.reconnect()
+  try await worker.refresh()
+  let archived = try await worker.saved(
+    .unified(.archive), in: inbox, query: nil, pins: [], pages: .max)
+  let source = try #require(archived.rows.first { $0.source.imap?.uid == 4 }).source
+  try await worker.organize(.restore(from: "Archive"), source, in: inbox)
+  try await worker.reconnect()
+  await server.move(4, from: "INBOX", to: "Trash")
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox, pages: .max).isEmpty)
+  #expect(try await worker.uids(.unified(.trash), in: inbox, pages: .max) == [1, 4])
+}
+
+@Test private func imapListsAMoveThatLeavesTheFolderAsLargeAsBefore() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 6], "Archive": [2, 9], "Trash": [5]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let listed = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1)
+  let row = try #require(listed.rows.first { $0.source.imap?.uid == 1 }).source
+  try await worker.organize(.archive, row, in: inbox)
+  await server.move(2, from: "Archive", to: "Trash")
+  try await worker.reconnect()
+  try await worker.refresh()
+  #expect(try await worker.uids(.unified(.archive), in: inbox, pages: .max).contains(1))
+}
+
+@Test private func imapFindsMailThatMovedInWhileItReadTheFolderAgain() async throws {
+  let server = KeptUIDServer(["INBOX": [1000, 1001], "Archive": Set(2...450), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await server.move(1, from: "Trash", to: "Archive")
+  await server.afterPages(of: "Archive", [{ $0.move(1000, from: "INBOX", to: "Archive") }])
+  try await worker.refresh()
+  try await worker.refresh()
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450) + [1000])
+}
+
+@Test private func imapKeepsAStarWhenItReadsTheFolderAgain() async throws {
+  let server = KeptUIDServer(["INBOX": [300], "Archive": Set(2...250), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  func starred() async throws -> [UInt32] {
+    try await worker.saved(.unified(.archive), in: inbox, query: nil, pins: [], pages: .max).rows
+      .compactMap(\.source.imap).filter { $0.flagged == true }.map(\.uid)
+  }
+  let listed = try await worker.saved(
+    .unified(.archive), in: inbox, query: nil, pins: [], pages: .max)
+  let row = try #require(listed.rows.first { $0.source.imap?.uid == 200 }).source
+  try await worker.organize(.star, row, in: inbox)
+  await server.setReadable(false)
+  try await worker.reconnect()
+  await server.setReadable(true)
+  #expect(try await starred() == [200])
+
+  await server.move(1, from: "Trash", to: "Archive")
+  try await worker.refresh()
+  #expect(try await starred() == [200])
+}
+
+@Test private func imapDecodesEachSavedPageOnceWhenItReadsTheFolderAgain() async throws {
+  let server = KeptUIDServer(["INBOX": [3000], "Archive": Set(2...2000), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  await server.move(1, from: "Trash", to: "Archive")
+  let reads = await server.segmentReads
+  try await worker.refresh()
+  // 20 pages of 100 messages.
+  #expect(await server.segmentReads - reads <= 20 + 2)
+}
+
+@Test private func imapFindsMovesOnSeparatePagesAfterADeparture() async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await server.move(2, from: "Archive", to: "Trash")
+  await server.move(1, from: "Trash", to: "Archive")
+  await server.move(1000, from: "INBOX", to: "Archive")
+  try await worker.refresh()
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max)
+      == [1] + Array(3...450) + [1000])
+}
+
+@Test private func imapFindsMailThatMovedInWhileAnotherMessageCameAndWent() async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await server.move(1, from: "Trash", to: "Archive")
+  await server.afterPages(
+    of: "Archive",
+    [
+      { $0.move(1000, from: "INBOX", to: "Archive") }, { _ in },
+      { $0.move(1, from: "Archive", to: "Trash") },
+    ])
+  try await worker.refresh()
+  try await worker.refresh()
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(2...450) + [1000])
+}
+
+@Test private func imapKeepsTheSavedFolderWhenAPageOfItFailsToOpenOnce() async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  // Its old row stays in the history, because the folder is as large as before.
+  let listed = try await worker.saved(
+    .unified(.archive), in: inbox, query: nil, pins: [], pages: .max)
+  let row = try #require(listed.rows.first { $0.source.imap?.uid == 3 }).source
+  try await worker.organize(.trash, row, in: inbox)
+  try await worker.reconnect()
+  await server.move(1000, from: "INBOX", to: "Archive")
+  try await worker.refresh()
+
+  await server.move(3, from: "Trash", to: "Archive")
+  await server.move(1, from: "Trash", to: "Archive")
+  // The last page, which lists it, cannot open the segment of its old row.
+  await server.afterPages(
+    of: "Archive", [{ _ in }, { _ in }, { _ in }, { _ in }, { $0.failures = 1 }])
+  let commits = await server.documents.count
+  try await worker.refresh()
+  #expect(await server.failures == 0)
+  let saved = try await server.documents.dropFirst(commits).map {
+    try IMAPState.decode($0).pass("Archive")?.saved ?? 0
+  }
+  #expect(saved.allSatisfy { $0 >= 449 })
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450) + [1000])
+}
+
+// Once can pass, so the saved folder stays. A page that stays unreadable is downloaded again.
+@Test(arguments: [1, 2])
+private func imapReadsAFolderAgainAfterItsFirstPageFailsToOpen(failures: Int) async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450)])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await server.move(1, from: "Elsewhere", to: "Archive")
+  await server.fail(failures)
+  let commits = await server.documents.count
+  try await worker.refresh()
+  #expect(await server.failures == 0)
+  let saved = try await server.documents.dropFirst(commits).map {
+    try IMAPState.decode($0).pass("Archive")?.saved ?? 0
+  }
+  #expect(saved.allSatisfy { $0 >= 449 } == (failures == 1))
+  #expect(try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450))
+}
+
+@Test(arguments: [100, 500])
+private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) async throws {
+  let server = KeptUIDServer(["INBOX": [1001], "Archive": Set(501...599)], limit: limit)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  for uid: UInt32 in Array(1...300) + [1000] {
+    await server.move(uid, from: "Elsewhere", to: "Archive")
+  }
+  try await worker.refresh()
+  #expect(try await worker.uids(.unified(.archive), in: inbox).last == 1000)
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: 2)
+      == Array(501...599) + [1000])
+}
+
+extension InboxModel {
+  fileprivate var uids: [UInt32] { snapshot?.rows.compactMap(\.source.imap?.uid).sorted() ?? [] }
+}
+
+// Each test lists a folder as a window does. Nothing refreshes the mailbox after the first
+// synchronization, so only the opening or the move can show the new mail.
+@Suite(.hangLimit) @MainActor struct IMAPOpenedFolderTests {
+  private func synchronized(
+    _ folders: [String: Set<UInt32>], names: Bool = true, saving folder: String? = nil
+  ) async throws -> (KeptUIDServer, MailboxWorker) {
+    let server = KeptUIDServer(folders, names: names)
+    let worker = MailboxWorker(mailbox: server, profile: "personal")
+    try await worker.refresh()
+    if let folder {
+      let inbox = try await worker.open(profile: "personal")
+      _ = try await worker.folder(folder, in: inbox)
+      await worker.close(inbox)
+    }
+    return (server, worker)
+  }
+
+  private func scene(_ worker: MailboxWorker) -> MobileScene {
+    MobileScene(
+      connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+      drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+  }
+
+  @Test(arguments: ["Archive", "Spam", "Trash", "Travel"])
+  func anOpenedFolderReadsItsServer(_ folder: String) async throws {
+    let (server, worker) = try await synchronized([
+      "INBOX": [1, 4, 5], "Archive": [2], "Spam": [3], "Trash": [6], "Travel": [7],
+    ])
+    let saved = try #require(["Archive": 2, "Spam": 3, "Trash": 6, "Travel": 7][folder])
+    let mobile = scene(worker)
+    defer { mobile.retire() }
+    // A combined mailbox, where the folder has that role.
+    let destination: MailboxDestination =
+      switch folder {
+      case "Archive": .unified(.archive)
+      case "Spam": .unified(.spam)
+      case "Trash": .unified(.trash)
+      default: .mailbox(worker.scope, folder: folder)
+      }
+    await server.move(4, from: "INBOX", to: folder)
+    mobile.navigate(.list(destination))
+    let watch = Task { await mobile.observe() }
+    defer { watch.cancel() }
+    try await waitUntil { mobile.inbox.uids == [UInt32(saved), 4].sorted() }
+
+    // Choosing it again in Mailboxes reads it again.
+    await server.move(5, from: "INBOX", to: folder)
+    mobile.showsMailboxes = true
+    mobile.navigate(.list(destination))
+    try await waitUntil { mobile.inbox.uids == [UInt32(saved), 4, 5].sorted() }
+    #expect(await server.opened == ["INBOX", folder, folder])
+
+    // So does choosing it to leave a search.
+    await server.move(1, from: "INBOX", to: folder)
+    watch.cancel()
+    await watch.value
+    let after = try await leaveSearch(mobile, to: destination)
+    defer { after.cancel() }
+    try await waitUntil { mobile.inbox.uids == [UInt32(saved), 1, 4, 5].sorted() }
+  }
+
+  /// Searches the open folder, then chooses that folder again.
+  private func leaveSearch(_ mobile: MobileScene, to destination: MailboxDestination) async throws
+    -> Task<Void, Never>
+  {
+    mobile.searching = true
+    mobile.query = "from:pat"
+    let search = Task { await mobile.observe() }
+    try await waitUntil { mobile.inbox.loadedQuery == "from:pat" }
+    mobile.navigate(.list(destination))
+    search.cancel()
+    await search.value
+    return Task { await mobile.observe() }
+  }
+
+  @Test func aRestoredFolderIsReadOnceAPersonChoosesIt() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4], "Archive": [2]], saving: "Archive")
+    await server.move(4, from: "INBOX", to: "Archive")
+    let first = scene(worker)
+    first.navigate(.list(.unified(.archive)))
+    let mobile = scene(worker)
+    mobile.restore(try #require(first.place))
+    first.retire()
+    defer { mobile.retire() }
+    let watch = Task { await mobile.observe() }
+    try await waitUntil { mobile.inbox.uids == [2] }
+    watch.cancel()
+    await watch.value
+    let after = try await leaveSearch(mobile, to: .unified(.archive))
+    defer { after.cancel() }
+    try await waitUntil { mobile.inbox.uids == [2, 4] }
+    #expect(await server.opened == ["INBOX", "Archive", "Archive"])
+  }
+
+  @Test func choosingAFolderWhileItsListIsReplacedStillReadsIt() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4, 5], "Archive": [2]], saving: "Archive")
+    let archive = InboxModel(workers: [worker])
+    func observe() -> Task<Void, Never> {
+      Task {
+        await archive.observe(profile: "personal", view: .unified(.archive), automatic: true)
+      }
+    }
+    // No list shows yet.
+    await server.move(4, from: "INBOX", to: "Archive")
+    archive.openAgain()
+    let first = observe()
+    try await waitUntil { archive.uids == [2, 4] }
+    first.cancel()
+    await first.value
+    // The second choice comes before the next list has seen the first.
+    await server.move(5, from: "INBOX", to: "Archive")
+    archive.openAgain(relisting: true)
+    archive.openAgain()
+    let second = observe()
+    defer { second.cancel() }
+    try await waitUntil { archive.uids == [2, 4, 5] }
+  }
+
+  // As Refresh and Try Again do. History alone does not put new mail in the open list.
+  @Test func aSynchronizationReadsAnOpenFolderAlsoAfterItFailed() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4, 5], "Archive": [2]], saving: "Archive")
+    await server.move(4, from: "INBOX", to: "Archive")
+    await server.fail("Archive")
+    let archive = InboxModel(workers: [worker])
+    let watch = Task { await archive.observe(profile: "personal", view: .unified(.archive)) }
+    defer { watch.cancel() }
+    try await waitUntil { archive.snapshot?.coverage.first?.failedFolders == ["Archive"] }
+    #expect(archive.uids == [2])
+    await server.fail(nil)
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil {
+      archive.uids == [2, 4] && archive.snapshot?.coverage.first?.failedFolders.isEmpty == true
+    }
+    await server.move(5, from: "INBOX", to: "Archive")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { archive.uids == [2, 4, 5] }
+    // A closed list asks for nothing.
+    watch.cancel()
+    await watch.value
+    let reads = await server.opened
+    try await worker.refresh(allowBackfill: { false })
+    #expect(await server.opened == reads + ["INBOX"])
+  }
+
+  @Test func aFolderOpenedBeforeTheFirstSynchronizationIsReadByIt() async throws {
+    let server = KeptUIDServer(["INBOX": [1], "Archive": [2]])
+    let worker = MailboxWorker(mailbox: server, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try? await worker.openView(.unified(.archive), in: inbox)
+    #expect(await server.opened.isEmpty)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(await server.opened == ["INBOX", "Archive"])
+    #expect(try await worker.uids(.unified(.archive), in: inbox) == [2])
+  }
+
+  // The synchronization read the folder after the move. The move's own read still asks the server,
+  // for the person who opened the folder while it waits.
+  @Test func anOpeningThatJoinsTheReadOfAMoveReadsTheServer() async throws {
+    let (server, worker) = try await synchronized([
+      "INBOX": [1, 4, 5], "Archive": [2], "Spam": [6], "Trash": [3],
+    ])
+    let archive = try await worker.open(profile: "personal")
+    let spam = try await worker.open(profile: "personal")
+    let trash = try await worker.open(profile: "personal")
+    try await worker.openView(.unified(.archive), in: archive)
+    try await worker.openView(.unified(.trash), in: trash)
+    let first = Gate(), second = Gate()
+    defer {
+      first.open()
+      second.open()
+    }
+    await server.hold(first)
+    let opening = Task { try await worker.openView(.unified(.spam), in: spam) }
+    await first.entered()
+    // In line behind it: the synchronization, then the read of the move.
+    let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+    try await waitUntil { await worker.reads.requests != nil }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: archive, query: nil, pins: [], pages: 1).rows
+        .first { $0.source.imap?.uid == 4 })
+    try await worker.organize(.archive, row.source, in: archive)
+    try await worker.reconnect()
+    try await waitUntil { await worker.reads.joinable["Archive"] != nil }
+    await server.hold(second, of: "Trash")
+    first.open()
+    // The synchronization has read Archive and now reads Trash.
+    await second.entered()
+    await server.move(5, from: "INBOX", to: "Archive")
+    let again = Task { try await worker.openView(.unified(.archive), in: archive) }
+    try await waitUntil {
+      await worker.reads.joinable["Archive"]?.requests.callers.withLock { $0.count } ?? 0 >= 2
+    }
+    second.open()
+    try await opening.value
+    try await refresh.value
+    try await again.value
+    #expect(try await worker.uids(.unified(.archive), in: archive) == [2, 4, 5])
+    #expect(await server.opened.suffix(5) == ["INBOX", "Archive", "Spam", "Trash", "Archive"])
+  }
+
+  // Its synchronizations keep the label current.
+  @Test func leavingASearchDoesNotReadAGmailLabelAgain() async throws {
+    let gmail = Gmail(count: 2)
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let mobile = scene(worker)
+    defer { mobile.retire() }
+    let label = MailboxDestination.mailbox(worker.scope, folder: "Label_2")
+    mobile.navigate(.list(label))
+    let watch = Task { await mobile.observe() }
+    try await waitUntil {
+      let view = try await worker.read().1.views?.first
+      return view?.label == "Label_2" && view?.listing == nil
+    }
+    watch.cancel()
+    await watch.value
+    let reads = await gmail.labelReads
+    let after = try await leaveSearch(mobile, to: label)
+    defer { after.cancel() }
+    try await waitUntil { mobile.inbox.loadedQuery == "" }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await gmail.labelReads == reads)
+  }
+
+  // Its UID is below the newest messages of the folder, which history had already read.
+  // A check of the Inbox alone, as new mail asks for, starts no history either.
+  @Test(arguments: [false, true])
+  func movedMailWithAnOldUIDShowsWithoutASynchronization(checked: Bool) async throws {
+    let (server, worker) = try await synchronized(["INBOX": [1, 1000], "Archive": Set(2...450)])
+    if checked { try await worker.refresh(allowBackfill: { false }) }
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+        .first { $0.source.imap?.uid == 1 })
+    try await worker.organize(.archive, row.source, in: inbox)
+    try await worker.reconnect()
+    // A commit can overtake this read.
+    try await waitUntil {
+      (try? await worker.uids(.unified(.archive), in: inbox, pages: .max)) == Array(1...450)
+    }
+    #expect(await server.opened == (checked ? ["INBOX"] : []) + ["INBOX", "Archive"])
+  }
+
+  // The synchronization finds the Inbox changed, but not where the mail is.
+  @Test func mailRestoredWithAnUnnamedOldUIDShowsAlsoAfterASynchronization() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": Set(2...450), "Archive": [1], "Spam": [500]], names: false)
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.unified(.archive), in: inbox, query: nil, pins: [], pages: .max)
+        .rows.first)
+    let gate = Gate()
+    defer { gate.open() }
+    await server.hold(gate)
+    let opening = Task { try await worker.openView(.unified(.spam), in: inbox) }
+    await gate.entered()
+    // In line behind it: the synchronization, then the read of the move.
+    let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+    try await waitUntil { await worker.reads.requests != nil }
+    try await worker.organize(.restore(from: "Archive"), row.source, in: inbox)
+    try await worker.reconnect()
+    try await waitUntil { await worker.reads.joinable["INBOX"] != nil }
+    gate.open()
+    try await opening.value
+    try await refresh.value
+    try await waitUntil {
+      (try? await worker.uids(.inboxes, in: inbox, pages: .max)) == Array(1...450)
+    }
+  }
+
+  @Test func reconnectsDoNotRepeatTheReadOfABatch() async throws {
+    let (server, worker) = try await synchronized([
+      "INBOX": [1, 4, 5], "Archive": [2], "Spam": [6],
+    ])
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+    let moved = [4, 5].compactMap { uid in rows.first { $0.source.imap?.uid == uid }?.source }
+    try #require(moved.count == 2)
+    _ = try await worker.organize(.archive, rows: moved, in: inbox)
+    let move = Gate(), earlier = Gate(), lookup = Gate()
+    defer { for gate in [move, earlier, lookup] { gate.open() } }
+    await server.hold(move, moving: 5)
+    let batch = Task { try await worker.reconnect() }
+    await move.entered()
+    // One that never had its turn in the queue.
+    let cancelled = Task { try await worker.reconnect() }
+    cancelled.cancel()
+    _ = await cancelled.result
+    // Mail from another connection, in another folder.
+    await worker.received(in: ["Spam"])
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await server.opened == ["INBOX"])
+
+    let reading = Task { try await worker.reads.refresh { _ in try await earlier.hold() } }
+    await earlier.entered()
+    move.open()
+    try await batch.value
+    try await waitUntil { await worker.reads.joinable["Archive"] != nil }
+    // One that comes while the read of the batch looks up what is saved.
+    await server.holdLookup(lookup)
+    earlier.open()
+    await lookup.entered()
+    try await worker.reconnect()
+    try await Task.sleep(for: .milliseconds(200))
+    lookup.open()
+    try await reading.value
+    try await waitUntil {
+      let line = await worker.reads.joinable
+      return line["Archive"] == nil && line["Spam"] == nil
+    }
+    #expect(try await worker.uids(.unified(.archive), in: inbox) == [2, 4, 5])
+    #expect(await server.opened.sorted() == ["Archive", "INBOX", "Spam"])
+  }
+
+  @Test func anOpeningThatIsCancelledLeavesTheReadOfAMove() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4, 5], "Archive": [2], "Trash": [3]])
+    let inbox = try await worker.open(profile: "personal")
+    for (uid, action) in [(UInt32(4), GmailAction.archive), (5, .trash)] {
+      let row = try #require(
+        try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+          .first { $0.source.imap?.uid == uid })
+      try await worker.organize(action, row.source, in: inbox)
+    }
+    let move = Gate(), read = Gate()
+    defer { for gate in [move, read] { gate.open() } }
+    await server.hold(move, moving: 5)
+    let queue = Task { try await worker.reconnect() }
+    await move.entered()
+    await server.hold(read, of: "Archive")
+    let opening = Task { try await worker.openView(.unified(.archive), in: inbox) }
+    await read.entered()
+    move.open()
+    try await queue.value
+    await server.hold(nil)
+    opening.cancel()
+    _ = await opening.result
+    try await waitUntil { (try? await worker.uids(.unified(.archive), in: inbox)) == [2, 4] }
+  }
+
+  @Test func anOpenListKeepsItsMailWhileOtherFoldersAreRead() async throws {
+    let others = (1...10).map { "Folder \($0)" }
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4], "Archive": []].merging(others.map { ($0, []) }) { $1 })
+    await server.move(4, from: "INBOX", to: "Archive")
+    await server.move(1, from: "INBOX", to: "Folder 3")
+    let archive = try await worker.open(profile: "personal")
+    let window = try await worker.open(profile: "personal")
+    try await worker.openView(.unified(.archive), in: archive)
+    func view(_ folder: String) -> MailboxSelection {
+      .folder(connection: worker.scope.connection.id, name: folder)
+    }
+    for folder in others.dropLast() {
+      try await worker.openView(view(folder), in: window)
+      #expect(try await worker.uids(.unified(.archive), in: archive) == [4])
+    }
+
+    // The window changes to the folder read longest ago, during a read that needs its place.
+    let gate = Gate()
+    defer { gate.open() }
+    await server.hold(gate, of: "Folder 10")
+    let opening = Task { try await worker.openView(view("Folder 10"), in: window) }
+    await gate.entered()
+    await server.fail("Folder 3")
+    let changing = Task { try await worker.openView(view("Folder 3"), in: archive) }
+    try await waitUntil { await worker.reads.joinable["Folder 3"] != nil }
+    gate.open()
+    try await opening.value
+    try await changing.value
+    #expect(try await worker.uids(view("Folder 3"), in: archive) == [1])
+  }
+
+  // The server does not name the new UIDs, so nothing but the pass that failed knows of the mail.
+  // A folder can be listed and still not open.
+  @Test(arguments: [false, true])
+  func historyThatFailsIsReadOnReconnectAndDoesNotHoldUpAnotherFolder(missing: Bool) async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 2, 1000], "Archive": Set(3...450), "Spam": Set(500...950)], names: false)
+    let inbox = try await worker.open(profile: "personal")
+    for (uid, action) in [(UInt32(1), GmailAction.archive), (2, .spam)] {
+      let row = try #require(
+        try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+          .first { $0.source.imap?.uid == uid })
+      try await worker.organize(action, row.source, in: inbox)
+    }
+    let reads = Gate(), gate = Gate()
+    defer {
+      reads.open()
+      gate.open()
+    }
+    await server.hold(reads)
+    await server.failHistory(
+      of: "Archive", after: gate,
+      with: missing ? IMAPFailure.missingFolder : MailboxFailure.unavailable)
+    func listed(_ role: MailboxSelection.Role) async -> [UInt32]? {
+      try? await worker.uids(.unified(role), in: inbox, pages: .max)
+    }
+    try await worker.reconnect()
+    // Both folders are in line before either has history to read.
+    try await waitUntil {
+      let line = await worker.reads.joinable
+      return line["Archive"] != nil && line["Spam"] != nil
+    }
+    reads.open()
+    await gate.entered()
+    // The other folder waits behind it, or was first.
+    try await waitUntil {
+      let waits = await worker.reads.speculative?.folder == "Spam"
+      let listed = await listed(.spam) == [2] + Array(500...950)
+      return waits || listed
+    }
+    gate.open()
+    try await waitUntil { await listed(.spam) == [2] + Array(500...950) }
+    try await waitUntil { await !worker.readingHistory.contains("Archive") }
+    #expect(await listed(.archive) == Array(3...450))
+    #expect(await worker.savedCoverage().failedFolders == ["Archive"])
+    await server.readHistory()
+    try await worker.reconnect()
+    try await waitUntil { await listed(.archive) == [1] + Array(3...450) }
+    #expect(await worker.savedCoverage().failedFolders.isEmpty)
+  }
+
+  @Test func aReconnectWhileFailedHistoryIsShownReadsItAgain() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 1000], "Archive": Set(3...450)], names: false)
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+        .first { $0.source.imap?.uid == 1 })
+    try await worker.organize(.archive, row.source, in: inbox)
+    let history = Gate(), shown = Gate()
+    defer { for gate in [history, shown] { gate.open() } }
+    await server.failHistory(of: "Archive", after: history, with: MailboxFailure.unavailable)
+    try await worker.reconnect()
+    await history.entered()
+    await server.holdLookup(shown)
+    history.open()
+    await shown.entered()
+    await server.readHistory()
+    try await worker.reconnect()
+    try await waitUntil { await server.opened == ["INBOX", "Archive", "Archive"] }
+    try await waitUntil { await worker.reads.joinable["Archive"] == nil }
+    shown.open()
+    try await waitUntil {
+      (try? await worker.uids(.unified(.archive), in: inbox, pages: .max)) == [1] + Array(3...450)
+    }
+  }
+
+  @Test func storageThatLocksDuringAReadWithdrawsTheMail() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1], "Archive": [2]], saving: "Archive")
+    let gate = Gate()
+    await server.hold(gate)
+    let archive = InboxModel(workers: [worker])
+    let watch = Task { await archive.observe(profile: "personal", view: .unified(.archive)) }
+    defer { watch.cancel() }
+    await gate.entered()
+    try await waitUntil { archive.uids == [2] }
+    await server.lock()
+    gate.open()
+    try await waitUntil {
+      archive.uids.isEmpty && archive.snapshot?.coverage.first?.failure == .locked
+    }
+  }
+
+  @Test func aLaterMoveThatFailsDoesNotHideTheFirst() async throws {
+    let (server, worker) = try await synchronized(["INBOX": [1, 4, 5], "Archive": [2]])
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+    let moved = [4, 5].compactMap { uid in rows.first { $0.source.imap?.uid == uid }?.source }
+    try #require(moved.count == 2)
+    _ = try await worker.organize(.archive, rows: moved, in: inbox)
+    await server.loseMove(of: 5)
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    try await waitUntil { (try? await worker.uids(.unified(.archive), in: inbox)) == [2, 4] }
+  }
+
+  @Test func movedMailShowsInItsFolderAndInAnOpenListOfIt() async throws {
+    let (server, worker) = try await synchronized([
+      "INBOX": [1, 4, 5], "Archive": [2, 9], "Trash": [3],
+    ])
+    let inbox = InboxModel(workers: [worker])
+    let watch = Task { await inbox.observe(profile: "personal") }
+    defer { watch.cancel() }
+    try await waitUntil { inbox.uids == [1, 4, 5] }
+    // Its folder was never opened.
+    inbox.select(inbox.snapshot?.rows.first { $0.source.imap?.uid == 4 }?.id)
+    inbox.archive()
+    try await waitUntil { await server.opened.count >= 2 }
+    #expect(await server.opened == ["INBOX", "Archive"])
+    try await waitUntil { try await worker.read().1.imap?.cache("Archive")?.messages.count == 3 }
+
+    let archive = InboxModel(workers: [worker])
+    let list = Task { await archive.observe(profile: "personal", view: .unified(.archive)) }
+    defer { list.cancel() }
+    try await waitUntil { archive.uids == [2, 4, 9] }
+    try await waitUntil { await server.opened.count >= 3 }
+    #expect(await server.opened.count == 3)
+    try await waitUntil { inbox.uids == [1, 5] && !inbox.saving }
+    inbox.select(inbox.snapshot?.rows.first { $0.source.imap?.uid == 5 }?.id)
+    inbox.archive()
+    try await waitUntil { archive.uids == [2, 4, 5, 9] }
+    #expect(await server.opened == ["INBOX", "Archive", "Archive", "Archive"])
+  }
+
+  @Test func aFailedReadKeepsTheSavedMailAndTheMove() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4, 5], "Archive": [2]], saving: "Archive")
+    await server.move(4, from: "INBOX", to: "Archive")
+    await server.fail("Archive")
+    let archive = InboxModel(workers: [worker])
+    let watch = Task { await archive.observe(profile: "personal", view: .unified(.archive)) }
+    defer { watch.cancel() }
+    try await waitUntil { archive.snapshot?.coverage.first?.failedFolders == ["Archive"] }
+    #expect(archive.uids == [2])
+    let failed = await server.opened.count
+
+    // The move itself succeeded, so no failure is reported for it.
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    let row = try #require(
+      try await window.project(.inboxes).rows.first { $0.source.imap?.uid == 5 })
+    try await window.select([row.id])
+    #expect(try await window.apply(.archive).changed == 1)
+    #expect(try await window.reconnect().isEmpty)
+    // The read after the move fails too.
+    try await waitUntil { await server.opened.count > failed }
+    try await waitUntil { await worker.reads.joinable["Archive"] == nil }
+    #expect(archive.uids == [2])
+
+    // The next reconnect reads the folder without repeating the move.
+    await server.fail(nil)
+    #expect(try await window.reconnect().isEmpty)
+    try await waitUntil {
+      archive.uids == [2, 4, 5] && archive.snapshot?.coverage.first?.failedFolders.isEmpty == true
+    }
+    // It is read, so a later one asks for nothing.
+    let reads = await server.opened
+    #expect(try await window.reconnect().isEmpty)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await server.opened == reads)
+    await window.close()
+  }
+
+  @Test func openingsShareOneReadAndOfflineAsksNothing() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4], "Archive": [2]], saving: "Archive")
+    await server.move(4, from: "INBOX", to: "Archive")
+    let gate = Gate()
+    defer { gate.open() }
+    await server.hold(gate)
+    let windows = (0..<3).map { _ in InboxModel(workers: [worker]) }
+    let watches = windows.map { window in
+      Task { await window.observe(profile: "personal", view: .unified(.archive)) }
+    }
+    defer { for watch in watches { watch.cancel() } }
+    await gate.entered()
+    try await waitUntil { windows.allSatisfy { $0.uids == [2] } }
+    for _ in 0..<5 { windows[0].openAgain() }
+    func waiting(for folder: String?) async -> Int? {
+      await worker.reads.joinable[folder]?.requests.callers.withLock { $0.count }
+    }
+    try await waitUntil { await waiting(for: "Archive") ?? 0 >= 8 }
+    #expect(await waiting(for: "Archive") == 8)
+    // The mailbox's own check does not take the folder's read for its own.
+    let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+    try await waitUntil { await waiting(for: nil) ?? 0 >= 1 }
+    #expect(await waiting(for: nil) == 1)
+    // Its place in line does not start another read of the folder.
+    windows[0].openAgain()
+    try await waitUntil { await waiting(for: "Archive") ?? 0 >= 9 }
+    #expect(await waiting(for: "Archive") == 9)
+    gate.open()
+    await server.hold(nil)
+    try await refresh.value
+    try await waitUntil { windows.allSatisfy { $0.uids == [2, 4] } }
+    #expect(await server.opened == ["INBOX", "Archive", "Archive", "INBOX", "Archive"])
+
+    // An edited query lists saved mail.
+    let again = Task {
+      await windows[0].observe(profile: "personal", view: .unified(.archive), query: "from:pat")
+    }
+    defer { again.cancel() }
+    try await waitUntil { windows[0].uids == [2, 4] }
+    await server.setOffline(true)
+    let offline = InboxModel(workers: [worker])
+    let reading = Task { await offline.observe(profile: "personal", view: .unified(.archive)) }
+    defer { reading.cancel() }
+    try await waitUntil { offline.uids == [2, 4] }
+    // Nothing is asked.
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await server.opened == ["INBOX", "Archive", "Archive", "INBOX", "Archive"])
+    // The next synchronization reads what was opened meanwhile.
+    for watch in watches + [again] {
+      watch.cancel()
+      await watch.value
+    }
+    await server.setOffline(false)
+    await server.move(1, from: "INBOX", to: "Archive")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { offline.uids == [1, 2, 4] }
+  }
+}

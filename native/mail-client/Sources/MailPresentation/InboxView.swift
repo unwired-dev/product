@@ -181,7 +181,8 @@ extension InterfaceCatalog {
 #endif
 
 /// iPhone and iPad show no toast for a change without Undo: Move to Inbox from Trash, whose reader
-/// closes with VoiceOver's focus, and the star, which nothing on screen shows.
+/// closes with VoiceOver's focus, the star, which nothing on screen shows, and a move of mail that
+/// has left the Inbox.
 @MainActor func announceChange(_ change: String, _ catalog: InterfaceCatalog) {
   announce(catalog.text("inbox.changed." + change))
 }
@@ -414,6 +415,10 @@ struct MailWindow<Document: View, Settings: View>: View {
     private var pinFont: Font { .caption2 }
     private var pinScale: Image.Scale { compact ? .medium : .small }
     private var clipFont: Font { compact ? .footnote : .caption2 }
+    /// At the largest text sizes the iPad frames draw this line one style smaller.
+    private var emptyFont: Font {
+      compact ? .title3 : type.isAccessibilitySize ? .callout : .body
+    }
   #else
     private let pinFont = Font.system(size: 8)
     private let pinScale = Image.Scale.medium
@@ -680,6 +685,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         .anchorPreference(key: MacCommandAnchor.self, value: .bounds) { $0 }
       #else
         detail()
+          .animation(
+            .search(opening: mobile?.searching == true), value: mobile?.searching == true
+          )
           .onGeometryChange(for: CGFloat.self) {
             $0.size.width
           } action: {
@@ -780,11 +788,17 @@ struct MailWindow<Document: View, Settings: View>: View {
           MacNoThread(colors: colors, catalog: catalog)
         }
       #else
-        Text(catalog.text("message.empty")).font(scale == 1 ? .title3 : .body).foregroundStyle(
-          colors.secondary
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(colors.content.ignoresSafeArea())
+        Text(catalog.text("message.empty")).font(emptyFont).foregroundStyle(colors.secondary)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .global).midY
+          } action: {
+            mobile?.emptyReaderLine = $0
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          // The frames center it between the status bar and the screen's end or the keyboard.
+          .padding(.top, compact ? 0 : 32)
+          .ignoresSafeArea(.container, edges: compact ? [] : .vertical)
+          .background(colors.content.ignoresSafeArea())
       #endif
     }
   }
@@ -870,13 +884,15 @@ struct MailWindow<Document: View, Settings: View>: View {
             Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
               Task { await refresh() }
             }
-            .labelStyle(.iconOnly).buttonStyle(.glass).dynamicTypeSize(.large)
+            .labelStyle(.iconOnly).topBarGlass().buttonStyle(.glass).dynamicTypeSize(.large)
             .touchTarget(width: 42, height: 35)
             // The Move picker's wider field covers it, and the open palette takes every tap.
             .opacity(mobile.movePicker ? 0 : 1)
           }
           .padding(.horizontal, 14 * scale).padding(.top, 14)
           listContents.frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The frames start Search 4pt higher in portrait than in landscape.
+            .padding(.top, narrow && mobile.searching ? -4 : 0)
         }
         .background(colors.content.ignoresSafeArea())
       } else {
@@ -910,14 +926,14 @@ struct MailWindow<Document: View, Settings: View>: View {
         Button {
           hint = "seen"
         } label: {
-          Image(systemName: "xmark").font(.footnote).foregroundStyle(colors.secondary)
+          Image(systemName: "xmark").font(.caption2).foregroundStyle(colors.secondary)
             .frame(width: 44, height: 44).background(colors.quiet, in: Circle()).contentShape(
               Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(catalog.text("commands.dismissHint"))
         .frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
       }
-      .padding(.leading, MailSpacing.l).padding(.trailing, stacked ? MailSpacing.s : -MailSpacing.s)
+      .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.s)
       .padding(.vertical, MailSpacing.m)
       .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
       .padding(.bottom, MailSpacing.s)
@@ -936,17 +952,27 @@ struct MailWindow<Document: View, Settings: View>: View {
     #endif
   }
 
+  private var displayed: MailboxProjection? {
+    #if os(iOS)
+      // The recent searches do not wait for the list that they cover.
+      model.displayed ?? (mobile?.startsSearch == true ? MailboxProjection() : nil)
+    #else
+      model.displayed
+    #endif
+  }
+
   @ViewBuilder private var messages: some View {
-    if let snapshot = model.displayed {
+    if let snapshot = displayed {
       #if os(iOS)
-        let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
+        let rows = mobile?.listedRows(snapshot.rows, now: today) ?? snapshot.rows
         let searching = mobile?.searching == true
+        let starting = mobile?.startsSearch == true
         let showHint =
           compact && !searching && mobile != nil && hint != "seen"
           && UIDevice.current.userInterfaceIdiom == .phone
         let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
         let search =
-          searching && (model.snapshot == nil || mobile?.showsCurrentResults == true)
+          searching && !starting && (model.snapshot == nil || mobile?.showsCurrentResults == true)
           ? searchStatus : nil
       #else
         let rows = snapshot.rows
@@ -1050,6 +1076,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               .bottom, compact ? 33 : MailSpacing.xl)
           }
         #endif
+        let emptyPage = !searching && rows.isEmpty ? snapshot.nextPage : nil
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(spacing: 0) {
@@ -1057,17 +1084,15 @@ struct MailWindow<Document: View, Settings: View>: View {
                 if showHint, let mobile { commandHint(mobile.catalog) }
               #endif
               #if os(iOS)
-                if searching, !rows.isEmpty, let mobile {
-                  Text(mobile.catalog.text("search.topResults"))
-                    .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
-                    .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
-                    .padding(.bottom, compact ? 0 : 7)
-                    .padding(.leading, compact ? 18 : 10)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityLabel(
-                      mobile.catalog.text(
-                        "search.topResultsLabel", count: rows.count + snapshot.online.count,
-                        values: ["scope": mobile.searchScope]))
+                if searching, !starting, !rows.isEmpty, let mobile {
+                  SearchHeading(
+                    title: mobile.catalog.text("search.topResults"), colors: colors,
+                    compact: compact
+                  )
+                  .accessibilityLabel(
+                    mobile.catalog.text(
+                      "search.topResultsLabel", count: rows.count + snapshot.online.count,
+                      values: ["scope": mobile.searchScope]))
                 } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
                   if !searching && !snapshot.rows.isEmpty {
                     Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(
@@ -1115,7 +1140,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                   ForEach(snapshot.online) { messageRow($0, separator: true) }
                 }
               }
-              if !searching, let page = snapshot.nextPage {
+              if !searching, !rows.isEmpty, let page = snapshot.nextPage {
                 Color.clear.frame(height: 0).accessibilityHidden(true)
                   .task(id: page) { await model.showOlder(page) }
               }
@@ -1126,6 +1151,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                 reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.recoveryReturns)
             #endif
           }
+          // SwiftUI never runs the task at the end of a list without rows (#4906).
+          .task(id: emptyPage) { if let emptyPage { await model.showOlder(emptyPage) } }
           .overlay(alignment: searchAlignment) { if !compact { searchState(search) } }
           #if os(iOS)
             // The frames' header fade reaches 12pt over the hint.
@@ -1186,6 +1213,21 @@ struct MailWindow<Document: View, Settings: View>: View {
         }
         .refreshable { await refresh() }
         #if os(iOS)
+          // Only the opacity animates, so the list does not slide under the scope control. Typing
+          // changes it at once.
+          .animation(starting || !searching ? .search(opening: searching) : nil) {
+            $0.opacity(starting ? 0 : 1)
+          }
+          .allowsHitTesting(!starting).accessibilityHidden(starting)
+          .overlay {
+            ZStack {
+              if starting, let mobile {
+                SearchStart(scene: mobile, compact: compact, colors: colors)
+                .transition(.opacity)
+              }
+            }
+            .animation(.search(opening: searching), value: searching)
+          }
           // Another mailbox's list starts at its top.
           .id(ObjectIdentifier(model))
           .safeAreaInset(edge: .bottom) {
@@ -1221,6 +1263,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
               Task { await refresh() }
             }
+            .topBarGlass()
           }
         #endif
       }
@@ -1266,12 +1309,13 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   @ViewBuilder private func emptyState(_ search: SearchStatus) -> some View {
     if search.noResults && !model.actionFailed {
-      NoResults(
+      SearchMessage(
+        title: catalog.text("search.noResults"),
         detail: compact
           ? catalog.text("search.empty", values: ["query": shownQuery])
           : catalog.text(
             "search.noResultsDetail", values: ["scope": search.scope, "query": shownQuery]),
-        catalog: catalog, colors: colors, compact: compact
+        colors: colors, compact: compact
       )
       #if os(iOS)
         .padding(.top, compact ? 0 : 136)
@@ -1477,6 +1521,17 @@ struct MailWindow<Document: View, Settings: View>: View {
               model.change(.toggleRead, row.id, unread: message.unread)
             }
           }
+          if model.canArchive(row) {
+            Button(catalog.text("native.archive"), systemImage: "archivebox") {
+              model.change(.archive, row.id)
+            }
+          }
+          // Only the open message's row offers it, as the reader does.
+          if let mobile, model.selected?.id == row.id, mobile.offersMove {
+            Button(mobile.catalog.text("commands.move"), systemImage: "folder") {
+              if model.selected?.id == row.id { mobile.openMovePicker() }
+            }
+          }
           if model.canTrash(row) {
             Button(catalog.text("native.delete"), systemImage: "trash", role: .destructive) {
               model.change(.trash, row.id)
@@ -1488,11 +1543,6 @@ struct MailWindow<Document: View, Settings: View>: View {
                 removed == .spam ? "contextMenu.notSpam" : "contextMenu.restore"),
               systemImage: "tray.and.arrow.down"
             ) { mobile.moveToInbox(row.id, from: removed) }
-          }
-          if model.canArchive(row) {
-            Button(catalog.text("native.archive"), systemImage: "archivebox") {
-              model.change(.archive, row.id)
-            }
           }
         }
       }

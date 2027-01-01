@@ -407,6 +407,82 @@ export async function requireAuthenticatedTrustedDevice(
   return { ...account, trustedDevice };
 }
 
+// A call its credential does not prove. Only a revoked device's own credential learns of its
+// revocation; every other caller gets the same refusal, whether the device is active, revoked or
+// absent.
+async function refuseUnproven(
+  ctx: QueryCtx | MutationCtx,
+  {
+    productAccountId,
+    trustedDeviceId,
+  }: Readonly<{
+    productAccountId?: Id<'productAccounts'>;
+    trustedDeviceId: Id<'trustedDevices'>;
+  }>,
+  digest: string | undefined,
+): Promise<never> {
+  if (digest !== undefined && productAccountId !== undefined) {
+    const revocation = await ctx.db
+      .query('revokedTrustedDevices')
+      .withIndex('by_productAccountId_and_trustedDeviceId', (q) =>
+        q
+          .eq('productAccountId', productAccountId)
+          .eq('trustedDeviceId', trustedDeviceId),
+      )
+      .unique();
+    if (revocation?.credentialDigest === digest) {
+      throwTrustedDeviceRevoked();
+    }
+  }
+  return throwTrustedDeviceReconnectRequired();
+}
+
+// The calling device's Product Account, proven by the Trusted Device's own credential without a
+// Product Sign-In, while it is not being deleted. Only the calls ADR 0062 names may accept it. The
+// credential is checked before anything about the device is revealed. A device without a credential
+// digest, as one that predates device credentials, must reconnect. A build from before #983 names no
+// account; its device record does.
+export async function requireDeviceCredential(
+  ctx: QueryCtx | MutationCtx,
+  {
+    productAccountId,
+    trustedDeviceCredential,
+    trustedDeviceId,
+  }: Readonly<{
+    productAccountId?: Id<'productAccounts'>;
+    trustedDeviceCredential: string;
+    trustedDeviceId: Id<'trustedDevices'>;
+  }>,
+): Promise<
+  Pick<
+    AuthenticatedProductAccount,
+    'mailProfilesEnabledAt' | 'productAccountId'
+  >
+> {
+  const digest = /^[0-9a-f]{64}$/u.test(trustedDeviceCredential)
+    ? await sha256Hex(trustedDeviceCredential)
+    : undefined;
+  const trustedDevice = await ctx.db.get('trustedDevices', trustedDeviceId);
+  if (
+    digest === undefined ||
+    trustedDevice?.credentialDigest !== digest ||
+    trustedDevice.productAccountId !==
+      (productAccountId ?? trustedDevice.productAccountId)
+  ) {
+    return refuseUnproven(ctx, { productAccountId, trustedDeviceId }, digest);
+  }
+  const accountId = trustedDevice.productAccountId;
+  const account = await ctx.db.get('productAccounts', accountId);
+  if (account === null) {
+    throw productAccountDeletedError();
+  }
+  await requireProductAccountNotDeleted(ctx, account.tokenIdentifier);
+  return {
+    mailProfilesEnabledAt: account.mailProfilesEnabledAt,
+    productAccountId: accountId,
+  };
+}
+
 // A missing, foreign, expired or wrongly proven Pending Device fails the same way; the device
 // signs in again for a new record.
 function throwPendingDeviceUnavailable(): never {

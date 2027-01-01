@@ -17,6 +17,8 @@ public nonisolated struct MailColors {
   public var accent: Color { token(0x3A3D44, 0x6A6E78) }
   public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
   public var destructive: Color { token(0xD70015, 0xFF6961) }
+  /// Behind a swipe action that removes something.
+  var destructiveFill: Color { token(0xD70015, 0xCF3830) }
   public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
   public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
   /// The Mac sidebars' panel. Dark backs the glass, so secondary text keeps its contrast.

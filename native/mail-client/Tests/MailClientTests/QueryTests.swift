@@ -2964,6 +2964,81 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   }
 }
 
+@MainActor private final class RecentSearchFile: RecentSearchOperations {
+  var stored: StoredPreferences = (0, nil)
+  var refuses = false, unreadable = false
+
+  func recentSearches() throws -> StoredPreferences {
+    if unreadable { throw SyncFailure.changed }
+    return stored
+  }
+  func saveRecentSearches(_ document: String, expected: Int) throws -> Int {
+    guard !refuses, stored.revision == expected else { throw SyncFailure.changed }
+    stored = (expected + 1, document)
+    return expected + 1
+  }
+}
+
+@Test @MainActor func recentSearchesKeepTheNewestOfEachProfile() async throws {
+  let file = RecentSearchFile()
+  file.stored = (3, #"{"profiles":{"personal":["earlier"]}}"#)
+  let searches = RecentSearches(store: file)
+  // A search that runs before the saved ones are read joins them.
+  #expect(searches["personal"] == nil)
+  searches.add("lisbon", in: "personal")
+  searches.add("  invoice ", in: "personal")
+  searches.add("Lisbon", in: "personal")
+  searches.add(" ", in: "personal")
+  searches.add("contracts", in: "work")
+  await searches.work?.value
+  #expect(searches["personal"] == ["Lisbon", "invoice", "earlier"])
+
+  let relaunched = RecentSearches(store: file)
+  await relaunched.work?.value
+  #expect(relaunched["personal"] == ["Lisbon", "invoice", "earlier"])
+  #expect(relaunched["work"] == ["contracts"])
+  // A removal shows at once, and returns when it could not be saved.
+  file.refuses = true
+  relaunched.remove("Lisbon", in: "personal")
+  #expect(relaunched["personal"] == ["invoice", "earlier"])
+  await relaunched.work?.value
+  #expect(relaunched["personal"] == ["Lisbon", "invoice", "earlier"])
+  file.unreadable = true
+  relaunched.remove("Lisbon", in: "personal")
+  await relaunched.work?.value
+  #expect(relaunched["personal"] == ["Lisbon", "invoice", "earlier"])
+  (file.refuses, file.unreadable) = (false, false)
+  // The saved spelling goes too when the one that replaced it was never saved.
+  relaunched.remove("lisbon", in: "personal")
+  await relaunched.work?.value
+  let reread = RecentSearches(store: file)
+  await reread.work?.value
+  #expect(reread["personal"] == ["invoice", "earlier"])
+  for index in 1...RecentSearches.limit { relaunched.add("\(index)", in: "personal") }
+  await relaunched.work?.value
+  #expect(relaunched["personal"] == (1...RecentSearches.limit).reversed().map(String.init))
+}
+
+@Test @MainActor func recentSearchesAreReadAgainWhenSearchOpens() async throws {
+  let file = RecentSearchFile()
+  (file.stored, file.unreadable) = ((1, #"{"profiles":{"personal":["lisbon"]}}"#), true)
+  let searches = RecentSearches(store: file)
+  await searches.work?.value
+  #expect(searches["personal"] == [])
+  file.unreadable = false
+  searches.read()
+  await searches.work?.value
+  #expect(searches["personal"] == ["lisbon"])
+
+  // One Profile that cannot be read does not cost the others their searches.
+  let mixed = #"{"profiles":{"personal":["lisbon"],"work":7}}"#
+  file.stored = (2, mixed)
+  let damaged = RecentSearches(store: file)
+  damaged.add("invoice", in: "personal")
+  await damaged.work?.value
+  #expect(damaged["personal"] == [] && file.stored == (2, mixed))
+}
+
 @Test @MainActor func mobilePinsKeepMatchingThreadKeysSeparateAcrossMailboxes() async throws {
   let first = Offline("one"), second = Offline("two")
   let workers = [first.worker(), second.worker()]

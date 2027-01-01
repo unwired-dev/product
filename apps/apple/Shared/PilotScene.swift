@@ -113,6 +113,13 @@ import SwiftUI
       if mode == "move" {
         return try await moveConnections(trace: trace, directory: directory, identifier: identifier)
       }
+      if mode == nil, MobileWindow.mode == "folder" {
+        let name = identifier + ".folder"
+        let folder = URL.applicationSupportDirectory.appending(path: name)
+        try await createDirectory(folder)
+        return try await moveConnections(
+          trace: trace, directory: folder, identifier: name, filed: true)
+      }
     #endif
     #if os(macOS)
       let environment = ProcessInfo.processInfo.environment
@@ -151,10 +158,11 @@ import SwiftUI
 
   #if os(iOS)
     /// The iPhone and iPad Move picker frames' Personal Profile: Gmail with Receipts and Travel,
-    /// and an iCloud mailbox that takes moved messages.
-    private func moveConnections(trace: PilotTrace, directory: URL, identifier: String)
-      async throws -> [InboxConnection]
-    {
+    /// and an iCloud mailbox that takes moved messages. A filed message is in the saved history of
+    /// iCloud's Family folder, as after the app has downloaded it.
+    private func moveConnections(
+      trace: PilotTrace, directory: URL, identifier: String, filed: Bool = false
+    ) async throws -> [InboxConnection] {
       let fixture = MacInboxFixture.personal
       let provider = try fixture.provider(trace: trace, directory: directory)
       let store = PilotMailbox(
@@ -162,9 +170,10 @@ import SwiftUI
       let seed = try fixture.seed(trace: trace)
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
-      let icloud = DesignICloud(trace: trace)
+      let icloud = DesignICloud(trace: trace, filed: filed)
       let destination = MailboxWorker(mailbox: icloud, profile: fixture.rawValue)
       try await destination.refresh()
+      if filed { while try await destination.backfillStep() {} }
       let worker = MailboxWorker(
         mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
       return [
@@ -370,7 +379,7 @@ import SwiftUI
           // An open that ended meanwhile settled the storage. Opening again shows its result.
         }
         reactivate()
-        await activation?.value
+        await activation.finish()
       }
     #endif
 
@@ -411,7 +420,23 @@ import SwiftUI
     }
 
     private var restoration: Task<Void, Never>?
-    private var activation: Task<Void, Never>?
+    private lazy var activation = makeActivation()
+    // Closures written in the property's initial value can lose the main actor (#4911).
+    private func makeActivation() -> ForegroundActivation {
+      ForegroundActivation(
+        prepare: { [self] in
+          let prepared = await prepare(restoring: $0)
+          #if os(iOS)
+            publish()
+          #else
+            refreshAssistance()
+          #endif
+          return prepared != nil
+        }, runtime: { [self] in refresh },
+        // The vault renews only watches due for refresh, including on the warm poll path.
+        observed: { [self] in await registerPush() },
+        finishSending: { [self] in await coordinator?.finishSending() })
+    }
     private var poller: Task<Void, Never>?
     private(set) var active = false
     #if os(iOS)
@@ -604,7 +629,7 @@ import SwiftUI
           if refresh?.outbox.isCurrent == false { refresh?.expire() }
           if active, stale {
             Task {
-              await activation?.value
+              await activation.finish()
               if stale { refreshForeground(restoring: false) }
             }
             continue
@@ -657,8 +682,7 @@ import SwiftUI
 
     /// Replaces an activation that may already have prepared an outdated runtime.
     func reactivate() {
-      activation?.cancel()
-      activation = nil
+      activation.cancel()
       activate()
     }
 
@@ -677,43 +701,20 @@ import SwiftUI
 
     private func refreshForeground(restoring: Bool) {
       guard active, window == nil else { return }
-      guard activation == nil else {
+      guard !activation.isRunning else {
         // It can be waiting for a settings pass that already exchanged the file edited since.
         if restoring, settings != nil { synchronizeSettings() }
         return
       }
       if restoring { Task { await errorReporting.flush() } }
-      activation = Task {
-        defer { if !Task.isCancelled { activation = nil } }
-        let prepared = await prepare(restoring: restoring)
-        #if os(iOS)
-          publish()
-        #else
-          refreshAssistance()
-        #endif
-        guard prepared != nil else { return }
-        while active, !Task.isCancelled, let current = refresh {
-          // Delivery waits for the settings pass. The mailboxes do not.
-          let delivery = restoring || !current.active ? current.startDelivery() : nil
-          _ = await current.handleWake(.foreground)
-          if active, !Task.isCancelled, current === refresh {
-            current.observe()
-            // The vault renews only watches due for refresh, including on the warm poll path.
-            await registerPush()
-          }
-          await delivery?.value
-          // A mailbox's attempt can replace the runtime meanwhile. The next one starts here too.
-          guard current !== refresh else { return }
-        }
-      }
+      activation.start(restoring: restoring)
     }
 
     func suspend(locked: Bool = false) {
       active = false
       poller?.cancel()
       poller = nil
-      activation?.cancel()
-      activation = nil
+      activation.cancel()
       refresh?.suspend()
       if locked { refresh?.expire() }
     }
@@ -781,7 +782,16 @@ import SwiftUI
         refreshAssistance()
         window = nil
         // A running activation can still serve the mailboxes from before the operation.
-        if active { if outdated { reactivate() } else { activate() } }
+        if active {
+          if outdated {
+            reactivate()
+          } else {
+            activation.restart { [self] in
+              active && window == nil && (refresh == nil || stale)
+            }
+            activate()
+          }
+        }
       }
       return try await operation(coordinator)
     }

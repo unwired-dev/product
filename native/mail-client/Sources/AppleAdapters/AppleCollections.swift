@@ -2,7 +2,9 @@ import MailDomain
 import PrivateInbox
 
 extension AppleSession {
-  public func collections(account: MailboxScope.Account) throws -> some CollectionOperations {
+  public func collections(account: MailboxScope.Account) throws
+    -> some CollectionOperations & RecentSearchOperations
+  {
     try read { AppleCollections(account: account, access: try vault.drafts(account: account.id)) }
   }
 }
@@ -16,7 +18,7 @@ private extension MailCollection {
   }
 }
 
-private struct AppleCollections: CollectionOperations {
+private struct AppleCollections: CollectionOperations, RecentSearchOperations {
   let account: MailboxScope.Account
   let access: DraftAccess
 
@@ -39,5 +41,11 @@ private struct AppleCollections: CollectionOperations {
     async throws -> Double?
   {
     try await access.push(file.file, id: id, version: version, content: content, expected: expected)
+  }
+
+  func recentSearches() async throws -> StoredPreferences { try await access.recentSearches() }
+
+  func saveRecentSearches(_ document: String, expected: Int) async throws -> Int {
+    try await access.saveRecentSearches(document, expected: expected)
   }
 }

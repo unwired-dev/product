@@ -1441,7 +1441,11 @@
     "topResults": "Top Results",
     "topResultsLabel_one": "Top Results. {{count}} result in {{scope}}",
     "topResultsLabel_other": "Top Results. {{count}} results in {{scope}}",
-    "topHits": "Top Hits"
+    "topHits": "Top Hits",
+    "recent": "Recent Searches",
+    "remove": "Remove",
+    "start": "Search Mail",
+    "startDetail": "Find a message by its sender, its subject or any words in it."
   },
   "savedSearches": {
     "heading": "Saved Searches",

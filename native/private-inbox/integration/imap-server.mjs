@@ -480,32 +480,35 @@ const answerChange = (socket, session, { tag, command }) => {
   }
   return true;
 };
+// Serves a source of `total` bytes in the ranges asked for, each filled with its window's number.
+// The client asks for at most one window at a time and one byte past its limit.
+const rangedSource = (total, operation) => (socket, tag, command) => {
+  const match = /BODY\.PEEK\[\]<(?<offset>\d+)\.(?<count>\d+)>/u.exec(command);
+  const offset = Number(match.groups.offset);
+  const count = Number(match.groups.count);
+  assert.ok(count <= windowSize && offset + count <= messageLimit + 1);
+  const bytes = Buffer.alloc(
+    Math.min(count, total - offset),
+    Math.floor(offset / windowSize),
+  );
+  socket.write(`* 1 FETCH (UID 11 BODY[]<${offset}> {${bytes.length}}\r\n`);
+  socket.write(bytes);
+  socket.write(`)\r\n${tag} OK Read\r\n`);
+  if (bytes.length < count || offset === messageLimit) {
+    operations.add(operation);
+  }
+};
+// RFC822.SIZE where it is not the controlled message's length. Seznam Email reports 2 bytes too few
+// for each nested multipart section (#4902).
+const reportedSizes = {
+  'full-size': messageLimit,
+  'understated-source': raw.length - 4,
+  'understated-window': windowSize - 2,
+};
 const bodyReplies = new Map([
-  [
-    'full-size',
-    (socket, tag, command) => {
-      const match = /BODY\.PEEK\[\]<(?<offset>\d+)\.(?<count>\d+)>/u.exec(
-        command,
-      );
-      const offset = Number(match.groups.offset);
-      assert.ok(offset <= messageLimit && offset % windowSize === 0);
-      const remaining = messageLimit - offset;
-      assert.equal(
-        Number(match.groups.count),
-        Math.min(windowSize, remaining + 1),
-      );
-      const bytes = Buffer.alloc(
-        Math.min(windowSize, remaining),
-        offset / windowSize,
-      );
-      socket.write(`* 1 FETCH (UID 11 BODY[]<${offset}> {${bytes.length}}\r\n`);
-      socket.write(bytes);
-      socket.write(`)\r\n${tag} OK Read\r\n`);
-      if (remaining === 0) {
-        operations.add('source-full');
-      }
-    },
-  ],
+  ['full-size', rangedSource(messageLimit, 'source-full')],
+  ['understated-window', rangedSource(windowSize + 2, 'source-understated')],
+  ['endless-source', rangedSource(Infinity, 'source-endless')],
   [
     'repeated-group',
     (socket, tag) => {
@@ -696,7 +699,7 @@ const answerFetch = (socket, session, { tag, command }) => {
     const fields = metadataFields(
       command,
       session.large ? 511 : namedUid(command),
-      session.user === 'full-size' ? messageLimit : raw.length,
+      reportedSizes[session.user],
     );
     socket.write(
       `* ${session.large ? 500 : 1} FETCH (${fields.join(' ')})\r\n${tag} OK Completed\r\n`,
@@ -926,12 +929,14 @@ process.on('SIGTERM', () => {
       'shared-refused',
       'source-cancelled',
       'source-duplicate',
+      'source-endless',
       'source-full',
       'source-oversized-group',
       'source-repeated',
       'source-section',
       'source-short',
       'source-split',
+      'source-understated',
       'source-wrong',
       'store-deleted',
       'store-flagged',

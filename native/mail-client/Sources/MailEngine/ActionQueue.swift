@@ -332,14 +332,6 @@ actor ActionQueue {
     let key = [worker.scope.account.id, worker.scope.connection.id.rawValue]
     let line = lines[key] ?? WaitLine()
     lines[key] = line
-    try await line.run {
-      do { return try await worker.dispatch(recovery) } catch is MailboxWorker.Withdrawn {}
-      // The rest of the queue is still to send. The moves to other connections had their attempt.
-      while true {
-        do { return try await worker.dispatch(nil, transfers: false) } catch is MailboxWorker
-          .Withdrawn
-        {}
-      }
-    }
+    try await line.run { try await worker.drain(recovery) }
   }
 }

@@ -4,6 +4,7 @@ import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
 import Testing
+import UserNotifications
 
 @testable import PrivateInbox
 
@@ -333,3 +334,109 @@ import Testing
   #expect(try await moved.body(id: row.message.id, readOnly: true) == nil)
   #expect(google.gmailRequests.last?.query == "format=full")
 }
+
+#if os(iOS)
+  // Lets the system list alerts while the test host is open, as it does for an app in the background.
+  private final class ListedAlerts: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(
+      _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions { .list }
+  }
+
+  // Alerts depend on synchronized rules, and neither case has a current Product Sign-In to read them
+  // (#4895). A push to an app still in memory reuses its runtime, which renews no Google sign-in. Sign
+  // in with Apple can't renew one after a relaunch.
+  @Test(arguments: [ProductProvider.google, .apple], ["allowed", "muted", "hidden"]) @MainActor
+  func pushWithoutACurrentSignIn(provider: ProductProvider, mailbox choice: String) async throws {
+    let center = UNUserNotificationCenter.current()
+    let listed = ListedAlerts()
+    center.delegate = listed
+    // Provisional permission asks nothing.
+    #expect(try await center.requestAuthorization(options: [.alert, .provisional]))
+    let gmail = GmailBeta()
+    defer { gmail.cleanup() }
+    var delivered = false
+    var failures = [any Error]()
+    func device(reopening previous: RegistrationStore? = nil) throws
+      -> (RegistrationStore, AppleSession, SessionCoordinator)
+    {
+      let (store, adapter, session, google) = try gmail.device(reopening: previous)
+      let reply = try #require(google.gmailReply)
+      google.gmailReply = { url, body in
+        switch url.lastPathComponent {
+        case "history" where !delivered: return (200, Data(#"{"historyId":"1"}"#.utf8))
+        case "101":
+          let (status, data) = try reply(url, body)
+          let message = String(decoding: data, as: UTF8.self)
+          return (status, Data(message.replacing(#"["INBOX"]"#, with: #"["INBOX","UNREAD"]"#).utf8))
+        default: return try reply(url, body)
+        }
+      }
+      return (store, adapter, session)
+    }
+    var (store, adapter, session) = try device()
+    guard case .account(let signedIn) = try await session.signIn(provider) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = signedIn.account
+    let key = try #require(try adapter.firstRecoveryKey(account: account))
+    _ = try await session.synchronize(.confirmBackup(String(key.suffix(4))), for: account)
+    _ = try await session.authorize(.gmail)
+    let connection = try #require(adapter.localMailboxes().connections.first).id
+    func runtime() throws -> RefreshCoordinator {
+      let mailbox = try adapter.mailbox(
+        account: account, connection: connection, profile: "default")
+      let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+      let policy = NotificationPolicy(
+        adapter, account: account, drafts: outbox.repository, failed: { failures.append($0) }
+      ) { key, _ in key }
+      return RefreshCoordinator(
+        outbox: outbox,
+        workers: [
+          MailboxWorker(
+            mailbox: mailbox, profile: "default",
+            arrived: { await policy.arrived($0, in: mailbox.scope) })
+        ],
+        hold: { _ in false }, release: {}, route: { $0 == "route" ? connection : nil },
+        reconcile: { _ in })
+    }
+    if choice != "muted" {
+      let scope = try adapter.mailbox(
+        account: account, connection: connection, profile: "default"
+      ).scope
+      _ = try await adapter.notificationChoice(in: scope, change: (true, 0))
+    }
+    if choice == "hidden" {
+      let section = "sectionShown:" + connection.rawValue
+      _ = try await store.draftSync(owner: account.id).writeRecord(
+        InboxPreferencesRecord(
+          id: "default", version: 1,
+          content: #"{"profile":"default","fields":{"\#(section)":{"value":false,"at":1}}}"#),
+        expected: nil)
+    }
+
+    var running = try runtime()
+    defer { running.retire() }
+    #expect(await running.handleWake(.foreground) == .synchronized)
+    running.suspend()
+    if provider == .google {
+      store.session?.tokenExpiresAt = Date().timeIntervalSince1970 - 1
+    } else {
+      running.retire()
+      (store, adapter, session) = try device(reopening: store)
+      _ = try await session.restore(routed: connection)
+      #expect(store.session == nil)
+      running = try runtime()
+    }
+    delivered = true
+    #expect(await running.handleWake(.push("route")) == .synchronized)
+
+    #expect(failures.isEmpty)
+    let alerts = await center.deliveredNotifications().map(\.request).filter {
+      $0.content.userInfo["connection"] as? String == connection.rawValue
+    }
+    #expect(alerts.map(\.content.body) == (choice == "allowed" ? ["Encrypted test"] : []))
+    center.removeAllDeliveredNotifications()
+  }
+#endif

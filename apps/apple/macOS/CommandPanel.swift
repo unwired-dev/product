@@ -72,18 +72,21 @@ struct CommandPanel: View {
             "provider": catalog.text("inbox.gmail"), "address": address,
           ]) : address
       let current = catalog.text("commands.inbox")
-      if gmail, matches(current) {
+      if gmail, inbox.selectedMessage?.labels.contains("INBOX") == true, matches(current) {
         rows.append(
           Entry(
             id: "currentInbox", section: section, title: current,
             hint: catalog.text("commands.currentFolder"), symbol: "tray", disabled: true
           ) {})
       }
-      for folder in inbox.destinations where matches(folder.name) {
+      for folder in inbox.destinations {
+        let isInbox = folder.id == "INBOX"
+        let title = isInbox ? current : folder.name
+        guard matches(title) else { continue }
         rows.append(
           Entry(
-            id: "folder:" + folder.id, section: section, title: folder.name,
-            hint: "", symbol: "folder"
+            id: "folder:" + folder.id, section: section, title: title,
+            hint: "", symbol: isInbox ? "tray" : "folder"
           ) {
             guard host.inbox === inbox else { return }
             inbox.move(folder, selection: target)

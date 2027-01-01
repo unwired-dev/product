@@ -892,6 +892,27 @@ struct DraftTests {
     #expect(!session.exists("saved-searches.enc"))
   }
 
+  // Recent searches name what a person looked for, so they are sealed and leave with the account.
+  @Test @MainActor func recentSearchesStayEncryptedWithTheirProductAccount() async throws {
+    let session = AssetSession()
+    defer { session.remove() }
+    let (store, cache) = (session.store, session.cache)
+    let owner = try await session.owner()
+    #expect(try cache.openRecentSearchDocument(owner: owner) == (0, nil))
+    let document = #"{"profiles":{"work":["severance"]}}"#
+    let revision = try cache.commitRecentSearchDocument(
+      owner: owner, expectedRevision: 0, document: document)
+    #expect(try cache.openRecentSearchDocument(owner: owner) == (revision, document))
+    #expect(try cache.openRecentSearchDocument(owner: "another-account").document == nil)
+    #expect(throws: PrivateInboxError.conflict) {
+      _ = try cache.commitRecentSearchDocument(owner: owner, expectedRevision: 0, document: "{}")
+    }
+    let file = session.directory.appending(path: "recent-searches.enc")
+    #expect(try Data(contentsOf: file).range(of: Data("severance".utf8)) == nil)
+    _ = try await store.purge(notice: "signed-out")
+    #expect(!session.exists("recent-searches.enc"))
+  }
+
   // Send Reminders are kept like Mail Templates, in their own sealed file that neither the Drafts
   // nor the Mail Templates document opens as.
   @Test @MainActor func sendRemindersStayEncryptedWithTheirProductAccount() async throws {

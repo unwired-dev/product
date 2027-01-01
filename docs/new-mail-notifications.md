@@ -154,6 +154,10 @@ removed connections and other Product Accounts therefore post nothing. Each
 notification carries only opaque account, connection, incarnation and message
 identifiers. Background synchronization waits for notification posting before
 finishing the operating system's opportunity.
+In the Swift builds, these checks need no current sign-in, but they need Private Sync at
+that moment. If it cannot be read, for example because the connection dropped after the
+message was downloaded, that message never alerts, even once Private Sync is readable
+again. It still appears unread in the Inbox.
 Removing a connection withdraws its delivered notifications; signing out or a purge
 withdraws all of them.
 
