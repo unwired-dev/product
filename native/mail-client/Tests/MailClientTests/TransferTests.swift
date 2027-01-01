@@ -756,6 +756,37 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await gmail.imported.count == 1)
 }
 
+// Gmail's history lists an imported message like new mail. The person chose where it goes.
+@Test func aMailRuleLeavesAnImportedMessage() async throws {
+  let account = UUID().uuidString
+  let (_, _, source) = try await icloudSource(account: account)
+  let gmail = Gmail(count: 1, account: account)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(field: .subject, value: "i")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  // Just before the time that the fixture gives an import.
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source, target])
+  let row = try #require(
+    try await window.project(.inboxes).rows.first { $0.id.thread.scope == source.scope })
+  try await window.select([row.id])
+  let inbox = try #require(await window.moveTargets().first { $0.name == "INBOX" })
+  _ = try await window.move(to: inbox)
+  _ = try await window.reconnect()
+  #expect(await gmail.imported.count == 1)
+  await gmail.deliver("950", from: "pat@example.org", subject: "Invitation")
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.state("900").contains("INBOX"))
+  // New mail still meets the rule.
+  #expect(await !gmail.state("950").contains("INBOX"))
+}
+
 // The import lands but its reply is lost, and the app restarts. Gmail's history since the mark
 // names the copy, so nothing is imported again and the source goes to Trash once.
 @Test func interruptedImportResumesWithoutAnotherImport() async throws {

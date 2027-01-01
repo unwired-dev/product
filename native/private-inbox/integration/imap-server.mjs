@@ -81,7 +81,7 @@ const uidNextOf = (command) =>
 const operations = new Set();
 // The controlled message's References field, folded over two lines, its Content-Type and List-Id:
 // the controlled message is `multipart/mixed` and names no list, UID 12 is plain text from a list
-// with a malformed ID before its Thread root.
+// with a malformed ID before its Thread root, and has a second sender.
 // UID 15's fields are declared past
 // the read's MIME header budget and UID 16's past the session's literal limit; each must refuse the
 // read before its bytes.
@@ -112,7 +112,7 @@ const metadataFields = (command, uid, size = raw.length) => [
     : []),
   ...(command.includes('ENVELOPE')
     ? [
-        'ENVELOPE ("11 Oct 2026 09:00:00 +0000" "Controlled IMAP" (("Synthetic Sender" NIL "sender" "example.invalid")) NIL NIL (("Chen, Maya" NIL "maya" "example.invalid")(NIL NIL "Friends" NIL)(NIL NIL "ben" "example.invalid")(NIL NIL NIL NIL)) ((NIL NIL "MAYA" "example.invalid")) ((NIL NIL "secret" "example.invalid")) "<parent@example.invalid>" "<controlled@example.invalid>")',
+        `ENVELOPE ("11 Oct 2026 09:00:00 +0000" "Controlled IMAP" (("Synthetic Sender" NIL "sender" "example.invalid")${uid === 12 ? '(NIL NIL "second" "example.invalid")' : ''}) NIL NIL (("Chen, Maya" NIL "maya" "example.invalid")(NIL NIL "Friends" NIL)(NIL NIL "ben" "example.invalid")(NIL NIL NIL NIL)) ((NIL NIL "MAYA" "example.invalid")) ((NIL NIL "secret" "example.invalid")) "<parent@example.invalid>" "<controlled@example.invalid>")`,
       ]
     : []),
   // SwiftMail quotes the field name.

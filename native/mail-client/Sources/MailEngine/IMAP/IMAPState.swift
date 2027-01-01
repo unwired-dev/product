@@ -39,6 +39,8 @@ struct IMAPState: Codable, Sendable {
     var attachment: Bool?
     var list: String?
     var left: Bool?
+    /// Whether `address` is only the first of several senders.
+    var severalSenders: Bool?
 
     var valid: Bool {
       uidValidity > 0 && uid > 0 && !folder.isEmpty
@@ -366,7 +368,8 @@ struct IMAPState: Codable, Sendable {
         recipients: recipients, sentAt: sent ? date(when) : nil,
         draft: flags.contains("\\draft") ? true : nil,
         messageID: messageID, nameless: messageID == nil ? true : nil,
-        thread: thread, attachment: mixed ? true : nil, list: list)
+        thread: thread, attachment: mixed ? true : nil, list: list,
+        severalSenders: item.severalSenders)
     }
   }
 }

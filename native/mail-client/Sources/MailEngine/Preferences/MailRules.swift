@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MailDomain
 
@@ -20,13 +21,13 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
 
     /// A sender matches by address only, because anyone can choose a display name. A reader keeps a
     /// From header that it cannot split whole, so text with more than one address never matches.
-    func accepts(_ message: InboxMessage) -> Bool {
+    func accepts(_ message: InboxMessage, oneSender: Bool) -> Bool {
       guard !text.isEmpty else { return false }
       let found =
         switch field {
         case .from:
-          message.address.wholeMatch(of: #/[^\s,;:<>"@]+@[^\s,;:<>"@]+/#) == nil
-            ? "" : message.address
+          oneSender && message.address.wholeMatch(of: #/[^\s,;:<>"@]+@[^\s,;:<>"@]+/#) != nil
+            ? message.address : ""
         case .subject: message.subject
         case .list: message.list ?? ""
         }
@@ -78,11 +79,12 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
       && actions.allSatisfy { $0 != .move(to: "") && $0 != .label("") }
   }
 
-  func accepts(_ message: InboxMessage, in mailbox: Mailbox) -> Bool {
+  /// `oneSender` is false for mail whose reader kept only the first of several senders.
+  func accepts(_ message: InboxMessage, in mailbox: Mailbox, oneSender: Bool = true) -> Bool {
     guard enabled, valid, self.mailbox == nil || self.mailbox == mailbox else { return false }
     return all
-      ? conditions.allSatisfy { $0.accepts(message) }
-      : conditions.contains { $0.accepts(message) }
+      ? conditions.allSatisfy { $0.accepts(message, oneSender: oneSender) }
+      : conditions.contains { $0.accepts(message, oneSender: oneSender) }
   }
 }
 
@@ -96,20 +98,29 @@ extension PreferenceStore {
   }
 
   /// The rules as the Profile's devices last agreed on them. Rules change mail without asking, so
-  /// they never run while this device cannot tell whether another one turned them off.
-  public func currentRules(profile: String) async throws -> [MailRule] {
-    guard try await !rules(profile: profile).isEmpty else { return [] }
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask { try await synchronize(.rules, profile: profile) }
-      // New mail shows once this ends.
-      group.addTask {
-        try await Task.sleep(for: .seconds(5))
-        throw SyncFailure.rejected
-      }
-      defer { group.cancelAll() }
-      try await group.next()
+  /// they never run while this device cannot tell whether another one turned them off or added the
+  /// first. New mail shows once this ends, so it fails after `limit`, whatever it then waits for.
+  public func currentRules(profile: String, within limit: Duration = .seconds(3)) async throws
+    -> [MailRule]
+  {
+    let (answers, answer) = AsyncThrowingStream.makeStream(of: [MailRule].self)
+    // A task group would wait for a child that waits for the session gate.
+    let work = Task {
+      do {
+        try await synchronize(.rules, profile: profile)
+        answer.yield(try await rules(profile: profile))
+      } catch { answer.finish(throwing: error) }
     }
-    return try await rules(profile: profile)
+    let timer = Task {
+      try await Task.sleep(for: limit)
+      answer.finish(throwing: SyncFailure.rejected)
+    }
+    defer {
+      work.cancel()
+      timer.cancel()
+    }
+    for try await rules in answers { return rules }
+    throw CancellationError()
   }
 
   /// Saves an edit of `original`, or adds a new rule after the others. Whether the rule is on stays
@@ -153,11 +164,31 @@ struct MailRules: ProfileRecord {
     // merge.
     var rule: String?
     var at: Double
-    /// The versions of the text that this one was made from or has taken in.
-    var past: [Double]?
+    /// The versions of the text that this one was made from or has taken in, oldest first.
+    var past: [Version]?
     var enabled = true
     var switched: Double
     var position, placed: Double
+
+    /// Two devices can change a rule at the same time by their clocks, so the text is part of it.
+    struct Version: Codable, Hashable {
+      let at: Double
+      let id: UUID
+    }
+
+    var version: Version {
+      var hash = SHA256()
+      hash.update(data: Data("\(id) \(at.bitPattern) \(rule ?? "")".utf8))
+      let id = hash.finalize().withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+      return Version(at: at, id: id)
+    }
+
+    mutating func follow(_ versions: [Version]) {
+      let seen = Set((past ?? []) + versions).subtracting([version])
+      past =
+        seen.isEmpty
+        ? nil : seen.sorted { ($0.at, $0.id.uuidString) < ($1.at, $1.id.uuidString) }.suffix(50)
+    }
 
     private func precedes(_ next: Change) -> Bool {
       (rule == nil ? 1 : 0, at, rule ?? "") < (next.rule == nil ? 1 : 0, next.at, next.rule ?? "")
@@ -167,28 +198,21 @@ struct MailRules: ProfileRecord {
     func merged(with other: Change) -> [Change] {
       let (old, new) = precedes(other) ? (self, other) : (other, self)
       var next = new
-      let seen = Set((new.past ?? []) + (old.past ?? []) + [old.at]).subtracting([new.at])
-      next.past = seen.isEmpty ? nil : seen.sorted().suffix(50)
+      next.follow((old.past ?? []) + [old.version])
       let switching = (old.switched, old.enabled ? 0 : 1) > (new.switched, new.enabled ? 0 : 1)
       if switching { (next.enabled, next.switched) = (old.enabled, old.switched) }
       if (old.placed, old.position) > (new.placed, new.position) {
         (next.position, next.placed) = (old.position, old.placed)
       }
-      guard let lost = old.rule, lost != new.rule, new.past?.contains(old.at) != true else {
+      guard let lost = old.rule, lost != new.rule, new.past?.contains(old.version) != true else {
         return [next]
       }
-      // Every device gives the copy the same ID.
-      var bytes = old.id.uuid
-      withUnsafeMutableBytes(of: &bytes) { bytes in
-        withUnsafeBytes(of: old.at.bitPattern.bigEndian) { at in
-          for i in at.indices { bytes[8 + i] ^= at[i] }
-        }
-      }
-      // It is off, so it changes no mail until the person has compared the two.
+      // Every device gives the copy the same ID. It is off, so it changes no mail until the person
+      // has compared the two.
       return [
         next,
         Change(
-          id: UUID(uuid: bytes), rule: lost, at: old.at, enabled: false, switched: 0,
+          id: old.version.id, rule: lost, at: old.at, enabled: false, switched: 0,
           position: next.position, placed: 0),
       ]
     }
@@ -260,9 +284,10 @@ struct MailRules: ProfileRecord {
     guard current != text else { return }
     // Another device can have changed the rule while the editor was open.
     let seen = try original.map { try current == Self.text($0) } ?? true
-    change.past = ((change.past ?? []) + (seen ? [change.at] : [])).suffix(50)
+    let replaced = change.version
     change.at = max(at, change.at + 1)
     change.rule = text
+    if seen { change.follow([replaced]) }
     adopt(change)
   }
 
@@ -275,9 +300,10 @@ struct MailRules: ProfileRecord {
 
   mutating func remove(_ id: UUID, at: Double) {
     guard var change = changes[id], change.rule != nil else { return }
-    change.past = ((change.past ?? []) + [change.at]).suffix(50)
+    let replaced = change.version
     change.at = max(at, change.at + 1)
     change.rule = nil
+    change.follow([replaced])
     changes[id] = change
   }
 

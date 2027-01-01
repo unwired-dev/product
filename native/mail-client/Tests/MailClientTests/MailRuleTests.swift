@@ -22,8 +22,10 @@ private final class Rules: Sendable {
   let announced = Mutex([String]())
   init(_ rules: [MailRule]?) { current = Mutex(rules) }
 
+  /// The clock is just before the mail that `Gmail` delivers.
   func worker(
-    _ mailbox: some MailboxStore, profile: String = "personal", now: Date = .now
+    _ mailbox: some MailboxStore, profile: String = "personal",
+    now: Date = Date(timeIntervalSince1970: 1_797_242_400)
   ) -> MailboxWorker {
     MailboxWorker(
       mailbox: mailbox, profile: profile,
@@ -468,9 +470,13 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   let sync = ScenarioPreferences.Sync()
   let (macVault, mac) = device(sync, at: 100)
   let (_, phone) = device(sync, at: 200)
+  // The other device can have added the first rule.
   macVault.offline = true
-  #expect(try await mac.currentRules(profile: "default").isEmpty)
+  await #expect(throws: SyncFailure.rejected) {
+    try await mac.currentRules(profile: "default")
+  }
   macVault.offline = false
+  #expect(try await mac.currentRules(profile: "default").isEmpty)
   let receipts = rule("Receipts", .archive)
   try await mac.save(receipts, profile: "default")
   try await mac.synchronize(.rules, profile: "default")
@@ -483,4 +489,129 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   }
   macVault.offline = false
   #expect(try await mac.currentRules(profile: "default").map(\.enabled) == [false])
+}
+
+// Another command can hold the session gate, which a cancelled caller still waits for.
+@Test(.hangLimit) @MainActor func newMailNeverWaitsLongForTheRules() async throws {
+  let (vault, mac) = device(ScenarioPreferences.Sync(), at: 100)
+  let (held, release) = AsyncStream.makeStream(of: Void.self)
+  vault.beforeAcquire = { await Task { for await _ in held {} }.value }
+  await #expect(throws: SyncFailure.rejected) {
+    try await mac.currentRules(profile: "default", within: .milliseconds(20))
+  }
+  release.finish()
+}
+
+// The three clocks can agree, such as when all edits follow the same saved version.
+@Test func editsOfThreeDevicesAtTheSameTimeConverge() throws {
+  let receipts = rule("Receipts", .archive)
+  var (mac, phone) = try offline([receipts])
+  var pad = try MailRules(nil, profile: "work")
+  _ = try pad.merge(mac.merge(nil))
+  func rename(_ rules: inout MailRules, _ name: String) throws {
+    var edited = receipts
+    edited.name = name
+    try rules.set(edited, over: receipts, at: 10)
+  }
+  try rename(&mac, "Shopping")
+  try rename(&phone, "Orders")
+  try rename(&pad, "Invoices")
+  for _ in 0..<3 {
+    try meet(&mac, &phone)
+    try meet(&phone, &pad)
+    try meet(&pad, &mac)
+  }
+  #expect(mac.rules == phone.rules && phone.rules == pad.rules)
+  #expect(mac.rules.map(\.name).sorted() == ["Invoices", "Orders", "Shopping"])
+  #expect(mac.rules.filter(\.enabled).map(\.id) == [receipts.id])
+}
+
+@Test func aRuleLeavesMailThatThePersonRead() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .move(to: "Work"), .read)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["INBOX"], event: "labelsRemoved")
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("10") == ["INBOX"])
+}
+
+@Test(arguments: [false, true]) func discardingARulesChangeDiscardsTheRest(offline: Bool)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .move(to: "Work"), .read)]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.failWrites(5)
+  for _ in 0..<5 {
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  }
+  let blocked = try #require(try await snapshot(inbox).blocked)
+  if offline { await gmail.failRequests(.unavailable) }
+  try await worker.recover(blocked, .discard)
+  await gmail.failRequests(nil)
+  try await worker.reconnect()
+  let settled = try await snapshot(inbox)
+  #expect(settled.pending == 0)
+  #expect(settled.rows.contains { $0.message.id == "10" && $0.message.unread })
+  #expect(await gmail.effects == 0)
+}
+
+// Gmail lists a message that comes back to the Inbox like a new one.
+@Test func aRuleLeavesRecentMailOfTheFirstListing() async throws {
+  let gmail = Gmail(count: 2)
+  let worker = Rules([rule("All", from: "@", .archive)]).worker(gmail)
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+}
+
+// More mail can come than the saved Inbox holds before the rules can be read.
+@Test func imapWaitingMailOutlastsTheSavedInbox() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  let old = try #require(state.imap?.cache("INBOX")?.messages.first)
+  #expect(state.run(nil, on: [old.row], owner: owner, roles: [], choices: [:]).count == 1)
+  let text = String(decoding: try JSONEncoder().encode(old), as: UTF8.self)
+  state.imap?.mailboxes[0].cache.messages = try (100..<300).map { uid in
+    try JSONDecoder().decode(
+      IMAPState.Message.self,
+      from: Data(
+        text.replacing("\"uid\":\(old.uid)", with: "\"uid\":\(uid)")
+          .replacing("\"\(old.id)\"", with: "\"7.\(uid).INBOX\"")
+          .replacing(old.receivedAt, with: "2099-01-01T00:00:00.000Z").utf8))
+  }
+  state = try #require(state.imap).snapshot()
+  #expect(!state.messages.contains { $0.id == old.id })
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [], owner: owner, roles: [],
+    choices: [:])
+  #expect(state.imap?.pending?.map(\.message.id) == [old.id])
+}
+
+@Test func imapMailOfSeveralSendersMatchesNoSender() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let message = try #require(state.messages.first)
+  state.imap?.mailboxes[0].cache.messages[0].severalSenders = true
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [message],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  #expect(state.imap?.pending == nil)
 }

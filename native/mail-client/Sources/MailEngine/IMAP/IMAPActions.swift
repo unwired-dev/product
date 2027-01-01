@@ -329,7 +329,15 @@ extension IMAPReader {
         if draft { return .draft(partial: !missingCopy) }
         return missingCopy ? .refused : .partial
       }
+      // The person read it before the rule's first change was sent.
+      if let rule = item.rule, !rule.read, item.attempts == 0,
+        source.contains(where: { $0.lowercased() == "\\seen" })
+      {
+        return .refused
+      }
       if let flag = item.action.flag {
+        // A lost reply then does not make the rule's own mark look like the person's.
+        if item.rule != nil, item.action.kind == .read, item.attempts == 0 { try await prepare() }
         let _: Empty = try await session.read(.mark(message.uid, flag: flag, set: item.action.set))
         return .applied(nil)
       }

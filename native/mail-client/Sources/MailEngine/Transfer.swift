@@ -624,8 +624,9 @@ extension MailboxWorker {
       // A definite refusal: the destination took nothing, and the source stays where it was.
       return try await refuse(item)
     }
-    guard let copy else { throw MailboxFailure.unavailable }
+    guard let copy, let mark = item.mark else { throw MailboxFailure.unavailable }
     try await target.settleCopy(copy, of: item.message)
+    try await target.settleImport(copy, mark: mark, in: folder)
     let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {

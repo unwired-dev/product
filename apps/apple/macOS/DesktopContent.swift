@@ -452,6 +452,7 @@ private struct DesktopSettings: View {
   @State private var search = ""
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
+  @State private var ruleEditor: RuleEditor?
   @State private var chosenProfile: String?
   @AppStorage("UnwiredMessageZoom") private var zoom = 100
   @AppStorage("UnwiredFitWideMessages") private var fitWide = true
@@ -759,7 +760,7 @@ private struct DesktopSettings: View {
             .init(
               id: profile.id, name: mail.profiles.name(profile.id),
               connections: mail.connections.filter { mail.profile($0) == profile.id })
-          }
+          }, editing: $ruleEditor
         ).id(ObjectIdentifier(mail.writing))
       } else if selection == "profiles" {
         profileGroups(mail)

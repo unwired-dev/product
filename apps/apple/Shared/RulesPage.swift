@@ -14,8 +14,9 @@
     let catalog: InterfaceCatalog
     let regular: Bool
     let profiles: [Profile]
-    // Owned here, so that what is typed survives a change between the sheet and the page.
-    @State private var editing: RuleEditor?
+    /// Owned above the regular and the compact layout, so that what is typed survives a change
+    /// between the two.
+    @Binding var editing: RuleEditor?
 
     var body: some View {
       VStack(alignment: .leading, spacing: regular ? MailSpacing.xl : MailSpacing.xxl) {
@@ -25,27 +26,34 @@
             title: profiles.count == 1
               ? catalog.text("settings.destinations.rules") : profile.name
           ) { rule in
-            editing = RuleEditor(rule, profile: profile.id)
+            editing = RuleEditor(
+              rule, profile: profile.id, model: writing.rules(profile.id))
           }
         }
       }
       #if os(iOS)
         .navigationDestination(item: presented(regular: false)) { editor in
           RuleEditorPage(
-            editor: editor, model: writing.rules(editor.profile), catalog: catalog,
+            editor: editor, catalog: catalog,
             profile: profiles.first { $0.id == editor.profile })
         }
       #endif
       .sheet(item: presented(regular: true)) { editor in
         RuleSheet(
-          editor: editor, model: writing.rules(editor.profile), catalog: catalog,
+          editor: editor, catalog: catalog,
           profile: profiles.first { $0.id == editor.profile })
       }
     }
 
     private func presented(regular: Bool) -> Binding<RuleEditor?> {
       Binding(
-        get: { regular == self.regular ? editing : nil },
+        get: {
+          // Another account has other rules.
+          guard regular == self.regular, let editing,
+            editing.model === writing.rules(editing.profile)
+          else { return nil }
+          return editing
+        },
         set: { if regular == self.regular { editing = $0 } })
     }
   }
@@ -230,6 +238,7 @@
     }
 
     let profile: String
+    let model: RuleSettings
     private let original: MailRule?
     private let rule: MailRule
     var name: String
@@ -242,9 +251,10 @@
     private(set) var failed = false
 
     /// Nil starts a new rule.
-    init(_ original: MailRule?, profile: String) {
+    init(_ original: MailRule?, profile: String, model: RuleSettings) {
       self.original = original
       self.profile = profile
+      self.model = model
       let rule = original ?? MailRule()
       self.rule = rule
       name = rule.name
@@ -299,7 +309,7 @@
       mailboxes = found
     }
 
-    func save(to model: RuleSettings) async -> Bool {
+    func save() async -> Bool {
       guard !saving, valid else { return false }
       saving = true
       failed = false
@@ -331,7 +341,6 @@
   /// The Mac and iPad editor. The iPad frame draws the Mac sheet 1.15 times larger.
   private struct RuleSheet: View {
     @Bindable var editor: RuleEditor
-    let model: RuleSettings
     let catalog: InterfaceCatalog
     let profile: RulesPage.Profile?
     @State private var height: CGFloat?
@@ -384,7 +393,7 @@
             .buttonStyle(EditorAction(colors: colors)).keyboardShortcut(.cancelAction)
             .disabled(editor.saving)
           Button(catalog.text("rules.save")) {
-            Task { if await editor.save(to: model) { dismiss() } }
+            Task { if await editor.save() { dismiss() } }
           }
           .buttonStyle(EditorAction(colors: colors, prominent: true))
           .keyboardShortcut(.defaultAction).disabled(!editor.valid || editor.saving)
@@ -519,6 +528,9 @@
           RoundedRectangle(cornerRadius: MailRadius.control)
             .strokeBorder(focused ? colors.accent : colors.separator, lineWidth: focused ? 2 : 1)
         }
+        #if os(iOS)
+          .touchTarget(height: 26 * scale).onTapGesture { focus = field }
+        #endif
     }
 
     private func popUp<Value: Hashable, Options: View>(
@@ -540,7 +552,11 @@
         .overlay {
           RoundedRectangle(cornerRadius: MailRadius.control).strokeBorder(colors.separator)
         }
-        .contentShape(.rect)
+        #if os(iOS)
+          .touchTarget(height: 26 * scale)
+        #else
+          .contentShape(.rect)
+        #endif
       }
       .menuIndicator(.hidden).buttonStyle(.plain)
       .accessibilityLabel(title).accessibilityValue(value)
@@ -671,7 +687,6 @@
       enum Detail: Hashable { case condition(UUID), action(UUID) }
 
       @Bindable var editor: RuleEditor
-      let model: RuleSettings
       let catalog: InterfaceCatalog
       let profile: RulesPage.Profile?
       @State private var detail: Detail?
@@ -712,7 +727,7 @@
           ToolbarItem(placement: .principal) { MobileAccountTitle(title) }
           ToolbarItem(placement: .confirmationAction) {
             Button(catalog.text("rules.save_iphone")) {
-              Task { if await editor.save(to: model) { dismiss() } }
+              Task { if await editor.save() { dismiss() } }
             }.disabled(!editor.valid || editor.saving)
           }
         }
@@ -808,6 +823,7 @@
       let id: UUID
       let catalog: InterfaceCatalog
       @FocusState private var focused: Bool
+      @Environment(\.dynamicTypeSize) private var typeSize
 
       var body: some View {
         // The line leaves the editor when it is removed behind this page.
@@ -831,9 +847,18 @@
             }
             Divider()
             SettingsRow(title: catalog.text("rules.value"), regular: false) {
-              TextField(catalog.text("rules.value"), text: $editor.conditions[index].value.value)
-                .multilineTextAlignment(.trailing).focused($focused)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
+              TextField(
+                catalog.text("rules.value"), text: $editor.conditions[index].value.value,
+                axis: typeSize.isAccessibilitySize ? .vertical : .horizontal
+              )
+              // Return adds a line to a vertical field. No condition has one.
+              .onChange(of: condition.value) {
+                guard condition.value.contains(where: \.isNewline) else { return }
+                editor.conditions[index].value.value.removeAll(where: \.isNewline)
+                focused = false
+              }
+              .multilineTextAlignment(.trailing).focused($focused)
+              .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
           }
           .onAppear { focused = condition.value.isEmpty }

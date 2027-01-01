@@ -88,6 +88,8 @@ struct ImapEnvelope: Sendable, Equatable {
   // Its List-Id fields, from which mail-core reads its mailing list; nil where the read left its
   // fields out.
   var listIds: [String]?
+  // Whether its From names more than `address`.
+  var severalSenders = false
 }
 
 // A message's Content-Type and Content-Disposition fields, unfolded, read without its body.
@@ -532,7 +534,8 @@ protocol ImapProvider: Sendable {
           \.address),
         messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
         references: info.references?.map(\.description) ?? [],
-        contentTypes: named("Content-Type"), listIds: fields ? named("List-Id") : nil)
+        contentTypes: named("Content-Type"), listIds: fields ? named("List-Id") : nil,
+        severalSenders: info.fromAddresses.count > 1)
     }
   }
 
@@ -687,6 +690,7 @@ extension RegistrationStore {
     if !envelope.references.isEmpty { reply["references"] = envelope.references }
     if !envelope.contentTypes.isEmpty { reply["contentTypes"] = envelope.contentTypes }
     if let listIds = envelope.listIds { reply["listIds"] = listIds }
+    if envelope.severalSenders { reply["severalSenders"] = true }
     return reply
   }
 

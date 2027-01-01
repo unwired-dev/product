@@ -15,7 +15,7 @@ import Observation
       guard connection.workers.count == 1, let worker = connection.workers.first else { return nil }
       let coverage = await worker.savedCoverage()
       // A rule skips a name that two folders share, so it is not offered.
-      folders = Dictionary(grouping: coverage.destinations.filter { $0.id != "INBOX" }, by: \.name)
+      folders = Dictionary(grouping: coverage.ruleFolders.filter { $0.id != "INBOX" }, by: \.name)
         .filter { $0.value.count == 1 }.keys
         .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
       labels = coverage.takesLabels ? folders : []

@@ -559,6 +559,7 @@
       @State private var refused: MailboxScope.Connection.ID?
     #endif
     @State private var query = ""
+    @State private var ruleEditor: RuleEditor?
     @State private var languageOverride = catalog.override
     @State private var trusted: [TrustedDeviceSummary]?
     @State private var rosterFailure: SessionFailure?
@@ -1574,7 +1575,7 @@
                     profiles: templateProfiles(account).map {
                       .init(
                         id: $0.id, name: $0.name, connections: scene?.connections(in: $0.id) ?? [])
-                    }
+                    }, editing: $ruleEditor
                   ).id(ObjectIdentifier(model))
                 }
               case .calendar: calendars(account)

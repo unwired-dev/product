@@ -136,6 +136,7 @@ struct IMAPReader: Sendable {
     let recipients: [String]
     let messageId, inReplyTo: String?
     let references, contentTypes, listIds: [String]?
+    let severalSenders: Bool?
 
     var validMessageID: String? { messageId.flatMap { isMessageID($0) ? $0 : nil } }
   }
