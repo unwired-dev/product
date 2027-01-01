@@ -116,7 +116,7 @@ or [unlocks with the Recovery Key](private-product-sync.md#recovering-with-the-r
 
 Create a native OAuth client for the hosts' shared bundle ID `dev.unwired.mail`
 in the protected Google project. Both hosts use Google's iOS/macOS SDK configuration,
-including the reversed client-ID URL scheme. Enable Gmail API and review the
+including the reversed client-ID URL scheme. Enable the Gmail and Google Calendar APIs and review the
 consent screen's restricted scope and test-user configuration. Do not provide a
 web client secret or send provider refresh credentials to Convex.
 
@@ -215,11 +215,12 @@ Google requirements below were checked on 2026-10-25.
 
 ### What the hosts request
 
-| Request                | Scopes                                                                                                                                                                                               | Google classification |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| Product Sign-In        | `email` and `profile`, which GoogleSignIn 10.0.0 adds to every sign-in, and the OpenID ID token                                                                                                      | Non-sensitive         |
-| Gmail mailbox consent  | The same sign-in plus `https://www.googleapis.com/auth/gmail.modify` (`RegistrationStore.gmailScope`)                                                                                                | Restricted            |
-| Gmail settings consent | Gmail mailbox consent plus `https://www.googleapis.com/auth/gmail.settings.basic` (`RegistrationStore.gmailSettingsScope`), only when the person edits [Out of Office](gmail-inbox.md#out-of-office) | Restricted            |
+| Request                | Scopes                                                                                                                                                                                                                                                                            | Google classification |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Product Sign-In        | `email` and `profile`, which GoogleSignIn 10.0.0 adds to every sign-in, and the OpenID ID token                                                                                                                                                                                   | Non-sensitive         |
+| Gmail mailbox consent  | The same sign-in plus `https://www.googleapis.com/auth/gmail.modify` (`RegistrationStore.gmailScope`)                                                                                                                                                                             | Restricted            |
+| Gmail settings consent | Gmail mailbox consent plus `https://www.googleapis.com/auth/gmail.settings.basic` (`RegistrationStore.gmailSettingsScope`), only when the person edits [Out of Office](gmail-inbox.md#out-of-office)                                                                              | Restricted            |
+| Calendar consent       | The same sign-in plus `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.events.readonly` (`RegistrationStore.calendarScopes`), only when the person chooses [Connect Calendar](google-calendar.md) in the Swift apps | Sensitive             |
 
 Google's consent screen lists these as `openid`, `.../auth/userinfo.email`,
 `.../auth/userinfo.profile` and `.../auth/gmail.modify`, the four scopes the
@@ -231,6 +232,12 @@ given to the same client earlier. Mailbox verification also accepts
 is a fifth scope that the verified production authorization does not list yet.
 Until the owner adds it to the consent screen and Google verifies it, each
 TestFlight archive's findings record reports it as an `unverified-google-scope`.
+
+The two read-only Calendar scopes ([#1703](https://github.com/unwired-dev/product/issues/1703))
+are not in the verified production authorization either. The testing project lists
+both. Do not release Connect Calendar outside the test users before the owner adds
+them to the production consent screen and Google verifies them. An archive of the
+Swift apps reports them the same way.
 
 `gmail.modify` is the narrowest single scope for the shipped behavior: reading
 metadata and bodies, history synchronization, archive, label, read state and

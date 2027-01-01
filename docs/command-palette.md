@@ -158,7 +158,9 @@ results never appear in the palette. The vocabulary lives in the
 
 - **Mac:** a command input stays visible in a bar at the top of each window,
   the Settings window and account page included.
-  Clicking it, or choosing View › Commands… (Command-K), opens the palette
+  The Calendar page has no input, as its approved frames show; the menu and Command-K open the
+  palette there.
+  Clicking the input, or choosing View › Commands… (Command-K), opens the palette
   beneath it without shifting the window's layout, with the query focused. Up and
   Down select a command and scroll it into view, Return runs it, Escape closes the palette or leaves the
   picker; the footer names these keys. The bar shows the Command-K shortcut.
@@ -172,8 +174,8 @@ results never appear in the palette. The vocabulary lives in the
   that window; command entry in other windows remains available.
 - **iPhone:** a downward swipe that starts on a screen header (the Inbox title in
   the navigation bar,
-  the Mailboxes title, the reader's subject line or the
-  Account page's title,
+  the Mailboxes title, the reader's subject line, or the
+  Account or Calendar page's title,
   which stay put while the content scrolls) opens the palette; swipes that start in the content scroll
   it as usual. The composer is a system sheet whose downward swipe asks to close it, so it offers no
   palette swipe, as the app's other sheets do not
@@ -198,7 +200,9 @@ results never appear in the palette. The vocabulary lives in the
   header, the composer's top bar and the Account page's title row, and at the
   top of a reader, Thread or composer that is loading, cannot open its storage
   or has no message or Draft to show, so one is on screen in every size class
-  (a composer sheet's loading or failed state shows none). A docked reply in the Swift client has
+  (a composer sheet's loading or failed state shows none). The regular-width Calendar page has
+  none either, as its approved frames show: a downward swipe on its month, that title's Open
+  Command Palette accessibility action and Command-K open the palette there. A docked reply in the Swift client has
   none of its own, as its frames show; the Inbox heading keeps its input. The
   [regular-width composer card](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
   places Commands between New Message and From, with Close first and Send

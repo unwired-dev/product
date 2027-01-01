@@ -1362,6 +1362,9 @@ time and the response address wrap to a second line under a short message.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.
+The [calendar test](../../apps/apple/Tests/PilotCalendarTests.swift) runs on iPhone and iPad.
+It opens an event from Calendar and returns to the Inbox, connects a first calendar, and signs in
+again for an expired one. `-CalendarFixture` chooses the [state](../google-calendar.md#checks).
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
@@ -1763,6 +1766,16 @@ When Sent confirms an earlier request, Swift saves its time on that chain's
 unknown retry as optional `predecessorSentAt`. Both runtimes use it for the
 14-day window after the original leaves Sent history. The retry stays available
 for Check Again.
+
+[Google calendars](../google-calendar.md) follow the mail layers.
+[CalendarAccess](../../native/private-inbox/Sources/PrivateInbox/CalendarAccess.swift)
+owns the grants inside the vault and returns only Google's answers.
+[CalendarLibrary](../../native/mail-client/Sources/MailEngine/Calendars/CalendarLibrary.swift)
+decodes them and keeps the cache. All windows of an account share one
+[Calendars](../../native/mail-client/Sources/MailPresentation/Calendars.swift), so
+they show one selection and run one read of the same days. Each window has its own
+`CalendarPage` for its Profile and day. While the calendar shows, the window treats
+its reader as covered, as for the Outbox.
 
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed

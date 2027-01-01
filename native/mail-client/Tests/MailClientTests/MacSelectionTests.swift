@@ -46,7 +46,7 @@
       var changes = 0
       let runtime: RefreshCoordinator
       private let suite = UUID().uuidString
-      private var observing: Task<Void, Never>?
+      private(set) var observing: Task<Void, Never>?
 
       init(mailboxes: Int = 0) async throws {
         gmails = (0..<mailboxes).map { _ in Gmail(count: 2) }
@@ -249,6 +249,8 @@
       await save.entered()
       let previous = inbox.model
       inbox.search("subject")
+      window.observing?.cancel()
+      await window.observing?.value
       let observing = Task { await inbox.observe() }
       defer { observing.cancel() }
       try await waitUntil { inbox.model.snapshot != nil }
@@ -867,11 +869,12 @@
       #expect(inbox.selectionCount == (commands == [.selectAll] ? 2 : nil))
     }
 
-    @Test func anotherFolderEndsSelecting() async throws {
+    @Test(arguments: [false, true])
+    func anotherViewEndsSelecting(calendar: Bool) async throws {
       let window = try await Window(mailboxes: 1)
       defer { window.close() }
       window.inbox.run(.selectAll)
-      window.inbox.run(.drafts)
+      if calendar { window.inbox.showCalendar() } else { window.inbox.run(.drafts) }
       #expect(window.inbox.model.selecting == nil && !window.inbox.allows(.archive))
       window.inbox.run(.allInboxes)
       #expect(window.inbox.selectionCount == nil)

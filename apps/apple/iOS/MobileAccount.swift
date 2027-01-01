@@ -568,6 +568,7 @@
     @State private var storagePage: StoragePage?
     /// Error Reporting is open, in Settings or from Welcome.
     @State private var reporting = false
+    @State private var managingCalendar = false
     @State private var signingIn = false
     #if PILOT_TESTING
       @State private var sampleStorage = ScenarioStorage.model()
@@ -605,6 +606,11 @@
               }.modifier(status)
                 .sheet(isPresented: $reporting) {
                   InstallationPrivacy(catalog: catalog, regular: regular)
+                }
+                .sheet(isPresented: $managingCalendar) {
+                  SetupPage(title: Page.calendar.title, catalog: catalog, regular: regular) {
+                    calendars(account)
+                  }
                 }
             }
         } else {
@@ -752,6 +758,9 @@
         .navigationDestination(isPresented: $reporting[while: signedOut || settingUp]) {
           Observed { installationPrivacy(signedOut: signedOut) }
         }
+        .navigationDestination(isPresented: $managingCalendar[while: settingUp]) {
+          if case .account(let account) = state { Observed { installationCalendar(account) } }
+        }
     }
 
     @ViewBuilder private var root: some View {
@@ -896,6 +905,31 @@
       }.buttonStyle(.plain)
     }
 
+    /// A Calendar grant outlives the last mailbox, and Settings opens only with one.
+    @ViewBuilder private func setupCalendar(_ account: AccountSession) -> some View {
+      if account.lastMailboxRemoved {
+        Button {
+          managingCalendar = true
+        } label: {
+          Text(Page.calendar.title).foregroundStyle(colors.ink)
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+      }
+    }
+
+    /// Calendar before Settings has a Product Account's pages.
+    private func installationCalendar(_ account: AccountSession) -> some View {
+      let title = Page.calendar.title
+      return ScrollView {
+        VStack(alignment: .leading, spacing: 24) { calendars(account) }.font(bodyFont)
+          .padding(.horizontal, 16).padding(.top, 21).padding(.bottom, 24)
+      }
+      .background(colors.content.ignoresSafeArea())
+      .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
+    }
+
     /// Privacy & Data before Settings has a Product Account's pages.
     @ViewBuilder private func installationPrivacy(signedOut: Bool) -> some View {
       let title = Page.privacy.title
@@ -971,7 +1005,8 @@
         let provider: ProductProvider = pending ? .google : .apple
         let account = AccountSession(
           id: "pilot", provider: provider, providers: [.apple, .google],
-          pendingDevice: pending, mailboxes: mailboxes, setupReason: nil)
+          pendingDevice: pending, mailboxes: mailboxes, lastMailboxRemoved: mode == "removed",
+          setupReason: nil)
         return MobileAccount(
           state: mode == "signin" ? .signedOut(nil) : .account(account),
           firstMailbox: { _ in }, retry: retry)
@@ -1199,7 +1234,8 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, reading, signatures, templates, notifications, appearance,
+      case account, mailboxes, profiles, reading, calendar, signatures, templates, notifications,
+        appearance,
         privacy, language
       var title: String { text("settings.destinations." + rawValue) }
       var icon: String {
@@ -1208,6 +1244,7 @@
         case .mailboxes: "at"
         case .profiles: "person.crop.rectangle.stack"
         case .reading: "text.book.closed"
+        case .calendar: "calendar"
         case .signatures: "signature"
         case .templates: "doc.on.doc"
         case .appearance: "paintbrush"
@@ -1433,7 +1470,7 @@
 
     private func destinations(_ account: AccountSession) -> some View {
       let sections: [(String, [Page])] = [
-        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading]),
+        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading, .calendar]),
         ("composing", [.signatures, .templates]),
         ("automation", [.notifications]),
         ("application", [.appearance, .language, .privacy]),
@@ -1518,6 +1555,7 @@
                   profiles: templateProfiles(account)
                 ).id(ObjectIdentifier(model))
               }
+            case .calendar: calendars(account)
             case .reading:
               #if REGISTRATION
                 let model = session.markReadSettings(for: account.account)
@@ -1574,6 +1612,38 @@
         return session.writingSettings(for: account.account, adapter: adapter)
       #else
         return sampleWriting
+      #endif
+    }
+
+    @ViewBuilder private func calendars(_ account: AccountSession) -> some View {
+      #if REGISTRATION
+        let calendars = session.calendars(for: account.account)
+        // Mailboxes that need sign-in have no window, and still belong to their Profile. Nil when
+        // that cannot be read.
+        let assigned = session.adapter.flatMap { adapter in
+          try? account.mailboxes.map { try adapter.assignedProfile($0.id) }
+        }
+      #else
+        let calendars: Calendars? = MobileWindow.calendars
+        let assigned = scene?.openProfiles
+      #endif
+      if let calendars {
+        CalendarSettings(
+          calendars: calendars,
+          profiles: templateProfiles(account).map {
+            .init(
+              id: $0.id, name: $0.name, address: scene?.calendarAddress(in: $0.id),
+              opens: assigned?.contains($0.id) != false)
+          }, catalog: catalog, regular: regular, present: signInCalendar)
+      }
+    }
+
+    private func signInCalendar(_ signIn: @MainActor () async throws -> Void) async throws {
+      #if REGISTRATION
+        guard let window = anchor.window else { throw SessionFailure.unavailable }
+        try await session.perform(in: window) { _ in try await signIn() }
+      #else
+        try await signIn()
       #endif
     }
 
@@ -2373,6 +2443,7 @@
             if first {
               // Its touch target must not make the framed row taller.
               setupPrivacy.padding(.vertical, -6)
+              setupCalendar(account).padding(.vertical, -6).padding(.leading, MailSpacing.s)
               Spacer(minLength: 0)
               quiet(text("common.cancel")) { signingOut = true }.modifier(signOutDialog)
             }
@@ -2387,6 +2458,7 @@
           .font(.subheadline).padding(.top, 7)
           .frame(maxWidth: .infinity, alignment: .trailing)
         } else if first {
+          setupCalendar(account)
           setupPrivacy
         }
       }.tint(colors.ink)

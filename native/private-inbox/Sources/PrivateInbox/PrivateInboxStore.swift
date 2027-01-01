@@ -93,6 +93,7 @@ public final class PrivateInboxStore: Sendable {
     "dev.unwired.private-inbox.window-places.v1".utf8)
   private let savedSearchesAssociatedData = Data(
     "dev.unwired.private-inbox.saved-searches.v1".utf8)
+  private let calendarsAssociatedData = Data("dev.unwired.private-inbox.calendars.v1".utf8)
   private let recentSearchesAssociatedData = Data(
     "dev.unwired.private-inbox.recent-searches.v1".utf8)
   static let outgoingContentLimit = 100 * 1024 * 1024
@@ -532,7 +533,7 @@ public final class PrivateInboxStore: Sendable {
       "send-reminders.enc", "blocked-senders.enc", "inbox-preferences.enc",
       "reading-preferences.enc", "compose-preferences.enc", "pins.enc",
       "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
-      "recent-searches.enc", "mailbox.enc", "mailboxes", "bodies",
+      "recent-searches.enc", "calendars.enc", "mailbox.enc", "mailboxes", "bodies",
     ] {
       guard !FileManager.default.fileExists(atPath: directory.appending(path: name).path)
       else { throw PrivateInboxError.unavailable }
@@ -767,6 +768,25 @@ public final class PrivateInboxStore: Sendable {
   {
     try commitDocument(
       "recent-searches.enc", authenticating: recentSearchesAssociatedData, owner: owner,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  // The calendars and events read for the account's calendar grants. They never leave this device.
+  // They only repeat what Google holds, so a damaged document is removed and read again.
+  func openCalendarDocument(owner: String) throws -> (revision: Int, document: String?) {
+    let file = "calendars.enc"
+    do {
+      return try openDocument(file, authenticating: calendarsAssociatedData, owner: owner)
+    } catch PrivateInboxError.invalidStore {
+      try transaction { try removeURLs([directory.appending(path: file)]) }
+      return (0, nil)
+    }
+  }
+
+  func commitCalendarDocument(owner: String, expectedRevision: Int, document: String) throws -> Int
+  {
+    try commitDocument(
+      "calendars.enc", authenticating: calendarsAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
   }
 
@@ -1094,8 +1114,8 @@ public final class PrivateInboxStore: Sendable {
   // Every connection's cache, bodies and Downloaded Attachments, including the cache written
   // before connections, and the account's Drafts, their assets, its composer recovery records, its
   // Mail Templates, Send Reminders, Blocked Senders, Inbox preferences, Pins, sent unsubscribe
-  // requests, window places, Saved Searches and recent searches: everything an account purge removes
-  // from this store.
+  // requests, window places, Saved Searches, recent searches and calendars: everything an account purge
+  // removes from this store.
   public func removeMailboxes() throws {
     try unlockedTransaction {
       try removeURLs(
@@ -1104,7 +1124,7 @@ public final class PrivateInboxStore: Sendable {
           "composer-forgotten", "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
           "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
-          "recent-searches.enc",
+          "recent-searches.enc", "calendars.enc",
         ].map { directory.appending(path: $0) } + [attachments, mailExportStaging])
     }
   }

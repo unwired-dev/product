@@ -255,14 +255,27 @@
   struct InstallationPrivacy: View {
     let catalog: InterfaceCatalog
     let regular: Bool
+
+    var body: some View {
+      SetupPage(
+        title: catalog.text("settings.destinations.privacy"), catalog: catalog, regular: regular
+      ) { ReportingPage(catalog: catalog, regular: regular) }
+    }
+  }
+
+  /// A page of Settings over a setup step.
+  struct SetupPage<Content: View>: View {
+    let title: String
+    let catalog: InterfaceCatalog
+    let regular: Bool
+    @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
     private let colors = AccountColors()
 
     var body: some View {
-      let title = catalog.text("settings.destinations.privacy")
       NavigationStack {
         ScrollView {
-          ReportingPage(catalog: catalog, regular: regular)
+          VStack(alignment: .leading, spacing: regular ? 20.7 : 24) { content }
             .font(regular ? .subheadline : .body).padding(16)
         }
         .background(colors.content.ignoresSafeArea())
