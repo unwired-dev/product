@@ -390,7 +390,7 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   event's identifier is recorded before the calendar saves the event, so an addition that was
   interrupted is found and not repeated. Records that cannot be read, such as those of a newer
   version, show no section and add nothing. The same holds while the calendar account that has the
-  event is turned off or removed from the device, and when a calendar server replaced the event's
+  event is turned off or removed from the device, also right after the event was saved, and when a calendar server replaced the event's
   identifier, the calendar it was added to no longer has it, and several others have a copy. A
   message that stayed open while its mailbox was removed, connected again or moved to another Mail
   Profile adds nothing.

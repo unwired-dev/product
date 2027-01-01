@@ -32,6 +32,9 @@ public actor InvitationCalendar {
     case added(to: DeviceCalendar, event: DeviceEvent.ID, meeting: Double?, here: Bool)
   }
 
+  /// The calendar saved the event, but nothing tells whether it is still there. Its record stays.
+  public struct Unverified: Error {}
+
   private let device: any DeviceCalendarOperations
   private let store: any InvitationEventStore
   private var last: Task<Place, any Error>?
@@ -99,12 +102,12 @@ public actor InvitationCalendar {
       let context = reader.context
     else { throw DeviceCalendarFailure.notSaved }
     guard await device.access() == .on else { throw DeviceCalendarFailure.accessOff }
-    let saved = try await located(invitation, at: context)
-    if let place = try await held(invitation, in: reader, among: saved) { return place }
+    let records = try await located(invitation, at: context)
+    if let place = try await held(invitation, in: reader, among: records) { return place }
 
     var skipped: Set<Double> = []
     if let starts = invitation.weeklyStarts {
-      for record in saved.values.flatMap(\.records) where record.shares(invitation) {
+      for record in records.values.flatMap(\.records) where record.shares(invitation) {
         if let meeting = record.recurrence, starts.contains(meeting),
           try await device.calendar(of: record.event, meeting: nil) != nil
         {
@@ -113,7 +116,7 @@ public actor InvitationCalendar {
       }
     }
     let mailbox = context.scope.connection.id.rawValue
-    let own = saved[mailbox] ?? (revision: 0, records: [])
+    let own = records[mailbox] ?? (revision: 0, records: [])
     // The calendar no longer has an earlier event of this meeting, or `held` had found it.
     let others = own.records.filter {
       !$0.shares(invitation) || $0.recurrence != invitation.recurrence
@@ -154,19 +157,20 @@ public actor InvitationCalendar {
       await forget()
       throw error
     }
+    func saved() async throws -> DeviceCalendar? {
+      do { return try await device.calendar(of: event, meeting: nil) } catch { throw Unverified() }
+    }
     do {
       _ = try await record(event, expected: revision)
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
       try? await device.remove(event)
-      if try await device.calendar(of: event, meeting: nil) == nil {
+      if try await saved() == nil {
         await forget()
         throw error
       }
     }
-    guard let place = try await device.calendar(of: event, meeting: nil) else {
-      throw DeviceCalendarFailure.notSaved
-    }
+    guard let place = try await saved() else { throw DeviceCalendarFailure.notSaved }
     return .added(to: place, event: event, meeting: nil, here: true)
   }
 

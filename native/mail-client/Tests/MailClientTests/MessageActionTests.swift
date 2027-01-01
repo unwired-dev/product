@@ -4038,6 +4038,34 @@ func anAdditionSaysNothingOnceAnotherMessageIsOpen() async throws {
   #expect(addition.choice == nil && spoken.isEmpty)
 }
 
+/// The calendar account can be turned off after the calendar saved the event.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aSavedEventThatCannotBeFoundIsNotCalledUnsaved(refused: Bool) async throws {
+  let (reader, scene, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = EndingInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  var spoken = [String]()
+  let addition = InvitationAddition { spoken.append($0) }
+  await addition.begin(reader, in: calendar, for: scene)
+  let adding = Task { await addition.add(reader, in: calendar, for: scene) }
+  defer { Task { await store.end() } }
+  try await waitUntil { await !device.events.isEmpty }
+  let event = try #require(await device.events.first?.key)
+  await device.lose(event)
+  if refused { await store.saved.refuse(after: 0) }
+  await store.end()
+  await adding.value
+  #expect(addition.state == nil && !addition.busy && spoken.isEmpty)
+
+  await device.find(event)
+  await addition.refresh(reader, in: calendar, for: scene)
+  #expect(addition.state == .place(try await calendar.place(of: reader)))
+  #expect(await device.events.count == (refused ? 0 : 1))
+  #expect((addition.state == .place(.nowhere)) == refused)
+}
+
 /// The card can be read before another device's answer to a newer version arrives. An answer that
 /// cannot be read can be one.
 @Test(

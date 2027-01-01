@@ -149,6 +149,11 @@ extension EnvironmentValues {
         return .place(.accessOff)
       } catch DeviceCalendarFailure.calendarUnavailable {
         return .unavailable(calendar: chosen.title)
+      } catch is InvitationCalendar.Unverified {
+        // The card can neither claim the event nor say that nothing was added.
+        self.state = nil
+        self.changed = true
+        return nil
       } catch {
         self.refused = chosen
         return .failed(error as? DeviceCalendarFailure == .notSaved ? .unsaved : .unfinished)

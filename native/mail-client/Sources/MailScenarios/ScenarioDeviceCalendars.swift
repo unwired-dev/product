@@ -107,6 +107,9 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   /// Nothing tells where the event is now, such as while its calendar account is turned off.
   public func lose(_ event: DeviceEvent.ID) { lost.insert(event) }
 
+  /// The calendar account is turned on again.
+  public func find(_ event: DeviceEvent.ID) { lost.remove(event) }
+
   public func calendar(of event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
     -> DeviceCalendar?
   {
