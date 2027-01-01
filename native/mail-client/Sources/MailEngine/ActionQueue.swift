@@ -335,3 +335,14 @@ actor ActionQueue {
     try await line.run { try await worker.drain(recovery) }
   }
 }
+
+extension [Pending] {
+  /// Whether the message moves again after the change `id`, which leaves the queue once it is sent.
+  /// The change's own Undo does not count.
+  func moves(_ message: String, after id: UUID) -> Bool {
+    let later = firstIndex { $0.id == id }.map { self[($0 + 1)...] } ?? self[...]
+    return later.contains {
+      $0.message.id == message && $0.action.destination != nil && $0.undoes != id
+    }
+  }
+}

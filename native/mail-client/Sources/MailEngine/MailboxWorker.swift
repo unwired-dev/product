@@ -1122,12 +1122,16 @@ public actor MailboxWorker {
     }
     if quiet { return nil }
     undoable[inbox.undo] = nil
+    // Another window can have changed the messages while this change waited for a lost reply.
+    let pending = published?.pending ?? []
     if change.destination != nil {
       // A newer move supersedes a grouped restore if any of its messages moved again.
+      let newer = Set(pending.drop { $0.id != queued.last }.dropFirst().map(\.id))
       let moved = Set(rows.map { $0.message.id })
       let relocations = published?.imap?.relocations
       undoable = undoable.filter { _, receipt in
         !receipt.items.contains { item in
+          if newer.contains(item.id) { return false }
           if moved.contains(item.message.id) { return true }
           guard let target = relocations?.last(where: { $0.from == item.message.id })?.to else {
             return false
@@ -1147,23 +1151,11 @@ public actor MailboxWorker {
       for id in queued { changeOrigins[id] = origin }
     }
     guard items.count == rows.count, windows[inbox.id] != nil || inbox.undo != inbox.id,
-      !movesAgain(rows, after: queued)
+      !zip(rows, queued).contains(where: { pending.moves($0.message.id, after: $1) })
     else { return nil }
     let receipt = Undo(items: items, spam: reported)
     undoable[inbox.undo] = receipt
     return receipt
-  }
-
-  /// Whether another window moved one of the messages while this change waited for its reply. The
-  /// newer move is still queued behind it.
-  private func movesAgain(_ rows: [Row], after queued: [UUID]) -> Bool {
-    let messages = Set(rows.map { $0.message.id }), last = queued.last
-    if let pending = published?.imap?.pending {
-      return pending.drop { UUID(uuidString: $0.id) != last }.dropFirst()
-        .contains { $0.action.destination != nil && messages.contains($0.message.id) }
-    }
-    return (published?.pending ?? []).drop { $0.id != last }.dropFirst()
-      .contains { $0.action.destination != nil && messages.contains($0.message.id) }
   }
 
   /// The person chose Mark as Read while the message's automatic read is still being sent. If the
@@ -1203,7 +1195,10 @@ public actor MailboxWorker {
       let current = undoable[inbox.undo], current.id == undo.id,
       !undoInFlight.contains(undo.id)
     else { return false }
-    return current.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
+    return current.items.allSatisfy {
+      state.imap?.permits($0.id, original: $0.message) != false
+        && !(state.pending ?? []).moves($0.message.id, after: $0.id)
+    }
   }
 
   /// Returns how many messages it reverses. `report` hears of a permanent refusal, which can arrive
@@ -1234,6 +1229,10 @@ public actor MailboxWorker {
         state = current.snapshot()
       } else {
         var pending = state.pending ?? []
+        // A newer move can be saved before its window hears of it and ends this Undo.
+        guard !undo.items.contains(where: { pending.moves($0.message.id, after: $0.id) }) else {
+          throw MailboxFailure.invalidated
+        }
         for item in undo.items {
           try state.validate(item.message)
           if let index = pending.firstIndex(where: {

@@ -124,7 +124,7 @@ import SwiftUI
   }
 
   /// The composer shows why Send refused the Draft. Until then, opening it tries again.
-  public func explained(_ draft: Draft) { unexplained[draft.id] = nil }
+  public func explained(_ draft: Draft.ID) { unexplained[draft] = nil }
 
   /// Drafts that need attention come first, each group with its newest edit first.
   var groups: (attention: [Draft], others: [Draft]) {
@@ -248,6 +248,7 @@ import SwiftUI
           if folder == .outbox, selection == entry.id { selection = next.id }
         case .failure(let reason):
           changed = false
+          unexplained[draft.id] = (draft, reason)
           openRefused(draft, reason)
         }
       case .delete:

@@ -192,7 +192,7 @@ import SwiftUI
         do {
           try await self.openDraft(.existing(draft))
           self.composer?.explainRefusedSend(reason)
-          outgoing?.explained(draft)
+          outgoing?.explained(draft.id)
         } catch { self.showFailure() }
       }
     }

@@ -339,8 +339,12 @@
       #expect(inbox.model.snapshot?.rows.count == 5)
     }
 
-    // Another window deletes one of the messages while the reply is missing. Undo would return it.
-    @Test func aNewerMoveEndsTheUndoOfAChangeWhoseReplyWasLost() async throws {
+    // Another window moves one of the messages while the reply is missing. Undo would return it.
+    // Spam has its own Undo, which stays.
+    @Test(arguments: [SearchCoordinator.Action.trash, .spam])
+    func aNewerMoveEndsTheUndoOfAChangeWhoseReplyWasLost(newer: SearchCoordinator.Action)
+      async throws
+    {
       let gmail = Gmail(count: 2), worker = await gmail.worker()
       try await worker.refresh()
       let list = try SearchCoordinator(
@@ -353,12 +357,37 @@
         await gmail.duringRead {
           _ = try? await other.project(.pins, pins: [rows[0].pin])
           try? await other.select([rows[0].id])
-          _ = try? await other.apply(.trash)
+          _ = try? await other.apply(newer)
         }
       }
       let outcome = try await list.apply(.archive, to: rows) { _ in }
       #expect(await worker.savedCoverage().pending == 3)
       #expect(outcome.changed == 2 && outcome.failures.isEmpty && !outcome.hasUndo)
+      let kept = try? await other.undo()
+      #expect(kept?.changed == (newer == .spam ? 1 : nil))
+      #expect(await worker.savedCoverage().pending == (newer == .spam ? 2 : 3))
+      await list.close()
+      await other.close()
+    }
+
+    // The other window's move is saved, but that window does not know it yet.
+    @Test func undoYieldsToANewerMoveWhoseReplyWasLost() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let rows = try await list.project(.inboxes).rows
+      #expect(try await list.apply(.archive, to: rows) { _ in }.hasUndo)
+      _ = try await other.project(.pins, pins: [rows[0].pin])
+      try await other.select([rows[0].id])
+      await gmail.loseCommitReply()
+      await gmail.duringCommit {
+        await gmail.duringRead { _ = try? await list.undo() }
+      }
+      #expect(try await other.apply(.trash).changed == 1)
+      #expect(await worker.savedCoverage().pending == 3)
       await list.close()
       await other.close()
     }
@@ -567,7 +596,7 @@
       // The composer can fail to open, so the reason stays until it was shown.
       outgoing.open(other)
       #expect(window.refused.dropFirst() == [other, other] && window.opened.isEmpty)
-      outgoing.explained(other)
+      outgoing.explained(other.id)
       outgoing.open(other)
       #expect(window.refused.count == 3 && window.opened == [other])
     }
