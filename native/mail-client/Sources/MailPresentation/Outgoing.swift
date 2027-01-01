@@ -48,6 +48,7 @@ import SwiftUI
       guard folder != oldValue else { return }
       selection = nil
       selecting = nil
+      held = nil
       picks += 1
       partial = nil
       emptied = false
@@ -58,6 +59,8 @@ import SwiftUI
   var selection: Draft.ID?
   /// The Drafts or messages a person picks on the Mac for one action, or nil outside selecting.
   private(set) var selecting: ListSelection<Draft.ID>?
+  /// The picked ones while the list cannot be read. The next read picks those still there again.
+  @ObservationIgnored private var held: ListSelection<Draft.ID>?
   /// Tells an action that waited whether the person has picked anything else meanwhile.
   @ObservationIgnored private var picks = 0
   /// The picked Drafts as the person saw them.
@@ -168,6 +171,13 @@ import SwiftUI
       }
       failed = false
       settled = true
+      if let held, !held.chosen.isDisjoint(with: listed) {
+        selecting = held
+        for draft in drafts where held.chosen.contains(draft.id) && seen[draft.id] == nil {
+          seen[draft.id] = draft
+        }
+      }
+      held = nil
       keepSelection()
     } catch {
       guard generation == request, !Task.isCancelled else { return }
@@ -177,6 +187,7 @@ import SwiftUI
       nextReminder = nil
       entries = []
       refusal = nil
+      held = selecting ?? held
       selecting = nil
       failed = true
       settled = true
@@ -281,6 +292,7 @@ import SwiftUI
       picks += 1
       selection = nil
       partial = nil
+      held = nil
       selecting = next
     }
 
@@ -318,7 +330,7 @@ import SwiftUI
         let changed = await changes(action, on: entry)
         // A new attempt can keep the ID of the one it repeats.
         if picks == picked {
-          leave(changed ? [] : Set(entries.map(\.id)).intersection([entry.id]))
+          leave(changed ? [] : [entry.id])
         }
         // An edited message opens in the composer instead.
         if changed, action != .edit {
@@ -390,12 +402,14 @@ import SwiftUI
         picked: picked)
     }
 
-    /// Ends selecting, or picks the ones left again, which a failed read of the list had dropped.
-    private func leave(_ left: Set<Draft.ID>) {
-      guard !left.isEmpty else { return selecting = nil }
-      var next = selecting ?? ListSelection()
+    /// Ends selecting, or picks the ones left again. While the list cannot be read, they wait.
+    @discardableResult private func leave(_ left: Set<Draft.ID>) -> Set<Draft.ID> {
+      let left = failed ? left : left.intersection(listed)
+      var next = selecting ?? held ?? ListSelection()
       next.selectAll(Array(left))
-      selecting = next
+      let kept = left.isEmpty ? nil : next
+      if failed { held = kept } else { selecting = kept }
+      return left
     }
 
     /// Ends selecting, or keeps the ones left picked to say so. A selection made meanwhile stays.
@@ -404,12 +418,9 @@ import SwiftUI
       picked: Int
     ) async {
       await reload()
-      let left = picks == picked ? left.intersection(listed) : []
-      if picks == picked {
-        leave(left)
-        // The pane says that these stayed, so the next Delete is for what they are now.
-        for draft in drafts where left.contains(draft.id) { seen[draft.id] = draft }
-      }
+      let left = picks == picked ? leave(left) : []
+      // The pane says that these stayed, so the next Delete is for what they are now.
+      for id in left { seen[id] = drafts.first { $0.id == id } }
       if changed < count {
         partial = Partial(
           folder: folder, action: action, changed: changed, count: count, left: left)

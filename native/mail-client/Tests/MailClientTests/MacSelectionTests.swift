@@ -126,6 +126,21 @@
         }
       }
 
+      /// The list cannot be read once the next action ends, until `readable()`.
+      func failReadsAfterAction(started: Bool = false) {
+        vault.beforeRead = { [weak self] in
+          guard let self else { return }
+          let works = !outgoing.working.isEmpty
+          failReadsAfterAction(started: started || works)
+          if started && !works { throw DraftFailure.unavailable }
+        }
+      }
+
+      func readable() async {
+        vault.beforeRead = nil
+        await outgoing.reload()
+      }
+
       func pickAll(_ command: MacInbox.Command) {
         inbox.run(.selectAll)
         inbox.run(command)
@@ -486,6 +501,37 @@
       #expect(inbox.selectionCount == 3)
     }
 
+    // The Pins list drops the unpinned Threads, which must not end what was picked meanwhile.
+    @Test func anUnpinThatWaitedLeavesALaterSelectionInPins() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox, save = Gate()
+      defer { save.open() }
+      let vault = Pins(try #require(inbox.model.snapshot?.rows.first).pin.scope.account)
+      inbox.collections = MailCollections(
+        vault, profile: "personal", workers: inbox.connections.flatMap(\.workers))
+      inbox.pinsChanged = { Task { await inbox.refreshCollections() } }
+      await inbox.refreshCollections()
+      window.pickAll(.pin)
+      try await waitUntil { inbox.model.snapshot?.rows.allSatisfy(inbox.isPinned) == true }
+      inbox.go(.pins)
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { inbox.model.snapshot?.rows.count == 3 && inbox.allows(.pin) == false }
+      let ids = inbox.model.selectable
+      inbox.run(.selectMessages)
+      for id in ids.prefix(2) { inbox.model.toggle(id, extending: false) }
+      vault.duringSave = { try? await save.hold() }
+      inbox.run(.pin)
+      await save.entered()
+      inbox.run(.clearSelection)
+      inbox.run(.selectMessages)
+      inbox.model.toggle(ids[2], extending: false)
+      save.open()
+      try await waitUntil { inbox.model.snapshot?.rows.map(\.id) == [ids[2]] }
+      #expect(inbox.selectedIDs == [ids[2]])
+    }
+
     // Gmail's Trash cannot give these back to the Archive, so the toast has no Undo.
     @Test func deletingFromTheArchiveSaysSo() async throws {
       let window = try await Window(mailboxes: 1)
@@ -624,7 +670,8 @@
       #expect(window.inbox.selectionCount == nil)
     }
 
-    @Test func draftsAreDeletedTogetherOnceConfirmed() async throws {
+    @Test(arguments: [false, true])
+    func draftsAreDeletedTogetherOnceConfirmed(unread: Bool) async throws {
       let window = try await Window()
       defer { window.close() }
       let store = DraftRepository(window.vault)
@@ -639,6 +686,7 @@
       await window.show(.drafts)
       let inbox = window.inbox, outgoing = window.outgoing
       #expect(!inbox.allows(.deleteSelected) && !inbox.allows(.archive))
+      #expect(!inbox.allows(inbox.deleteKey))
       window.confirms = false
       window.pickAll(.deleteSelected)
       try await waitUntil { window.questions.count == 1 && inbox.allows(.deleteSelected) }
@@ -658,12 +706,20 @@
         edited, base: drafts[2], profile: "personal", consuming: { nil }, policy: .allowAdoption)
       await outgoing.reload()
       #expect(outgoing.selecting?.chosen.count == 3)
+      if unread { window.failReadsAfterAction() }
       inbox.run(.deleteSelected)
+      if unread {
+        try await waitUntil { outgoing.failed && outgoing.partial != nil }
+        #expect(outgoing.selecting == nil)
+        await window.readable()
+      }
       try await waitUntil { outgoing.drafts.count == 1 && outgoing.partialText != nil }
       #expect(outgoing.partialText == "Deleted 2 of 3 drafts")
       #expect(outgoing.selecting?.chosen == [drafts[2].id])
       #expect(outgoing.selectedDetail == "Couldn’t delete this draft. It’s still in Drafts.")
-      inbox.run(.deleteSelected)
+      // The Delete key presses the pane's Delete, which the reader's toolbar does not offer.
+      #expect(!inbox.allows(.delete) && inbox.allows(inbox.deleteKey))
+      inbox.run(inbox.deleteKey)
       try await waitUntil { outgoing.drafts.isEmpty && outgoing.selecting == nil }
       #expect(window.questions.count == 3)
     }
@@ -936,9 +992,12 @@
         outgoing.selectedDetail == "Couldn’t delete this message. It’s still in the Outbox.")
     }
 
-    // The list fails to load while the question is open, and loads again with what is left.
-    @Test(arguments: [(1, 0), (2, 0), (2, 1)])
-    func aFailedReadMeanwhileKeepsWhatIsLeftPicked(count: Int, deleted: Int) async throws {
+    // The list fails to load while the question is open, and also after the action when `last`.
+    @Test(arguments: [(1, 0), (2, 0), (2, 1)], [false, true])
+    func aFailedReadMeanwhileKeepsWhatIsLeftPicked(
+      _ messages: (count: Int, deleted: Int), last: Bool
+    ) async throws {
+      let (count, deleted) = messages
       let window = try await Window()
       defer { window.close() }
       try await window.send(["One", "Two"].suffix(count), .tooLarge)
@@ -953,14 +1012,24 @@
         window.vault.beforeRead = { throw DraftFailure.unavailable }
         await outgoing.reload()
         #expect(outgoing.failed && outgoing.selecting == nil)
+        if last {
+          // The list loads again first, so that only the read after the action fails it.
+          await outgoing.reload()
+          window.failReadsAfterAction()
+        }
         return true
       }
       window.pickAll(.deleteSelected)
-      try await waitUntil { outgoing.working.isEmpty && writes == count && !outgoing.failed }
+      try await waitUntil { outgoing.working.isEmpty && writes == count && outgoing.failed == last }
+      if last {
+        #expect(outgoing.selecting == nil)
+        await window.readable()
+      }
       #expect(outgoing.entries.count == count - deleted)
       #expect(outgoing.selecting?.chosen == Set(outgoing.entries.map(\.id)))
       if count == 1 {
-        #expect(outgoing.refusedText != nil)
+        // The toast ends once the Outbox cannot be read.
+        #expect((outgoing.refusedText == nil) == last)
       } else {
         #expect(outgoing.partialText == (deleted == 0 ? nil : "Deleted 1 of 2 messages"))
         #expect(outgoing.selectedDetail?.hasPrefix("Couldn’t delete") == true)

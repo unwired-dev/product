@@ -322,6 +322,10 @@
       guard outgoing?.folder == nil else { return [] }
       return model.selecting == nil ? [model.selected].compactMap(\.self) : model.chosen
     }
+    /// What the Delete key does. In Drafts and the Outbox only the selection pane offers Delete.
+    public var deleteKey: Command {
+      outgoing?.folder != nil && outgoing?.selecting != nil ? .deleteSelected : .delete
+    }
     public var hasUnread: Bool { targets.contains(where: \.message.unread) }
     /// Whether every target's Thread is pinned, so that Pin unpins them.
     public var pinned: Bool { !targets.isEmpty && targets.allSatisfy(isPinned) }
@@ -357,8 +361,9 @@
       guard let updated, updated != pins else { return }
       let first = pins == nil
       pins = updated
-      // A restored selection waits for the first Pins.
-      if usesPins { reload(keepingPending: first) }
+      guard usesPins else { return }
+      // A restored selection waits for the first Pins. Later ones keep what is open or picked.
+      if first { reload(keepingPending: true) } else { await model.pinsChanged() }
     }
 
     /// Pins and a Saved Search over Pins list the window's pinned Threads.
@@ -595,7 +600,8 @@
         text = [saved.query, query].filter { !$0.isEmpty }.joined(separator: " ")
       }
       await current.observe(
-        profile: profile, view: destination.selection, pins: { [pins] in pins ?? [] }, query: text,
+        profile: profile, view: destination.selection, pins: { [weak self] in self?.pins ?? [] },
+        query: text,
         initialPages: pending?.pages ?? 0, observeRecovery: true, automatic: reopened
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.

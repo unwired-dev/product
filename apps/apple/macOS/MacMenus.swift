@@ -294,6 +294,10 @@ extension UnwiredMac: NSMenuItemValidation {
     }
   }
 
+  private func action(_ name: String) -> MacInbox.Command? {
+    name == "delete" ? key?.inbox?.deleteKey : MacInbox.Command(rawValue: name)
+  }
+
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     let name = item.representedObject as? String
     // Setup has text fields too.
@@ -316,7 +320,7 @@ extension UnwiredMac: NSMenuItemValidation {
     case "undo" where editing: return NSApp.target(forAction: Selector(("undo:"))) != nil
     case "newMessage" where key?.kind != .inbox: return inboxes.first?.blocked != true
     default:
-      guard let action = MacInbox.Command(rawValue: name), let key,
+      guard let action = action(name), let key,
         item.keyEquivalentModifierMask.contains(.command) || (!editing && !key.palette)
       else { return false }
       return key.allows(action)
@@ -344,7 +348,7 @@ extension UnwiredMac: NSMenuItemValidation {
     case "undo" where editing: NSApp.sendAction(Selector(("undo:")), to: nil, from: item)
     case "newMessage" where key?.kind != .inbox: showInbox().newMessage()
     default:
-      if let action = MacInbox.Command(rawValue: name) { key?.run(action) }
+      if let action = action(name) { key?.run(action) }
     }
   }
 }
