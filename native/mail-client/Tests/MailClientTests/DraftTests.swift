@@ -1403,6 +1403,93 @@ func undoneTextDoesNotReplaceAnEditOfAnotherWindow(copies: Bool) async throws {
   #expect(try await relaunched.recovered(profile: "personal") == [draft])
 }
 
+// The window undid its text, and may show Bcc instead, after another one discarded the Draft. Storage
+// can have kept the record without a reply, or refuse to remove it when a mailbox is removed.
+enum UndoneRecord: CaseIterable { case known, unconfirmed, refused }
+
+@Test(arguments: [false, true], UndoneRecord.allCases) @MainActor
+func undoneTextDoesNotReturnAfterARemoval(copies: Bool, record: UndoneRecord) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  try await second.close(discard: true)
+  var edit = draft
+  edit.subject = "New"
+  try first.edit(edit)
+  vault.loseJournalReply = record == .unconfirmed
+  try? await first.checkpoint()
+  #expect(vault.recovery.count == 1)
+  edit = draft
+  edit.copies = copies ? true : nil
+  try first.edit(edit)
+  vault.refuseForget = record == .refused
+  let replacement = DraftRepository(vault, automaticSync: false)
+  replacement.adopt([try #require(first.retire())], replacing: repository)
+  #expect(await replacement.finishAdopting())
+  #expect(try await replacement.recovered(profile: "personal").isEmpty)
+  vault.refuseForget = false
+  if record == .refused { replacement.adopt([]) }
+  #expect(await replacement.finishAdopting())
+  #expect(vault.recovery.isEmpty)
+}
+
+// An input method can hold text that a closing editor cannot report, so the record stays.
+@Test(arguments: [false, true]) @MainActor
+func textThatAClosingEditorCannotReportStays(copies: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let window = try await repository.open(id: draft.id, profile: "personal")
+  var (edit, new) = (draft, draft)
+  new.subject = "New"
+  try window.edit(new)
+  try await window.checkpoint()
+  edit.copies = copies ? true : nil
+  let replacement = DraftRepository(vault, automaticSync: false)
+  replacement.adopt([try #require(window.retire(edit, hidesText: true))], replacing: repository)
+  #expect(await replacement.finishAdopting())
+  #expect(try await replacement.recovered(profile: "personal") == [new])
+}
+
+// The first window moved to its conflict copy. Until its text is stored there, it needs the record of
+// the original.
+@Test(arguments: [false, true]) @MainActor
+func aMovedWindowLeavesTheRecordOfTheOriginal(stored: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  var new = first.value
+  new.subject = "New"
+  try first.edit(new)
+  try await first.checkpoint()
+  repository.follow(first.base, to: copy)
+  #expect(first.value.id == copy.id)
+  if stored { try await first.checkpoint() }
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  var edit = second.value
+  edit.copies = true
+  try second.edit(edit)
+  try await second.checkpoint()
+  #expect(second.gaveWay == !stored)
+  if !stored { try await first.checkpoint() }
+  let kept = edit
+  try await waitUntil { try await repository.recorded([kept.id]).map(\.version) == [kept] }
+  #expect(try await repository.recorded([copy.id]).map(\.version.subject) == ["New"])
+  #expect(!first.closed && !second.closed)
+}
+
 // Storage refused the second window's text, whose retry then left the record to the first window.
 @Test(arguments: [false, true]) @MainActor
 func newTextIsRecordedOnceAnotherWindowUndoesItsText(copies: Bool) async throws {

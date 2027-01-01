@@ -7,6 +7,8 @@ public struct UnsavedDraft {
   let session: DraftSession
   /// Nil when the editor was being discarded. The next repository still waits for that Discard.
   let edit: Draft?
+  /// The editor held text that it could not report.
+  let hidesText: Bool
 }
 
 // One open composer. Only explicit Save commits the authored version. The first
@@ -150,12 +152,12 @@ public struct UnsavedDraft {
   }
 
   /// Stop editing without saving. A Draft that the user is discarding has no edit to keep.
-  package func retire(_ edit: Draft) -> UnsavedDraft? {
+  package func retire(_ edit: Draft, hidesText: Bool = false) -> UnsavedDraft? {
     guard !closed else { return nil }
     closed = true
     retired = true
     timer?.cancel()
-    return UnsavedDraft(session: self, edit: discarding ? nil : edit)
+    return UnsavedDraft(session: self, edit: discarding ? nil : edit, hidesText: hidesText)
   }
 
   /// For an editor that no window shows yet.
@@ -165,6 +167,7 @@ public struct UnsavedDraft {
   func settle() async {
     if busy { await withCheckedContinuation { waiting.append($0) } }
     _ = await writing?.result
+    await confirmWrites()
   }
 
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
@@ -197,24 +200,32 @@ public struct UnsavedDraft {
     }
     // A move during this write still needs the old record until its replacement is durable.
     guard value.id == edit.id else { return }
+    let before = records
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying ? edit : nil)
     } else {
-      let before = records
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
       }
-      // A retry that removed nothing would repeat itself.
-      if records != before || !retrying && !self.changed { repository.resumeAutosaves() }
     }
+    // A retry that removed nothing would repeat itself.
+    if records != before || !changed && !retrying && !self.changed { repository.resumeAutosaves() }
   }
 
-  /// The unsaved text that this window can have in the record of that Draft, also from before a move.
-  func unsaved(in id: Draft.ID) -> Draft? { !closed && changed && ids.contains(id) ? value : nil }
+  /// The unsaved text for which this window needs the record of that Draft. After a move, it needs the
+  /// old one only until the next one is stored.
+  func unsaved(in id: Draft.ID) -> Draft? {
+    guard !closed, changed else { return nil }
+    let needs =
+      value.id == id || records.values.contains(id) || unconfirmed.contains { $0.id == id }
+    return needs ? value : nil
+  }
 
-  /// The tokens of the records that this window wrote or was given.
-  var records: Set<String> { Set(checkpoints.map(\.token) + found.map(\.token)) }
+  /// The records that this window wrote or was given, by their tokens.
+  var records: [String: Draft.ID] {
+    Dictionary((checkpoints + found).map { ($0.token, $0.version.id) }) { $1 }
+  }
 
   /// Finds out whether storage kept the record of a failed write, so this window can remove it.
   /// While storage cannot be read, the next change asks again.

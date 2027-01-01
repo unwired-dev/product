@@ -2234,7 +2234,8 @@ its Profile. Of two windows on one Draft, the newest text is offered, but text t
 Draft has or had gives way to text that it never had. An open window with only such text,
 for example after its signature was deleted or Bcc was shown, also leaves the record to
 another window with new text, and writes its own once that window saves, closes or undoes
-it. If storing it fails for another reason, it is offered from memory, and is lost if the app ends before a later
+it. Text that a window undid before it closed is not offered, unless its editor held input
+that it could not report. If storing the newest text fails for another reason, it is offered from memory, and is lost if the app ends before a later
 write succeeds. Signing out drops the text, and text that its Draft already had goes when
 that Draft does.
 

@@ -74,9 +74,9 @@ struct Recovery: Codable {
     var wasSaved = false
     /// The Draft ended while this was being stored, so what was read before is outdated.
     var outdated = false
-    /// The tokens of the records that its window, or one that closed with it, wrote or was given. This
-    /// text replaces them.
-    var records = Set<String>()
+    /// The records that its window, or one that closed with it, wrote or was given. This text replaces
+    /// them.
+    var records = [String: Draft.ID]()
     init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
@@ -99,6 +99,9 @@ struct Recovery: Codable {
     /// The Drafts that each commit without an answer was to change or remove. A read that starts after
     /// it tells.
     var unconfirmed = [UUID: [Draft]]()
+    /// The records of text that its window undid before it closed. Nothing offers them, also while
+    /// storage refuses to remove them.
+    var obsolete = [String: Draft.ID]()
     /// The recovery records being written that offer their text without its Draft.
     var orphaning = [Task<String, Error>]()
 
@@ -160,6 +163,7 @@ struct Recovery: Codable {
   func accountEnded() {
     holders.accountEnded = true
     holders.texts = [:]
+    holders.obsolete = [:]
     holders.unconfirmed = [:]
     for repository in holders.repositories.allObjects { repository.forgetText() }
   }
@@ -198,7 +202,7 @@ struct Recovery: Codable {
     changed.forEach(holders.learn)
     // A record that is written from here on knows these texts.
     for write in holders.orphaning { _ = await write.result }
-    return try await Set(
+    return try await Set(holders.obsolete.keys).union(
       records().values.filter { record in
         guard record.orphaned == true, let text = record.version.fingerprint else { return false }
         guard let stored = document.drafts.first(where: { $0.id == record.version.id })
@@ -412,29 +416,44 @@ struct Recovery: Codable {
         replaced.unstored = []
         replaced.previous = nil
       }
-      // The records of all these windows, which an edit of any of them replaces.
-      var own = Set<String>()
+      // The records of all these windows, which an edit of any of them replaces, and those of undone
+      // edits, which nothing needs.
+      var (own, undone) = ([String: Draft.ID](), [String: Draft.ID]())
+      var (needed, kept) = (Set<String>(), Set<String>())
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
-        let base = draft.session.base
-        guard let edit = draft.edit else { await offerCheckpoint(of: base.id); continue }
-        // A completed Save moved the base to this edit or to its conflict copy.
-        guard base.id == edit.id else { continue }
-        let undone = base.sameContent(as: edit)
-        guard undone || (try? edit.validate()) != nil else { continue }
-        own.formUnion(draft.session.records)
-        guard !undone else { continue }
-        let kept = Unsaved(edit, base: base)
+        let (base, records) = (draft.session.base, draft.session.records)
+        guard let edit = draft.edit else {
+          needed.formUnion(records.keys)
+          await offerCheckpoint(of: base.id)
+          continue
+        }
         let holders = draft.session.repository.holders
-        kept.wasSaved = holders.hasText(edit)
+        let isUndone = base.sameContent(as: edit)
+        let wasSaved = holders.hasText(edit)
+        // A completed Save moved the base to this edit or to its conflict copy.
+        let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
+        if !isStorable || draft.hidesText && (isUndone || wasSaved) {
+          // Its last record can have text that this edit does not.
+          needed.formUnion(records.keys)
+        } else {
+          own.merge(records) { $1 }
+          if isUndone { undone.merge(records) { $1 } } else { kept.formUnion(records.keys) }
+        }
+        guard isStorable, !isUndone else { continue }
+        let text = Unsaved(edit, base: base)
+        text.wasSaved = wasSaved
         holders.unsaved.removeAll { $0.value == nil }
-        holders.unsaved.append(WeakUnsaved(value: kept))
-        storing.append(kept)
+        holders.unsaved.append(WeakUnsaved(value: text))
+        storing.append(text)
       }
+      own = own.filter { !needed.contains($0.key) }
+      undone = undone.filter { own[$0.key] != nil && !kept.contains($0.key) }
+      await forget(undone.merging(holders.obsolete) { $1 })
       // A Discard meanwhile can have left the text of an older record to store.
       storing += unstored
       unstored = []
-      for text in storing { text.records.formUnion(own) }
+      for text in storing { text.records.merge(own) { $1 } }
       while let id = storing.first?.edit.id {
         let texts = storing.filter { $0.edit.id == id }
         if await !store(texts) { refused += texts }
@@ -504,6 +523,7 @@ struct Recovery: Codable {
           if let record = previous?[edit.id], holders.hasText(record.version) {
             previous?[edit.id] = nil
           }
+          await forget(unsaved.records.filter { $0.value == edit.id })
           return true
         }
         orphans.insert(edit.id)
@@ -528,12 +548,21 @@ struct Recovery: Codable {
     return true
   }
 
+  private func forget(_ records: [String: Draft.ID]) async {
+    holders.obsolete.merge(records) { $1 }
+    for (token, id) in records {
+      if previous?[id]?.token == token { previous?[id] = nil }
+      do { try await vault.forget(id: id, token: token) } catch { continue }
+      holders.obsolete[token] = nil
+    }
+  }
+
   /// A Draft has one record. Text that the Draft has or had leaves it to text of another window that
   /// the Draft never had.
   private func givesWay(_ unsaved: Unsaved, to record: Recovery?) -> Bool {
     guard unsaved.wasSaved || holders.hasText(unsaved.edit), let record, let token = record.token
     else { return false }
-    return !holders.hasText(record.version) && !unsaved.records.contains(token)
+    return !holders.hasText(record.version) && unsaved.records[token] == nil
   }
 
   /// The same while both windows are open.
@@ -614,7 +643,7 @@ struct Recovery: Codable {
   private func records() async throws -> [Draft.ID: Recovery] {
     let entries = try await vault.recoveries()
     var records = [Draft.ID: Recovery]()
-    for entry in entries {
+    for entry in entries where holders.obsolete[entry.token] == nil {
       let data = Data(entry.document.utf8)
       let recovery =
         (try? decodeDraftValue(Recovery.self, data))
@@ -811,7 +840,11 @@ struct Recovery: Codable {
   /// record does not say yet that the Draft is gone.
   func idleRecord(of id: Draft.ID) async throws -> (token: String, hides: Bool)? {
     let before = writes[id, default: (0, 0)]
-    guard let record = try await vault.recoveries().first(where: { $0.id == id }) else {
+    guard
+      let record = try await vault.recoveries().first(where: {
+        $0.id == id && holders.obsolete[$0.token] == nil
+      })
+    else {
       return isIdle(id, since: before) ? ("", false) : nil
     }
     let saved = try? decodeDraftValue(Recovery.self, Data(record.document.utf8))

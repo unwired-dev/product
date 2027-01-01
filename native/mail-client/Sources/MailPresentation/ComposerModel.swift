@@ -524,12 +524,14 @@ import UniformTypeIdentifiers
   public func retire() -> UnsavedDraft? {
     guard !closed, !detached else { return nil }
     var value = draft
-    if let body = try? editor.finalDocument(), body != value.body {
+    let body = try? editor.finalDocument()
+    if let body, body != value.body {
       value.body = body
       value.updatedAt = Date.now.timeIntervalSince1970 * 1000
     }
+    let hidesText = body == nil && !editor.text.utf8.elementsEqual(value.body.text.utf8)
     tearDown()
-    return session.retire(value)
+    return session.retire(value, hidesText: hidesText)
   }
 
   public func tearDown() {
