@@ -1120,6 +1120,57 @@ extension PrivateInboxTests {
     #expect(saved.accountRemoval == nil)
   }
 
+  // Another read learned of the removal first, and a new sign-in was interrupted before it had a
+  // device of its own.
+  @Test(.timeLimit(.minutes(1)), arguments: MailboxRead.allCases)
+  @MainActor func aLateRemovalKeepsAnInterruptedSignIn(read: MailboxRead) async throws {
+    let device = try await RemovedDevice()
+    defer { device.clear() }
+    let store = device.store
+    device.removed = {
+      device.removed = { true }
+      await #expect(throws: RegistrationError.revoked) {
+        try await read(store, device.id, device.handle)
+      }
+      #expect(try store.load() == nil)
+      _ = try await store.signInIdentity(.google, hint: false)
+      try store.saveIdentity(replacing: true)
+      return true
+    }
+    await #expect(throws: RegistrationError.revoked) {
+      try await read(store, device.id, device.handle)
+    }
+    let saved = try #require(try store.load())
+    #expect(saved.product == nil && saved.accountRemoval == nil)
+    try await store.connectIdentity(.establish)
+  }
+
+  // A new search lists the saved mail while an earlier one waits for the server or reads bodies.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func theSavedMailWaitsForNoDeviceCheckAndFewBodies() async throws {
+    let device = try await RemovedDevice()
+    defer { device.clear() }
+    var order = [String]()
+    device.removed = {
+      _ = try await device.handle.exportSnapshot()
+      order.append("list")
+      return false
+    }
+    _ = try await device.handle.savedBodies(["1"])
+    order.append("check")
+    let bodies = Task {
+      #expect(try await device.handle.bodies((1...50).map(String.init)).count == 50)
+      order.append("bodies")
+    }
+    let list = Task {
+      _ = try await device.handle.exportSnapshot()
+      order.append("list")
+    }
+    try await bodies.value
+    try await list.value
+    #expect(order == ["list", "check", "list", "bodies"])
+  }
+
   // A Trusted Device's kind and last activity open only under the identifier of the device they
   // name, and the Product Sync state reports this installation's kind (ADR 0079).
   @Test @MainActor func trustedDeviceRecordsOpenOnlyUnderTheirDevicesIdentifier() async throws {

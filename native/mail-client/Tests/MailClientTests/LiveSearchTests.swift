@@ -1601,9 +1601,10 @@ private final class TypingPause: Sendable {
     #expect(try await found() == [])
   }
 
-  // Clearing the downloads commits nothing, and the list of what is left can fail.
-  @Test(arguments: [0, 2])
-  func aRecheckForgetsABodyThatIsGone(failures: Int) async throws {
+  // Clearing the downloads commits nothing, and the list of what is left can fail. So can the list
+  // after another change of the mailbox.
+  @Test(arguments: [0, 2], [false, true])
+  func aRecheckForgetsABodyThatIsGone(failures: Int, commits: Bool) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
@@ -1621,7 +1622,12 @@ private final class TypingPause: Sendable {
     try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
     await gmail.evictBody("1")
     await gmail.failBodyLists(failures)
-    await window.recheckBodies(in: worker.scope)
+    if commits {
+      await gmail.deliver("3", from: "a@example.org", subject: "Lisbon")
+      try await worker.refresh(allowBackfill: { false })
+    } else {
+      await window.recheckBodies(in: worker.scope)
+    }
     try await waitUntil { shown.last?.rows.isEmpty == true }
     #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
     await window.close()

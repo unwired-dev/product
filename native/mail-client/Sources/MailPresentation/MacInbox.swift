@@ -404,7 +404,7 @@
       else { throw DraftFailure.stale }
       let reader = try await coordinator.presentation(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
-        let headers = reader.correspondence,
+        let headers = reader.correspondence, takesResponse,
         kind != .forward
           || (allows(.forward) && reader.attachmentInventoryComplete
             && reader.body.canForwardAsText)
@@ -666,6 +666,10 @@
       return rows.indices.contains(index + offset) ? rows[index + offset].id : nil
     }
 
+    private var takesResponse: Bool {
+      model.selected.flatMap { model.snapshot?.mayBeDraft($0) } == false
+    }
+
     public func allows(_ command: Command) -> Bool {
       if outgoing?.folder != nil && command != .newMessage && command != .allInboxes
         && command != .drafts
@@ -680,7 +684,7 @@
       case .reply, .replyAll, .forward:
         model.body != nil
           && selectedID.flatMap { senders.sender(of: $0.thread.scope.connection.id) } != nil
-          && selectedMessage?.draft != true
+          && takesResponse
           && (command != .forward || model.body?.canForwardAsText == true)
       case .toggleRead: model.selected.map(model.canMarkRead) == true
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)

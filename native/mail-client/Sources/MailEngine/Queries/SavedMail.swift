@@ -368,7 +368,12 @@ extension MailboxWorker {
           } else {
             // Reading every body tells which ones are saved, also of those an earlier search read.
             coverage.bodyFailure = true
-            if previous?.unreadBodies == nil { keepTexts(of: [], among: Array(asked)) }
+            // Only what this list read since the last change of the mailbox is known to be saved.
+            if previous?.unreadBodies == nil
+              || previous?.coverage.first?.revision != coverage.revision
+            {
+              keepTexts(of: [], among: Array(asked))
+            }
           }
         }
         if saved != nil { coverage.checkedBodies = ids.count }

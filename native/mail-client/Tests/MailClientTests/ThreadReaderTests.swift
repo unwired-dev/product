@@ -221,6 +221,53 @@
       await window.close()
     }
 
+    @Test(.hangLimit) @MainActor func macAnswersNoPossibleDraft() async throws {
+      let outlook = try Outlook(account: UUID().uuidString)
+      defer { Task { await outlook.close() } }
+      let old = message("2", at: 2, ["INBOX"])
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        graphHistory: .init(folders: [
+          .init(
+            folder: "INBOX",
+            history: GmailHistory(
+              current: .init(segments: [.init(name: "inbox", count: 1)], complete: true)))
+        ]))
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
+        segments: ["inbox": String(decoding: JSONEncoder().encode([old]), as: UTF8.self)],
+        keep: ["inbox"])
+      _ = try await outlook.cache(
+        #"{"version":2,"id":"1","text":"See you there","headers":{"from":"ana@example.org"}}"#,
+        id: "1", protectedIDs: [], revision: outlook.read().revision)
+      let mailbox = InboxConnection(
+        address: "pat@example.org", worker: MailboxWorker(mailbox: outlook, profile: "personal")
+      ) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
+      let history = await outlook.holdNextSegment()
+      defer { history.open() }
+      inbox.search("lisbon")
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { inbox.model.snapshot?.rows.isEmpty == false }
+      let id = try #require(inbox.model.snapshot?.rows.first?.id)
+      inbox.model.select(id)
+      try await waitUntil { inbox.model.body != nil }
+      for command in [MacInbox.Command.reply, .replyAll, .forward] {
+        #expect(!inbox.allows(command))
+      }
+      await #expect(throws: DraftFailure.unavailable) {
+        _ = try await inbox.response(.reply, selection: id) { ImageServer(image: Data()) }
+      }
+      history.open()
+      try await waitUntil { inbox.allows(.reply) }
+      let (reply, source) = try await inbox.response(.reply, selection: id) {
+        ImageServer(image: Data())
+      }
+      await source.close()
+      #expect(reply.response?.kind == .reply)
+    }
+
     @Test func readingASavedMatchAmongTheServersEndsItsUnreadSearch() async throws {
       let outlook = try Outlook()
       defer { Task { await outlook.close() } }

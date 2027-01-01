@@ -72,12 +72,16 @@ extension RegistrationStore {
   // A purge that failed keeps the registration of a device already known to be removed. A locked
   // device cannot read it, but saving another device's registration forgets the removal.
   private func requireNoKnownRemoval() throws {
-    guard let removedDevice else { return }
-    let registered: String?
-    do { registered = try load()?.product?.trustedDeviceId } catch PrivateInboxError.locked {
-      registered = removedDevice
+    if try keepsRemovedDevice() { throw RegistrationError.revoked }
+  }
+
+  private func keepsRemovedDevice() throws -> Bool {
+    guard let removedDevice else { return false }
+    do {
+      return try load()?.product?.trustedDeviceId == removedDevice
+    } catch PrivateInboxError.locked {
+      return true
     }
-    if registered == removedDevice { throw RegistrationError.revoked }
   }
 
   // Reports a confirmed removal even when its purge fails: the windows close on this answer, and
@@ -92,7 +96,8 @@ extension RegistrationStore {
       guard removedDevice == product.trustedDeviceId else {
         throw PrivateInboxError.mailboxInvalidated
       }
-      try? await purge()
+      // An earlier answer may have purged it, and a new sign-in saved its identity since.
+      if (try? keepsRemovedDevice()) != false { try? await purge() }
       throw RegistrationError.revoked
     }
   }
