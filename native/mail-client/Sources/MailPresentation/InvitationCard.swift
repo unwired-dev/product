@@ -972,7 +972,7 @@ struct InvitationCard: View {
 
   private func answered(_ choice: InvitationChoice) -> some View {
     HStack(spacing: 6) {
-      Image(systemName: "checkmark").font(checkmark)
+      Image(systemName: "checkmark").font(checkmark).accessibilityHidden(true)
       Text(title(choice.label))
     }
   }
