@@ -290,7 +290,8 @@ it.
   that moment the mailbox admits no new message, a message that still waits for its
   request, such as for a new access token, is not sent, and a removal that an ended app
   interrupted is finished at the next start, or by **Try Again** in Settings when that
-  fails too. Before the mailbox's access goes, it tries
+  fails too. A removal does not wait for other work's provider: work that would hold it up
+  ends as if offline, and a late answer changes nothing. Before the mailbox's access goes, it tries
   once, for five seconds at most and only if the mailbox was verified, to delete the Outlook drafts of messages that were
   certainly not sent. When that fails, the mailbox is still removed, and
   this device keeps each draft's ID and address, encrypted, to delete it once the

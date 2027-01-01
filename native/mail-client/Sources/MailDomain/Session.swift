@@ -106,6 +106,8 @@ public enum SessionState: Sendable, Equatable {
   func drafts(account: MailboxScope.Account) throws -> any DraftOperations
   func checkRevocation() async throws
   func beginRestoration() async
+  /// While `work` waits for other commands, none of them waits for a provider.
+  func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value
   func beginCommand() throws
   func endCommand()
   func forgetAccess() throws

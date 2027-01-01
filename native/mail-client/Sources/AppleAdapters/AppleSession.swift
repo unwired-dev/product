@@ -161,6 +161,10 @@ import PrivateInbox
   }
 
   public func beginRestoration() async { await vault.beginRestoration() }
+  public func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value
+  {
+    try await vault.interruptingProviders(work)
+  }
   public func beginCommand() throws {
     do { try vault.beginCommand() } catch { throw SessionFailure.busy }
   }

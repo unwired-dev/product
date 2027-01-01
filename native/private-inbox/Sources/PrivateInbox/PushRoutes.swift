@@ -225,34 +225,12 @@ extension RegistrationStore {
     return true
   }
 
-  // Waits for `work` until `deadline` ends and then cancels it, because Google can keep a request, even a
-  // cancelled one, for longer than a removal may wait.
-  private func limited(
-    by deadline: @escaping @MainActor () async -> Void,
-    _ work: @escaping @MainActor () async throws -> Void
-  ) async throws {
-    let (results, result) = AsyncStream.makeStream(of: Result<Void, any Error>.self)
-    let task = Task {
-      do { result.yield(.success(try await work())) } catch { result.yield(.failure(error)) }
-    }
-    let timer = Task {
-      await deadline()
-      result.yield(.failure(CancellationError()))
-    }
-    defer {
-      task.cancel()
-      timer.cancel()
-    }
-    for await ended in results { return try ended.get() }
-    throw CancellationError()
-  }
-
   // Watches the connection's Inbox on `topic`, then proves its ownership to the relay.
   private func watch(
     _ connection: MailboxConnection, _ product: ProductRegistrationReceipt, topic: String
   ) async throws -> (Verification, Double) {
     guard connection.receipt.mailProvider == .gmail else { throw RegistrationError.unavailable }
-    let gmail = try await provider.refresh(connection.credential)
+    let gmail = try await answer { try await self.provider.refresh(connection.credential) }
     guard gmail.subject == connection.receipt.subject else {
       throw RegistrationError.invalidIdentity
     }
@@ -261,11 +239,12 @@ extension RegistrationStore {
     let _: Ignored = try await relay(
       .action, "pushRelay:registerGmailConnection",
       ["gmailIdentityToken": gmail.idToken, "opaqueConnectionId": relayConnection], product)
-    let (status, data) = try await provider.gmail(
-      gmail, url: Self.watchURL,
-      body: try JSONSerialization.data(withJSONObject: [
-        "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
-      ]))
+    let request = try JSONSerialization.data(withJSONObject: [
+      "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
+    ])
+    let (status, data) = try await answer {
+      try await self.provider.gmail(gmail, url: Self.watchURL, body: request)
+    }
     guard status == 200, let watch = try? JSONDecoder().decode(Watch.self, from: data),
       let expiration = Double(watch.expiration)
     else { throw RegistrationError.unavailable }
@@ -331,7 +310,7 @@ extension RegistrationStore {
     else { return nil }
     if let route = connection.pushRoute { wakes.drop([route]) }
     try await attempt {
-      try await self.limited(by: self.unwatchDeadline) {
+      try await limited(by: self.unwatchDeadline) {
         try await self.stopWatch(connection, product)
       }
     }

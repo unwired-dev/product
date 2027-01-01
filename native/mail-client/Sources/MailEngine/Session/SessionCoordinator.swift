@@ -68,12 +68,18 @@ extension IMAPLogin {
   }
 
   private func perform(
-    queued: Bool = false, removing: Removal? = nil,
+    queued: Bool = false, interrupting: Bool = false, removing: Removal? = nil,
     _ operation: (SessionState) async throws -> SessionState
   ) async throws -> SessionState {
     // Activation or a mailbox's removal may arrive during a cache write. Only interactive commands
     // compete for a prompt.
-    if queued { await vault.beginRestoration() } else { try vault.beginCommand() }
+    if interrupting {
+      await vault.interruptingProviders { await vault.beginRestoration() }
+    } else if queued {
+      await vault.beginRestoration()
+    } else {
+      try vault.beginCommand()
+    }
     defer { vault.endCommand() }
     do {
       try Task.checkCancellation()
@@ -379,9 +385,16 @@ extension IMAPLogin {
   {
     // Read first, so a mailbox that is connected again meanwhile is asked about again.
     let epoch = try connected(connection, for: account)?.epoch
-    var unsent = try await deliveries(of: account).unsent(of: connection)
+    let deliveries = try deliveries(of: account)
+    var unsent = try await interruptingProviders { try await deliveries.unsent(of: connection) }
     unsent.epoch = epoch
     return unsent
+  }
+
+  /// A mailbox's removal waits in `work` for other commands, whose providers may not answer.
+  public func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value
+  {
+    try await vault.interruptingProviders(work)
   }
 
   private func connected(
@@ -503,25 +516,27 @@ extension IMAPLogin {
     // command below holds.
     let deliveries = try deliveries(of: account)
     let outbox = try deliveries.outbox()
-    _ = try await deliveries.update {
-      // Another device's removal may have arrived while the person was asked. Settings then offers
-      // no second attempt, so what they reviewed goes now and the rest stays.
-      let mailbox = try connected(connection, for: account)
-      if let mailbox {
-        guard mailbox.epoch == reviewed.epoch,
-          try $0.unsent(of: connection) == reviewed.messages
-        else { throw DraftFailure.stale }
-      }
-      try $0.discardDeliveries(of: connection, reviewed.messages)
-      // Before the write, as a request could start before its completion is known here.
-      outbox.stopSubmitting(from: connection)
-      if let mailbox {
-        let others = try $0.removals.filter { $0.connection != connection }
-        try $0.setRemovals(others + [.init(connection: connection, epoch: mailbox.epoch)])
+    _ = try await interruptingProviders {
+      try await deliveries.update {
+        // Another device's removal may have arrived while the person was asked. Settings then offers
+        // no second attempt, so what they reviewed goes now and the rest stays.
+        let mailbox = try connected(connection, for: account)
+        if let mailbox {
+          guard mailbox.epoch == reviewed.epoch,
+            try $0.unsent(of: connection) == reviewed.messages
+          else { throw DraftFailure.stale }
+        }
+        try $0.discardDeliveries(of: connection, reviewed.messages)
+        // Before the write, as a request could start before its completion is known here.
+        outbox.stopSubmitting(from: connection)
+        if let mailbox {
+          let others = try $0.removals.filter { $0.connection != connection }
+          try $0.setRemovals(others + [.init(connection: connection, epoch: mailbox.epoch)])
+        }
       }
     }
     await outbox.cleanPrepared(of: connection)
-    return try await perform(queued: true) { _ in
+    return try await perform(interrupting: true) { _ in
       guard let mailbox = try connected(connection, for: account) else { return try vault.state() }
       guard mailbox.epoch == reviewed.epoch else { throw DraftFailure.stale }
       do { try await vault.removeMailbox(connection) } catch {

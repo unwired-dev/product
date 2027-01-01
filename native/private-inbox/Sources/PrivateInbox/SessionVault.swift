@@ -35,7 +35,10 @@ import Foundation
   let gate = RegistrationOperationGate()
   var link: (ticket: String, provider: SignInProvider, account: String)?
 
-  init(_ store: RegistrationStore) { self.store = store }
+  init(_ store: RegistrationStore) {
+    self.store = store
+    store.gate = gate
+  }
 
   /// The mail servers a domain's SRV records name.
   public static func discoverIMAP(domain: String) async -> (
@@ -59,6 +62,12 @@ import Foundation
   public func beginRestoration() async {
     await DeviceKeychain.Items.settle()
     await gate.acquire()
+  }
+
+  /// A mailbox's removal waits in `work`, and no provider holds it up.
+  public func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value
+  {
+    try await gate.interruptingProviders(work)
   }
 
   public func beginCommand() throws {

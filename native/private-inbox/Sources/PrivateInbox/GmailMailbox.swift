@@ -4,6 +4,8 @@ import Foundation
 @MainActor public final class RegistrationOperationGate {
   private var active = false
   private(set) var waiting: [CheckedContinuation<Void, Never>] = []
+  private var interrupting = 0
+  private var answers = [UUID: AsyncStream<Void>.Continuation]()
   public init() {}
 
   public func perform<Value>(_ operation: () async throws -> Value) async rethrows -> Value {
@@ -41,6 +43,48 @@ import Foundation
   func release() {
     if waiting.isEmpty { active = false } else { waiting.removeFirst().resume() }
   }
+
+  // Meanwhile no operation waits here for a provider: a mailbox's removal must not wait behind one
+  // that does not answer.
+  func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value {
+    interrupting += 1
+    for answer in answers.values { answer.finish() }
+    defer { interrupting -= 1 }
+    return try await work()
+  }
+
+  // Inside `perform`: a provider's answer, which the operation waits for without releasing custody.
+  // An interrupted one counts as offline, and its late answer changes nothing.
+  func answer<Value>(_ work: @escaping @MainActor () async throws -> Value) async throws -> Value {
+    guard interrupting == 0 else { throw URLError(.timedOut) }
+    let id = UUID()
+    let (interrupted, interrupt) = AsyncStream.makeStream(of: Void.self)
+    answers[id] = interrupt
+    defer { answers[id] = nil }
+    return try await limited(by: { for await _ in interrupted {} }, work)
+  }
+}
+
+// Waits for `work` until `deadline` ends and then only cancels it, because a provider can keep a
+// request, even a cancelled one, for longer than its caller may wait.
+@MainActor func limited<Value>(
+  by deadline: @escaping @MainActor () async -> Void,
+  _ work: @escaping @MainActor () async throws -> Value
+) async throws -> Value {
+  let (results, result) = AsyncStream.makeStream(of: Result<Value, any Error>.self)
+  let task = Task {
+    do { result.yield(.success(try await work())) } catch { result.yield(.failure(error)) }
+  }
+  let timer = Task {
+    await deadline()
+    result.yield(.failure(URLError(.timedOut)))
+  }
+  defer {
+    task.cancel()
+    timer.cancel()
+  }
+  for await ended in results { return try ended.get() }
+  throw CancellationError()
 }
 
 // Gmail requests and the mailbox cache for TypeScript's Inbox synchronization. TypeScript chooses the

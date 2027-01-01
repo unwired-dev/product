@@ -467,6 +467,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // The platform host withdraws delivered mail alerts at every native cleanup entry point.
   var withdrawNotifications: @MainActor (String?) -> Void = { _ in }
   var wakes = PushWakes.shared
+  /// Serializes this store's operations, which a mailbox's removal can interrupt.
+  var gate: RegistrationOperationGate?
   /// Ends a mailbox's wait for Gmail to stop watching it, which must not hold up its removal.
   var unwatchDeadline: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
   // Rechecked after asynchronous credentials/trust work, immediately before provider handoff.
@@ -677,7 +679,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func renewIdentity() async throws -> [String: Any] {
     let saved = try saved()
     guard saved.provider == .google else { throw RegistrationError.unavailable }
-    let google = try await provider.refresh(saved.identityCredential)
+    let google = try await answer { try await self.provider.refresh(saved.identityCredential) }
     let renewed = google.productIdentity
     identity = renewed
     return ["matches": opens(saved, renewed)]
@@ -779,6 +781,14 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     cacheOnlyMailboxes = cacheOnlyMailboxes.intersection(keeping)
   }
 
+  // A provider's answer for an operation that holds the gate.
+  func answer<Value>(_ work: @escaping @MainActor () async throws -> Value) async throws
+    -> Value
+  {
+    guard let gate else { return try await work() }
+    return try await gate.answer(work)
+  }
+
   func mailboxGeneration(_ id: String) -> UUID {
     if let generation = mailboxGenerations[id] { return generation }
     let generation = UUID()
@@ -797,13 +807,14 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let grant: MailboxGrant
     switch connection.receipt.mailProvider {
     case .gmail:
-      let gmail = try await provider.refresh(connection.credential)
+      let gmail = try await answer { try await self.provider.refresh(connection.credential) }
       guard gmail.subject == connection.receipt.subject else {
         throw RegistrationError.invalidIdentity
       }
       grant = .google(gmail)
     case .microsoftGraph:
-      grant = .microsoft(try await microsoftProvider().refresh(connection.credential))
+      let microsoft = try microsoftProvider()
+      grant = .microsoft(try await answer { try await microsoft.refresh(connection.credential) })
     // An IMAP password is no token; it never reaches Google or Microsoft.
     case .imap:
       throw RegistrationError.unavailable
@@ -883,7 +894,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func verifyMailbox() async throws -> [String: Any] {
     guard let grant = mailboxAuthorization?.grant else { throw RegistrationError.unavailable }
     guard case .microsoft(let identity) = grant else { return try await verifyGmail() }
-    let receipt = try await microsoftProvider().verify(identity)
+    let microsoft = try microsoftProvider()
+    let receipt = try await answer { try await microsoft.verify(identity) }
     guard receipt.mailProvider == .microsoftGraph, !receipt.subject.isEmpty,
       !receipt.address.isEmpty
     else { throw RegistrationError.invalidIdentity }
@@ -896,7 +908,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     guard case .google(let gmail)? = mailboxAuthorization?.grant else {
       throw RegistrationError.unavailable
     }
-    let receipt = try await provider.verifyGmail(gmail)
+    let receipt = try await answer { try await self.provider.verifyGmail(gmail) }
     guard receipt.subject == gmail.subject, receipt.mailProvider == .gmail,
       !receipt.address.isEmpty
     else {

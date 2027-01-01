@@ -484,6 +484,36 @@ extension PrivateInboxTests {
     #expect(try store.saved().connection(id)?.pushVerified == true)
   }
 
+  // Google can also keep an ordinary renewal, which holds the operation gate.
+  @Test(.timeLimit(.minutes(1))) @MainActor func aWatchRenewalCannotHoldUpARemoval() async throws {
+    let (store, google, _, keys) = pushDevice()
+    defer { try? keys.remove("registration") }
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let id = MailboxConnection.id(subject: subject)
+    google.gmailResponse = watch(historyId: "1", expiration: 1_000_000_000)
+    var renewal: CheckedContinuation<Void, Never>?
+    google.beforeRefresh = { await withCheckedContinuation { renewal = $0 } }
+    let vault = SessionVault(store)
+    let routing = Task {
+      try await vault.gate.perform {
+        try await store.routeMailboxes(device: device, topic: topic, now: 0)
+      }
+    }
+    while renewal == nil { await Task.yield() }
+
+    await vault.interruptingProviders { await vault.beginRestoration() }
+    vault.endCommand()
+    try await routing.value
+    renewal?.resume()
+    try await Task.sleep(for: .milliseconds(50))
+    // The late answer starts no watch. The next renewal does.
+    #expect(google.gmailRequests.isEmpty)
+    #expect(try store.saved().connection(id)?.pushVerified != true)
+    google.beforeRefresh = nil
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    #expect(try store.saved().connection(id)?.pushVerified == true)
+  }
   @Test @MainActor func aMailboxAddedAgainKeepsItsRouteWhenItsQueuedRemovalSettles() async throws {
     let backend = SyntheticProductSyncBackend()
     let (store, google, relay, keys) = pushDevice(sync: backend)

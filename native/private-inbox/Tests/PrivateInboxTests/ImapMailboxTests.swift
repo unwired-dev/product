@@ -39,20 +39,24 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
       if let failure { throw failure }
     }
   }
+  var duringVerify: (@MainActor @Sendable () async -> Void)?
   func verify(_ account: ImapAccount, password: String) async throws {
     try record("verify", password)
+    await duringVerify?()
     if account.username == refusedUsername { throw ImapFailure.authentication }
   }
   // Sessions opened, in order; with `holdFolders`, a session's folder listing waits for its close.
   var holdFolders = false
   var sentFolder = false
   var didMove: (@MainActor @Sendable () throws -> Void)?
+  var duringAppend: (@MainActor @Sendable () async -> Void)?
   private var opened: [ControlledImapSession] = []
   func sessions() -> [ControlledImapSession] { lock.withLock { opened } }
   func open(_ account: ImapAccount, password: String) async throws -> any ImapSession {
     try record("open", password)
     let session = ControlledImapSession(
       hold: holdFolders, sentFolder: sentFolder, inbox: inbox, didMove: didMove)
+    session.duringAppend = duringAppend
     lock.withLock { opened.append(session) }
     return session
   }

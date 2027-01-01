@@ -1764,7 +1764,7 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
     try $0.setCleanup(
       .init(
         id: other, connection: connection, address: microsoft.address,
-        messageId: "m1.b1@example.invalid"), for: other)
+        messageId: "m1.renewal@example.invalid"), for: other)
   }
   var requests = [String]()
   microsoft.graphReply = { method, _, _ in
@@ -1798,7 +1798,7 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
   #expect(after.mailboxes.isEmpty && !requests.contains("POST"))
 }
 
-enum ServerWait: CaseIterable { case connecting, submitting, filing }
+enum ServerWait: CaseIterable { case verifying, connecting, submitting, filing }
 
 /// A mail server keeps a message, or its copy for Sent, while the person removes the mailbox.
 @Test(.timeLimit(.minutes(1)), arguments: ServerWait.allCases)
@@ -1845,6 +1845,10 @@ enum ServerWait: CaseIterable { case connecting, submitting, filing }
     await withCheckedContinuation { held = $0 }
   }
   switch waiting {
+  case .verifying:
+    imap.duringVerify = hold
+    try adapter.mark(
+      .init(id: connection, consent: nil, access: .verified), offline: true)
   case .connecting: smtp.beforeSend = hold
   case .submitting: smtp.duringSend = hold
   case .filing: imap.duringAppend = hold
@@ -1853,7 +1857,13 @@ enum ServerWait: CaseIterable { case connecting, submitting, filing }
   while held == nil { await Task.yield() }
 
   let reviewed = try await session.unsent(connection, for: account)
-  #expect(reviewed.messages.map(\.outcome) == [waiting == .filing ? .unfiled : .uncertain])
+  let outcome: UnsentMail.Outcome =
+    switch waiting {
+    case .verifying: .waiting
+    case .connecting, .submitting: .uncertain
+    case .filing: .unfiled
+    }
+  #expect(reviewed.messages.map(\.outcome) == [outcome])
   guard
     case .account(let after) = try await session.removeMailbox(
       connection, discarding: reviewed, for: account)
@@ -1868,8 +1878,9 @@ enum ServerWait: CaseIterable { case connecting, submitting, filing }
 
   held?.resume()
   await pass.value
-  #expect(smtp.submissions().count == (waiting == .connecting ? 0 : 1))
-  #expect(try await outbox.repository.read().document.entries.isEmpty)
+  #expect(smtp.submissions().count == (waiting == .submitting || waiting == .filing ? 1 : 0))
+  let saved = try await DraftRepository(adapter.drafts(account: account)).read().document
+  #expect(try saved.entries.isEmpty)
   #expect(try store.saved().connections.isEmpty)
 }
 

@@ -612,7 +612,10 @@ extension RegistrationStore {
     guard let connection = try saved().connection(id), let account = connection.imap else {
       throw RegistrationError.unavailable
     }
-    try await imap.verify(account, password: String(decoding: connection.credential, as: UTF8.self))
+    try await answer {
+      try await self.imap.verify(
+        account, password: String(decoding: connection.credential, as: UTF8.self))
+    }
     var saved = try saved()
     // A connection removed or re-added meanwhile is not verified by this login.
     guard saved.connection(id)?.credential == connection.credential else {

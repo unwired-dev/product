@@ -156,6 +156,14 @@ extension PrivateInboxTests {
         address: "alex@example.invalid", generation: generation)
     }
     proofAvailable = true
+    // A Draft sync can learn that this device was removed while the mail server connects.
+    smtp.beforeSend = { store.rememberRemoval(of: "synthetic-device") }
+    await #expect(throws: SmtpFailure.offline) {
+      _ = try await store.imapSend(
+        segments: [["text": head + body]], recipients: recipients, connection: id,
+        address: "alex@example.invalid", generation: generation)
+    }
+    smtp.beforeSend = nil
     revoked = true
     // A purge that fails is reported as itself, and the account stays for the next attempt.
     store.stopErrorReporting = { throw PrivateInboxError.locked }
@@ -206,6 +214,12 @@ extension PrivateInboxTests {
     await #expect(throws: SmtpFailure.authentication) {
       try await provider.verify(
         endpoint(ports[0], startTLS: false, "refused"), password: "synthetic-password")
+    }
+    // The server would refuse this login, so none was sent once the message may not go.
+    await #expect(throws: SmtpFailure.offline) {
+      try await GmailTransport.$submissionAllowed.withValue({ false }) {
+        try await send(endpoint(ports[0], startTLS: false, "refused"))
+      }
     }
     await #expect(throws: SmtpFailure.offline) {
       try await send(endpoint(ports[0], startTLS: false, "busy"))

@@ -67,6 +67,7 @@ protocol SmtpProvider: Sendable {
         certificateVerificationPolicy: .fullVerification, minimumTLSVersion: .tlsv12)
       do {
         try await server.connect()
+        try await Self.requireAllowed()
         do {
           try await server.login(username: account.username, password: password)
         } catch SMTPError.authenticationFailed {
@@ -78,6 +79,11 @@ protocol SmtpProvider: Sendable {
         try? await server.disconnect()
         throw Self.failure(error)
       }
+    }
+
+    // A removal can end the mailbox's access, or discard the message, while the server answers.
+    private static func requireAllowed() async throws {
+      guard await GmailTransport.submissionAllowed?() != false else { throw SmtpFailure.offline }
     }
 
     // Before the dialogue nothing reached the server; SwiftMail classifies the dialogue itself.
@@ -110,8 +116,7 @@ protocol SmtpProvider: Sendable {
         if let limit = await server.maximumMessageSizeOctets, limit > 0, message.count > limit {
           throw PrivateInboxError.tooLarge
         }
-        // A removal can discard the message while the server connects.
-        guard await GmailTransport.submissionAllowed?() != false else { throw SmtpFailure.offline }
+        try await Self.requireAllowed()
         try await server.sendRawMessage(
           message, from: EmailAddress(address: from), to: to.map { EmailAddress(address: $0) })
       }
@@ -180,6 +185,7 @@ extension RegistrationStore {
     if let alias, recipients != [alias] { throw RegistrationError.unavailable }
     let allowed: @MainActor @Sendable () -> Bool = { [self] in
       mailboxGeneration(id).uuidString == generation && verifiedMailboxes.contains(id)
+        && removedDevice != product.trustedDeviceId
         && (try? mailboxAccount(id)) != nil && permitted() && deliveryAllowed()
     }
     try await GmailTransport.$submissionAllowed.withValue(allowed) {
