@@ -407,7 +407,7 @@ extension MailboxWorker {
 
   /// What a search knows of a saved body, in memory only (ADR 0006).
   enum BodyText {
-    /// Folded. The text of a `final` body never changes under the same ID.
+    /// Folded. The text of a `final` body changes only when the reader completes it.
     case read(String, final: Bool)
     /// The entry is gone, or only says that the message has no saved body.
     case missing
@@ -437,9 +437,7 @@ extension MailboxWorker {
           read[id] = if let body { try await text(of: body) } else { .unreadable }
         }
       } catch { stopped = error }
-      if since.saves != bodySaves {
-        read = read.filter { if case .read(_, final: true) = $1 { true } else { false } }
-      }
+      read = currentTexts(read, since: since.saves)
       // The mailbox can have locked meanwhile. A search that stops keeps what it has read.
       let kept = keep(read, unlessForgottenSince: since.forgotten)
       if let stopped { throw stopped }

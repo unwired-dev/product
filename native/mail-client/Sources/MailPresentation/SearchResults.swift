@@ -23,7 +23,7 @@ struct SearchStatus {
   private let found: Bool
   private let foundByServers: Bool
   private let asksServers: Bool
-  /// How many messages match, for the servers' heading when it is the list's first.
+  /// How many messages match, for the list's first heading when that is not Top Results.
   let summary: String?
   // A server has more matches than it can send.
   private var partial = false

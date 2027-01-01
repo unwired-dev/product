@@ -181,7 +181,7 @@ extension MailboxWorker {
     return BodyAdmission(
       revision: .init(scope: scope, number: revision),
       inbox: state.projected.filter { !removed.contains($0.id) && !left($0) }, selected: instant,
-      now: instant, changed: {})
+      now: instant, changed: { _ in })
   }
 
   private func endPrefetch() async {

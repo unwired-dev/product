@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MailScenarios
 import SwiftUI
 import Synchronization
 import Testing
@@ -1349,6 +1350,46 @@ extension MailboxWorker {
     second.open()
     try await reading.value
     #expect(Array(worker.texts.keys) == ["2"])
+  }
+
+  // Gmail can send an alternative only when the reader asks again. A search that read the first
+  // copy, or is reading it, then finds the new text too.
+  @Test(arguments: [false, true])
+  func aSearchFindsTextThatTheReaderAdds(whileReading: Bool) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "Hi") }
+    let inbox = try await worker.open(profile: "personal")
+    func found() async throws -> [String] {
+      try await worker.saved(.inboxes, in: inbox, query: SavedQuery("garden"), pins: [])
+        .rows.map(\.id.message)
+    }
+    let second = Gate()
+    defer { second.open() }
+    if whileReading {
+      // The batch fails, so the bodies are read one by one.
+      await gmail.beforeBody {
+        await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+        throw MailboxFailure.unavailable
+      }
+    }
+    let reading = Task { try await worker.readTexts(["1", "2"]) }
+    if whileReading { await second.entered() } else { try await reading.value }
+    let html = Data("<p>The garden</p>".utf8).base64EncodedString()
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/alternative","parts":[
+        {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+        {"mimeType":"text/html","body":{"size":17,"data":"\(html)"}}
+      ]}}
+      """)
+    let list = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
+    let row = try #require(list.rows.first { $0.id.message == "1" })
+    _ = try await worker.presentation(row.source, in: inbox) { SampleImages() }
+    second.open()
+    try await reading.value
+    #expect(try await found() == ["1"])
   }
 
   @Test func anEntryWithoutABodyIsNotSavedMail() async throws {

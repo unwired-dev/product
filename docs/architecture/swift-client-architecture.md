@@ -718,8 +718,9 @@ The worker keeps the readable text in memory for the next search until the mailb
 or iPad locks, this device is removed or its runtime retires, as when the person signs out or removes
 the mailbox. A locked Mac screen does not drop it. `RefreshCoordinator.lock` drops it synchronously,
 because iOS can suspend the app right after. The text of a body that the cache no longer holds goes
-with the next search, and that of a Microsoft draft is read again after a body was saved. Pass
-connectivity with the query.
+with the next search. That of a Microsoft draft is read again after a body was saved, and that of any
+body after the reader saved it again, for example with an alternative that Gmail had not sent before.
+Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
 once half a second passes after the last edit

@@ -105,7 +105,7 @@ struct BodyAdmission: Sendable {
   /// When the last synchronization ended, from which the 30 days count back.
   let selected: Int64
   let now: Int64
-  let changed: @Sendable () async -> Void
+  let changed: @Sendable (_ id: String) async -> Void
 
   /// Matches message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
   var recent: [InboxMessage] {
@@ -175,7 +175,7 @@ struct BodyAdmission: Sendable {
         String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
         protectedIDs: recent.map(\.id), revision: revision)
       guard fits || !ahead else { throw MailboxFailure.unavailable }
-      await changed()
+      await changed(body.id)
       return true
     } catch MailboxFailure.conflict {
       return false  // Each window revalidates the row before presentation.

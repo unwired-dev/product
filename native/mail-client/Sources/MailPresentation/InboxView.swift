@@ -1096,9 +1096,12 @@ struct MailWindow<Document: View, Settings: View>: View {
                     messageRow($0, separator: true, dated: true)
                   }
                   if !below.isEmpty {
+                    let title = catalog.text("search.saved")
                     ResultsHeading(
-                      title: catalog.text("search.saved"), colors: colors, compact: compact,
-                      scale: scale, spaced: true)
+                      title: title,
+                      spoken: search.hasHeading
+                        ? nil : search.summary.map { catalog.rowLabel(title, adding: $0) },
+                      colors: colors, compact: compact, scale: scale, spaced: true)
                     ForEach(below) { messageRow($0, separator: true, dated: true) }
                   }
                 }

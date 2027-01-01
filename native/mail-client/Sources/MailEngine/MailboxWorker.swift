@@ -137,6 +137,8 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
+  // The value of `bodySaves` when the reader last saved each body.
+  private var bodyReplaced = [String: Int]()
   // The messages without a saved body when a search last listed the bodies.
   private var withoutBody = Set<String>()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
@@ -560,10 +562,12 @@ public actor MailboxWorker {
     if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
   }
 
-  func bodiesChanged() {
+  /// A reader can also complete a saved body whose text was final until then.
+  func bodiesChanged(replacing id: String? = nil) {
     awaitingBody = []
     bodySaves += 1
-    keepTexts { if case .read(_, final: true) = $0 { true } else { false } }
+    if let id { bodyReplaced[id] = bodySaves }
+    savedTexts.withLock { $0.texts = currentTexts($0.texts, since: bodySaves - 1) }
     // Admission may evict other bodies without changing the mailbox revision.
     for changed in bodyObservers.values { changed() }
   }
@@ -596,6 +600,15 @@ public actor MailboxWorker {
 
   func keepTexts(where keeps: (BodyText) -> Bool) {
     savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
+  }
+
+  /// The texts read at `saves` that still hold after a later save.
+  func currentTexts(_ read: [String: BodyText], since saves: Int) -> [String: BodyText] {
+    guard saves != bodySaves else { return read }
+    return read.filter { id, text in
+      guard case .read(_, final: true) = text else { return false }
+      return bodyReplaced[id, default: 0] <= saves
+    }
   }
 
   /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
@@ -960,7 +973,7 @@ public actor MailboxWorker {
     let instant = now()
     return BodyAdmission(
       revision: revision, inbox: state.projected, selected: selected ?? instant, now: instant
-    ) { [weak self] in await self?.bodiesChanged() }
+    ) { [weak self] in await self?.bodiesChanged(replacing: $0) }
   }
 
   func needsAuthorization() async { await stop(.authorizationRequired) }
