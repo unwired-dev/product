@@ -101,7 +101,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var prefetched = [String]()
 
   private var onBody: (@Sendable () async throws -> Void)?
-  func beforeBody(_ action: @Sendable @escaping () async throws -> Void) { onBody = action }
+  func beforeBody(
+    skipping count: Int = 0, _ action: @Sendable @escaping () async throws -> Void
+  ) {
+    onBody = count == 0 ? action : { await self.beforeBody(skipping: count - 1, action) }
+  }
   // Only a body read through the vault's device check can reach Unwired's server.
   private(set) var checkedBodyReads = 0
   // Every call that asks Unwired's server about this device, as in GmailMailboxAccess.

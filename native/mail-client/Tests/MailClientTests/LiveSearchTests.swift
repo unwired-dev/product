@@ -1264,7 +1264,7 @@ private final class TypingPause: Sendable {
       account: worker.scope.account, profile: "personal", workers: [worker])
     let second = Gate()
     defer { second.open() }
-    await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+    await gmail.beforeBody(skipping: 10) { try await second.hold() }
     var shown = [MailboxProjection]()
     let observing = Task {
       try await window.observe(
@@ -1744,7 +1744,16 @@ private final class TypingPause: Sendable {
     let first = try await list(after: nil)
     #expect(first.rows.map(\.id.message) == ["1"] && first.unreadBodies == ["2"])
     await worker.bodiesChanged(replacing: "1")
-    let next = try await list(after: first)
+    // Another search that cannot list the saved bodies trusts no text, also not this one's.
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
+    let listing = Task { try await list(after: first) }
+    await batch.entered()
+    await gmail.failBodyLists(2)
+    #expect(try await list(after: nil).coverage.first?.bodyFailure == true)
+    batch.open()
+    let next = try await listing.value
     #expect(next.rows.map(\.id.message) == ["1"] && next.unreadBodies == ["2"])
   }
 

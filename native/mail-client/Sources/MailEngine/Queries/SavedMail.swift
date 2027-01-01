@@ -386,22 +386,22 @@ extension MailboxWorker {
         let bodyIDs = (saved ?? Set(ids)).intersection(ids)
         saved = bodyIDs
         others.removeAll { !bodyIDs.contains($0.message.id) }
-        // What was listed for its text is read again first when that text is forgotten, as after
-        // another save. A list without it would close its reader.
-        let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
-        let again = others.map(\.message.id).filter { before.contains($0) && texts[$0] == nil }
-        if !again.isEmpty {
-          read = true
-          try await readTexts(again)
-        }
         // The bodies of what matches already come last, to learn whether they can be opened.
         let listed = matched.filter { bodyIDs.contains($0.message.id) }
+        let forgotten = textsForgotten
         // Without the list of them there can be many, which an open search reads beside its updates.
         if bodies == .all && (!coverage.bodyFailure || previous == nil) {
           read = true
           try await readTexts((others + listed).map(\.message.id))
         }
-        let texts = texts
+        // What was listed for its text is read again when that text is forgotten, as after another
+        // save. A list without it would close its reader. Another search can forget it meanwhile.
+        let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
+        let shown = others.map(\.message.id).filter(before.contains)
+        while forgotten == textsForgotten, shown.contains(where: { texts[$0] == nil }) {
+          read = true
+          try await readTexts(shown)
+        }
         var unread = [InboxMessage]()
         for row in others {
           try Task.checkCancellation()
@@ -486,17 +486,15 @@ extension MailboxWorker {
   func readTexts(
     _ ids: [String], for query: SavedQuery? = nil, found: @Sendable () -> Void = {}
   ) async throws {
-    let known = texts
-    let ids = ids.filter { known[$0] == nil }
+    let ids = ids.filter { texts[$0] == nil }
     // A lock also ends the reads that wait for their turn.
     let forgotten = textsForgotten
     var matched = false, next = 50
     for start in stride(from: 0, to: ids.count, by: 50) {
       let part = ids[start..<min(start + 50, ids.count)]
       guard try await textReads.run({ try await readBatch(part, since: forgotten) }) else { return }
-      let known = texts
       for id in part {
-        if case .read(let text, _) = known[id], query?.matches(text: text) == true {
+        if case .read(let text, _) = texts[id], query?.matches(text: text) == true {
           matched = true
         }
       }
@@ -512,8 +510,7 @@ extension MailboxWorker {
   private func readBatch(_ ids: ArraySlice<String>, since forgotten: Int) async throws -> Bool {
     guard textsForgotten == forgotten else { return false }
     // The search before this one can have read some of them.
-    let known = texts
-    let batch = ids.filter { known[$0] == nil }
+    let batch = ids.filter { texts[$0] == nil }
     let saves = bodySaves
     readingTexts = Set(batch)
     defer {
@@ -550,8 +547,7 @@ extension MailboxWorker {
 
   /// Lets a search end without the bodies that it could not read.
   func skipTexts(_ ids: [String]) {
-    let known = texts
-    let skipped = ids.filter { known[$0] == nil }.map { ($0, BodyText.unreadable) }
+    let skipped = ids.filter { texts[$0] == nil }.map { ($0, BodyText.unreadable) }
     _ = keep(.init(skipped) { $1 }, unlessForgottenSince: textsForgotten)
   }
 

@@ -153,6 +153,7 @@ public actor MailboxWorker {
   private let savedTexts = Mutex(
     (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0))
   /// What searches have read of the saved bodies, until the mailbox locks or this session ends.
+  /// Ask for one entry at a time, because a copy of them all would outlive a lock.
   nonisolated var texts: [String: BodyText] { savedTexts.withLock { $0.texts } }
   nonisolated var textsForgotten: Int { savedTexts.withLock { $0.forgotten } }
   // When the last synchronization ended, whose recent bodies are read until none is left or a read
