@@ -312,7 +312,7 @@ package struct UnconfirmedSend: Error {}
       guard attempted else { throw error }
       admitted(entry, retrying: key)
       // The app can close during this read. The next read that succeeds settles the background time.
-      repository.unacknowledged = true
+      repository.unacknowledged = UUID()
       sendUnconfirmed?()
       guard let entries = try? await repository.read().document.entries else {
         throw UnconfirmedSend()

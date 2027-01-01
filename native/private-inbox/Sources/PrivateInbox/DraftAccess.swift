@@ -221,7 +221,7 @@ import Synchronization
   }
 
   public func commit(
-    _ document: String, expected: Int, keep: [String], consuming: String?,
+    _ document: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: (id: String, tokens: Set<String>)? = nil
   ) async throws -> Int {
     try await local {

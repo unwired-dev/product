@@ -128,7 +128,7 @@ private struct AppleDrafts: DeliveryOperations {
 
   func read() async throws -> (revision: Int, document: String?) { try await run(access.read) }
   func commit(
-    _ document: String, expected: Int, keep: [String], consuming: String?,
+    _ document: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int {
     try await run {

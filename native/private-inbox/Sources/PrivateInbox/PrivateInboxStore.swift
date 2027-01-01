@@ -566,7 +566,7 @@ public final class PrivateInboxStore: Sendable {
   // asset's bytes are removed, except imports this process has not seen committed yet.
   func commitDraftDocument(
     owner: String, expectedRevision: Int, document: String, keep: [String] = [],
-    consuming: String? = nil,
+    consuming: Set<String> = [],
     closingEmpty: (id: String, tokens: Set<String>)? = nil
   ) throws -> Int {
     try transaction {
@@ -588,12 +588,14 @@ public final class PrivateInboxStore: Sendable {
       {
         return expectedRevision
       }
-      if let consuming { consumed.insert(consuming) }
+      consumed.formUnion(consuming)
       consumed.formIntersection(records.map(\.token))
       var next = DraftStore(revision: expectedRevision + 1, owner: owner, document: document)
       if !consumed.isEmpty { next.consumed = consumed }
       let plaintext = try JSONEncoder().encode(next)
-      let kept = Set(keep).union(records.flatMap { $0.record?.assets ?? [] })
+      let spent = records.filter { consumed.contains($0.token) }
+      let kept = Set(keep).union(
+        records.filter { !consumed.contains($0.token) }.flatMap { $0.record?.assets ?? [] })
       let assets = try files(in: "draft-assets")
       let retained = assets.filter {
         kept.contains($0.id) || Self.importedAssets.contains($0.id)
@@ -612,7 +614,9 @@ public final class PrivateInboxStore: Sendable {
       try write(plaintext, file: "drafts.enc", key: key, authenticating: draftsAssociatedData)
       Self.importedAssets.remove(kept)
       // The document is stored, so removal is best effort: a file that stays is listed again and
-      // removed by a later save, rather than turning this stored save into a refusal.
+      // removed by a later save, rather than turning this stored save into a refusal. A consumed record
+      // that stays is never offered.
+      for record in spent { try? removeAttachmentItem(record.url) }
       for asset in assets where !retained.contains(where: { $0.id == asset.id }) {
         try? removeAttachmentItem(asset.url)
       }
@@ -1976,7 +1980,7 @@ final class ImportedAssets: @unchecked Sendable {
     }
 
     public func commit(
-      _ document: String, expected: Int, keep: [String], consuming: String?,
+      _ document: String, expected: Int, keep: [String], consuming: Set<String>,
       closingEmpty: (id: String, tokens: Set<String>)?
     ) async throws -> Int {
       try await store.perform {

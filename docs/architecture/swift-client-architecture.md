@@ -2030,8 +2030,11 @@ full or the Mac became a Pending Device, Quit asks before it drops the text. Sav
 whose unsaved sender was removed goes back to its Draft’s saved sender and signature.
 Text whose Draft another window discarded or sent is still offered, and Save keeps it as a new Draft.
 Text that this Draft once had is not, whatever its sender: `DraftRepository` keeps a fingerprint of each
-saved text that a commit replaced or removed, until the account or the app’s process ends. Restoring a text
-makes it new again.
+saved text that a commit replaced or removed, until the account or the app’s process ends. A signature that
+nobody edited does not make a text different. The commit that saves such a text or ends its Draft also consumes
+each recovery record that would offer it without the Draft, so a relaunch right after that commit cannot offer
+it. Restoring a text makes it new again. When storage does not answer a commit, only a read that starts after
+it tells what storage holds. An older read neither updates the windows nor ends the background time.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command

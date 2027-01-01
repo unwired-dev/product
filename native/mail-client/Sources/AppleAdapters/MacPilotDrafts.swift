@@ -82,7 +82,7 @@
     public func read() async throws -> (revision: Int, document: String?) { try await store.read() }
 
     public func commit(
-      _ document: String, expected: Int, keep: [String], consuming: String?,
+      _ document: String, expected: Int, keep: [String], consuming: Set<String>,
       closingEmpty: EmptyDraftClose?
     ) async throws -> Int {
       do {

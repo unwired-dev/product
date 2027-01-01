@@ -29,8 +29,9 @@ struct Recovery: Codable {
   let vault: any DraftOperations
   private weak var processor: OutboxProcessor?
   var committed: ((Int, DraftDocument, Bool) -> Void)?
-  /// A commit failed, but storage may have it. The next read tells every window what it holds.
-  var unacknowledged = false
+  /// The last commit that failed, but that storage may have. A read that starts after it tells every
+  /// window what storage holds.
+  var unacknowledged: UUID?
   var syncWarningsChanged: (() -> Void)?
   var syncWarnings = Set<Draft.ID>() {
     didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
@@ -89,12 +90,14 @@ struct Recovery: Codable {
     var unsaved = [WeakUnsaved]()
     let repositories = NSHashTable<DraftRepository>.weakObjects()
     var accountEnded = false
-    /// The texts that each stored Draft no longer has, known only by their fingerprints. A window can
-    /// still have one of them, also where only its editor knows.
+    /// The texts that a commit took from each stored Draft, or was to take, known only by their
+    /// fingerprints. A window can still have one of them, also where only its editor knows.
     var replaced = [Draft.ID: Set<Data>]()
-    /// The Drafts that a commit without an answer was to change or remove. The next read tells. Also
-    /// those that are gone while storage refused to remove their recovery record.
-    var unconfirmed = [Draft]()
+    /// The Drafts that each commit without an answer was to change or remove. A read that starts after
+    /// it tells.
+    var unconfirmed = [UUID: [Draft]]()
+    /// The recovery records being written that offer their text without its Draft.
+    var orphaning = [Task<String, Error>]()
 
     func replaced(_ draft: Draft) -> Bool {
       draft.fingerprint.map { replaced[draft.id]?.contains($0) == true } ?? false
@@ -149,7 +152,7 @@ struct Recovery: Codable {
   func accountEnded() {
     holders.accountEnded = true
     holders.replaced = [:]
-    holders.unconfirmed = []
+    holders.unconfirmed = [:]
     for repository in holders.repositories.allObjects { repository.forgetText() }
   }
 
@@ -161,34 +164,32 @@ struct Recovery: Codable {
     processor?.accountEnded()
   }
 
-  /// Learns what a commit took out of the stored Drafts. Returns the ones that ended.
-  private func settle(_ before: [Draft], in document: DraftDocument) -> [Draft] {
-    guard !holders.accountEnded else { return [] }
-    let changed = before.filter { !document.drafts.contains($0) }
-    for draft in changed {
-      if let text = draft.fingerprint { holders.replaced[draft.id, default: []].insert(text) }
-    }
-    let gone = changed.filter { draft in
+  /// Learns which stored Drafts ended.
+  private func settle(_ before: [Draft], in document: DraftDocument) {
+    guard !holders.accountEnded else { return }
+    let gone = before.filter { draft in
       !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
     }
     for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
-    return gone
   }
 
-  /// Removes the records that would offer the text of an ended Draft after a relaunch. An Undo can have
-  /// brought that Draft back after its first end, and another window then saved the same text.
-  private func removeRecords(of gone: [Draft]) async {
-    guard !gone.isEmpty else { return }
-    do {
-      for (id, record) in try await records()
-      where record.orphaned == true && gone.contains(where: { $0.id == id })
-        && holders.replaced(record.version)
-      {
-        if let token = record.token { try await vault.forget(id: id, token: token) }
-      }
-    } catch {
-      if !holders.accountEnded { holders.unconfirmed += gone }
-    }
+  /// The records that would offer after a relaunch a text that the Draft has or had. An Undo can have
+  /// brought that Draft back after its first end. The commit that saves the text or ends the Draft
+  /// consumes them, because the app can end right after it.
+  private func outdatedRecords(
+    changing changed: [Draft], in document: DraftDocument
+  ) async throws -> Set<String> {
+    guard !holders.accountEnded else { return [] }
+    for draft in changed { holders.replaced[draft.id, default: []].formUnion(draft.fingerprints) }
+    // A record that is written from here on knows these texts.
+    for write in holders.orphaning { _ = await write.result }
+    return try await Set(
+      records().values.filter { record in
+        guard record.orphaned == true, let text = record.version.fingerprint else { return false }
+        guard let stored = document.drafts.first(where: { $0.id == record.version.id })
+        else { return holders.replaced(record.version) }
+        return stored.fingerprints.contains(text)
+      }.compactMap(\.token))
   }
 
   /// The text that a Draft had ends with it. Text that it never had stays, to be offered.
@@ -223,15 +224,17 @@ struct Recovery: Codable {
   }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
+    // A commit can fail during this read, which then does not tell about it.
+    let (asked, commits) = (unacknowledged, holders.unconfirmed.keys)
     let opened = try await vault.read()
     let document = try DraftDocument(opened.document)
-    if !holders.unconfirmed.isEmpty {
-      let before = holders.unconfirmed
-      holders.unconfirmed = []
-      await removeRecords(of: settle(before, in: document))
+    for commit in commits {
+      if let before = holders.unconfirmed.removeValue(forKey: commit) {
+        settle(before, in: document)
+      }
     }
-    if unacknowledged {
-      unacknowledged = false
+    if let asked, asked == unacknowledged {
+      unacknowledged = nil
       committed?(opened.revision, document, true)
     }
     return (opened.revision, document)
@@ -255,15 +258,19 @@ struct Recovery: Codable {
       try await validating?()
       var document = opened.document
       let result = try change(&document)
-      let consumed = consuming()
+      var consumed = Set([consuming()].compactMap(\.self))
       // An identical peer Save can still leave this editor's older checkpoint to consume.
-      if consumed == nil && document.drafts == opened.document.drafts
+      if consumed.isEmpty && document.drafts == opened.document.drafts
         && document.synced == opened.document.synced
         && NSDictionary(dictionary: document.delivery).isEqual(to: opened.document.delivery)
       {
         return (opened.revision, result)
       }
       let encoded = try document.encode()
+      let changed = opened.document.drafts.filter { !document.drafts.contains($0) }
+      if document.drafts != opened.document.drafts {
+        consumed.formUnion(try await outdatedRecords(changing: changed, in: document))
+      }
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
       let active = holders.editors.compactMap(\.value).filter(\.holdsAssets)
@@ -277,23 +284,23 @@ struct Recovery: Codable {
         readers[draft.id]?.assets.formUnion(assets)
       }
       for pending in readers.values { held.formUnion(pending.assets) }
+      let asked = unacknowledged
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
           consuming: consumed, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
-        let gone = settle(opened.document.drafts, in: document)
+        settle(changed, in: document)
+        if asked == unacknowledged { unacknowledged = nil }
         committed?(revision, document, document.drafts != opened.document.drafts)
-        await removeRecords(of: gone)
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 {
         continue
       } catch {
-        unacknowledged = true
-        if !holders.accountEnded {
-          holders.unconfirmed += opened.document.drafts.filter { !document.drafts.contains($0) }
-        }
+        let commit = UUID()
+        unacknowledged = commit
+        if !holders.accountEnded { holders.unconfirmed[commit] = changed }
         throw error
       }
     }
@@ -500,9 +507,16 @@ struct Recovery: Codable {
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
-    let bytes = try JSONEncoder().encode(recovery(edit, base: base))
-    return try await vault.journal(
-      id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
+    let recovery = recovery(edit, base: base)
+    let document = String(decoding: try JSONEncoder().encode(recovery), as: UTF8.self)
+    let write = { [vault] in
+      try await vault.journal(id: edit.id, document: document, assets: edit.assets.map(\.id))
+    }
+    guard recovery.orphaned == true else { return try await write() }
+    let orphaning = Task { try await write() }
+    holders.orphaning.append(orphaning)
+    defer { holders.orphaning.removeAll { $0 == orphaning } }
+    return try await orphaning.value
   }
 
   private func loadRecovery() async throws {

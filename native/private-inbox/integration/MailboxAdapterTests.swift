@@ -3154,7 +3154,7 @@ private final class InterruptedKeychain: DeviceKeychain.Store {
   fields["outbox"] = rows
   _ = try await access.commit(
     String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: saved.revision, keep: files, consuming: nil, closingEmpty: nil)
+    expected: saved.revision, keep: files, consuming: [], closingEmpty: nil)
 }
 
 @Test(arguments: [false, true])

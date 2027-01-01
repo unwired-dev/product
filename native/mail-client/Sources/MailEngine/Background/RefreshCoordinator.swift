@@ -170,7 +170,10 @@ import Synchronization
   }
 
   private func pending(_ number: Int, _ document: DraftDocument) {
-    guard !retired, number >= revision, let entries = try? document.entries else { return }
+    // While storage may have a newer commit, this can be an older version.
+    guard !retired, number >= revision, outbox.repository.unacknowledged == nil,
+      let entries = try? document.entries
+    else { return }
     revision = number
     queued = entries.contains { $0.state != .failed && $0.state != .unknown }
     refusals.update(entries)

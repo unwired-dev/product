@@ -30,13 +30,25 @@ extension Draft {
     same.connection = .init(rawValue: "any") ?? connection
     same.from = ""
     if signatureEdit == .unedited {
-      (same.signature, same.signatureEdit, same.signaturePending) = (nil, nil, nil)
+      same.dropSignature()
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     guard let encoded = try? encoder.encode(same) else { return nil }
     let text = String(decoding: encoded, as: UTF8.self).precomposedStringWithCanonicalMapping
     return Data(SHA256.hash(data: Data(text.utf8)))
+  }
+
+  /// What tells an unsaved text that this stored Draft has. A signature that nobody edited is not text
+  /// of its own, so the other one can have any signature.
+  var fingerprints: [Data] {
+    var unsigned = self
+    unsigned.dropSignature()
+    return [fingerprint, unsigned.fingerprint].compactMap(\.self)
+  }
+
+  private mutating func dropSignature() {
+    (signature, signatureEdit, signaturePending) = (nil, nil, nil)
   }
 
   /// The same content, also after a move to a conflict copy.

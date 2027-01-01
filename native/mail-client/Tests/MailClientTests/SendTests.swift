@@ -129,7 +129,7 @@ import Testing
   }
 
   override func commit(
-    _ text: String, expected: Int, keep: [String], consuming: String?,
+    _ text: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int {
     let stop = interrupt?(text) == true
@@ -1137,9 +1137,11 @@ func sentTextDoesNotReturnFromAnotherWindowAfterALostReply(unreadable: Bool) asy
 }
 
 // A window's text outlived a Send and was restored. Undo brings the Draft back, and another window
-// sends the same text. Storage may refuse at first to remove the record of the restored text.
-@Test(arguments: [false, true]) @MainActor
-func textSentAfterAnUndoDoesNotReturnFromARestoredWindow(refused: Bool) async throws {
+// sends the same text. The app can end right after that Send, and storage may refuse to remove the
+// record of the restored text. The editor with that text can have another sender and its signature,
+// while the sent message has a signature that was typed.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func textSentAfterAnUndoDoesNotReturnFromARestoredWindow(refused: Bool, signed: Bool) async throws {
   let vault = DeliveryFixture()
   let repository = DraftRepository(vault, automaticSync: false)
   let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
@@ -1149,6 +1151,7 @@ func textSentAfterAnUndoDoesNotReturnFromARestoredWindow(refused: Bool) async th
   let first = try await repository.open(id: saved.id, profile: "personal")
   var edit = saved
   edit.subject = "Sent later"
+  if signed { (edit.connection, edit.signatureEdit) = ("two", .unedited) }
   try first.edit(edit)
   let listed = try #require(try await repository.list(profile: "personal").first)
   let waiting = try await outbox.admit(listed, profile: "personal")
@@ -1157,17 +1160,58 @@ func textSentAfterAnUndoDoesNotReturnFromARestoredWindow(refused: Bool) async th
   let restored = try await repository.open(id: saved.id, profile: "personal", restoring: true)
   #expect(try await outbox.undo(waiting, profile: "personal").id == saved.id)
   let second = try await repository.open(id: saved.id, profile: "personal")
+  if signed {
+    edit.connection = saved.connection
+    (edit.signature, edit.signatureEdit) = (Draft.paragraphs("Typed"), .edited)
+    vault.removedMailboxes = ["two"]
+  }
   try second.edit(edit)
   let revision = try await second.save()
   vault.refuseForget = refused
   _ = try await outbox.admit(revision, profile: "personal")
-  vault.refuseForget = false
+  #expect(
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal").isEmpty)
   #expect(try await repository.list(profile: "personal").isEmpty)
-  for _ in 1...2 {
-    let relaunched = DraftRepository(vault, automaticSync: false)
-    #expect(try await relaunched.recovered(profile: "personal").isEmpty)
-    try await restored.checkpoint()
+  try await restored.checkpoint()
+  #expect(
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal").isEmpty)
+  repository.adopt([try #require(restored.retire())])
+  #expect(await repository.finishAdopting())
+  for opened in [repository, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await opened.recovered(profile: "personal").isEmpty)
   }
+}
+
+// The same, but the other window saves more text, and the app restarts before the Send.
+@Test @MainActor func textSavedOverAfterAnUndoDoesNotReturnAfterARelaunch() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { outbox.pause() }
+  var draft = try vault.draft()
+  let listed = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  draft.subject = "Saved over"
+  try first.edit(draft)
+  let waiting = try await outbox.admit(listed, profile: "personal")
+  repository.adopt([try #require(first.retire())])
+  #expect(try await repository.recovered(profile: "personal") == [draft])
+  _ = try await repository.open(id: draft.id, profile: "personal", restoring: true)
+  _ = try await outbox.undo(waiting, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  try second.edit(draft)
+  _ = try await second.save()
+  draft.subject = "Sent"
+  try second.edit(draft)
+  _ = try await second.save()
+
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  let next = OutboxProcessor(relaunched, delivery: vault, now: { vault.time })
+  defer { next.pause() }
+  let last = try #require(try await relaunched.list(profile: "personal").first)
+  _ = try await next.admit(last, profile: "personal")
+  #expect(
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal").isEmpty)
 }
 
 @Test @MainActor func undoAfterLostClaimAndBackgroundSyncDoesNotResurrectTheClaimedID() async throws
@@ -1708,6 +1752,48 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   async let concurrent = runtime.resumeDelivery(foreground: true)
   _ = await (activation, concurrent)
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
+}
+
+// Storage confirms nothing about the message yet, and a read that began before it knows nothing of it.
+@Test(.hangLimit) @MainActor func anOlderReadDoesNotEndTheBackgroundTimeOfASend() async throws {
+  let vault = DeliveryFixture()
+  var held = false
+  let drafts = DraftRepository(vault, automaticSync: false)
+  let runtime = RefreshCoordinator(
+    outbox: OutboxProcessor(drafts, delivery: vault, now: { vault.time }), workers: [],
+    hold: { _ in
+      held = true
+      return true
+    }, release: { held = false }, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  let revision = try await drafts.create(vault.draft(), profile: "personal")
+  // An earlier commit has no answer either, so this read is to tell about it.
+  drafts.unacknowledged = UUID()
+  let (answer, reply) = AsyncStream.makeStream(of: Void.self)
+  var reading = false
+  vault.beforeRead = {
+    reading = true
+    for await _ in answer {}
+  }
+  let older = Task { try await drafts.read().document.entries.isEmpty }
+  try await waitUntil { reading }
+  vault.lostWrite = true
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    return true
+  }
+  await #expect(throws: UnconfirmedSend.self) {
+    try await runtime.outbox.admit(revision, profile: "personal")
+  }
+  runtime.suspend()
+  reply.finish()
+  #expect(try await older.value)
+  #expect(held)
+  vault.time += 10_000
+  await runtime.outbox.processDue()
+  #expect(!held && vault.submissions.count == 1)
 }
 
 enum LostAnswer: CaseIterable { case saved, unsaved, conflict }

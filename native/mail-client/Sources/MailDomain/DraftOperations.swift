@@ -22,7 +22,7 @@ public typealias EmptyDraftClose = (id: Draft.ID, tokens: Set<String>)
   func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool
   func read() async throws -> (revision: Int, document: String?)
   func commit(
-    _ document: String, expected: Int, keep: [String], consuming: String?,
+    _ document: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int
   func recoveries() async throws -> [DraftJournal]

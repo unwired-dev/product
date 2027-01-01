@@ -59,7 +59,7 @@ import Testing
     return snapshot
   }
   func commit(
-    _ document: String, expected: Int, keep: [String], consuming: String?,
+    _ document: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int {
     let hook = beforeCommit
@@ -77,7 +77,7 @@ import Testing
     {
       return expected
     }
-    if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
+    recovery = recovery.filter { !consuming.contains($0.value.token) }
     self.document = document
     retained = keep
     revision += 1
@@ -1086,10 +1086,10 @@ func aDiscardWhileTextIsStoredKeepsOnlyWhatTheDraftNeverHad(hadText: Bool, refus
 
 // Two windows have the same text. One saves and discards it while the other one is still open, or
 // closed but not stored yet. Its editor may not have reported the text, or the other window saved more
-// before it discarded the Draft, or has the same characters in other bytes or another sender, which is
-// then removed. Typing after that is new text.
+// before it discarded the Draft, or has the same characters in other bytes, another sender, which is
+// then removed, or its own signature. Typing after that is new text.
 enum SameText: CaseIterable {
-  case open, closed, unreported, savedOver, otherBytes, removedSender, typedOn
+  case open, closed, unreported, savedOver, otherBytes, removedSender, otherSignature, typedOn
 }
 
 @Test(arguments: SameText.allCases) @MainActor
@@ -1104,10 +1104,16 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
   var edit = saved
   edit.subject = "Discarded"
   if other == .otherBytes { edit.subject = "Cafe\u{301}" }
-  if other == .removedSender { (edit.connection, edit.from) = ("two", "b@example.org") }
+  if other == .removedSender || other == .otherSignature {
+    (edit.connection, edit.from) = ("two", "b@example.org")
+  }
+  if other == .otherSignature { edit.signatureEdit = .unedited }
   if other != .unreported { try first.edit(edit) }
   (edit.connection, edit.from) = (saved.connection, saved.from)
   if other == .otherBytes { edit.subject = "Caf\u{e9}" }
+  if other == .otherSignature {
+    (edit.signature, edit.signatureEdit) = (Draft.paragraphs("Typed"), .edited)
+  }
   try second.edit(edit)
   var last = try await second.save().draft
   if other == .savedOver {
@@ -1115,8 +1121,9 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
     try second.edit(last)
     _ = try await second.save()
   }
-  let closed = [.closed, .otherBytes, .removedSender].contains(other) ? first.retire() : nil
-  if other == .removedSender { vault.removedMailboxes = ["two"] }
+  let closed =
+    [.closed, .otherBytes, .removedSender, .otherSignature].contains(other) ? first.retire() : nil
+  if other == .removedSender || other == .otherSignature { vault.removedMailboxes = ["two"] }
   try await second.close(discard: true)
   if other == .typedOn {
     edit.subject = "New"
