@@ -113,7 +113,8 @@
       }
       let choices: [(MobileScene) -> Void] = [
         { $0.navigate(.list(inbox)) }, { $0.navigate(.profile("personal")) },
-        { $0.navigate(.search) }, { $0.filtering = true }, { $0.receive(gone[0]) },
+        { $0.navigate(.search) }, { $0.filtering = true }, { $0.showsMailboxes = true },
+        { $0.receive(gone[0]) },
         // A notification and a link can arrive together.
         {
           $0.receive(gone[1]); $0.receive(gone[0])
