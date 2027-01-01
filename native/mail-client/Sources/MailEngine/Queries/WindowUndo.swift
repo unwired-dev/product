@@ -81,16 +81,23 @@ package actor WindowUndo {
       guard source, target || !sent else { return false }
       return try await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
-    for (scope, receipt) in receipts {
-      let empty = await receipt.worker.excludesAll(of: receipt.undo, in: receipt.inbox)
-      if empty, receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
+    var ids = receipts.mapValues(\.undo.id)
+    for (scope, receipt) in receipts
+    where try await !receipt.worker.permits(receipt.undo, in: receipt.inbox) {
+      guard await dropIfEmpty(receipt, of: scope) else { return false }
+      ids[scope] = nil
     }
-    let ids = receipts.mapValues(\.undo.id)
-    guard !ids.isEmpty else { return false }
-    for receipt in receipts.values {
-      guard try await receipt.worker.permits(receipt.undo, in: receipt.inbox) else { return false }
+    return !ids.isEmpty && ids == receipts.mapValues(\.undo.id)
+  }
+
+  /// A mailbox can find at any time that all its messages were already gone. Undo then belongs to
+  /// the other mailboxes.
+  private func dropIfEmpty(_ receipt: Receipt, of scope: MailboxScope) async -> Bool {
+    guard await receipt.worker.excludesAll(of: receipt.undo, in: receipt.inbox) else {
+      return false
     }
-    return ids == receipts.mapValues(\.undo.id)
+    if receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
+    return true
   }
 
   /// `report` hears which mailbox permanently refused it, also once every list has closed.
@@ -117,8 +124,13 @@ package actor WindowUndo {
         if receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
       } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked
-      } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
+      } catch {
+        if await dropIfEmpty(receipt, of: scope) { continue }
+        outcome.failures[scope] = error as? MailboxFailure ?? .unavailable
+      }
     }
+    // Nothing is left that Undo could return.
+    guard outcome.changed > 0 || !outcome.failures.isEmpty else { throw MailboxFailure.unavailable }
     outcome.hasUndo = !receipts.isEmpty
     return outcome
   }

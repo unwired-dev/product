@@ -1428,16 +1428,15 @@ import Observation
       if outcome.changed > 0, let action {
         last.action = action
         last.selection = unread.map { (outcome.changed, $0) }
-        // Before the next command can start. No list shows the star or where mail went, so a
-        // search does not end them. A change of several messages can have no Undo either, and the
-        // pane that offered it closes.
+        // Before the next command can start. No list shows the star, where mail went or how many
+        // messages changed, so a search does not end them.
         let unseen =
           switch action {
           case .star, .move: true
-          default: false
+          default: unread != nil
           }
         if !command.refused, unseen || self.window === window {
-          if unseen || action == .restore || unread != nil { last.confirm(command) }
+          if unseen || action == .restore { last.confirm(command) }
           then?()
         }
       }

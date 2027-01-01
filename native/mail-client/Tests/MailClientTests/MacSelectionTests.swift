@@ -238,6 +238,27 @@
       #expect(model.lastSelection?.count == 3 && !model.actionFailed)
     }
 
+    // The edited search shows a new list, which says what the earlier one changed.
+    @Test func anEditedSearchStillSaysHowManyWereMarkedAsRead() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox, save = Gate()
+      defer { save.open() }
+      await window.gmails[0].duringCommit { try? await save.hold() }
+      window.pickAll(.toggleRead)
+      await save.entered()
+      let previous = inbox.model
+      inbox.search("subject")
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { inbox.model.snapshot != nil }
+      #expect(inbox.model !== previous)
+      save.open()
+      try await waitUntil { !inbox.model.saving && inbox.showsToast }
+      #expect(inbox.model.lastSelection?.count == 2 && inbox.model.lastSelection?.unread == true)
+      #expect(!inbox.allows(.undo) && !inbox.model.actionFailed)
+    }
+
     enum Unreadable: CaseIterable { case nothing, mailbox, olderPages, cached }
 
     // The new list has no scrolled pages of its own. A mailbox or page that it cannot read is not
@@ -494,6 +515,33 @@
         return window.settled() && inbox.model.snapshot?.rows.count == 2
       }
       #expect(await gmail.state("1").isEmpty && !inbox.model.actionFailed)
+    }
+
+    // The second mailbox finds that only while Undo reads it, before or after it was asked.
+    @Test(arguments: [0, 1])
+    func undoReturnsTheOthersWhenOneIsFoundGoneMeanwhile(reads: Int) async throws {
+      let gmails = [Gmail(count: 2), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      let list = try SearchCoordinator(
+        account: gmails[0].scope.account, profile: "personal", workers: workers)
+      let rows = try await list.project(.inboxes).rows
+      await gmails[1].change(["1", "2"], to: nil, event: "messagesDeleted")
+      #expect(try await list.apply(.trash, to: rows) { _ in }.hasUndo)
+      await gmails[1].overtakeRead(after: reads) { [worker = workers[1]] in
+        try? await worker.reconnect()
+      }
+      let outcome = try await list.undo()
+      #expect(outcome.changed == 2 && outcome.failures.isEmpty && !outcome.hasUndo)
+      _ = await list.send(outcome)
+      for id in ["1", "2"] {
+        #expect(await gmails[0].state(id).contains("INBOX"))
+        #expect(await gmails[1].state(id).isEmpty)
+      }
+      await list.close()
     }
 
     // The automatic read and the other window's change are both sent while the command claims the
