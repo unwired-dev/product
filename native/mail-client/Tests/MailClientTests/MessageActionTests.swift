@@ -4545,6 +4545,60 @@ func anEventMovedWhileItIsRecordedIsNotAddedAgain() async throws {
   #expect(await device.events.count == 1)
 }
 
+@Test(.hangLimit) @MainActor
+func aSeriesMovedBeforeItIsRecordedIsNotAddedAgain() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3"))
+  let (second, _, _, watching) = try await openInvitation(
+    invitation.replacing("20261103T120000", with: "20261110T120000").replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = EndingInvitationEvents(at: 4)
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(second, titled: "Project review", to: "home")
+  let week = try #require(await device.events.keys.first)
+  await device.moveNext(to: "shared")
+  let adding = Task { try await calendar.add(whole, titled: "Project review", to: "work") }
+  defer { Task { await store.end() } }
+  try await waitUntil { await store.writes == 4 }
+  // The account that it was moved to is turned off before it is recorded.
+  await device.lose(try #require(await device.events.keys.first { $0 != week }))
+  await store.end()
+  await #expect(throws: InvitationCalendar.Unverified.self) { try await adding.value }
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(whole, titled: "Project review", to: "work")
+  }
+  #expect(await device.events.count == 2)
+}
+
+/// A mailbox of another Mail Profile can join this one while an addition is checked.
+@Test(.hangLimit) @MainActor
+func aMailboxThatJoinsTheProfileBringsItsEvent() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents(), joining = ScenarioInvitationEvents()
+  _ = try await InvitationCalendar(device, store: joining)
+    .add(copy, titled: "Project review", to: "home")
+  let event = try #require(await device.events.keys.first)
+  let scope = try #require(copy.context).scope
+  let saved = try #require(
+    await joining.invitationEvents(beside: scope)[scope.connection.id.rawValue]?.document)
+  let place = try await InvitationCalendar(device, store: store)
+    .add(reader, titled: "Project review", to: "work") {
+      _ = try await store.saveInvitationEvents(
+        saved, of: scope.connection.id.rawValue, beside: scope, expected: 0)
+    }
+  #expect(
+    place
+      == .added(
+        to: ScenarioDeviceCalendars.calendars[1], event: event, meeting: nil, here: false))
+  #expect(await device.events.count == 1)
+}
+
 /// The card can be read before another device's answer to a newer version arrives. An answer that
 /// cannot be read can be one.
 @Test(

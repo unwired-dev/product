@@ -131,6 +131,7 @@ public actor InvitationCalendar {
     let mailbox = context.scope.connection.id.rawValue
     let own = records[mailbox] ?? (revision: 0, records: [])
     let names = Self.names(reader, at: context)
+    let known = Set(records.values.flatMap(\.records).map(\.event))
     @Sendable func record(
       _ event: DeviceEvent.ID, without missing: [Double] = [], expected: Int
     ) async throws -> Int {
@@ -147,8 +148,7 @@ public actor InvitationCalendar {
         _ = try? await write(own.records, of: mailbox, at: context, expected: revision)
       }
     }
-    let event: DeviceEvent.ID
-    var revision: Int
+    var event: DeviceEvent.ID, revision: Int
     do {
       (event, revision) = try await device.add(
         DeviceEvent(
@@ -162,7 +162,12 @@ public actor InvitationCalendar {
         // another meeting. The person can open another message during either check.
         try await reader.requireCurrent()
         try await check()
-        guard await look(for: invitation, in: asked.records) == asked.found else { throw Changed() }
+        // A mailbox that added the meeting can have joined the Mail Profile.
+        guard
+          try await read(context).values.flatMap(\.records).allSatisfy({
+            $0.event == event || known.contains($0.event) || !$0.shares(invitation)
+          }), await look(for: invitation, in: asked.records) == asked.found
+        else { throw Changed() }
         try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
         return revision
@@ -178,7 +183,8 @@ public actor InvitationCalendar {
     var missing: [Double] = [], seen = false
     for start in skipped.sorted() {
       guard let found = try? await device.find(event, meeting: start) else { continue }
-      seen = true
+      // The person can have moved it since.
+      (event, seen) = (found.event, true)
       if !found.has { missing.append(start) }
     }
     do {

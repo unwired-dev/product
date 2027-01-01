@@ -22,6 +22,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
   private var count = 0
   private var keepsSkipped = false
+  private var destination: DeviceCalendar.ID?
   private var lost: Set<DeviceEvent.ID> = []
   private var lookups: [Lookup] = []
   private var moved: [DeviceEvent.ID: DeviceEvent.ID] = [:]
@@ -88,6 +89,10 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       timeZone: event.timeZone, lastStart: event.lastStart)
     events[id] = (keepsSkipped ? whole : event, calendar)
     changed()
+    if let destination {
+      self.destination = nil
+      _ = move(id, to: destination)
+    }
     return (id, record)
   }
 
@@ -123,6 +128,9 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     changed()
     return id
   }
+
+  /// The person moves the next event as soon as it is added.
+  public func moveNext(to calendar: DeviceCalendar.ID) { destination = calendar }
 
   /// Nothing tells where the event is now, such as while its calendar account is turned off.
   public func lose(_ event: DeviceEvent.ID) { lost.insert(event) }
