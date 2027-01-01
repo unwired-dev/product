@@ -598,6 +598,8 @@ public actor MailboxWorker {
   /// The person cleared the downloaded copies, which changes no mailbox revision.
   public func downloadsCleared() {
     forgetTexts()
+    // The first list after this then leaves out the bodies of all mailboxes.
+    BodyWrites.add(in: scope.account)
     bodiesChanged()
   }
 

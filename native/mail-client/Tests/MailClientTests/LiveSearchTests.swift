@@ -1662,17 +1662,69 @@ private final class TypingPause: Sendable {
         && shown.last?.coverage.allSatisfy { !$0.searchPending } == true
     }
     await other.fillCache(fails)
+    let told = Mutex([String]())
     let admission = BodyAdmission(
-      revision: try await other.read().revision, inbox: [], selected: 0, now: 0, changed: { _ in })
+      revision: try await other.read().revision, inbox: [], selected: 0, now: 0,
+      changed: { id in told.withLock { $0.append(id) } })
     let body = CachedBody(version: 2, id: "1", text: "Lisbon", html: nil, excluded: nil)
     await gmail.evictBody("1")
     await gmail.failBodyLists(failures)
     let saved = try? await admission.save(body, ahead: true, in: other)
     #expect((saved == nil) == fails)
+    #expect(told.withLock(\.self) == ["1"])
     // Only the mailbox that saved it publishes anything.
     await saving.publishPreviews()
     try await waitUntil { shown.last?.rows.isEmpty == true }
     #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
+    await window.close()
+  }
+
+  @Test(arguments: [false, true])
+  func noMailboxListsABodyThatIsGoneBesideAnother(clearing: Bool) async throws {
+    let account = UUID().uuidString
+    let first = Gmail(count: 1, account: account), second = Gmail(count: 1, account: account)
+    for mailbox in [first, second] { await mailbox.find([]) }
+    let workers = [await first.worker(), await second.worker()]
+    for worker in workers { try await worker.refresh() }
+    for mailbox in [first, second] {
+      await mailbox.saveBody("1", text: "The timetable is attached")
+    }
+    let window = try SearchCoordinator(
+      account: workers[0].scope.account, profile: "personal", workers: workers)
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 2 && shown.last?.coverage.allSatisfy { !$0.searchPending } == true
+    }
+    if clearing {
+      for mailbox in [first, second] { await mailbox.evictBody("1") }
+      let before = shown.count
+      for worker in workers { await worker.downloadsCleared() }
+      try await waitUntil { shown.last?.rows.isEmpty == true }
+      #expect(shown[before...].allSatisfy { $0.rows.count != 1 })
+    } else {
+      let admission = BodyAdmission(
+        revision: try await second.read().revision, inbox: [], selected: 0, now: 0,
+        changed: { _ in })
+      let body = CachedBody(version: 2, id: "2", text: "Lisbon", html: nil, excluded: nil)
+      // The save comes while the window reads the mailbox that has an update.
+      let reading = Gate()
+      defer { reading.open() }
+      await second.beforeRead { try await reading.hold() }
+      await workers[1].publishPreviews()
+      await reading.entered()
+      let before = shown.count
+      await first.evictBody("1")
+      #expect(try await admission.save(body, ahead: true, in: second))
+      reading.open()
+      try await waitUntil { shown.count > before }
+      #expect(shown[before].rows.map(\.id.thread.scope) == [second.scope])
+    }
     await window.close()
   }
 

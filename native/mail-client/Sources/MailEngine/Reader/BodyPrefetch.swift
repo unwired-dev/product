@@ -65,7 +65,11 @@ extension MailboxWorker {
     } catch {
       let failure = error as? MailboxFailure
       if case .gmailLimit = failure { waits.limited(scope, .bodies) }
-      try Task.checkCancellation()
+      if Task.isCancelled {
+        // The next pass can come much later.
+        if prefetched > 0 { bodiesChanged() }
+        throw CancellationError()
+      }
       if error is GraphReader.Throttled {
         await stop(.unavailable)
         await endPrefetch()
@@ -145,8 +149,8 @@ extension MailboxWorker {
         kept = try await admission.save(
           body, whole: !ahead.blank, ahead: true, files: ahead.graph?.0.hasAttachments, in: store)
       } catch MailboxFailure.unavailable {
-        // The copy can be gone, and an open search still list it.
-        if copy != nil { bodiesChanged() }
+        // The copy can be gone, or others evicted, and an open search still list them.
+        bodiesChanged()
         ahead.saved = false
         return ahead
       }

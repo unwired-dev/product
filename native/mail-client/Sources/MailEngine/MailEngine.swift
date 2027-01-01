@@ -183,6 +183,10 @@ struct BodyAdmission: Sendable {
       return true
     } catch MailboxFailure.conflict {
       return false  // Each window revalidates the row before presentation.
+    } catch {
+      // It can have evicted others first.
+      await changed(body.id)
+      throw error
     }
   }
 }

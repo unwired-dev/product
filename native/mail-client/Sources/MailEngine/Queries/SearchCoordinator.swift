@@ -1348,15 +1348,21 @@ extension SearchCoordinator {
           }
           reload = []
         }
-        // A save in one mailbox can have evicted a body of any other, which then publishes nothing.
-        for (scope, part) in parts {
-          guard let writes = part.bodyWrites, writes != BodyWrites.count(in: scope.account)
-          else { continue }
-          answers[scope]?.bodiesChanged = true
-          if !reload.contains(scope) { reload.append(scope) }
-        }
         // An answer that fails can mean the mailbox has locked, so read it again before showing.
+        var checks = 2
         repeat {
+          // A save in one mailbox can have evicted a body of any other, which then publishes
+          // nothing. Look once more after the reads, but not until no save comes: that could take
+          // as long as reading ahead does. Each save is announced, and so listed later.
+          if checks > 0 {
+            checks -= 1
+            for (scope, part) in parts {
+              guard let writes = part.bodyWrites, writes != BodyWrites.count(in: scope.account)
+              else { continue }
+              answers[scope]?.bodiesChanged = true
+              if !reload.contains(scope) { reload.append(scope) }
+            }
+          }
           for scope in reload {
             guard let source = sources[scope] else { continue }
             do {
@@ -1402,7 +1408,7 @@ extension SearchCoordinator {
           {
             reload.append(status.scope)
           }
-        } while !reload.isEmpty
+        } while !reload.isEmpty || checks > 0
         if let changed, holding?.scope == changed, try await !locate(locally: !listed, token: token)
         {
           locked.append(changed)
