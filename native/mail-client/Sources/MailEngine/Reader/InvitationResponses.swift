@@ -16,7 +16,9 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   public let message: String?
   public internal(set) var summary: String?
   var kind, boundary: String?
+  /// When the provider confirmed or accepted it. A response found in Sent later names no time.
   public internal(set) var at: Double?
+  var sent: Bool { kind == "sent" }
 
   func matches(_ invitation: Invitation, in message: String) -> Bool {
     sameMeeting(as: invitation.answer(choice, in: message))
@@ -32,7 +34,7 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
       || (recurrenceWallClock ?? recurrence) == (other.recurrenceWallClock ?? other.recurrence)
   }
 
-  func confirmed(_ time: Double) -> Self {
+  func confirmed(_ time: Double?) -> Self {
     var copy = self
     copy.summary = nil
     copy.kind = "sent"
@@ -74,7 +76,7 @@ extension MailboxStore {
     guard
       records.allSatisfy({ record in
         record.summary == nil
-          && (record.kind == "sent" && record.at != nil && record.boundary == nil
+          && (record.sent && record.boundary == nil
             || record.kind == "unknown" && record.at == nil && record.boundary != nil)
       })
     else { throw MailboxFailure.unavailable }
@@ -190,12 +192,12 @@ extension OutboxProcessor {
     }
     guard let latest else { return .unanswered }
     if latest.sequence == event.sequence {
-      if latest.at != nil { return .sent(latest) }
+      if latest.sent { return .sent(latest) }
       return await answers(latest, event, in: context)
         ? .unknown(latest) : .unknownElsewhere(latest)
     }
     // An older build may have misread a time without the `zoned` mark; an all-day time names no zone.
-    if latest.at != nil, let start = latest.start, latest.zoned == true || start.allDay,
+    if latest.sent, let start = latest.start, latest.zoned == true || start.allDay,
       start != event.start || latest.end != event.end
     {
       return .updated(latest)
@@ -261,7 +263,7 @@ extension OutboxProcessor {
       let (_, history) = try await context.worker.mailbox.invitationHistory()
       if let confirmed = history.first(where: {
         $0.matches(event, in: context.row.message.id) && $0.sequence == event.sequence
-          && $0.at != nil && $0.choice == choice
+          && $0.sent && $0.choice == choice
       }) {
         try await reader.requireCurrent()
         _ = try await repository.update { document in

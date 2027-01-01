@@ -53,7 +53,8 @@ extension OutboxEntry {
     else { return false }
     if let invitation {
       return unsubscribe == nil && invitation.message != nil && invitation.kind == nil
-        && invitation.at == nil && invitation.boundary == nil && messageId != nil
+        && (invitation.at == nil || state == .filing) && invitation.boundary == nil
+        && messageId != nil
     }
     guard let unsubscribe else { return false }
     return !unsubscribe.account.isEmpty && !unsubscribe.profile.isEmpty
@@ -270,7 +271,8 @@ extension OutboxProcessor {
             if prior.sequence > event.sequence, other.state != .failed { throw DraftFailure.stale }
             if prior.sequence < event.sequence {
               if other.state == .sending { throw DraftFailure.busy }
-              if other.state == .waiting || other.state == .queued {
+              // A refused response can no longer be chosen again from its older invitation.
+              if [.waiting, .queued, .failed].contains(other.state) {
                 try document.replace(other, with: nil)
               }
             }
@@ -412,10 +414,10 @@ extension OutboxProcessor {
       let previous = history.first {
         $0.sequence == answer.sequence && $0.sameMeeting(as: answer)
       }
-      if previous?.choice != answer.choice || previous?.at == nil {
+      if previous?.choice != answer.choice || previous?.sent != true {
         let save = { @Sendable in
           _ = try await store.saveResponse(
-            answer.confirmed(at), replacing: previous, revision: answer)
+            answer.confirmed(answer.at), replacing: previous, revision: answer)
         }
         if let worker = activeMailbox(store.scope) {
           try await worker.publishing(save)

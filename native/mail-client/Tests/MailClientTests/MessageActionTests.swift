@@ -700,6 +700,12 @@ func followedInvitationReportsARefusedMailbox() async throws {
     let mailbox = InboxConnection(address: address, worker: worker, smtpHost: host) {}
     #expect(mailbox.reviewedProvider == name)
   }
+  // An address at iCloud does not make other servers iCloud's.
+  let moved = InboxConnection(
+    address: "a@icloud.com", worker: worker, providerLabel: "iCloud Mail",
+    imapHost: "imap.b.org", smtpHost: "smtp.b.org"
+  ) {}
+  #expect(moved.signInProvider(catalog) == "IMAP" && moved.invitationProvider(catalog) == "IMAP")
   // Either server can refuse the password, so one provider's name needs both.
   for (host, name) in [("imap.fastmail.com", "Fastmail"), ("imap.b.org", "IMAP")] {
     let mailbox = InboxConnection(
@@ -2465,7 +2471,8 @@ extension IMAPFixture: CachedBodyStore {
   }
 }
 
-@Test @MainActor func newerIMAPReplySupersedesAnOlderQueuedRevision() async throws {
+@Test(arguments: [false, true]) @MainActor
+func newerIMAPReplySupersedesAnOlderUnsentRevision(refused: Bool) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
@@ -2475,9 +2482,9 @@ extension IMAPFixture: CachedBodyStore {
   let row = try #require(await snapshots.next()?.rows.first)
   let reader = try await worker.presentation(row, in: inbox) { Letters() }
   _ = try await vault.reopen().respond(.declined, to: reader)
-  vault.answer = .unavailable
+  vault.answer = refused ? .response(.init(status: 400, body: "")) : .unavailable
   vault.time += 10_000
-  #expect(try await vault.run()?.state == .queued)
+  #expect(try await vault.run()?.state == (refused ? .failed : .queued))
   await vault.server.reviseInvitation()
   let updated = try await worker.presentation(row, in: inbox) { Letters() }
   _ = try await vault.reopen().respond(.accepted, to: updated)
@@ -2488,6 +2495,57 @@ extension IMAPFixture: CachedBodyStore {
   _ = try await vault.run()
   #expect(try await vault.run() == nil)
   #expect(vault.submissions.count == 2 && vault.appended.count == 1)
+}
+
+/// How the mail server's acceptance reaches the saved answer.
+enum AcceptedAnswer: CaseIterable { case filedLater, storedLater, foundInSent }
+
+@Test(.hangLimit, arguments: AcceptedAnswer.allCases) @MainActor
+func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let catalog = InterfaceCatalog(directory: directory)
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: reader)
+  vault.answer = path == .foundInSent ? .unknown : .response(.init(status: 200, body: ""))
+  vault.time += 10_000
+  let accepted = vault.time
+  if path == .storedLater { vault.interrupt = { $0.contains(#""filing""#) } }
+  await outbox.resume()
+  outbox.pause()
+  vault.interrupt = nil
+  let state = try await outbox.list(profile: "personal").first?.state
+  #expect(state == [.filedLater: .filing, .storedLater: .sending, .foundInSent: .unknown][path])
+  if path == .foundInSent { await vault.server.copies(1) }
+  // Two hours later, in the same process only where nothing else could know the time.
+  let later = path == .storedLater ? outbox : vault.reopen()
+  for _ in 0..<2 {
+    vault.time += 3_600_000
+    await later.resume()
+    later.pause()
+  }
+  #expect(vault.submissions.count == 1)
+  let answer = try #require(try await vault.server.invitationHistory().1.first)
+  #expect(answer.sent && answer.at == (path == .foundInSent ? nil : accepted))
+  let status = try await later.invitationStatus(reader)
+  #expect(status == .sent(answer))
+  let event = try #require(reader.invitation)
+  let notice = InvitationResponse(status: status, provider: .imap).notice(
+    event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+    provider: "IMAP", catalog: catalog)
+  let time = catalog.clock(Date(timeIntervalSince1970: accepted / 1000))
+  #expect(
+    notice?.detail == "The mail server accepted your response"
+      + (path == .foundInSent ? "" : " at \(time)") + ". Choose another response to change it.")
+  await worker.close(inbox)
 }
 
 // The windows follow the saved answer without a refresh, so links in the Thread keep working.
@@ -2802,7 +2860,7 @@ func aNotifiedMessageLeavesTrashAndSpam(
     catalog: InterfaceCatalog(), transfer: { Letters() })
   await store.beforeRequest { _ in throw MailboxFailure.authorizationRequired }
   scene.signIn(to: connection)
-  #expect(scene.showSendingIdentities && scene.account)
+  #expect(scene.showSendingIdentities && scene.account && scene.settingsMailbox == mailbox.id)
   try await waitUntil { runtime.access(mailbox) == .authorizationRequired }
 
   // A check without a connection would hide a refusal that is already known.

@@ -854,7 +854,9 @@ import Observation
   private func record(
     _ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool
   ) async throws {
-    let at = confirmedAt(entry) ?? now().rounded(.down)
+    // An acceptance that could not be stored keeps its time when it is recorded again.
+    let known = isAccepted(entry) ? live.answers[entry.id]?.at : nil
+    let at = confirmedAt(entry) ?? known ?? now().rounded(.down)
     live.answers[entry.id] = (entry, answer, at)
     if case .sent(let message) = answer,
       let key = replaced.first(where: { $0.value.original.matches(entry) })?.key
@@ -882,7 +884,11 @@ import Observation
         }
       }
       switch answer {
-      case .accepted: try document.replace(current, with: current.moving(to: .filing))
+      case .accepted:
+        var filing = current.moving(to: .filing)
+        filing.invitation?.at = at
+        try document.replace(current, with: filing)
+        return filing
       case .sent(let message):
         try document.replace(
           current, with: nil, receipt: SentReceipt(id: entry.id, message: message, sentAt: now()))
@@ -897,7 +903,7 @@ import Observation
     live.answers[entry.id] = nil
     guard let recorded else { return }
     if case .accepted = answer, permitted() {
-      try await file(recorded.moving(to: .filing), permitted: permitted)
+      try await file(recorded, permitted: permitted)
     }
     if case .queued = answer, permitted() { retry(entry.id) }
     if case .unknown = answer, permitted() {

@@ -234,25 +234,33 @@ extension MobileScene: InvitationHost {
 #endif
 
 extension InboxConnection {
-  /// The reviewed provider whose mail server sends the response. Incoming mail can use another.
-  var reviewedProvider: String? {
-    switch smtpHost {
-    case "smtp.mail.me.com": "icloud"
-    case "smtp.fastmail.com": "fastmail"
-    case nil: isICloud ? "icloud" : nil
+  private static func reviewed(_ host: String) -> String? {
+    switch host {
+    case "imap.mail.me.com", "smtp.mail.me.com": "icloud"
+    case "imap.fastmail.com", "smtp.fastmail.com": "fastmail"
     default: nil
     }
   }
-  /// The provider as the invitation card names it.
-  fileprivate func invitationProvider(_ catalog: InterfaceCatalog) -> String {
-    reviewedProvider.map { catalog.text("invitation.providers." + $0) }
-      ?? providerLabel ?? providerName(catalog)
+  /// The reviewed provider whose mail server sends the response. Incoming mail can use another.
+  var reviewedProvider: String? {
+    smtpHost.map(Self.reviewed) ?? (isICloud ? "icloud" : nil)
+  }
+  /// The provider as the invitation card names it: by the server that sends, if it has one,
+  /// because an address at a provider can use other servers.
+  func invitationProvider(_ catalog: InterfaceCatalog) -> String {
+    if let reviewedProvider { return catalog.text("invitation.providers." + reviewedProvider) }
+    return smtpHost == nil
+      ? providerLabel ?? providerName(catalog) : catalog.text("mailProviders.imap")
   }
   /// The mailbox as a refused sign-in names it. Either of its servers can refuse the password, so
   /// a reviewed provider is named only where both are its own.
   func signInProvider(_ catalog: InterfaceCatalog) -> String {
-    let shared = smtpHost?.replacing("smtp.", with: "imap.", maxReplacements: 1) == imapHost
-    return shared ? invitationProvider(catalog) : providerLabel ?? providerName(catalog)
+    let hosts = [imapHost, smtpHost].compactMap(\.self)
+    guard let first = hosts.first else { return invitationProvider(catalog) }
+    guard let name = Self.reviewed(first), hosts.allSatisfy({ Self.reviewed($0) == name }) else {
+      return catalog.text("mailProviders.imap")
+    }
+    return catalog.text("invitation.providers." + name)
   }
 }
 
@@ -600,12 +608,16 @@ extension InboxConnection {
       return .init(
         "info.circle", .quiet, text("older"), text("olderDetail"))
     case .sent(let answer):
-      let time = catalog.clock(Date(timeIntervalSince1970: (answer.at ?? 0) / 1000))
-      return .init(
-        "checkmark.circle.fill", .accent, text(answer.choice.rawValue),
-        imap
-          ? text("sentDetail_imap", server.merging(["time": time]) { $1 })
-          : text("sentDetail", ["provider": provider, "name": summary.organizer, "time": time]))
+      let time = answer.at.map { catalog.clock(Date(timeIntervalSince1970: $0 / 1000)) }
+      let detail =
+        switch (imap, time) {
+        case (true, nil): text("sentDetailUntimed_imap", server)
+        case (true, let time?): text("sentDetail_imap", server.merging(["time": time]) { $1 })
+        case (false, _):
+          text(
+            "sentDetail", ["provider": provider, "name": summary.organizer, "time": time ?? ""])
+        }
+      return .init("checkmark.circle.fill", .accent, text(answer.choice.rawValue), detail)
     case .unknown(let answer), .unknownElsewhere(let answer):
       return .init(
         warning, .warning, text("unknown"),

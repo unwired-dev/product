@@ -1130,6 +1130,7 @@
     "declined": "Declined",
     "sentDetail": "{{provider}} confirmed it sent your response to {{name}} at {{time}}. Choose another response to change it.",
     "sentDetail_imap": "{{server}} accepted your response at {{time}}. Choose another response to change it.",
+    "sentDetailUntimed_imap": "{{server}} accepted your response. Choose another response to change it.",
     "refused": "Not sent",
     "refusedDetail": "{{provider}} refused your {{choice}} response, so {{name}} didn’t get it. Choose a response to try again.",
     "refusedDetail_imap": "{{server}} refused your response. Choose a response to try again.",

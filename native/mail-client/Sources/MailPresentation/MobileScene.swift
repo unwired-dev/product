@@ -332,6 +332,8 @@ struct InboxFilter: Equatable {
     }
   }
   public var showSendingIdentities = false
+  /// The mailbox whose password Settings shows when it opens at the mailboxes.
+  public private(set) var settingsMailbox: MailboxScope.Connection.ID?
   var draftList = false {
     didSet { if draftList { inbox.forgetLinks() } }
   }
@@ -550,7 +552,7 @@ struct InboxFilter: Equatable {
       // can find that first. A known refusal stays, because a failed check would hide it.
       let status = inbox.snapshot?.coverage.first { $0.scope == mailbox.worker.scope }
       if status?.sync != .refused { Task { await mailbox.reconnect() } }
-      return navigate(.sendingIdentities)
+      return navigate(.sendingIdentities(mailbox.worker.scope.connection.id))
     }
     authorize(mailbox.worker.scope.connection.id)
   }
@@ -1174,7 +1176,8 @@ struct InboxFilter: Equatable {
   enum Route {
     case list(MailboxDestination), profile(String), incoming(MailDestination)
     case draft(Draft.ID, refused: (any Error)?)
-    case inbox, allInboxes, search, outbox, drafts, account, sendingIdentities
+    case inbox, allInboxes, search, outbox, drafts, account
+    case sendingIdentities(MailboxScope.Connection.ID? = nil)
   }
 
   func navigate(_ route: Route) {
@@ -1231,8 +1234,9 @@ struct InboxFilter: Equatable {
       searching = true
       inbox.select(nil)
     case .account: account = true
-    case .sendingIdentities:
+    case .sendingIdentities(let mailbox):
       showSendingIdentities = true
+      settingsMailbox = mailbox
       account = true
     case .drafts:
       draftList = true
