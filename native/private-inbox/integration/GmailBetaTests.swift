@@ -3,6 +3,7 @@ import Foundation
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+@testable import MessageEditor
 import Testing
 import UserNotifications
 
