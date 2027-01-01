@@ -334,11 +334,14 @@ extension MailboxWorker {
         coverage.searchPending = true
       } else {
         let ids = (matched + others).map(\.message.id)
-        saved = try await savedBodies(ids)
-        if let saved {
+        // No text outlives its body, also when this search leaves out the message.
+        let known = Array(Set(ids).union(texts.keys))
+        saved = try await savedBodies(known)
+        if let bodies = saved {
           coverage.checkedBodies = ids.count
-          keepTexts(of: saved, among: ids)
-          others.removeAll { !saved.contains($0.message.id) }
+          keepTexts(of: bodies, among: known)
+          saved = bodies.intersection(ids)
+          others.removeAll { !bodies.contains($0.message.id) }
         } else {
           // What an earlier read found still matches.
           coverage.bodyFailure = true

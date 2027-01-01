@@ -1313,6 +1313,10 @@ extension MailboxWorker {
     }
     #expect(try await found() == ["1"])
     await gmail.evictBody("1")
+    // A search that leaves out the message forgets its text too.
+    _ = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("from:nobody timetable"), pins: [])
+    #expect(worker.texts.isEmpty)
     #expect(try await found() == [])
     // Without the list of saved bodies, a search falls back on the text that it knows.
     await gmail.failBodyLists(2)

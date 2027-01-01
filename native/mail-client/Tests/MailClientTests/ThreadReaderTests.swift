@@ -146,6 +146,26 @@
       #expect(hidden.message.isDraft && !archive.canTrash(hidden))
     }
 
+    @Test func readingASavedMatchAmongTheServersEndsItsUnreadSearch() async throws {
+      let outlook = try Outlook()
+      defer { Task { await outlook.close() } }
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX", "UNREAD"])],
+        checkpoint: .init(kind: "graph-listing"))
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      let worker = MailboxWorker(mailbox: outlook, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      let query = "is:unread lisbon"
+      var list = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery(query), pins: [])
+      let row = try #require(list.rows.first)
+      // A match that only its body adds goes there once servers' matches show.
+      (list.rows, list.online) = ([], list.rows)
+      let read = list.previewing(.toggleRead, of: row, in: .inboxes, query: query, open: nil)
+      #expect(read.online.isEmpty)
+    }
+
     // A draft keeps its ID when it moves or is sent, and one folder can be from before that.
     @Test(arguments: [
       ["ARCHIVE", "SENT", "TRASH"], ["ARCHIVE", "TRASH", "SENT"], ["SENT", "ARCHIVE", "TRASH"],

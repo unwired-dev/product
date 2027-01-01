@@ -456,7 +456,11 @@ extension MailboxProjection {
     copy.held = show(held, while: listed)
     // Reading a message ends its match of is:unread, but it stays while open.
     if action == .toggleRead && !unread && id != open {
-      if query.unreadOnly { copy.rows.removeAll { $0.id == id } }
+      if query.unreadOnly {
+        copy.rows.removeAll { $0.id == id }
+        // A saved match can also be listed among the servers'.
+        copy.online.removeAll { $0.id == id && !$0.found }
+      }
       if query.gmailRequiresUnread && !status.graph && row.source.imap == nil {
         copy.online.removeAll { $0.id == id }
       }
