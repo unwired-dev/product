@@ -4494,6 +4494,30 @@ func aSavedEventThatCannotBeFoundIsNotCalledUnsaved(refused: Bool) async throws 
   #expect(await device.events.count == 1)
 }
 
+@Test(.hangLimit) @MainActor
+func aSeriesDeletedWhileItIsRecordedCanBeAddedAgain() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3"))
+  let (second, _, _, watching) = try await openInvitation(
+    invitation.replacing("20261103T120000", with: "20261110T120000").replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = EndingInvitationEvents(at: 4)
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(second, titled: "Project review", to: "home")
+  let week = try #require(await device.events.keys.first)
+  let adding = Task { try await calendar.add(whole, titled: "Project review", to: "work") }
+  defer { Task { await store.end() } }
+  try await waitUntil { await store.writes == 4 }
+  try await device.remove(try #require(await device.events.keys.first { $0 != week }))
+  await store.end()
+  await #expect(throws: InvitationCalendar.Unverified.self) { try await adding.value }
+  _ = try await calendar.add(whole, titled: "Project review", to: "work")
+  #expect(await device.events.values.map(\.calendar).sorted() == ["home", "work"])
+}
+
 /// The card can be read before another device's answer to a newer version arrives. An answer that
 /// cannot be read can be one.
 @Test(

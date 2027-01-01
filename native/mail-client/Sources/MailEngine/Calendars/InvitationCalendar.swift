@@ -174,9 +174,12 @@ public actor InvitationCalendar {
       throw DeviceCalendarFailure.notSaved
     }
     // Only what the calendar did leave out. It can have kept a meeting that it was told to remove.
-    var missing: [Double] = []
-    for start in skipped.sorted()
-    where (try? await device.find(event, meeting: start))?.has == false { missing.append(start) }
+    var missing: [Double] = [], seen = false
+    for start in skipped.sorted() {
+      guard let found = try? await device.find(event, meeting: start) else { continue }
+      seen = true
+      if !found.has { missing.append(start) }
+    }
     do {
       _ = try await record(event, without: missing, expected: revision)
     } catch {
@@ -187,7 +190,8 @@ public actor InvitationCalendar {
       }
     }
     guard let place = try? await device.find(event, meeting: nil)?.calendar else {
-      unverified.insert(event.local)
+      // An event that was found before can have been deleted since.
+      if !seen { unverified.insert(event.local) }
       throw Unverified()
     }
     return .added(to: place, event: event, meeting: nil, here: true)
