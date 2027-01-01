@@ -208,10 +208,10 @@ package struct UnconfirmedSend: Error {}
       let mailbox = try vault.sender(draft.connection)
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
-    guard try await allows(draft.from, on: mailbox) else { throw DraftFailure.stale }
     if mailbox.provider == .imap, let uncarried = uncarried(draft, from: mailbox.address) {
       throw uncarried
     }
+    guard try await allows(draft.from, on: mailbox) else { throw DraftFailure.stale }
     try await requireKnownSent(mailbox)
     for asset in draft.assets {
       guard asset.state == .complete, let digest = asset.digest,

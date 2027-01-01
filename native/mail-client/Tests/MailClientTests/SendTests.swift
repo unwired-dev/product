@@ -744,6 +744,18 @@ func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(
   #expect(try document.entries.isEmpty && document.drafts == [retried.draft])
 }
 
+// An alias is checked with the provider, which must not hide an address to correct while offline.
+@Test @MainActor func anOfflineAliasStillNamesTheAddressThatSMTPCannotCarry() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.access = .cached
+  vault.primaryAddress = "primary@example.org"
+  vault.uncarried = ["to@example.org"]
+  await #expect(throws: UncarriedAddress.recipients(["to@example.org"])) {
+    try await vault.admit()
+  }
+}
+
 @Test @MainActor func completedTryAgainsLeaveNoRetainedMessages() async throws {
   let vault = DeliveryFixture()
   let processor = vault.reopen()

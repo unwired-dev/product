@@ -48,9 +48,12 @@
     }
 
     /// Sends one message into `answer` and shows the Outbox.
-    func outbox(_ answer: Submission) async throws -> (Outgoing, OutboxEntry) {
+    func outbox(_ answer: Submission, removed: Bool = false) async throws -> (
+      Outgoing, OutboxEntry
+    ) {
       vault.answer = answer
       vault.time = try await vault.admit().sendAt + 1
+      vault.removed = removed
       let entry = try #require(try await vault.run())
       let outgoing = try outgoing()
       outgoing.folder = .outbox
@@ -149,15 +152,20 @@
     #expect(outgoing.drafts.count == (saved ? 0 : 1))
   }
 
-  @Test @MainActor func tryAgainMarksTheAddressWhenTheMailboxIsGone() async throws {
+  // The mailbox can go before the message's first delivery or after its refusal.
+  @Test(arguments: [true, false], [Outgoing.Action.edit, .retry]) @MainActor
+  func aRemovedMailboxDoesNotHideTheAddressToCorrect(before: Bool, action: Outgoing.Action)
+    async throws
+  {
     let window = Window()
     defer { window.close() }
     window.vault.provider = .imap
     let (outgoing, entry) = try await window.outbox(
-      .response(GmailReply(status: 400, body: "")))
+      .response(GmailReply(status: 400, body: "")), removed: before)
+    #expect(entry.problem == (before ? .mailbox : .refused))
     window.vault.uncarried = ["to@example.org"]
     window.vault.removed = true
-    await outgoing.perform(.retry, on: entry)
+    await outgoing.perform(action, on: entry)
     #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
     #expect(window.refused == outgoing.drafts && outgoing.entries.isEmpty)
   }
