@@ -297,6 +297,32 @@ import Testing
     }
   }
 
+  /// A response is saved in the mailbox, or first in the Outbox. Both can wait behind a request.
+  @Test func addedInvitationsTellWhenAResponseCanBeNew() async throws {
+    try await registered { store, access in
+      let mailbox = opened(try #require(try store.saved().connections.first), in: store)
+      @MainActor func mail() async throws -> String {
+        try #require(try await access.invitationEvents(beside: mailbox)[mailbox.id]).mail
+      }
+      let first = try await mail()
+      _ = try await access.saveInvitationEvents(
+        "Private event", of: mailbox.id, files: store.mailboxFiles(of: mailbox.id), beside: mailbox,
+        expected: 0)
+      #expect(try await mail() == first)
+      var known: Set = [first]
+      for revision in 0..<2 {
+        _ = try await store.commitMailbox(
+          connection: mailbox.id, address: google.address, expectedRevision: revision,
+          document: "{}", generation: mailbox.generation)
+        #expect(known.insert(try await mail()).inserted)
+        let owner = try #require(try await store.openDrafts()["owner"] as? String)
+        _ = try await store.commitDrafts(
+          owner: owner, expectedRevision: revision, document: "{}")
+        #expect(known.insert(try await mail()).inserted)
+      }
+    }
+  }
+
   @Test func addedInvitationsAreReadWithinOneMailProfile() async throws {
     try await registered { store, access in
       let account = try #require(try store.saved().product?.productAccountId)

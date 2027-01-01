@@ -96,7 +96,7 @@ public actor InvitationCalendar {
   }
 
   /// Adds the invitation once, also when another window, mailbox or copy has added it since the
-  /// person was asked. Adds nothing when `check` throws, which runs twice before the event is saved.
+  /// person was asked. Adds nothing when `check` throws, which runs at least twice before the event is saved.
   public func add(
     _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID,
     check: @escaping @Sendable () async throws -> Void = {}
@@ -165,12 +165,17 @@ public actor InvitationCalendar {
           // The mailbox can have been removed meanwhile, and the files that were missing can show
           // another meeting. The person can open another message during the checks.
           try await reader.requireCurrent()
-          // Again for what changed during the first check, which can wait for a mail server.
-          for _ in 0..<2 {
+          // Again for what changed during the first check, which can wait for a mail server. The read
+          // after a check can wait too, and only tells by `mail` that an answer may be newer.
+          var mail: String?
+          for left in (0..<5).reversed() {
             try await check()
             // A mailbox that added the meeting can have joined the Mail Profile.
-            let now = Self.shared(try await read(context), by: invitation)
-            guard now == earlier else { throw Changed(found: [:]) }
+            let now = try await read(context)
+            guard Self.shared(now, by: invitation) == earlier else { throw Changed(found: [:]) }
+            if let mail, mail == now[mailbox]?.mail { break }
+            guard left > 0 else { throw DeviceCalendarFailure.notSaved }
+            mail = now[mailbox]?.mail
           }
           try await reader.requireOpen()
           guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
@@ -246,6 +251,7 @@ public actor InvitationCalendar {
   /// What a mailbox is to record, and what it has written of that.
   private struct Saved {
     var files: UUID?
+    var mail = ""
     var revision = 0
     var records: [InvitationEvent] = []
     var written: [InvitationEvent] = []
@@ -265,7 +271,7 @@ public actor InvitationCalendar {
         try decodeDraftValue([InvitationEvent].self, Data($0.utf8))
       }
       return Saved(
-        files: saved.files, revision: saved.revision, records: records ?? [],
+        files: saved.files, mail: saved.mail, revision: saved.revision, records: records ?? [],
         written: records ?? [])
     }
     let open = context.scope.connection.id.rawValue
@@ -297,7 +303,9 @@ public actor InvitationCalendar {
     pending[mailbox] = (saved.files, records)
     let revision = try await put(records, of: mailbox, replacing: saved, at: context)
     pending[mailbox] = nil
-    return Saved(files: saved.files, revision: revision, records: records, written: records)
+    var saved = saved
+    (saved.revision, saved.records, saved.written) = (revision, records, records)
+    return saved
   }
 
   private func put(

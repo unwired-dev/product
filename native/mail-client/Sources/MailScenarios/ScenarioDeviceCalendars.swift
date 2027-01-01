@@ -208,7 +208,7 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
   ])
 
   public func invitationEvents(beside mailbox: MailboxScope) -> [String: StoredInvitationEvents] {
-    documents.mapValues { (nil, $0.revision, $0.document) }
+    documents.mapValues { (nil, "", $0.revision, $0.document) }
   }
 
   /// Refuses one write after this many more, as for a mailbox that was just removed.

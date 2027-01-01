@@ -255,9 +255,10 @@ struct CalendarGrant: Codable {
   }
 
   /// What this device recorded of the events added from invitations, for each mailbox of the Mail
-  /// Profile that has this one. `files` changes only when a mailbox and its records are removed.
+  /// Profile that has this one. `files` changes only when a mailbox and its records are removed,
+  /// and `mail` whenever the mailbox or the Outbox was written, which have its responses.
   public func invitationEvents(beside mailbox: Mailbox) async throws
-    -> [String: (files: UUID?, revision: Int, document: String?)]
+    -> [String: (files: UUID?, mail: String, revision: Int, document: String?)]
   {
     try await gate.perform {
       let mailboxes = try connections(beside: mailbox).map {
@@ -267,7 +268,10 @@ struct CalendarGrant: Codable {
         try Dictionary(
           uniqueKeysWithValues: mailboxes.map { id, files, subject in
             let saved = try store.readInvitationEvents(connection: id, subject: subject)
-            return (id, (files, saved.revision, saved.document))
+            return (
+              id,
+              (files, try store.mailWrites(connection: id), saved.revision, saved.document)
+            )
           })
       }.1
     }

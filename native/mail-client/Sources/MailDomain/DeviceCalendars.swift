@@ -126,8 +126,11 @@ public protocol DeviceCalendarOperations: Sendable {
   func changes() async -> AsyncStream<Void>
 }
 
-/// What a mailbox recorded. `files` changes only when the mailbox is removed with its records.
-public typealias StoredInvitationEvents = (files: UUID?, revision: Int, document: String?)
+/// What a mailbox recorded. `files` changes only when the mailbox is removed with its records, and
+/// `mail` whenever the mailbox or the Outbox was written, which have its responses.
+public typealias StoredInvitationEvents = (
+  files: UUID?, mail: String, revision: Int, document: String?
+)
 
 /// Which invitations were added to a calendar of this device, by the mailbox they came to. It never
 /// leaves the device. Both throw once the mailbox was removed, connected again or given to another

@@ -4167,7 +4167,9 @@ private actor ProfileInvitationEvents: InvitationEventStore {
     }
     let apart = mailbox.connection.id.rawValue == moved
     var found = await saved.invitationEvents(beside: mailbox)
-    for (id, files) in files { found[id] = (files, found[id]?.revision ?? 0, found[id]?.document) }
+    for (id, files) in files {
+      found[id] = (files, "", found[id]?.revision ?? 0, found[id]?.document)
+    }
     leaving.map(connect)
     leaving = nil
     return found.filter { ($0.key == moved) == apart }
@@ -4755,36 +4757,44 @@ func aSeriesThatKeptAMeetingIsNotSaidToLackIt() async throws {
   #expect(await device.events.count == 1)
 }
 
-/// Waits before one of its writes, or before the read that follows it. Before the second write, an
+/// Waits before one of its writes, or before a read that follows it. Before the second write, an
 /// addition cannot tell this from the end of the app.
 private actor EndingInvitationEvents: InvitationEventStore {
   let saved = ScenarioInvitationEvents()
   private let last: Int
-  private let reading: Bool
+  private var reading: Int
+  /// Changes with the mailbox, as the file that has it does.
+  private var mail = ""
   private(set) var writes = 0
   private var ended = false
   private var ending: CheckedContinuation<Void, Never>?
 
-  init(at last: Int = 2, reading: Bool = false) { (self.last, self.reading) = (last, reading) }
+  init(at last: Int = 2, reading: Int = 0) { (self.last, self.reading) = (last, reading) }
 
   var waits: Bool { ending != nil }
 
-  func end() {
+  func end(mail: String = "") {
     ended = true
+    self.mail = mail
     ending?.resume()
     ending = nil
   }
 
   func invitationEvents(beside mailbox: MailboxScope) async -> [String: StoredInvitationEvents] {
-    if reading, writes == last, !ended { await withCheckedContinuation { ending = $0 } }
-    return await saved.invitationEvents(beside: mailbox)
+    if reading > 0, writes == last, !ended {
+      reading -= 1
+      if reading == 0 { await withCheckedContinuation { ending = $0 } }
+    }
+    return await saved.invitationEvents(beside: mailbox).mapValues {
+      ($0.files, mail, $0.revision, $0.document)
+    }
   }
 
   func saveInvitationEvents(
     _ document: String, of id: String, files: UUID?, beside mailbox: MailboxScope, expected: Int
   ) async throws -> Int {
     writes += 1
-    if !reading, writes == last, !ended { await withCheckedContinuation { ending = $0 } }
+    if reading == 0, writes == last, !ended { await withCheckedContinuation { ending = $0 } }
     return try await saved.saveInvitationEvents(
       document, of: id, files: files, beside: mailbox, expected: expected)
   }
@@ -5048,8 +5058,8 @@ func anOlderInvitationIsNotAdded(answer: String) async throws {
 
 /// The addition can wait for the calendar or the mailbox after it was checked, also for the last
 /// read of what was added.
-@Test(.hangLimit, arguments: [false, true]) @MainActor
-func anAnswerDuringTheAdditionStopsIt(reading: Bool) async throws {
+@Test(.hangLimit, arguments: [0, 1, 2]) @MainActor
+func anAnswerDuringTheAdditionStopsIt(reading: Int) async throws {
   let (reader, scene, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let device = ScenarioDeviceCalendars(.allowed)
@@ -5064,7 +5074,7 @@ func anAnswerDuringTheAdditionStopsIt(reading: Bool) async throws {
     {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
     "at":1793613120000,"message":"m2"}
     """)
-  await store.end()
+  await store.end(mail: "answered")
   await adding.value
   #expect(addition.state == .older)
   #expect(await device.events.isEmpty)

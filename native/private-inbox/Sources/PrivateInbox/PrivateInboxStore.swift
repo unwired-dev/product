@@ -511,6 +511,17 @@ public final class PrivateInboxStore: Sendable {
       expectedRevision: expectedRevision, document: document)
   }
 
+  // Changes with every write of the mailbox or of the Drafts, which has the Outbox. Each write
+  // replaces the file.
+  func mailWrites(connection: String) throws -> String {
+    try ["drafts.enc", connectionPath(connection, "mailbox.enc")].map { name in
+      let file = try? FileManager.default.attributesOfItem(
+        atPath: directory.appending(path: name).path)
+      let written = (file?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+      return "\(file?[.systemFileNumber] as? Int ?? 0) \(written)"
+    }.joined(separator: "\n")
+  }
+
   private func readConnectionDocument(
     _ name: String, authenticating: Data, connection: String, address: String?, subject: String
   ) throws -> (revision: Int, document: String?) {
