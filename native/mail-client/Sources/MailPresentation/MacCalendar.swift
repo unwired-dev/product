@@ -147,6 +147,8 @@
         }
         // Moving the focus does not scroll by itself.
         .onChange(of: focus) { reveal(week) }
+        // A refresh can move the event that has it.
+        .onChange(of: focus.flatMap(week.start(of:))) { reveal(week) }
       }
       .background(alignment: .topLeading) {
         ZStack(alignment: .topLeading) {
@@ -341,10 +343,14 @@
       page.open == slot.event && page.openDay == slot.day
     }
 
-    private func open(_ slot: Slot) {
-      // SwiftUI loses track of the focus that a click gives in a window where nothing had it.
+    private func select(_ slot: Slot) {
+      // SwiftUI loses track of the focus that a click gives, and then ignores a new one.
       if focus == nil { NSApp.keyWindow?.selectNextKeyView(nil) }
       focus = slot
+    }
+
+    private func open(_ slot: Slot) {
+      select(slot)
       page.openDay = slot.day
       page.open = slot.event
     }
@@ -370,7 +376,7 @@
           }
         if let next = week.neighbor(of: slot, direction) {
           page.open = nil
-          focus = next
+          select(next)
         }
         return .handled
       }
