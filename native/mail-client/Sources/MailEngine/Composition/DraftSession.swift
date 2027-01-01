@@ -56,7 +56,7 @@ public struct UnsavedDraft {
   private var pendingMoves = [(Draft, Draft)]()
   /// The Draft and the ones it moved from since the last Save. Their records can still have this
   /// window's text.
-  private var ids: Set<Draft.ID>
+  private(set) var ids: Set<Draft.ID>
   private var checkpoints = [(version: Draft, token: String)]()
   /// Records that storage kept without a reply. Only the cleanup removes them, because another window
   /// can need them by then.

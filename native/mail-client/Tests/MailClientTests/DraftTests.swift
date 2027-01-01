@@ -1481,6 +1481,43 @@ func undoneTextDoesNotReturnAfterARemoval(copies: Bool, record: UndoneRecord) as
   #expect(try await replacement.recovered(profile: "personal") == [shared])
 }
 
+// Another Draft has the text that the first one undid, and storage refuses it there at first.
+@Test @MainActor func undoneTextDoesNotStayForAnotherDraft() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  let other = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  for draft in [draft, other] { _ = try await repository.create(draft, profile: "personal") }
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: other.id, profile: "personal")
+  var (edit, otherEdit) = (draft, other)
+  edit.subject = "Shared"
+  try first.edit(edit)
+  try await first.checkpoint()
+  otherEdit.subject = "Earlier"
+  try second.edit(otherEdit)
+  try await second.checkpoint()
+  otherEdit.subject = "Shared"
+  try second.edit(otherEdit)
+  edit = draft
+  edit.copies = true
+  try first.edit(edit)
+  vault.refusedTexts = [other.id.rawValue]
+  let replacement = DraftRepository(vault, automaticSync: false)
+  replacement.adopt(try [first, second].map { try #require($0.retire()) }, replacing: repository)
+  #expect(await !replacement.finishAdopting())
+  func offered() async throws -> [Draft] {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .sorted { $0.subject < $1.subject }
+  }
+  #expect(try await offered().map(\.subject) == [edit.subject, "Earlier"])
+  vault.refusedTexts = []
+  replacement.adopt([])
+  #expect(await replacement.finishAdopting())
+  #expect(try await offered() == [edit, otherEdit])
+}
+
 // The window moved to its conflict copy with newer text than in the record of the original. Storage can
 // have kept that record without a reply, and can refuse the newer text at first. Until that is stored,
 // only a relaunch offers the earlier text.

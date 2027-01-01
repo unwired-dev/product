@@ -79,10 +79,15 @@ struct Recovery: Codable {
     var records = Set<String>()
     /// The writes of its window that got no reply. Storage can have kept the record of one of them.
     var writes = [Draft]()
-    init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
+    /// Its Draft and the ones that its window moved from. The same text in another Draft is unrelated.
+    let ids: Set<Draft.ID>
+    init(_ edit: Draft, base: Draft, ids: Set<Draft.ID>? = nil) {
+      (self.edit, self.base, self.ids) = (edit, base, ids ?? [edit.id])
+    }
 
     func needs(_ version: Draft, token: String) -> Bool {
-      records.contains(token) || writes.contains(version) || edit.sameText(as: version)
+      records.contains(token) || writes.contains(version)
+        || ids.contains(version.id) && edit.sameText(as: version)
     }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
@@ -453,7 +458,7 @@ struct Recovery: Codable {
           unanswered += writes.filter { !$0.sameContent(as: edit) }
         }
         guard isStorable, !isUndone else { continue }
-        let text = Unsaved(edit, base: base)
+        let text = Unsaved(edit, base: base, ids: draft.session.ids)
         text.wasSaved = wasSaved
         (text.records, text.writes) = (Set(records.keys), writes)
         holders.unsaved.removeAll { $0.value == nil }
