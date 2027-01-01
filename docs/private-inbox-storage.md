@@ -626,8 +626,8 @@ and it is excluded from backups. Records are never uploaded and never enter the 
 document or Product Sync. Writing and reading need protected data; removing one
 needs no key, so storing, sending or discarding while the device is locked still
 removes it. A save keeps the Draft Assets a record names until the record is
-removed. In the Swift apps, a save can name records that it consumes: it then removes them with
-their Draft Assets, and a record whose file stays is never offered. Records count toward the Outgoing Content Store's 100 MB; the assets a
+removed. In the Swift apps, a save can name records that it consumes: it then removes them, with
+the Draft Assets that no Draft and no other record names any more, and a record whose file stays is never offered. Records count toward the Outgoing Content Store's 100 MB; the assets a
 record names are counted once, as Draft Assets. A record that would exceed the
 limit is refused and leaves the record it would replace
 ([#2054](https://github.com/unwired-dev/product/issues/2054)). Opening the records removes another account's and any that does not open,

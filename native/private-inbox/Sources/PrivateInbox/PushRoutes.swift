@@ -113,6 +113,8 @@ struct PushDevice: Codable, Equatable {
 extension RegistrationStore {
   // Gmail watches last seven days; each renews within a day of expiring.
   static let watchRenewal: Double = 86_400_000
+  // How long Gmail may take to carry out a stop whose request failed here, in milliseconds.
+  static let stopLimit: Double = 3_600_000
   private static let logger = Logger(subsystem: "dev.unwired.mail", category: "push")
   // Never JavaScript's: its Gmail reads are limited to `gmailURL`'s resources.
   private static let watchURL = URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/watch")!
@@ -195,9 +197,8 @@ extension RegistrationStore {
         next.update(connection.id) {
           $0.pushRoute = verification.routeId
           $0.pushExpiration = expiration
-          // Gmail can still end this watch after an unanswered stop, so the next verification renews it.
           $0.pushVerified =
-            self.unansweredStops.remove($0.receipt.subject) == nil && verification.verified
+            !self.stopCanEndWatch($0.receipt.subject, now: now) && verification.verified
         }
         try self.save(next)
       }
@@ -263,6 +264,16 @@ extension RegistrationStore {
     return (verification, expiration)
   }
 
+  // Gmail can still carry out an unanswered stop. Until it no longer can, each verification renews the
+  // watch and the host keeps polling.
+  private func stopCanEndWatch(_ subject: String, now: Double) -> Bool {
+    guard let limit = unansweredStops[subject].map({ min($0, now + Self.stopLimit) }) else {
+      return false
+    }
+    unansweredStops[subject] = now < limit ? limit : nil
+    return now < limit
+  }
+
   private func shouldStopWatch(_ subject: String) async throws -> Bool {
     guard let product = try saved().product else { throw RegistrationError.unavailable }
     let relayConnection = Self.relayConnection(
@@ -298,7 +309,7 @@ extension RegistrationStore {
     defer { stoppingWatches[stop] = nil }
     let (status, _) = try await mailReply(id, refuses: GmailTransport.refuses) {
       do { return try await provider.gmail(access, url: Self.stopURL, body: Data()) } catch {
-        unansweredStops.insert(subject)
+        unansweredStops[subject] = .infinity
         throw error
       }
     }

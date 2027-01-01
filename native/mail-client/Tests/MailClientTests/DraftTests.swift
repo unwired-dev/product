@@ -1204,6 +1204,7 @@ func openTextOutlivesADiscardInAnotherWindowAndARelaunch(_ text: OpenText, resto
 {
   let vault = DraftFixture()
   let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
   let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   _ = try await repository.create(saved, profile: "personal")
   var window = try await repository.open(id: saved.id, profile: "personal")
@@ -1234,10 +1235,11 @@ func openTextOutlivesADiscardInAnotherWindowAndARelaunch(_ text: OpenText, resto
 }
 
 // Two windows have a Draft, and only the first one has text that the Draft never had. The second one
-// shows Bcc later, in an older version or not, or has text that the Draft had before. The app ends, also after the second window
-// or both close, and after a third window discarded the Draft.
+// shows Bcc later, in an older version or when the Drafts cannot be read, or has text that the Draft
+// had before. The app ends, also after the second window or both close, and after a third window
+// discarded the Draft.
 enum KnownText: CaseIterable {
-  case shownBcc, shownBccInOlder, shownBccAndDiscarded, earlierAndDiscarded
+  case shownBcc, shownBccInOlder, shownBccUnread, shownBccAndDiscarded, earlierAndDiscarded
 }
 enum ClosedWindows: CaseIterable { case none, second, both }
 
@@ -1247,6 +1249,7 @@ func textThatADraftHadDoesNotReplaceNewText(
 ) async throws {
   let vault = DraftFixture()
   let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
   var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   saved.subject = "Earlier"
   _ = try await repository.create(saved, profile: "personal")
@@ -1267,7 +1270,10 @@ func textThatADraftHadDoesNotReplaceNewText(
   (old.copies, old.updatedAt) = (true, 3)
   if known == .earlierAndDiscarded { old.subject = "Earlier" }
   try second.edit(old)
+  let refuseRead = { vault.beforeRead = { throw DraftFailure.unavailable } }
+  if known == .shownBccUnread { refuseRead() }
   try await second.checkpoint()
+  vault.beforeRead = nil
   if [.shownBccAndDiscarded, .earlierAndDiscarded].contains(known) {
     try await third.close(discard: true)
   }
@@ -1276,8 +1282,10 @@ func textThatADraftHadDoesNotReplaceNewText(
     let retired = try (closed == .both ? [first, second] : [second]).map {
       try #require($0.retire())
     }
+    if known == .shownBccUnread { refuseRead() }
     repository.adopt(retired)
     #expect(await repository.finishAdopting())
+    vault.beforeRead = nil
     if closed == .both { #expect(try await repository.recovered(profile: "personal") == [new]) }
   }
   let kept = new
@@ -1296,6 +1304,7 @@ func anEditWithoutNewTextSurvivesARelaunch(signature: Bool, other action: OtherW
 {
   let vault = DraftFixture()
   let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
   var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   (draft.subject, draft.signature) = ("Saved", Draft.paragraphs("Regards"))
   draft.signatureEdit = .unedited
@@ -1316,7 +1325,7 @@ func anEditWithoutNewTextSurvivesARelaunch(signature: Bool, other action: OtherW
   }
   try window.edit(draft)
   try await window.checkpoint()
-  let recovered = { @MainActor in
+  let recovered: @MainActor () async throws -> [Draft] = {
     try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
   }
   if action != .unchanged { #expect(try await recovered() == [new]) }
@@ -1331,6 +1340,67 @@ func anEditWithoutNewTextSurvivesARelaunch(signature: Bool, other action: OtherW
   let kept = draft
   try await waitUntil { try await recovered() == [kept] }
   #expect(!window.closed && other.closed == (action == .closes))
+}
+
+// The second window leaves the record to the first one. A third one saves the text of the first, whose
+// record is still in the way then, until the first one saves too.
+@Test @MainActor func anEditIsRecordedOnceTheRecordInItsWayIsGone() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  var new = draft
+  new.subject = "New"
+  try first.edit(new)
+  try await first.checkpoint()
+  draft.copies = true
+  try second.edit(draft)
+  try await second.checkpoint()
+  try third.edit(new)
+  _ = try await third.save()
+  // The retry of the second window is over.
+  for _ in 0..<100 { await Task.yield() }
+  _ = try await first.save()
+  try await first.close()
+  let kept = draft
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal") == [kept]
+  }
+  #expect(!second.closed && !third.closed)
+}
+
+// The first window undid its text, and the second one has the same text, so the record stays.
+@Test @MainActor func aRetryThatRemovesNothingDoesNotRepeat() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  var new = draft
+  new.subject = "New"
+  try first.edit(new)
+  try await first.checkpoint()
+  try first.edit(draft)
+  vault.refuseForget = true
+  await #expect(throws: DraftFailure.unavailable) { try await first.checkpoint() }
+  try second.edit(new)
+  try await second.checkpoint()
+  vault.refuseForget = false
+  var retries = 0
+  first.collectText = {
+    retries += 1; return true
+  }
+  repository.retryAutosaves()
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(retries > 0 && retries < 20)
+  #expect(try await repository.vault.recoveries().count == 1)
+  #expect(!second.closed)
 }
 
 // Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the

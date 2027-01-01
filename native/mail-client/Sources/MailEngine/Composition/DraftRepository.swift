@@ -92,22 +92,22 @@ struct Recovery: Codable {
     var unsaved = [WeakUnsaved]()
     let repositories = NSHashTable<DraftRepository>.weakObjects()
     var accountEnded = false
-    /// The texts that a commit took from each stored Draft, or was to take, known only by their
-    /// fingerprints. A window can still have one of them, also where only its editor knows.
-    var replaced = [Draft.ID: Set<Data>]()
+    /// The texts that each Draft is known to have or have had, only by their fingerprints. A window can
+    /// still have one of them, also where only its editor knows.
+    var texts = [Draft.ID: Set<Data>]()
     /// The Drafts that each commit without an answer was to change or remove. A read that starts after
     /// it tells.
     var unconfirmed = [UUID: [Draft]]()
     /// The recovery records being written that offer their text without its Draft.
     var orphaning = [Task<String, Error>]()
 
-    func replaced(_ draft: Draft) -> Bool {
-      draft.fingerprint.map { replaced[draft.id]?.contains($0) == true } ?? false
+    func learn(_ stored: Draft) {
+      if !accountEnded { texts[stored.id, default: []].formUnion(stored.fingerprints) }
     }
 
     /// The Draft has or had this text.
-    func hasText(_ draft: Draft, saved: Draft?) -> Bool {
-      replaced(draft) || draft.fingerprint.map { saved?.fingerprints.contains($0) == true } ?? false
+    func hasText(_ draft: Draft) -> Bool {
+      draft.fingerprint.map { texts[draft.id]?.contains($0) == true } ?? false
     }
   }
   private var holders = Holders()
@@ -158,7 +158,7 @@ struct Recovery: Codable {
   /// later. A send without an answer can keep each of them after a sign-out.
   func accountEnded() {
     holders.accountEnded = true
-    holders.replaced = [:]
+    holders.texts = [:]
     holders.unconfirmed = [:]
     for repository in holders.repositories.allObjects { repository.forgetText() }
   }
@@ -177,6 +177,9 @@ struct Recovery: Codable {
     let gone = before.filter { draft in
       !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
     }
+    for draft in document.drafts where before.contains(where: { $0.id == draft.id }) {
+      holders.learn(draft)
+    }
     for repository in holders.repositories.allObjects {
       // An Undo can have brought a Draft back.
       repository.orphans.subtract(document.drafts.map(\.id))
@@ -191,14 +194,14 @@ struct Recovery: Codable {
     changing changed: [Draft], in document: DraftDocument
   ) async throws -> Set<String> {
     guard !holders.accountEnded else { return [] }
-    for draft in changed { holders.replaced[draft.id, default: []].formUnion(draft.fingerprints) }
+    changed.forEach(holders.learn)
     // A record that is written from here on knows these texts.
     for write in holders.orphaning { _ = await write.result }
     return try await Set(
       records().values.filter { record in
         guard record.orphaned == true, let text = record.version.fingerprint else { return false }
         guard let stored = document.drafts.first(where: { $0.id == record.version.id })
-        else { return holders.replaced(record.version) }
+        else { return holders.hasText(record.version) }
         return stored.fingerprints.contains(text)
       }.compactMap(\.token))
   }
@@ -212,7 +215,7 @@ struct Recovery: Codable {
         retryAutosaves()
       }
       let ended = { [holders] (unsaved: Unsaved) in
-        unsaved.edit.id == draft.id && (unsaved.wasSaved || holders.replaced(unsaved.edit))
+        unsaved.edit.id == draft.id && (unsaved.wasSaved || holders.hasText(unsaved.edit))
       }
       refused.removeAll(where: ended)
       unstored.removeAll(where: ended)
@@ -225,7 +228,7 @@ struct Recovery: Codable {
       guard let record = previous?[draft.id],
         !(refused + unstored + storing).contains(where: { $0.edit.id == draft.id })
       else { continue }
-      if holders.replaced(record.version) {
+      if holders.hasText(record.version) {
         // It can be marked as orphaned, when the Drafts could not be read.
         previous?[draft.id] = nil
       } else if record.orphaned == true {
@@ -308,6 +311,9 @@ struct Recovery: Codable {
           consuming: consumed, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
+        for draft in document.drafts where !opened.document.drafts.contains(draft) {
+          holders.learn(draft)
+        }
         settle(changed, in: document)
         if asked == unacknowledged { unacknowledged = nil }
         committed?(revision, document, document.drafts != opened.document.drafts)
@@ -414,7 +420,7 @@ struct Recovery: Codable {
         else { continue }
         let kept = Unsaved(edit, base: base)
         let holders = draft.session.repository.holders
-        kept.wasSaved = holders.replaced(edit)
+        kept.wasSaved = holders.hasText(edit)
         kept.records = draft.session.records
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: kept))
@@ -466,8 +472,8 @@ struct Recovery: Codable {
     let opened: Result<DraftDocument, any Error>
     do { opened = .success(try await read().document) } catch { opened = .failure(error) }
     let saved = (try? opened.get())?.drafts.first { $0.id == texts.first?.edit.id }
-    let hasText = { [holders] (draft: Draft) in holders.hasText(draft, saved: saved) }
-    let isKnown = { (text: Unsaved) in text.wasSaved || hasText(text.edit) }
+    if let saved { holders.learn(saved) }
+    let isKnown = { [holders] (text: Unsaved) in text.wasSaved || holders.hasText(text.edit) }
     let ranked = texts.sorted {
       isKnown($0) == isKnown($1) ? $0.edit.updatedAt < $1.edit.updatedAt : isKnown($0)
     }
@@ -475,6 +481,11 @@ struct Recovery: Codable {
     let (edit, base) = (unsaved.edit, unsaved.base)
     let isOutdated = { texts.contains(where: \.outdated) }
     do {
+      // The record can have such text of another window, which is open or closed earlier.
+      if isKnown(unsaved), givesWay(unsaved, to: try await records()[edit.id]) {
+        if isOutdated() { return await store(texts) }
+        return true
+      }
       // The Draft can be gone. Text that it never had is offered anyway.
       if case .failure = opened, !unsaved.wasSaved { orphans.insert(edit.id) }
       let document = try opened.get()
@@ -484,7 +495,7 @@ struct Recovery: Codable {
       } else {
         if unsaved.wasSaved, !document.removedElsewhere(edit.id) {
           // The record can have the text of a window that closed earlier.
-          if let record = previous?[edit.id], holders.replaced(record.version) {
+          if let record = previous?[edit.id], holders.hasText(record.version) {
             previous?[edit.id] = nil
           }
           return true
@@ -492,13 +503,6 @@ struct Recovery: Codable {
         orphans.insert(edit.id)
       }
       try await readRecovery()
-      // The record can have such text of another window, which is open or closed earlier.
-      if isKnown(unsaved), let record = try await records()[edit.id], !hasText(record.version),
-        let token = record.token, !texts.contains(where: { $0.records.contains(token) })
-      {
-        if isOutdated() { return await store(texts) }
-        return true
-      }
       let token = try await record(edit, base: base)
       if isOutdated() { return await store(texts) }
       previous?[edit.id] = recovery(edit, base: base, token: token)
@@ -518,10 +522,27 @@ struct Recovery: Codable {
     return true
   }
 
+  /// A Draft has one record. Text that the Draft has or had leaves it to text of another window that
+  /// the Draft never had.
+  private func givesWay(_ unsaved: Unsaved, to record: Recovery?) -> Bool {
+    guard unsaved.wasSaved || holders.hasText(unsaved.edit), let record, let token = record.token
+    else { return false }
+    return !holders.hasText(record.version) && !unsaved.records.contains(token)
+  }
+
+  /// The same while both windows are open.
+  func givesWay(_ edit: Draft, of editor: DraftSession) -> Bool {
+    holders.hasText(edit)
+      && editors.compactMap(\.value).contains {
+        $0 !== editor && $0.unsaved(in: edit.id).map { !holders.hasText($0) } ?? false
+      }
+  }
+
   // Its token is that of the older checkpoint on disk, if any, which the edit replaces.
   private func offer(_ unsaved: Unsaved) {
     let id = unsaved.edit.id
     let older = previous?[id]
+    if givesWay(unsaved, to: older) { return }
     var offered = recovery(
       unsaved.edit, base: unsaved.base, token: older?.token ?? UUID().uuidString)
     offered.stored = older?.stored ?? older?.version
@@ -538,24 +559,12 @@ struct Recovery: Codable {
   }
 
   private func isOrphaned(_ edit: Draft) -> Bool {
-    orphans.contains(edit.id) && !holders.replaced(edit)
-  }
-
-  /// A Draft has one record. Text that the Draft has or had leaves it to another open window with text
-  /// that the Draft never had. Nothing may suspend between this and the write.
-  func givesWay(_ edit: Draft, of editor: DraftSession) async -> Bool {
-    let others = { [self] in
-      editors.compactMap(\.value).filter { $0 !== editor }.compactMap { $0.unsaved(in: edit.id) }
-    }
-    guard !others().isEmpty else { return false }
-    let saved = (try? await read())?.document.drafts.first { $0.id == edit.id }
-    return holders.hasText(edit, saved: saved)
-      && others().contains { !holders.hasText($0, saved: saved) }
+    orphans.contains(edit.id) && !holders.hasText(edit)
   }
 
   /// The Draft had this text and ended here with it, so nothing offers it again.
   func hasEnded(_ edit: Draft) -> Bool {
-    orphans.contains(edit.id) && holders.replaced(edit)
+    orphans.contains(edit.id) && holders.hasText(edit)
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -631,7 +640,7 @@ struct Recovery: Codable {
     } else {
       guard
         document.removedElsewhere(id)
-          || record.orphaned == true && !holders.replaced(record.version)
+          || record.orphaned == true && !holders.hasText(record.version)
       else { return nil }
     }
     // Another window can have saved a sender that the edit and its base do not have.
@@ -688,7 +697,8 @@ struct Recovery: Codable {
         orphans.insert(id)
       }
       // The person chose this text, so it is new again, also if the Draft had it before.
-      holders.replaced[id]?.subtract(value.fingerprints)
+      holders.texts[id]?.subtract(value.fingerprints)
+      document.drafts.filter { $0.id == id }.forEach(holders.learn)
       previous?[id] = nil
       unstored.removeAll { $0.edit.id == id }
     } else {
@@ -704,6 +714,7 @@ struct Recovery: Codable {
       }
       base = stored
       value = stored
+      holders.learn(stored)
     }
     let editor = DraftSession(
       self, profile: profile, base: base, value: value, checkpoint: checkpoint)

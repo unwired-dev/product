@@ -61,7 +61,7 @@ public struct UnsavedDraft {
   private var found = [(version: Draft, token: String)]()
   /// Writes without a reply. Storage may have kept the record of one of them.
   private var unconfirmed = [Draft]()
-  /// Its edit has no record, because another window needs the only one.
+  /// Its edit has no record, because the only one is another window's.
   private(set) var gaveWay = false
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
@@ -169,11 +169,17 @@ public struct UnsavedDraft {
 
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
     await confirmWrites()
-    gaveWay = await repository.givesWay(edit, of: self)
+    let differs = !edit.sameContent(as: base)
+    gaveWay = differs && repository.givesWay(edit, of: self)
     let ended = repository.hasEnded(edit)
-    let changed = !edit.sameContent(as: base) && !ended && !gaveWay
+    let changed = differs && !ended && !gaveWay
     if changed {
-      if retrying, try await !canRetry(edit) { return }
+      if retrying {
+        // The record of a window can be in the way until that window no longer needs it.
+        gaveWay = true
+        guard try await canRetry(edit) else { return }
+        gaveWay = false
+      }
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
       let token: String
@@ -194,11 +200,13 @@ public struct UnsavedDraft {
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying ? edit : nil)
     } else {
+      let before = records
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
       }
-      if !self.changed { repository.resumeAutosaves() }
+      // A retry that removed nothing would repeat itself.
+      if !self.changed, !retrying || records != before { repository.resumeAutosaves() }
     }
   }
 

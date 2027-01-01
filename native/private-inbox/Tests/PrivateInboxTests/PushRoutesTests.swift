@@ -549,11 +549,19 @@ extension PrivateInboxTests {
     try await waitUntil { store.stoppingWatches.isEmpty }
     google.gmailFailure = nil
     try await store.routeMailboxes(device: device, topic: topic, now: 0)
-    if fails {
-      #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == false)
-      try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    guard fails else {
+      #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == true)
+      return
     }
-    #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == true)
+    // Gmail can carry out the failed stop after any of these, so each one watches again.
+    for now in [0, RegistrationStore.stopLimit - 1, RegistrationStore.stopLimit] {
+      #expect(try store.mailboxRoutes(now: now)["complete"] as? Bool == false)
+      google.gmailRequests = []
+      try await store.routeMailboxes(device: device, topic: topic, now: now)
+      #expect(google.gmailRequests.count == 1)
+    }
+    #expect(
+      try store.mailboxRoutes(now: RegistrationStore.stopLimit)["complete"] as? Bool == true)
   }
 
   // Google can also keep an ordinary renewal, which holds the operation gate.
