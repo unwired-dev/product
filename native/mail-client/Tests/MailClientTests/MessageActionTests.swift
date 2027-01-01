@@ -3962,6 +3962,26 @@ func aMailboxRecordsOnlyTheEventsOfItsMeetings() async throws {
   }
 }
 
+@Test(.hangLimit) @MainActor
+func aSeriesKeepsTheRecordOfManyMissingMeetings() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+  defer { observing.cancel() }
+  let calendar = InvitationCalendar(
+    ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
+  let added = try await calendar.add(whole, titled: "Project review", to: "work")
+  // The series ends before these.
+  for day in 20_261_118...20_261_125 {
+    let (meeting, _, _, watching) = try await openInvitation(
+      invitation.replacing(
+        "DURATION:PT1H",
+        with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:\(day)T120000"))
+    defer { watching.cancel() }
+    #expect(try await calendar.place(of: meeting) == .nowhere)
+  }
+  #expect(try await calendar.place(of: whole) == added)
+}
+
 /// A calendar account that was just turned on gets its events back later.
 @Test(.hangLimit) @MainActor
 func aFailedAdditionForgetsNoEarlierEvent() async throws {
@@ -4041,6 +4061,14 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   let starts = try #require(whole.invitation?.weeklyStarts)
   let added = await device.events.values.map(\.event).first { $0.lastStart != nil }
   #expect(added?.lastStart == starts[2] && added?.skipped == [starts[1]])
+  // The series never had the second week, so its account need not tell.
+  let (weeks, _) = try #require(await device.events.first { $0.value.event.lastStart != nil })
+  let (week, alone) = try #require(await device.events.first { $0.value.event.lastStart == nil })
+  await device.lose(weeks)
+  await device.remove(week)
+  #expect(try await calendar.place(of: second) == .nowhere)
+  await device.find(weeks)
+  await device.restore(week, as: alone)
   // The series has the third week. The calendar has the second one only on its own.
   let place = try await calendar.add(third, titled: "Project review", to: "work")
   guard case .added(_, _, starts[2], _) = place else {

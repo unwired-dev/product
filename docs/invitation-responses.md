@@ -379,7 +379,7 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   calendar** when another copy of the invitation was added, such as one in another mailbox of the
   Mail Profile. Both offer **Show in Calendar**. Unwired adds a meeting once in a Mail Profile: it
   matches the UID, the organizer and the `RECURRENCE-ID`. A weekly series holds each of its meetings
-  that was not deleted from it, also one that was moved by up to two years, and leaves out those
+  that was not deleted from it, also one that was moved by less than two years, and leaves out those
   that were added on their own. **Show in Calendar** opens the meeting that the invitation is for on
   the Mac. On iPhone and iPad it opens the Calendar app at the meeting's time, because iOS has no link
   to an event.

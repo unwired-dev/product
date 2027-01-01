@@ -17,8 +17,9 @@ struct InvitationEvent: Codable, Equatable {
   /// cannot tell. The record stays, because an account that was just turned on gets its events back
   /// later.
   var gone: Bool?
-  /// The meetings that a series did not have, for the same reason.
-  var missing: Set<Double>?
+  /// The meetings that a series did not have, for the same reason. In order, because a record is
+  /// read only when it is written again as it was.
+  var missing: [Double]?
 
   /// Whether both are versions of one meeting or one series. Another organizer can use the same UID.
   func shares(_ invitation: Invitation) -> Bool {
@@ -125,10 +126,12 @@ public actor InvitationCalendar {
     let mailbox = context.scope.connection.id.rawValue
     let own = records[mailbox] ?? (revision: 0, records: [])
     let names = Self.names(reader, at: context)
+    let missing = skipped.isEmpty ? nil : skipped.sorted()
     @Sendable func record(_ event: DeviceEvent.ID, expected: Int) async throws -> Int {
       let record = InvitationEvent(
         uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
-        recurrence: invitation.recurrence, message: names, event: event)
+        recurrence: invitation.recurrence, message: names, event: event,
+        missing: missing)
       return try await write(own.records + [record], of: mailbox, at: context, expected: expected)
     }
     // No calendar has the event, so its record must not say later that one may have it.
@@ -260,9 +263,9 @@ public actor InvitationCalendar {
     }
     guard let meeting = invitation.recurrence else { return (record, true) }
     let has = try await device.calendar(of: event, meeting: meeting) != nil
-    var missing = record.missing ?? []
+    var missing = Set(record.missing ?? [])
     if has { missing.remove(meeting) } else { missing.insert(meeting) }
-    record.missing = missing.isEmpty ? nil : missing
+    record.missing = missing.isEmpty ? nil : missing.sorted()
     return (record, has)
   }
 
