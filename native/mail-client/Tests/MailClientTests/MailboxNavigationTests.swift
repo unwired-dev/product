@@ -256,8 +256,7 @@
 
       // A label that Gmail removed leaves the sidebar, and its window returns to the Inbox.
       await store.failLabels(GmailReply(status: 200, body: #"{"labels":[]}"#))
-      try await workers[1].refresh(allowBackfill: { false })
-      try await waitUntil { second.destination == .mailbox(store.scope, folder: nil) }
+      try await refresh(workers[1]) { second.destination == .mailbox(store.scope, folder: nil) }
       #expect(second.mailboxes.folders[store.scope.connection.id]?.isEmpty == true)
       reopened.cancel()
       await reopened.value
