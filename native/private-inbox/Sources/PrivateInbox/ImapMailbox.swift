@@ -590,9 +590,9 @@ extension RegistrationStore {
     guard let product = try saved().product, product.pending != true,
       Self.envelopeAddress(address), !password.isEmpty, smtpPassword?.isEmpty != true
     else { throw RegistrationError.unavailable }
-    try await imap.verify(account, password: password)
+    try await answer { try await self.imap.verify(account, password: password) }
     try Task.checkCancellation()
-    try await self.smtp.verify(smtp, password: smtpPassword ?? password)
+    try await answer { try await self.smtp.verify(smtp, password: smtpPassword ?? password) }
     try Task.checkCancellation()
     let current = try saved()
     guard current.accountRemoval == nil,

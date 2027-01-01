@@ -227,11 +227,13 @@ final class ControlledSmtp: SmtpProvider, @unchecked Sendable {
   func logins() -> [(SmtpAccount, String)] { lock.withLock { verified } }
   func submissions() -> [Submission] { lock.withLock { submitted } }
 
+  var duringVerify: (@MainActor @Sendable () async -> Void)?
   func verify(_ account: SmtpAccount, password: String) async throws {
     try lock.withLock {
       verified.append((account, password))
       if let failure { throw failure }
     }
+    await duringVerify?()
   }
   func send(
     _ account: SmtpAccount, password: String, from: String, to: [String], message: Data

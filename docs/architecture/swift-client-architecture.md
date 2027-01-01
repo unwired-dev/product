@@ -164,7 +164,8 @@ Build both schemes as above. Check each app's Info.plist for the configured
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
 another command waits for it to finish. A mailbox's removal waits for an activation
-too, but [ends its provider requests](../outbox.md) as if offline. A command that
+too, but [ends its provider requests](../outbox.md) as if offline. The other mailboxes
+then open from their saved access, before their providers are asked again. A command that
 changes the mailboxes during an activation [starts it
 again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
 once the messages being sent have their answers, or after five seconds without them,
@@ -1335,9 +1336,9 @@ opens the `signin` fixture below without another project. With `-MobileFixture p
 it also enters a new password for a refused IMAP mailbox. The fixture contacts no server and
 always shows a refusal. With `-MobileFixture removal` it checks what **Remove…** asks for a
 mailbox with and without unsent messages, and that **Review Work** opens the Outbox. The
-fixture removes nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the
-CPU busy with 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
-It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
+fixture removes nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps
+the CPU busy with 150 threads and checks that the Inbox opens on iPhone within six seconds of the
+launch. It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
 and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.

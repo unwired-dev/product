@@ -1265,13 +1265,19 @@ extension PrivateInboxTests {
   let account = signedIn.account
   let recovery = try #require(adapter.backupPrompt(account: account).recovery)
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  // A delivery in the background may be reading the Outbox, which refuses a command.
+  func unrefused(_ command: () async throws -> SessionState) async throws -> SessionState {
+    while true {
+      do { return try await command() } catch SessionFailure.busy { await Task.yield() }
+    }
+  }
   func connect(_ name: String) async throws {
     let setup = IMAPSetup(
       address: name + "@example.invalid", host: "imap.example.invalid", port: 993,
       username: name, smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false,
       smtpUsername: "")
-    _ = try await session.connectIMAP(
-      AppleSession.imapLogin(setup, password: name + "-secret"), for: account)
+    let login = AppleSession.imapLogin(setup, password: name + "-secret")
+    _ = try await unrefused { try await session.connectIMAP(login, for: account) }
   }
   try await connect("alex")
   try await connect("sam")
@@ -1353,7 +1359,8 @@ extension PrivateInboxTests {
     try await session.removeMailbox(removed, discarding: reviewed, for: account) == .account(after))
 
   fixture.backend.offline = false
-  guard case .account(let settled) = try await session.synchronize(for: account) else {
+  let synchronized = try await unrefused { try await session.synchronize(for: account) }
+  guard case .account(let settled) = synchronized else {
     Issue.record("Missing account")
     return
   }
@@ -1422,11 +1429,13 @@ extension PrivateInboxTests {
   #expect(try current(adapter.state()).mailboxRemovalPending)
   #expect(try await removals().map(\.connection) == [interrupted])
   // Nor does signing out forget it.
-  await #expect(throws: SessionFailure.unavailable) { try await relaunched.signOut() }
+  await #expect(throws: SessionFailure.unavailable) {
+    try await unrefused { try await relaunched.signOut() }
+  }
   #expect(try await removals().map(\.connection) == [interrupted])
   keychain.refusal.withLock { $0 = nil }
   // Try Again finishes it.
-  let resumed = try current(try await relaunched.synchronize(for: account))
+  let resumed = try current(try await unrefused { try await relaunched.synchronize(for: account) })
   #expect(resumed.mailboxes.map(\.id) == [kept] && !resumed.mailboxRemovalPending)
   #expect(!saved(interrupted) && saved(kept))
   #expect(try await removals().isEmpty)
@@ -1450,7 +1459,7 @@ extension PrivateInboxTests {
   #expect(failing.withLock { $0 } == nil)
   #expect(try await removals().map(\.connection) == [stays])
   #expect(try current(adapter.state()).mailboxRemovalPending && mailboxes().contains(stays))
-  let retried = try current(try await session.synchronize(for: account))
+  let retried = try current(try await unrefused { try await session.synchronize(for: account) })
   #expect(retried.mailboxes.map(\.id) == [kept] && !retried.mailboxRemovalPending)
   #expect(try await removals().isEmpty)
 
@@ -2105,6 +2114,105 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   held?.resume()
   _ = try await restoration.value
   #expect(try adapter.assignedProfile(local.id) == nil)
+}
+
+/// Another window adds a mailbox whose server does not answer. Without that wait's end, the person
+/// could not even be asked about the removal.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func aMailboxBeingAddedCannotHoldUpARemoval(outgoing: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap(), smtp = ControlledSmtp()
+  let (_, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  let (account, connections) = try await connected(["alex"], adapter, session)
+  var held: CheckedContinuation<Void, Never>?
+  let hold: @MainActor @Sendable () async -> Void = {
+    await withCheckedContinuation { held = $0 }
+  }
+  if outgoing { smtp.duringVerify = hold } else { imap.duringVerify = hold }
+  let adding = Task { try await session.connectIMAP(syntheticLogin("sam"), for: account) }
+  while held == nil { await Task.yield() }
+
+  let reviewed = try await session.unsent(connections[0], for: account)
+  await #expect(throws: SessionFailure.offline) { try await adding.value }
+  _ = try await session.removeMailbox(connections[0], discarding: reviewed, for: account)
+  held?.resume()
+  #expect(try adapter.localMailboxes().connections.isEmpty)
+}
+
+/// Another mailbox's server answers neither before the removal nor after it. The app then opens the
+/// mailboxes that stay from their saved access, which the next restoration must not take away.
+@Test(.timeLimit(.minutes(1))) @MainActor
+func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  let (_, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: ControlledSmtp())
+  let (account, connections) = try await connected(["alex", "sam", "kim"], adapter, session)
+  var held = [CheckedContinuation<Void, Never>]()
+  imap.duringVerify = { await withCheckedContinuation { held.append($0) } }
+  let launch = Task { try await session.restore() }
+  while held.isEmpty { await Task.yield() }
+  let removed = connections[0]
+  let reviewed = try await session.unsent(removed, for: account)
+  await session.interruptingProviders { _ = await launch.result }
+  _ = try await session.removeMailbox(removed, discarding: reviewed, for: account)
+
+  func opens() throws -> [MailboxScope.Connection.ID] {
+    guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
+    return try current.mailboxes.filter { $0.access != .unverified }.map {
+      try adapter.mailbox(account: account, connection: $0.id, profile: "default").scope.connection
+        .id
+    }
+  }
+  #expect(try Set(opens()) == Set(connections.dropFirst()))
+  let asked = held.count
+  let next = Task { try await session.restore(resuming: true) }
+  while held.count == asked { await Task.yield() }
+  #expect(try Set(opens()) == Set(connections.dropFirst()))
+  imap.duringVerify = nil
+  for answer in held { answer.resume() }
+  _ = try await next.value
+}
+
+@MainActor private func syntheticLogin(_ name: String) -> IMAPLogin {
+  AppleSession.imapLogin(
+    IMAPSetup(
+      address: name + "@example.invalid", host: "imap.example.invalid", port: 993, username: name,
+      smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: ""),
+    password: name + "-secret")
+}
+
+/// Signs in and connects an IMAP mailbox of each name.
+@MainActor private func connected(
+  _ names: [String], _ adapter: AppleSession, _ session: SessionCoordinator
+) async throws -> (MailboxScope.Account, [MailboxScope.Connection.ID]) {
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    throw SessionFailure.unavailable
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  for name in names { _ = try await session.connectIMAP(syntheticLogin(name), for: account) }
+  return (account, try adapter.localMailboxes().connections.map(\.id))
 }
 
 enum ServerWait: CaseIterable { case verifying, connecting, submitting, filing }

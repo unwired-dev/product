@@ -546,6 +546,50 @@ import SwiftUI
       refreshChanged?()
     }
 
+    /// Brings the runtime up to date with the mailboxes that the session can open.
+    private func open(
+      _ session: AccountSession, _ adapter: AppleSession, _ coordinator: SessionCoordinator
+    ) throws {
+      let account = session.account
+      let stores = try stores(session, adapter)
+      if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
+      let outbox = try coordinator.outbox {
+        try DraftRepository(adapter.drafts(account: account))
+      }
+      let policy = NotificationPolicy(
+        adapter, account: account, drafts: outbox.repository, failed: reporting.record
+      ) { [catalog] in
+        catalog.text($0, values: $1)
+      }
+      let kept = refresh?.reusable ?? []
+      let workers = stores.map { store in
+        kept.first { $0.scope == store.scope }
+          ?? MailboxWorker(
+            mailbox: store, profile: store.assignment,
+            quarantined: store.scope.profile == nil,
+            arrived: {
+              await policy.arrived($0, in: store.scope)
+            }, waits: gmailWaits)
+      }
+      gmailWaits.keep(stores.map(\.scope))
+      refresh = RefreshCoordinator(
+        outbox: outbox, workers: workers, replacing: refresh,
+        refusals: coordinator.refusals, hold: adapter.holdDelivery,
+        release: adapter.releaseDelivery, route: adapter.pushRoute,
+        // Publishing Profiles can end this Outbox, which would lose a provider's answer.
+        deliverable: { [weak self] in
+          while let settings = self?.settings { await settings.value }
+        },
+        refreshReminderPreferences: {
+          await policy.refreshReminderPreferences { profile in
+            try await PreferenceStore(adapter, account: account).synchronize(
+              .inbox, profile: profile)
+          }
+        }, reconcile: policy.reconcile,
+        reminders: policy.reminders,
+        notificationsAllowed: policy.allowed)
+    }
+
     private func prepare(
       routed: MailboxScope.Connection.ID? = nil, restoring: Bool = false, verifying: Bool = false
     ) async -> RefreshCoordinator? {
@@ -580,44 +624,7 @@ import SwiftUI
           return
         }
         do {
-          let account = session.account
-          let stores = try stores(session, adapter)
-          if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
-          let outbox = try coordinator.outbox {
-            try DraftRepository(adapter.drafts(account: account))
-          }
-          let policy = NotificationPolicy(
-            adapter, account: account, drafts: outbox.repository, failed: reporting.record
-          ) { [catalog] in
-            catalog.text($0, values: $1)
-          }
-          let kept = refresh?.reusable ?? []
-          let workers = stores.map { store in
-            kept.first { $0.scope == store.scope }
-              ?? MailboxWorker(
-                mailbox: store, profile: store.assignment,
-                quarantined: store.scope.profile == nil,
-                arrived: {
-                  await policy.arrived($0, in: store.scope)
-                }, waits: gmailWaits)
-          }
-          gmailWaits.keep(stores.map(\.scope))
-          refresh = RefreshCoordinator(
-            outbox: outbox, workers: workers, replacing: refresh,
-            refusals: coordinator.refusals, hold: adapter.holdDelivery,
-            release: adapter.releaseDelivery, route: adapter.pushRoute,
-            // Publishing Profiles can end this Outbox, which would lose a provider's answer.
-            deliverable: { [weak self] in
-              while let settings = self?.settings { await settings.value }
-            },
-            refreshReminderPreferences: {
-              await policy.refreshReminderPreferences { profile in
-                try await PreferenceStore(adapter, account: account).synchronize(
-                  .inbox, profile: profile)
-              }
-            }, reconcile: policy.reconcile,
-            reminders: policy.reminders,
-            notificationsAllowed: policy.allowed)
+          try open(session, adapter, coordinator)
         } catch {
           reporting.record(error)
           refresh?.retire()
@@ -849,7 +856,16 @@ import SwiftUI
       defer {
         refreshAssistance()
         window = nil
+        // The providers of the mailboxes that stay may not answer the restoration that follows.
+        var reopened = false
+        if interrupting, active, refresh == nil || stale, let adapter,
+          case .account(let session) = try? adapter.state(), !session.pendingDevice,
+          session.mailboxes.allSatisfy({ $0.access != .unverified })
+        {
+          reopened = (try? open(session, adapter, coordinator)) != nil
+        }
         #if os(iOS)
+          if reopened { publish() }
           if showsRemovedMailbox { mobile.conceal() }
         #endif
         // A running activation can still serve the mailboxes from before the operation.
@@ -858,7 +874,7 @@ import SwiftUI
             reactivate()
           } else {
             activation.restart { [self] in
-              active && window == nil && (refresh == nil || stale)
+              active && window == nil && (reopened || refresh == nil || stale)
             }
             activate()
           }
