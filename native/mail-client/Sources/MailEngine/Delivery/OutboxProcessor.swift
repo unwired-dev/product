@@ -69,9 +69,10 @@ import MailDomain
   private(set) var upcoming = [OutboxEntry]()
   /// A message that Try Again replaced. A Sent lookup that was already running can still find it.
   /// Held until that pass ends or, once the lookup finds it, until the new attempt is withdrawn.
+  /// It knows both messages only by their fingerprints, because a removal can discard them meanwhile.
   struct Replaced {
-    let original: OutboxEntry
-    var attempt: OutboxEntry?
+    let original: Data
+    var attempt: Data?
     var sent: (message: String?, at: Double)?
   }
   /// Keyed by the Try Again, because a new attempt can keep its original's Draft ID.
@@ -119,14 +120,9 @@ import MailDomain
 
   /// Drops what the current pass keeps of a mailbox's discarded messages, because another mailbox's
   /// provider can hold that pass up. A message that stays gets its turn in the next pass.
-  func forgetDiscarded(of connection: MailboxScope.Connection.ID) async {
+  func forgetDiscarded(of connection: MailboxScope.Connection.ID) {
     upcoming.removeAll { $0.draft.connection == connection }
     needsPass = true
-    guard let entries = try? await repository.read().document.entries else { return }
-    replaced = replaced.filter { _, value in
-      guard let attempt = value.attempt, attempt.draft.connection == connection else { return true }
-      return entries.contains { $0.id == attempt.id }
-    }
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
@@ -290,12 +286,12 @@ import MailDomain
     guard [.failed, .unknown].contains(entry.state), entry.problem != .claimed,
       !isAccepted(entry),
       // Another window may have retried it already. That attempt keeps its link to the original.
-      !replaced.values.contains(where: { $0.original.matches(entry) })
+      !replaced.values.contains(where: { $0.original == entry.fingerprint })
     else { throw DraftFailure.unavailable }
     retries += 1
     defer { retries -= 1 }
     let key = UUID()
-    replaced[key] = Replaced(original: entry)
+    replaced[key] = Replaced(original: entry.fingerprint)
     let draft: Draft
     do {
       draft = try await undo(entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
@@ -309,7 +305,7 @@ import MailDomain
       let saved = try await repository.list(profile: profile).first { $0.draft == draft }
       guard let saved else { throw DraftFailure.stale }
       let next = try await admit(saved, profile: profile)
-      replaced[key]?.attempt = next
+      replaced[key]?.attempt = next.fingerprint
       if replaced[key]?.sent != nil { schedule(at: now()) }
       if running == nil { releaseUnconfirmed() }
       return (draft, .success(next))
@@ -441,7 +437,7 @@ import MailDomain
     // The new attempt may be gone, or its receipt saved without an acknowledgement.
     for (id, value) in confirmed
     where !entries.contains(where: {
-      $0.state == .waiting && value.attempt?.matches($0) == true
+      $0.state == .waiting && value.attempt == $0.fingerprint
     }) {
       replaced[id] = nil
     }
@@ -478,7 +474,7 @@ import MailDomain
     if entry.state == .sending, live.submitting.values.contains(where: { $0.matches(entry) }) {
       return nil
     }
-    let original = replaced.first { $0.value.attempt?.matches(entry) == true }
+    let original = replaced.first { $0.value.attempt == entry.fingerprint }
     let sent = original?.value.sent
     // A timer services only its due work. It must not bypass another
     // message's backoff or repeat a completed, inconclusive Sent check.
@@ -952,14 +948,12 @@ import MailDomain
     } catch is DeliveryReconciler.MalformedReply { found = nil }
     if let id = found {
       // Kept through a failed read, like the answer to a send.
-      live.answers[lookup.id] = Answer(
-        .sent(id), to: lookup.fingerprint, in: .unknown, at: now().rounded(.down))
+      let at = now().rounded(.down)
+      live.answers[lookup.id] = Answer(.sent(id), to: lookup.fingerprint, in: .unknown, at: at)
       // Try Again can have taken the message out meanwhile.
-      var entry = replaced.values.first { $0.original.fingerprint == lookup.fingerprint }?.original
-      if entry == nil {
-        entry = try await repository.read().document.entries.first {
-          $0.id == lookup.id && $0.fingerprint == lookup.fingerprint
-        }
+      confirmReplaced(lookup.fingerprint, sent: id, at: at)
+      let entry = try await repository.read().document.entries.first {
+        $0.id == lookup.id && $0.fingerprint == lookup.fingerprint
       }
       guard let entry else {
         live.answers[lookup.id] = nil
@@ -973,6 +967,13 @@ import MailDomain
     }
   }
 
+  /// Keeps the attempt that Try Again made of a message from being sent, as the message was.
+  private func confirmReplaced(_ original: Data, sent message: String?, at: Double) {
+    guard let key = replaced.first(where: { $0.value.original == original })?.key else { return }
+    replaced[key]?.sent = (message, at)
+    needsPass = true
+  }
+
   // Keep the live answer through write failure. Even a competing conservative
   // conversion to unknown cannot erase it. A new process has no such proof.
   private func record(
@@ -980,11 +981,8 @@ import MailDomain
   ) async throws {
     let at = confirmedAt(entry) ?? now().rounded(.down)
     live.answers[entry.id] = Answer(answer, to: entry.fingerprint, in: entry.state, at: at)
-    if case .sent(let message) = answer,
-      let key = replaced.first(where: { $0.value.original.matches(entry) })?.key
-    {
-      replaced[key]?.sent = (message, at)
-      needsPass = true
+    if case .sent(let message) = answer {
+      confirmReplaced(entry.fingerprint, sent: message, at: at)
     }
     if case .sent = answer, !entry.editable {
       try await completeRequest(entry, at: at)

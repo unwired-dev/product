@@ -541,7 +541,7 @@ extension IMAPLogin {
       return state
     } catch {
       // The discard can be saved without its reply.
-      await outbox?.forgetDiscarded(of: connection)
+      outbox?.forgetDiscarded(of: connection)
       guard let mailbox = try? connected(connection, for: account) else {
         // While the registration cannot be read, the confirmation may be saved. Settling forgets it
         // when the mailbox is gone.
@@ -602,7 +602,7 @@ extension IMAPLogin {
         }
       }
     }
-    await outbox.forgetDiscarded(of: connection)
+    outbox.forgetDiscarded(of: connection)
     await outbox.cleanPrepared(of: connection)
     return try await perform(interrupting: true) { _ in
       guard let mailbox = try connected(connection, for: account) else { return try vault.state() }

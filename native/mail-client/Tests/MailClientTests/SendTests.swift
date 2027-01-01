@@ -714,8 +714,12 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
     #expect(vault.submissions == [unknown.message, next.message])
     return
   }
-  // The receipt still has to be saved, or its save confirmed.
+  // The receipt still has to be saved, or its save confirmed. A removal can discard both messages
+  // meanwhile, so neither is kept.
   #expect(processor.replaced.count == 1)
+  var kept = ""
+  dump(processor.replaced, to: &kept)
+  #expect(!kept.contains(unknown.draft.from) && !kept.contains(next.draft.from))
   if check == .attemptEdited { _ = try await processor.undo(next, profile: "personal") }
   vault.time += 30_000
   if check == .outboxReplaced {
@@ -2246,8 +2250,8 @@ func aLateAnswerKeepsNoRemovedMail(signedOut: Bool) async throws {
   _ = try await outbox.repository.update {
     try $0.discardDeliveries(of: connection, $0.unsent(of: connection))
   }
-  await outbox.forgetDiscarded(of: connection)
-  #expect(outbox.upcoming.isEmpty && outbox.replaced.isEmpty)
+  outbox.forgetDiscarded(of: connection)
+  #expect(outbox.upcoming.isEmpty)
   answer.finish()
   await sending.value
   outbox.pause()
