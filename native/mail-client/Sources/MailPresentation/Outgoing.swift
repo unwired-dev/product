@@ -62,8 +62,6 @@ import SwiftUI
   @ObservationIgnored private var picks = 0
   /// The picked Drafts as the person saw them.
   @ObservationIgnored private var seen = [Draft.ID: Draft]()
-  /// The Drafts that Send refused on the Mac, and why. Each one says so once it opens.
-  @ObservationIgnored private var unexplained = [Draft.ID: (draft: Draft, reason: any Error)]()
   /// The action on the picked ones that left some of them as they were.
   private(set) var partial: Partial?
   struct Partial: Equatable {
@@ -116,7 +114,7 @@ import SwiftUI
   #endif
 
   func open(_ draft: Draft) {
-    if let refused = unexplained[draft.id], refused.draft == draft {
+    if let refused = outbox.refusals[draft.id], refused.draft == draft {
       openRefused(draft, refused.reason)
     } else {
       show(draft)
@@ -124,7 +122,7 @@ import SwiftUI
   }
 
   /// The composer shows why Send refused the Draft. Until then, opening it tries again.
-  public func explained(_ draft: Draft.ID) { unexplained[draft] = nil }
+  public func explained(_ draft: Draft.ID) { outbox.refusals[draft] = nil }
 
   /// Drafts that need attention come first, each group with its newest edit first.
   var groups: (attention: [Draft], others: [Draft]) {
@@ -249,7 +247,7 @@ import SwiftUI
         case .failure(let reason):
           changed = false
           #if os(macOS)
-            unexplained[draft.id] = (draft, reason)
+            outbox.refusals[draft.id] = (draft, reason)
           #endif
           openRefused(draft, reason)
         }
@@ -341,6 +339,8 @@ import SwiftUI
       var left = Set<Draft.ID>(), changed = 0
       var refused = [(draft: Draft, reason: any Error)]()
       for entry in chosen {
+        // A message sent again can keep its ID, and its Undo cannot wait for the others.
+        defer { working.remove(entry.id) }
         let uncertain = entry.state == .unknown
         do {
           switch action {
@@ -359,8 +359,7 @@ import SwiftUI
           changed += 1
         } catch { left.insert(entry.id) }
       }
-      working.subtract(ids)
-      for refused in refused { unexplained[refused.draft.id] = refused }
+      for refused in refused { outbox.refusals[refused.draft.id] = refused }
       await settle(
         action, changed: changed, of: chosen.count, left: left, in: .outbox, picked: picked)
       // The composer says why Send refused it. Any other one waits in Drafts and says so there.

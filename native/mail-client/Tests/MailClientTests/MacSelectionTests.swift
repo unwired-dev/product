@@ -42,7 +42,7 @@
       var confirms = true
       /// How often another window would have been told to list Drafts and the Outbox again.
       var changes = 0
-      private let runtime: RefreshCoordinator
+      let runtime: RefreshCoordinator
       private let suite = UUID().uuidString
       private var observing: Task<Void, Never>?
 
@@ -562,11 +562,13 @@
         writes += 1
         return writes == 1
       }
+      var offered = [String]()
       outgoing.confirm = { _ in
         window.inbox.run(.clearSelection)
         window.inbox.run(.selectMessages)
         outgoing.toggle(ids[1], extending: false)
         outgoing.toggle(ids[2], extending: false)
+        offered = outgoing.selectionOffers
         return true
       }
       window.inbox.run(.selectMessages)
@@ -574,6 +576,8 @@
       outgoing.toggle(ids[1], extending: false)
       window.inbox.run(.deleteSelected)
       try await waitUntil { outgoing.partial != nil }
+      // VoiceOver names only what can run.
+      #expect(offered.isEmpty && !outgoing.selectionOffers.isEmpty)
       #expect(outgoing.partialText == "Deleted 1 of 2 messages")
       #expect(outgoing.selectable == [ids[0], ids[2]] && outgoing.selecting?.chosen == [ids[2]])
       #expect(outgoing.selectedDetail == "Not sent. It is too large for Gmail.")
@@ -593,10 +597,14 @@
       #expect(outgoing.partialText == "Sending 0 of 2 messages again")
       let other = try #require(outgoing.drafts.first { $0.id != window.refused[0].id })
       outgoing.open(other)
-      // The composer can fail to open, so the reason stays until it was shown.
-      outgoing.open(other)
+      // The composer can fail to open, so the reason stays until any window has shown it.
+      let another = Outgoing(
+        profile: "personal", runtime: window.runtime, catalog: outgoing.catalog
+      ) { window.opened.append($0) }
+      another.openRefused = { draft, _ in window.refused.append(draft) }
+      another.open(other)
       #expect(window.refused.dropFirst() == [other, other] && window.opened.isEmpty)
-      outgoing.explained(other.id)
+      another.explained(other.id)
       outgoing.open(other)
       #expect(window.refused.count == 3 && window.opened == [other])
     }
@@ -628,6 +636,43 @@
       #expect(window.announced.last == "Sending 1 of 1 message again")
       #expect(outgoing.entries.map(\.id) == [failed.id] && outgoing.entries[0].state == .waiting)
       #expect(outgoing.selecting == nil)
+    }
+
+    // Its ten seconds run while the next message is still being checked.
+    @Test func aMessageSentAgainCanBeUndoneBeforeTheOthersAreSent() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      let vault = window.vault, outgoing = window.outgoing
+      for _ in 0..<2 {
+        var draft = try vault.draft()
+        draft.id = .unique()
+        vault.time = max(vault.time, try await vault.admit(draft).sendAt)
+      }
+      vault.access = .authorizationRequired
+      _ = try await vault.run()
+      vault.access = .verified
+      await window.show(.outbox)
+      let ids = Set(outgoing.selectable)
+      #expect(outgoing.entries.map(\.state) == [.failed, .failed])
+      let check = Gate()
+      defer { check.open() }
+      var writes = 0
+      vault.interrupt = { _ in
+        writes += 1
+        // The first message is back in the Outbox, and the second has just left it.
+        if writes == 3 { vault.beforeRead = { try await check.hold() } }
+        return false
+      }
+      window.pickAll(.sendAgain)
+      await check.entered()
+      await outgoing.reload()
+      let first = try #require(outgoing.entries.first)
+      #expect(outgoing.entries.count == 1 && first.state == .waiting && ids.contains(first.id))
+      await outgoing.perform(.edit, on: first)
+      #expect(window.opened.map(\.id) == [first.id] && !outgoing.working.isEmpty)
+      check.open()
+      try await waitUntil { outgoing.working.isEmpty && outgoing.entries.count == 1 }
+      #expect(outgoing.entries[0].state == .waiting && outgoing.entries[0].id != first.id)
     }
 
     // The deletion is saved, but its reply is lost.

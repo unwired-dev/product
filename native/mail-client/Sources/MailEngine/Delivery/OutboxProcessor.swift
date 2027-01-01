@@ -41,6 +41,9 @@ import MailDomain
   }
   /// Keyed by the Try Again, because a new attempt can keep its original's Draft ID.
   private(set) var replaced = [UUID: Replaced]()
+  /// The Drafts that Try Again returned and Send refused on the Mac, and why. Any window that opens
+  /// one says so.
+  package var refusals = [Draft.ID: (draft: Draft, reason: any Error)]()
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
@@ -62,6 +65,7 @@ import MailDomain
     guard vault.accountID == previous.vault.accountID else { return }
     answers = previous.answers
     live = previous.live
+    refusals = previous.refusals
     replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
   }
 
@@ -176,6 +180,7 @@ import MailDomain
       else { throw error }
     }
     retryAt[entry.id] = nil
+    refusals[entry.id] = nil
     schedule(at: entry.sendAt)
     return entry
   }

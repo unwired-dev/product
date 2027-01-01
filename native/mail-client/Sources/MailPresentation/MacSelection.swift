@@ -199,7 +199,7 @@
       return catalog.text(key)
     }
 
-    var selectionOffers: [String] { [.edit, .retry, .delete].filter(takes).map(label) }
+    var selectionOffers: [String] { [.edit, .retry, .delete].filter(offers).map(label) }
   }
 
   /// What the messages picked in a mailbox's list can do together. The toolbar has the removals.
