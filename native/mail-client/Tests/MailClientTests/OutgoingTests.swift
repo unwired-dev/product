@@ -149,6 +149,19 @@
     #expect(outgoing.drafts.count == (saved ? 0 : 1))
   }
 
+  @Test @MainActor func tryAgainMarksTheAddressWhenTheMailboxIsGone() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: "")))
+    window.vault.uncarried = ["to@example.org"]
+    window.vault.removed = true
+    await outgoing.perform(.retry, on: entry)
+    #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
+    #expect(window.refused == outgoing.drafts && outgoing.entries.isEmpty)
+  }
+
   @Test @MainActor func editingAMessageThatSMTPCannotCarryMarksItsAddress() async throws {
     let window = Window()
     defer { window.close() }

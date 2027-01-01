@@ -234,7 +234,13 @@ import SwiftUI
           if saved.contains(where: { $0.draft == draft }) {
             openRefused(draft, DraftFailure.unavailable)
           }
-        case .failure(let reason): openRefused(draft, reason)
+        case .failure(let reason):
+          // A missing mailbox is refused first, which must not hide the recipients to correct.
+          if !(reason is UncarriedAddress), let known = uncarried(entry), known != .sender {
+            openRefused(draft, known)
+          } else {
+            openRefused(draft, reason)
+          }
         }
       case .delete:
         try await outbox.delete(
