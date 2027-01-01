@@ -51,6 +51,8 @@ struct Recovery: Codable {
   // replaces this one can still read or hold them. Each checkpoint has its own token.
   private static var discarded = Set<String>()
   private var adopting: Task<Void, Never>?
+  /// The recoveries being discarded. Storing their text meanwhile would bring it back.
+  private var discarding: Task<Void, Never>?
   // Edits that a changed or locked registration kept out of the journal.
   private var refused = [Unsaved]()
   // Edits that storage did not take, for example because it is full. They are offered like the
@@ -68,8 +70,11 @@ struct Recovery: Codable {
     init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
-  private var replacement: DraftRepository?
-  private var isReplaced: Bool { replacement != nil }
+  private var isReplaced: Bool { latest.repository !== self }
+  /// The repository now in charge, shared with the ones that it replaced. Weak, because a send without
+  /// an answer can keep an old one after a sign-out.
+  private final class Latest { weak var repository: DraftRepository? }
+  private var latest = Latest()
   private var editors = [WeakEditor]()
   /// Also the editors of the repositories that this one replaces, because a commit deletes each
   /// attachment that nothing holds. A closed editor's unsaved edit holds its own until it is journaled.
@@ -104,6 +109,7 @@ struct Recovery: Codable {
   public init(_ vault: any DraftOperations, automaticSync: Bool = true) {
     self.vault = vault
     self.automaticSync = automaticSync
+    latest.repository = self
   }
 
   /// Call it before the first commit, with the repository of the same account that opened the editors.
@@ -230,13 +236,11 @@ struct Recovery: Codable {
     let replaced = replaced.flatMap {
       $0 !== self && $0.vault.accountID == vault.accountID ? $0 : nil
     }
-    replacement = nil
-    replaced?.replacement = self
-    let prior = adopting
-    let earlier = replaced?.adopting
+    if let replaced { latest = replaced.latest }
+    latest.repository = self
+    let earlier = [adopting, replaced?.adopting, discarding, replaced?.discarding]
     adopting = Task {
-      await prior?.value
-      await earlier?.value
+      for task in earlier { await task?.value }
       var edits = refused + unstored
       if let replaced {
         edits += replaced.refused + replaced.unstored
@@ -271,14 +275,12 @@ struct Recovery: Codable {
   /// Offers the text of an editor again that opened too late for its window. The repository that
   /// replaced this one saves it.
   public func takeBack(_ unsaved: UnsavedDraft?) {
-    guard let unsaved else { return }
-    var latest = self
-    while let next = latest.replacement { latest = next }
-    latest.adopt([unsaved])
+    if let unsaved { latest.repository?.adopt([unsaved]) }
   }
 
   /// Waits until the adopted edits are saved. False when any of them is only in memory.
   public func finishAdopting() async -> Bool {
+    await discarding?.value
     await latestAdoption()
     if !unstored.isEmpty, !isReplaced {
       adopt([])
@@ -632,8 +634,20 @@ struct Recovery: Codable {
 
   public func discardRecovery(id: Draft.ID, profile: String) async throws {
     try await loadRecovery()
-    guard let record = recovery(of: id), let token = record.token else { throw DraftFailure.stale }
+    guard !isReplaced, let record = recovery(of: id), let token = record.token
+    else { throw DraftFailure.stale }
     Self.discarded.insert(token)
+    let prior = discarding
+    let discard = Task { try await self.discard(record, token: token, profile: profile) }
+    discarding = Task {
+      await prior?.value
+      _ = await discard.result
+    }
+    try await discard.value
+  }
+
+  private func discard(_ record: Recovery, token: String, profile: String) async throws {
+    let id = record.version.id
     do {
       guard recoverable(record, in: try await read().document, profile: profile) != nil else {
         throw DraftFailure.stale

@@ -781,7 +781,7 @@ func textThatStorageRefusedDoesNotOutliveASignOut(replaced: Bool, locked: Bool) 
   weak var editor: DraftSession?
   weak var first: DraftRepository?
   weak var last: DraftRepository?
-  func removeAMailbox() async throws {
+  func removeAMailbox() async throws -> DraftRepository {
     let vault = DraftFixture()
     let repository = DraftRepository(vault, automaticSync: false)
     let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
@@ -809,11 +809,15 @@ func textThatStorageRefusedDoesNotOutliveASignOut(replaced: Bool, locked: Bool) 
     _ = try await current.create(
       Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
     #expect(vault.retained.contains(file.id))
+    return repository
   }
-  try await removeAMailbox()
+  // A send without an answer keeps the repository that a mailbox's removal replaced.
+  var sending: DraftRepository? = try await removeAMailbox()
+  if !replaced { sending = nil }
   // The finished tasks release what they used.
-  for _ in 0..<100 where editor != nil || first != nil || last != nil { await Task.yield() }
-  #expect(editor == nil && first == nil && last == nil)
+  for _ in 0..<100 where editor != nil || last != nil { await Task.yield() }
+  #expect(editor == nil && last == nil)
+  #expect((first != nil) == (sending != nil))
 }
 
 private func sender(_ name: String) throws -> Draft.Sender {
@@ -972,6 +976,41 @@ func restoredTextThatNoWindowShowsIsOfferedAgain(replaced: Bool) async throws {
   #expect(await latest.finishAdopting())
   let relaunched = DraftRepository(vault, automaticSync: false)
   #expect(try await relaunched.recovered(profile: "personal").map(\.subject) == ["Unsaved"])
+}
+
+// Storage refused the text before. Quit or a mailbox change stores what is left while the person
+// discards it.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func discardedTextIsNotStoredMeanwhile(replaced: Bool, failing: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await repository.create(saved, profile: "personal")
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Unsaved"
+  try editor.edit(edit)
+  vault.refuseJournal = true
+  repository.adopt([try #require(editor.retire())])
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  vault.refuseJournal = false
+  let latest = replaced ? DraftRepository(vault, automaticSync: false) : repository
+  var quit: Task<Bool, Never>?
+  vault.beforeForget = {
+    if replaced { latest.adopt([], replacing: repository) }
+    quit = Task { await latest.finishAdopting() }
+    for _ in 0..<50 { await Task.yield() }
+    if failing { throw DraftFailure.unavailable }
+  }
+  do {
+    try await repository.discardRecovery(id: saved.id, profile: "personal")
+    #expect(!failing)
+  } catch { #expect(failing) }
+  #expect(await quit?.value == true)
+  for repository in [latest, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await repository.recovered(profile: "personal") == (failing ? [edit] : []))
+  }
 }
 
 // A mailbox change can replace the repository while its recovery is being discarded, after the
