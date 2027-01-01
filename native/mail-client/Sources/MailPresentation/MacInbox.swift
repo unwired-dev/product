@@ -504,7 +504,7 @@
         switch destination {
         case .pins: listed = snapshot.rows.first { $0.id == id }?.folder
         case .unified:
-          listed = snapshot.rows.first { $0.id == id }?.folder ?? coverage?.folders.first
+          listed = snapshot.listedSaved.first { $0.id == id }?.folder ?? coverage?.folders.first
         default: break
         }
         return MacPlace.Selection(

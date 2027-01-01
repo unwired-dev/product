@@ -23,6 +23,8 @@ struct SearchStatus {
   private let found: Bool
   private let foundByServers: Bool
   private let asksServers: Bool
+  /// How many messages match, for the servers' heading when it is the list's first.
+  let summary: String?
   // A server has more matches than it can send.
   private var partial = false
 
@@ -52,6 +54,11 @@ struct SearchStatus {
     #endif
     scope =
       view ?? (several ? catalog.text(all) : only?.address ?? catalog.text("inbox.allInboxes"))
+    summary =
+      matches || !found
+      ? nil
+      : catalog.text(
+        "search.subtitleRegular", count: snapshot.online.count, values: ["scope": scope])
     searching = snapshot.coverage.contains { $0.failure == nil && $0.searchPending }
     guard asksServers else { return }
     let shown = Set((snapshot.rows + snapshot.online).map(\.id.thread.scope))
@@ -124,9 +131,10 @@ struct ServerResults<Rows: View>: View {
   var body: some View {
     Group {
       if status.hasHeading {
+        let title = catalog.text("search.onlineHeading")
         ResultsHeading(
-          title: catalog.text("search.onlineHeading"), colors: colors, compact: compact,
-          scale: scale, spaced: status.matches)
+          title: title, spoken: status.summary.map { catalog.rowLabel(title, adding: $0) },
+          colors: colors, compact: compact, scale: scale, spaced: status.matches)
         ForEach(status.notes) {
           Text($0.text).font(compact ? .footnote : text.subheadline)
             // The iPad list draws the Mac recipe larger, so its lines are closer than iPhone's.
@@ -183,6 +191,7 @@ struct ServerResults<Rows: View>: View {
 /// Styled as Top Results on iPhone, and as a day elsewhere.
 struct ResultsHeading: View {
   let title: String
+  var spoken: String?
   let colors: MailColors
   let compact: Bool
   let scale: CGFloat
@@ -194,8 +203,9 @@ struct ResultsHeading: View {
       Text(title).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
         .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading).padding(.leading, 18)
         .padding(.top, spaced ? MailSpacing.s : 0).accessibilityAddTraits(.isHeader)
+        .accessibilityLabel(spoken ?? title)
     } else {
-      ListDivider(title: title, colors: colors, compact: false, scale: scale)
+      ListDivider(title: title, spoken: spoken, colors: colors, compact: false, scale: scale)
         .padding(.top, spaced ? 5 * scale : 0)
     }
   }

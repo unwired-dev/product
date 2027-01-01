@@ -66,6 +66,7 @@ extension InboxMessage {
 /// Names the rows below it, between two rules.
 struct ListDivider: View {
   let title: String
+  var spoken: String?
   let colors: MailColors
   let compact: Bool
   let scale: CGFloat
@@ -75,6 +76,7 @@ struct ListDivider: View {
     HStack(spacing: 10) {
       colors.rule.frame(height: 1)
       Text(title).fixedSize().accessibilityAddTraits(.isHeader)
+        .accessibilityLabel(spoken ?? title)
       colors.rule.frame(height: 1)
     }
     .font(compact ? .footnote : text.subheadline)

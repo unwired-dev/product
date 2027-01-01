@@ -73,14 +73,16 @@ extension MailboxWorker {
     try await waitUntil { model.snapshot != nil }
     let waiting = try SearchStatus(
       #require(model.snapshot), connections: mailbox, catalog: catalog)
-    #expect(waiting.searching && !waiting.noResults)
+    #expect(waiting.searching && !waiting.noResults && waiting.summary == nil)
     await reply.entered()
     #expect(model.snapshot?.online.isEmpty == true)
     reply.open()
     try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
     let found = try #require(model.snapshot)
     #expect(found.rows.isEmpty && found.online.map(\.id.message) == ["2", "1"])
-    #expect(!SearchStatus(found, connections: mailbox, catalog: catalog).noResults)
+    let status = SearchStatus(found, connections: mailbox, catalog: catalog)
+    // Without a saved match above it, the servers' heading says how many there are.
+    #expect(!status.noResults && status.summary == "2 messages · a@example.org")
     #expect(!found.canTransfer(found.online[0]))
 
     model.select(found.online[0].id)
@@ -1018,6 +1020,9 @@ extension MailboxWorker {
     #expect(model.snapshot?.online.contains(where: \.found) == false)
     // Only the one that the server found goes under From mail servers (ADR 0006).
     #expect(model.snapshot?.online.map(\.belowServers) == [false, true])
+    // Both still count as saved mail in the list.
+    #expect(model.snapshot?.listedSaved.map(\.id.message) == ["11", "12", "13"])
+    #expect(model.unread == 3)
     // So does one that arrives once all bodies are read.
     await gmail.saveBody("14", text: "The timetable is attached")
     await gmail.deliver("14", from: "a@example.org", subject: "Latest")

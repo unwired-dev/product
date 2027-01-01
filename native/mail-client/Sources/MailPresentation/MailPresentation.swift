@@ -431,7 +431,7 @@ import Observation
         let previous = selected
         #if os(macOS)
           // Animate a row returning after a user command, never ordinary sync or a new query.
-          if let before = published, value.rows.count > before.rows.count,
+          if let before = published, value.listedSaved.count > before.listedSaved.count,
             before.coverage.flatMap(\.changes).contains(where: { change in
               change.recovery != nil
                 && !value.coverage.contains { source in

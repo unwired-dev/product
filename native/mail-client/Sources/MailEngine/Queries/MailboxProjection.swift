@@ -186,9 +186,11 @@ public struct MailboxProjection: Sendable {
   package internal(set) var nextPage: Page?
   /// The mailbox that refused a Spam report or cross-provider move this window queued.
   package internal(set) var refused: MailboxScope?
-  public var unread: Int { rows.count { $0.message.unread } }
-  /// The saved messages, which alone can change. A search can list one among the servers' matches.
-  var savedRows: [Row] { rows + held + online.filter { !$0.found } }
+  public var unread: Int { listedSaved.count { $0.message.unread } }
+  /// The saved messages in the list. A search can list one among the servers' matches.
+  package var listedSaved: [Row] { rows + online.filter { !$0.found } }
+  /// The saved messages, which alone can change.
+  var savedRows: [Row] { listedSaved + held }
   package func row(_ id: ID) -> Row? {
     rows.first { $0.id == id } ?? held.first { $0.id == id } ?? online.first { $0.id == id }
   }
