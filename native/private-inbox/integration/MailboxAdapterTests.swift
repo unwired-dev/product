@@ -2766,6 +2766,62 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
   return (account, try adapter.localMailboxes().connections.map(\.id))
 }
 
+/// The Keychain refuses a removal after its messages are discarded, while another mailbox's server
+/// holds the delivery up. The Outbox stays in use, and keeps the other mailbox's message only.
+@Test(.timeLimit(.minutes(1))) @MainActor
+func aRefusedRemovalKeepsNoDiscardedMessageInMemory() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let keychain = InterruptedKeychain()
+  fixture.items = DeviceKeychain.Items(keychain)
+  let imap = ControlledImap(), smtp = ControlledSmtp()
+  imap.sentFolder = true
+  let (_, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  let (account, connections) = try await connected(["alex", "sam"], adapter, session)
+  let runtime = try deliveryRuntime(
+    adapter, session,
+    adapter.mailbox(account: account, connection: connections[0], profile: "default"),
+    adapter.mailbox(account: account, connection: connections[1], profile: "default"))
+  defer { runtime.retire() }
+  for connection in connections {
+    var draft = Draft(
+      connection: connection, from: try #require(try adapter.mailboxAddress(connection)),
+      updatedAt: 1)
+    draft.to = try JSONDecoder().decode(
+      [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+    let revision = try await runtime.drafts.create(draft, profile: "default")
+    _ = try await runtime.outbox.admit(revision, profile: "default")
+  }
+  try await expireUndoDelay(adapter.drafts(account: account))
+  var held: CheckedContinuation<Void, Never>?
+  smtp.beforeSend = { await withCheckedContinuation { held = $0 } }
+  let sending = Task { await runtime.resumeDelivery(foreground: true) }
+  try await waitUntil { held != nil }
+  let removed = try #require(runtime.outbox.upcoming.first).draft.connection
+
+  let reviewed = try await session.unsent(removed, for: account)
+  #expect(reviewed.messages.count == 1)
+  keychain.refusal.withLock { $0 = {} }
+  await #expect(throws: SessionFailure.unavailable) {
+    try await session.removeMailbox(removed, discarding: reviewed, for: account)
+  }
+  keychain.refusal.withLock { $0 = nil }
+  #expect(runtime.outbox.upcoming.isEmpty)
+  smtp.beforeSend = nil
+  held?.resume()
+  _ = await sending.value
+  #expect(smtp.submissions().count == 1)
+}
+
 enum ServerWait: CaseIterable { case verifying, connecting, submitting, filing }
 
 /// A mail server keeps a message, or its copy for Sent, while the person removes the mailbox.

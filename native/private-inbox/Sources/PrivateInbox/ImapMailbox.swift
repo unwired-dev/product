@@ -639,8 +639,12 @@ extension RegistrationStore {
     guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
     _ = try mailboxAccount(id)
     guard verifiedMailboxes.contains(id) else { throw RegistrationError.unavailable }
-    let (account, password, connection) = try imapConnection(id)
-    guard connection.receipt.address == address else { throw PrivateInboxError.mailboxInvalidated }
+    // The server can outlast the connection, so its separate SMTP password is not kept meanwhile.
+    let (account, password, receipt) = try {
+      let (account, password, connection) = try imapConnection(id)
+      return (account, password, connection.receipt)
+    }()
+    guard receipt.address == address else { throw PrivateInboxError.mailboxInvalidated }
     let value: Value
     do {
       value = try await work(account, password)
@@ -648,7 +652,7 @@ extension RegistrationStore {
       throw RegistrationError.gmailUnavailable
     }
     guard generation == mailboxGeneration(id), verifiedMailboxes.contains(id),
-      (try? imapConnection(id))?.2.receipt.subject == connection.receipt.subject
+      (try? imapConnection(id))?.2.receipt.subject == receipt.subject
     else { throw PrivateInboxError.mailboxInvalidated }
     return value
   }

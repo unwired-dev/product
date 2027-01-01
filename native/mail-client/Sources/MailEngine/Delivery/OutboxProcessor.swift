@@ -117,6 +117,18 @@ import MailDomain
       live.submitting.filter { $0.value.draft.connection == connection }.keys)
   }
 
+  /// Drops what the current pass keeps of a mailbox's discarded messages, because another mailbox's
+  /// provider can hold that pass up. A message that stays gets its turn in the next pass.
+  func forgetDiscarded(of connection: MailboxScope.Connection.ID) async {
+    upcoming.removeAll { $0.draft.connection == connection }
+    needsPass = true
+    guard let entries = try? await repository.read().document.entries else { return }
+    replaced = replaced.filter { _, value in
+      guard let attempt = value.attempt, attempt.draft.connection == connection else { return true }
+      return entries.contains { $0.id == attempt.id }
+    }
+  }
+
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
   package func draftWarnings(_ drafts: [Draft], senders: [Draft.Sender] = []) -> Set<Draft.ID> {
     let connections = Set(drafts.map(\.connection))

@@ -2218,6 +2218,42 @@ func aLateAnswerKeepsNoRemovedMail(signedOut: Bool) async throws {
   #expect(!kept.contains(try #require(entry.messageId)))
 }
 
+// A refused removal leaves this Outbox in use, and another provider holds its pass up.
+@Test(.hangLimit) @MainActor func aStalledPassForgetsDiscardedMessages() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  vault.time = try await vault.admit().sendAt
+  let unknown = try #require(try await vault.run())
+  try #require(unknown.state == .unknown)
+  let connection = unknown.draft.connection
+  var draft = Draft(connection: "other", from: "from@example.org", updatedAt: 2)
+  draft.to = unknown.draft.to
+  let other = try await vault.admit(draft)
+  let waiting = try await vault.admit()
+  vault.time = waiting.sendAt
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let outbox = vault.reopen()
+  let sending = Task { await outbox.resume() }
+  for await _ in submitted {}
+  _ = try await outbox.retry(unknown, profile: "personal", acknowledgingUnknown: true)
+  #expect(outbox.upcoming.map(\.id) == [waiting.id] && outbox.replaced.count == 1)
+
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(of: connection, $0.unsent(of: connection))
+  }
+  await outbox.forgetDiscarded(of: connection)
+  #expect(outbox.upcoming.isEmpty && outbox.replaced.isEmpty)
+  answer.finish()
+  await sending.value
+  outbox.pause()
+  #expect(vault.submissions.count == 2 && vault.submissions.last == other.message)
+}
+
 enum LateAnswer: CaseIterable {
   case sent, accepted, notSent, refused, unknown
 
