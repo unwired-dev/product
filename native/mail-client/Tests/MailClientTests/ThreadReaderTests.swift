@@ -238,8 +238,10 @@
         segments: ["inbox": String(decoding: JSONEncoder().encode([old]), as: UTF8.self)],
         keep: ["inbox"])
       _ = try await outlook.cache(
-        #"{"version":2,"id":"1","text":"See you there","headers":{"from":"ana@example.org"}}"#,
-        id: "1", protectedIDs: [], revision: outlook.read().revision)
+        #"""
+        {"version":2,"id":"1","text":"See you there","attachments":[],"draft":false,
+        "headers":{"from":"ana@example.org","to":"pat@example.org","correspondenceRead":true}}
+        """#, id: "1", protectedIDs: [], revision: outlook.read().revision)
       let mailbox = InboxConnection(
         address: "pat@example.org", worker: MailboxWorker(mailbox: outlook, profile: "personal")
       ) {}

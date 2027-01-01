@@ -146,7 +146,7 @@ public actor MailboxWorker {
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
   // Searches read the saved bodies in turn, so that no two decrypt the same one.
-  let textReads = WaitLine()
+  nonisolated let textReads = WaitLine()
   // The bodies that are read now, without those that changed or left meanwhile.
   var readingTexts = Set<String>()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
