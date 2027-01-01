@@ -3833,17 +3833,17 @@ func anInvitationIsAddedToOneCalendarOnceForAllItsCopies() async throws {
   #expect(try await relaunched.place(of: other) == .nowhere)
 
   // Whoever deletes the event in Calendar can add it again.
-  await device.remove(event.key)
+  try await device.remove(event.key)
   #expect(try await relaunched.place(of: reader) == .nowhere)
   _ = try await relaunched.add(reader, titled: "Project review", to: "home")
   #expect(await device.events.values.map(\.calendar) == ["home"])
 
   // A record of an event that cannot be looked for hides no event that is there.
   let again = try #require(await device.events.first?.key)
-  await device.remove(again)
+  try await device.remove(again)
   _ = try await relaunched.add(copy, titled: "Project review", to: "work")
   let stale = try #require(await device.events.first?.key)
-  await device.remove(stale)
+  try await device.remove(stale)
   _ = try await relaunched.add(reader, titled: "Project review", to: "work")
   await device.lose(stale)
   #expect(try await relaunched.place(of: copy) != .nowhere)
@@ -3992,7 +3992,7 @@ func aFailedAdditionForgetsNoEarlierEvent() async throws {
   let calendar = InvitationCalendar(device, store: store)
   let added = try await calendar.add(reader, titled: "Project review", to: "work")
   let (event, saved) = try #require(await device.events.first)
-  await device.remove(event)
+  try await device.remove(event)
   #expect(try await calendar.place(of: reader) == .nowhere)
   await store.refuse(after: 1)
   await #expect(throws: MailboxFailure.self) {
@@ -4015,7 +4015,7 @@ func anEventThatReturnsDuringAnAdditionIsNotDoubled() async throws {
   let calendar = InvitationCalendar(device, store: store)
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
   let (event, saved) = try #require(await device.events.first)
-  await device.remove(event)
+  try await device.remove(event)
   #expect(try await calendar.place(of: reader) == .nowhere)
   let place = try await calendar.add(copy, titled: "Project review", to: "home") {
     await device.restore(event, as: saved)
@@ -4046,7 +4046,7 @@ func aMeetingThatReturnsWhileItsSeriesIsAddedIsNotDoubled() async throws {
     defer { watching.cancel() }
     _ = try await calendar.add(meeting, titled: "Project review", to: "work")
     let (event, saved) = try #require(await device.events.first)
-    await device.remove(event)
+    try await device.remove(event)
     #expect(try await calendar.place(of: meeting) == .nowhere)
     events.append((event, saved))
   }
@@ -4079,18 +4079,24 @@ func aSeriesHasAMeetingThatIsDeletedWhileItIsAdded() async throws {
   let event = try #require(await device.events.first?.key)
   await #expect(throws: DeviceCalendarFailure.notSaved) {
     try await calendar.add(whole, titled: "Project review", to: "home") {
-      await device.remove(event)
+      try await device.remove(event)
     }
   }
   _ = try await calendar.add(whole, titled: "Project review", to: "home")
   #expect(await device.events.values.map(\.event.skipped) == [[]])
 }
 
-/// A calendar account that is synchronized can miss an event for a moment.
-@Test(.hangLimit) @MainActor
-func aMeetingThatALookupMissesIsNotDoubledByItsSeries() async throws {
+/// Lookups can tell different things while a calendar account is synchronized.
+@Test(
+  .hangLimit,
+  arguments: [[.found, .absent], [.found, .unknown], [.unknown]]
+    as [[ScenarioDeviceCalendars.Lookup]]) @MainActor
+func aMeetingThatALookupMissesIsNotDoubledByItsSeries(
+  lookups: [ScenarioDeviceCalendars.Lookup]
+) async throws {
   let (whole, _, _, observing) = try await openInvitation(
-    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"),
+    in: .microsoft)
   let (first, _, _, watching) = try await openInvitation(
     invitation.replacing(
       "DURATION:PT1H",
@@ -4099,8 +4105,8 @@ func aMeetingThatALookupMissesIsNotDoubledByItsSeries() async throws {
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
   _ = try await calendar.add(first, titled: "Project review", to: "work")
-  await device.answer([.found, .absent])
-  await #expect(throws: DeviceCalendarFailure.notSaved) {
+  await device.answer(lookups)
+  await #expect(throws: DeviceCalendarFailure.self) {
     try await calendar.add(whole, titled: "Project review", to: "home")
   }
   #expect(await device.events.count == 1)
@@ -4108,8 +4114,12 @@ func aMeetingThatALookupMissesIsNotDoubledByItsSeries() async throws {
 
 /// The mailbox that recorded the event can be removed, so a copy shows it only once its own
 /// mailbox has recorded it too.
-@Test(.hangLimit) @MainActor
-func aCopyShowsOnlyAnEventThatItsMailboxRecorded() async throws {
+@Test(
+  .hangLimit, arguments: [[.unknown], [.absent, .unknown]] as [[ScenarioDeviceCalendars.Lookup]])
+@MainActor
+func aCopyShowsOnlyAnEventThatItsMailboxRecorded(
+  lookups: [ScenarioDeviceCalendars.Lookup]
+) async throws {
   let (reader, _, _, observing) = try await openInvitation(invitation)
   let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
   defer { for task in [observing, watching] { task.cancel() } }
@@ -4118,15 +4128,31 @@ func aCopyShowsOnlyAnEventThatItsMailboxRecorded() async throws {
   let store = ScenarioInvitationEvents()
   let calendar = InvitationCalendar(device, store: store)
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
-  await device.answer([.unknown])
-  await #expect(throws: InvitationCalendar.Unverified.self) { try await calendar.place(of: copy) }
-  await device.answer([.unknown])
-  await #expect(throws: InvitationCalendar.Unverified.self) {
-    try await calendar.add(copy, titled: "Project review", to: "home")
-  }
+  await device.answer(lookups)
+  let place = try? await calendar.add(copy, titled: "Project review", to: "home")
   #expect(await device.events.count == 1)
+  let recorded = await store.invitationEvents(beside: scope)[scope.connection.id.rawValue]
+  #expect((place == nil) == (recorded == nil))
   #expect(try await calendar.place(of: copy) != .nowhere)
   #expect(await store.invitationEvents(beside: scope)[scope.connection.id.rawValue] != nil)
+}
+
+/// A calendar that saved the event can miss it for a moment.
+@Test(.hangLimit) @MainActor
+func aSavedEventThatALookupMissesIsNotCalledUnsaved() async throws {
+  let (reader, scene, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  var spoken = [String]()
+  let addition = InvitationAddition { spoken.append($0) }
+  await addition.begin(reader, in: calendar, for: scene)
+  await device.answer([.absent])
+  await addition.add(reader, in: calendar, for: scene)
+  #expect(spoken.isEmpty)
+  await addition.refresh(reader, in: calendar, for: scene)
+  #expect(addition.state == .place(try await calendar.place(of: reader)))
+  #expect(addition.state != .place(.nowhere))
 }
 
 /// Recording the event can take long enough for the calendar to change.
@@ -4162,7 +4188,7 @@ func aDeletedEventCanBeAddedAgainAfterItsAccountIsOff() async throws {
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
   _ = try await calendar.place(of: copy)
   let (event, saved) = try #require(await device.events.first)
-  await device.remove(event)
+  try await device.remove(event)
   #expect(try await calendar.place(of: reader) == .nowhere)
 
   // An account that was just turned on can bring the event back.
@@ -4179,7 +4205,7 @@ func aDeletedEventCanBeAddedAgainAfterItsAccountIsOff() async throws {
   }
 
   await device.find(event)
-  await device.remove(event)
+  try await device.remove(event)
   #expect(try await calendar.place(of: reader) == .nowhere)
   await device.lose(event)
   #expect(try await calendar.place(of: copy) == .nowhere)
@@ -4213,7 +4239,7 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   let (weeks, _) = try #require(await device.events.first { $0.value.event.lastStart != nil })
   let (week, alone) = try #require(await device.events.first { $0.value.event.lastStart == nil })
   await device.lose(weeks)
-  await device.remove(week)
+  try await device.remove(week)
   #expect(try await calendar.place(of: second) == .nowhere)
   await device.find(weeks)
   await device.restore(week, as: alone)
@@ -4225,7 +4251,7 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   }
   #expect(await device.events.count == 2)
   let own = try #require(await device.events.first { $0.value.event.lastStart == nil }?.key)
-  await device.remove(own)
+  try await device.remove(own)
   #expect(try await calendar.place(of: second) == .nowhere)
   // The account of the series is turned off, but the series did not have this meeting.
   await device.lose(try #require(await device.events.first?.key))
@@ -4287,7 +4313,7 @@ func anInterruptedAdditionIsNotRepeated() async throws {
   #expect(await device.events.count == 1)
 
   // Without the event, such as when the app ended before the calendar saved it, it can be added.
-  await device.remove(event)
+  try await device.remove(event)
   #expect(await store.saved.invitationEvents(beside: scope).count == 1)
   #expect(try await relaunched.place(of: reader) == .nowhere)
   _ = try await relaunched.add(reader, titled: "Project review", to: "work")
@@ -4342,8 +4368,8 @@ func aSavedEventThatCannotBeFoundIsNotCalledUnsaved(refused: Bool) async throws 
   await device.find(event)
   await addition.refresh(reader, in: calendar, for: scene)
   #expect(addition.state == .place(try await calendar.place(of: reader)))
-  #expect(await device.events.count == (refused ? 0 : 1))
-  #expect((addition.state == .place(.nowhere)) == refused)
+  #expect(addition.state != .place(.nowhere))
+  #expect(await device.events.count == 1)
 }
 
 /// The card can be read before another device's answer to a newer version arrives. An answer that

@@ -68,6 +68,22 @@ public struct DeviceEvent: Equatable, Sendable {
   }
 }
 
+extension DeviceEvent {
+  /// Where an event is now. The person can have moved it, also to another account.
+  public struct Found: Equatable, Sendable {
+    public let event: ID
+    public let calendar: DeviceCalendar
+    /// Whether a series has the meeting that was asked for.
+    public let has: Bool
+
+    public init(event: ID, calendar: DeviceCalendar, has: Bool) {
+      self.event = event
+      self.calendar = calendar
+      self.has = has
+    }
+  }
+}
+
 public enum DeviceCalendarAccess: Sendable { case undecided, off, on }
 
 public enum DeviceCalendarFailure: Error {
@@ -92,14 +108,12 @@ public protocol DeviceCalendarOperations: Sendable {
     _ event: DeviceEvent, to calendar: DeviceCalendar.ID,
     record: @Sendable (DeviceEvent.ID) async throws -> Record
   ) async throws -> (event: DeviceEvent.ID, record: Record)
+  /// Throws also when the event is not found.
   func remove(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure)
-  /// The calendar that has the event, or nil once the event is gone. `meeting` names one meeting of
-  /// a series by the start it had at first, in milliseconds since 1970.
-  func calendar(of event: DeviceEvent.ID, meeting: Double?) async throws(DeviceCalendarFailure)
-    -> DeviceCalendar?
-  /// What names the event now. The person can have moved it, also to another account. Nil once the
-  /// event is gone.
-  func current(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure) -> DeviceEvent.ID?
+  /// Nil once the event is gone. `meeting` names one meeting of a series by the start it had at
+  /// first, in milliseconds since 1970.
+  func find(_ event: DeviceEvent.ID, meeting: Double?) async throws(DeviceCalendarFailure)
+    -> DeviceEvent.Found?
   /// Opens the event, or one meeting of it, in the device's calendar app.
   func link(to event: DeviceEvent.ID, meeting: Double?) async -> URL?
   /// Yields when another app, a calendar account or the person changed the calendars.

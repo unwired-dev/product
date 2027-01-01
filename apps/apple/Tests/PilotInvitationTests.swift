@@ -165,6 +165,10 @@ final class PilotInvitationTests: XCTestCase {
   /// #1280: adds to the simulator's own calendars, after the system asks for permission.
   @MainActor func testAddsAnInvitationToADeviceCalendar() throws {
     continueAfterFailure = false
+    // It deletes an event that it finds by its title.
+    try XCTSkipUnless(
+      ProcessInfo.processInfo.environment["SIMULATOR_UDID"] != nil,
+      "A device has the person's own calendars")
     let chosen = "Home"
     let calendar = calendarApp(having: chosen)
     calendar.terminate()

@@ -157,27 +157,29 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
 
   /// Removes what was just added, so a copy that only shares the server's name is never removed.
   public func remove(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) {
-    guard let event = store.calendarItem(withIdentifier: id.local) as? EKEvent else { return }
+    guard let event = store.calendarItem(withIdentifier: id.local) as? EKEvent else {
+      throw .unknownPlace
+    }
     do { try store.remove(event, span: .futureEvents, commit: true) } catch {
       store.reset()
       throw .notSaved
     }
   }
 
-  public func calendar(of id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
-    -> DeviceCalendar?
+  public func find(_ id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> DeviceEvent.Found?
   {
-    try event(id, meeting: meeting)?.calendar.map(Self.calendar)
-  }
-
-  public func current(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) -> DeviceEvent.ID? {
     guard let event = try event(id), let calendar = event.calendar else { return nil }
-    return Self.name(event, in: calendar)
+    return .init(
+      event: Self.name(event, in: calendar), calendar: Self.calendar(calendar),
+      has: meeting.map { self.meeting(Self.date($0), of: event) != nil } ?? true)
   }
 
   // EventKit has no link to an event. These are what the Calendar apps themselves open.
   public func link(to id: DeviceEvent.ID, meeting: Double?) -> URL? {
-    guard let event = try? event(id, meeting: meeting) else { return nil }
+    guard let whole = try? event(id),
+      let event = meeting.map({ self.meeting(Self.date($0), of: whole) }) ?? whole
+    else { return nil }
     #if os(iOS)
       return URL(string: "calshow:\(Int(event.startDate.timeIntervalSinceReferenceDate))")
     #else
@@ -191,13 +193,6 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       return URL(
         string: "ical://ekevent/\(meeting)\(event.calendarItemIdentifier)?method=show&options=more")
     #endif
-  }
-
-  private func event(_ id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
-    -> EKEvent?
-  {
-    guard let event = try event(id) else { return nil }
-    return meeting.map { self.meeting(Self.date($0), of: event) } ?? event
   }
 
   private func event(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) -> EKEvent? {

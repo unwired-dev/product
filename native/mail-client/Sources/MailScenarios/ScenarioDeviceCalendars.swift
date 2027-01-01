@@ -94,7 +94,8 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     }
   }
 
-  public func remove(_ event: DeviceEvent.ID) {
+  public func remove(_ event: DeviceEvent.ID) throws(DeviceCalendarFailure) {
+    guard !lost.contains(event) else { throw .unknownPlace }
     events[event] = nil
     changed()
   }
@@ -127,12 +128,21 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   /// What the next lookups tell while a calendar account is synchronized.
   public func answer(_ lookups: [Lookup]) { self.lookups = lookups }
 
-  public func calendar(of event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
-    -> DeviceCalendar?
+  public func find(_ event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> DeviceEvent.Found?
   {
-    guard let id = try current(event), let saved = events[id] else { return nil }
-    if let meeting, !Self.has(meeting, in: saved.event) { return nil }
-    return Self.calendars.first { $0.id == saved.calendar }
+    switch lookups.isEmpty ? .found : lookups.removeFirst() {
+    case .found: break
+    case .absent: return nil
+    case .unknown: throw .unknownPlace
+    }
+    if lost.contains(event) { throw .unknownPlace }
+    let id = moved[event] ?? event
+    guard !lost.contains(id), let saved = events[id],
+      let calendar = Self.calendars.first(where: { $0.id == saved.calendar })
+    else { return nil }
+    return .init(
+      event: id, calendar: calendar, has: meeting.map { Self.has($0, in: saved.event) } ?? true)
   }
 
   private static func has(_ meeting: Double, in series: DeviceEvent) -> Bool {
@@ -145,17 +155,6 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     let start = Date(timeIntervalSince1970: series.start.at / 1000)
     return days.date(byAdding: .weekOfYear, value: weeks, to: start)
       == Date(timeIntervalSince1970: meeting / 1000)
-  }
-
-  public func current(_ event: DeviceEvent.ID) throws(DeviceCalendarFailure) -> DeviceEvent.ID? {
-    switch lookups.isEmpty ? .found : lookups.removeFirst() {
-    case .found: break
-    case .absent: return nil
-    case .unknown: throw .unknownPlace
-    }
-    if lost.contains(event) { throw .unknownPlace }
-    let id = moved[event] ?? event
-    return events[id] == nil || lost.contains(id) ? nil : id
   }
 
   public func link(to event: DeviceEvent.ID, meeting: Double?) -> URL? { nil }
