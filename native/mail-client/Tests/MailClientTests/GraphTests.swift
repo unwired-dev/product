@@ -1331,6 +1331,38 @@
     #expect(await store.body(id: received.message.id, readOnly: true) == copy)
   }
 
+  // The open searches hear of all the bodies together, but a new one can start before that.
+  @Test(.hangLimit) func noSearchUsesADraftsTextThatReadingAheadReplaced() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    try await store.command("bodies")
+    let opener = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await opener.open(profile: "personal")
+    try await opener.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(window).rows.first { $0.message.subject == "Unsent" })
+    let id = draft.message.id
+    #expect(try await opener.reader(draft, in: window).plainText == "Unsent text")
+    try await store.command("send")
+    try await store.command("returnSent")
+
+    let worker = try await recentWorker(store)
+    try await worker.readTexts([id])
+    guard case .read("unsent text", _) = worker.texts[id] else {
+      Issue.record("The draft's text was not read"); return
+    }
+    var more = true
+    while more, await store.body(id: id, readOnly: true)?.contains("Sent text") != true {
+      more = try await worker.prefetchStep()
+    }
+    #expect(more && worker.texts[id] == nil)
+    try await worker.readTexts([id])
+    guard case .read("sent text", _) = worker.texts[id] else {
+      Issue.record("The sent text was not read"); return
+    }
+  }
+
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
   func aDraftSentEmptyIsReadAheadWithoutItsOldText(send: String) async throws {
     let store = try Outlook()

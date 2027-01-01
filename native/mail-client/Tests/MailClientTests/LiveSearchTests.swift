@@ -1354,7 +1354,7 @@ private final class TypingPause: Sendable {
     await reading.entered()
     // Nor does one that waits for its turn.
     let waiting = Task { try await worker.readTexts(["2"]) }
-    try await Task.sleep(for: .milliseconds(20))
+    try await waitUntil { worker.textReads.waiting == 1 }
     runtime.lock()
     reading.open()
     try await running.value
@@ -1524,7 +1524,7 @@ private final class TypingPause: Sendable {
     let reading = Task { try await worker.readTexts(ids) }
     await first.entered()
     let listing = Task { try await worker.readTexts(["1", "60"]) }
-    try await Task.sleep(for: .milliseconds(20))
+    try await waitUntil { worker.textReads.waiting == 1 }
     first.open()
     try await reading.value
     try await listing.value
@@ -1601,10 +1601,10 @@ private final class TypingPause: Sendable {
     #expect(try await found() == [])
   }
 
-  // Clearing the downloads commits nothing, and the list of what is left can fail. So can the list
-  // after another change of the mailbox.
-  @Test(arguments: [0, 2], [false, true])
-  func aRecheckForgetsABodyThatIsGone(failures: Int, commits: Bool) async throws {
+  enum Recheck: CaseIterable { case reader, commit, clearing }
+  // The list of what is left can fail.
+  @Test(arguments: [0, 2], Recheck.allCases)
+  func aRecheckForgetsABodyThatIsGone(failures: Int, after change: Recheck) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
@@ -1622,11 +1622,12 @@ private final class TypingPause: Sendable {
     try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
     await gmail.evictBody("1")
     await gmail.failBodyLists(failures)
-    if commits {
+    switch change {
+    case .reader: await window.recheckBodies(in: worker.scope)
+    case .commit:
       await gmail.deliver("3", from: "a@example.org", subject: "Lisbon")
       try await worker.refresh(allowBackfill: { false })
-    } else {
-      await window.recheckBodies(in: worker.scope)
+    case .clearing: await worker.downloadsCleared()
     }
     try await waitUntil { shown.last?.rows.isEmpty == true }
     #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })

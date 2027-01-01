@@ -727,12 +727,13 @@ come last, because an entry can also say that the message has no saved body. Nev
 message there: each separate read asks the server
 ([#4927](https://github.com/unwired-dev/product/issues/4927)).
 The worker keeps the readable text in memory for the next search until the mailbox locks, the iPhone
-or iPad locks, this device is removed or its runtime retires, as when the person signs out or removes
-the mailbox. A locked Mac screen does not drop it. An open search of a mailbox that stays can read
-it again. `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app right
-after. The text of a body that the cache no longer holds goes with the next search. That of a
-Microsoft draft is read again after a body was saved, and that of any body after the reader saved it
-again, for example with an alternative that Gmail had not sent before.
+or iPad locks, this device is removed or its runtime retires, as when the person signs out or
+removes the mailbox. A locked Mac screen does not drop it. An open search of a mailbox that stays
+can read it again. `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app
+right after. The text of a body that the cache no longer holds goes with the next search, and at
+once when the person clears the downloads (`downloadsCleared`). That of a Microsoft draft is read
+again after a body was saved, and that of any body after it was saved again, for example with an
+alternative that Gmail had not sent before.
 Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself

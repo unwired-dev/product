@@ -177,11 +177,12 @@ extension MailboxWorker {
     func left(_ row: InboxMessage) -> Bool {
       changes[row.id].map { $0.message == nil } ?? (row.left == true)
     }
-    // Search and Categories hear of all the bodies together, at the end.
+    // Search and Categories hear of all the bodies together, at the end, but a search that starts
+    // before then must not use the text that one replaced.
     return BodyAdmission(
       revision: .init(scope: scope, number: revision),
       inbox: state.projected.filter { !removed.contains($0.id) && !left($0) }, selected: instant,
-      now: instant, changed: { _ in })
+      now: instant, changed: { [weak self] in await self?.forgetText(of: $0) })
   }
 
   private func endPrefetch() async {

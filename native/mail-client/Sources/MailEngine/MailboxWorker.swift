@@ -576,11 +576,23 @@ public actor MailboxWorker {
     awaitingBody = []
     bodySaves += 1
     savedTexts.withLock { saved in
-      saved.texts = saved.texts.filter { $0.key != id && $0.value.isFinal }
+      saved.texts = saved.texts.filter { $0.value.isFinal }
     }
-    if let id { readingTexts.remove(id) }
+    if let id { forgetText(of: id) }
     // Admission may evict other bodies without changing the mailbox revision.
     for changed in bodyObservers.values { changed() }
+  }
+
+  /// The body was saved again. A read that is still running does not keep its earlier text.
+  func forgetText(of id: String) {
+    savedTexts.withLock { $0.texts[id] = nil }
+    readingTexts.remove(id)
+  }
+
+  /// The person cleared the downloaded copies, which changes no mailbox revision.
+  public func downloadsCleared() {
+    forgetTexts()
+    bodiesChanged()
   }
 
   /// A read of bodies that is still running then keeps none of them.
