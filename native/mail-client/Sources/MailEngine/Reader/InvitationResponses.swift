@@ -178,29 +178,41 @@ extension OutboxProcessor {
     return status
   }
 
+  /// Whether a newer version of the meeting was answered. Throws when that cannot be told now.
+  public func answeredNewer(_ reader: MessageReader) async throws -> Bool {
+    guard let context = reader.context, let event = reader.invitation else { return false }
+    if try await latestAnswer(to: event, in: context, after: event.sequence) != nil { return true }
+    guard let sender = try vault.sender(context.scope.connection.id) else { return false }
+    return newer(than: event, in: try await waiting(event, in: context, from: sender)) != nil
+  }
+
+  /// The responses to the meeting that the Outbox keeps.
+  private func waiting(
+    _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
+  ) async throws -> [OutboxEntry] {
+    guard sender.provider == .imap else { return [] }
+    return try await list(profile: context.profile).filter {
+      $0.draft.connection == sender.connection && $0.epoch == sender.epoch
+        && $0.invitation?.matches(event, in: context.row.message.id) == true
+        && $0.answers(organizer: event.organizer)
+    }
+  }
+
+  private func newer(than event: Invitation, in waiting: [OutboxEntry]) -> InvitationRecord? {
+    waiting.filter { $0.state != .failed }.compactMap(\.invitation)
+      .filter { $0.sequence > event.sequence }.max { $0.sequence < $1.sequence }
+  }
+
   private func recordedStatus(
     _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
   ) async throws -> InvitationStatus {
     guard event.invites(sender.address) else { return .unavailable }
-    let message = context.row.message.id
     let latest = try await latestAnswer(to: event, in: context)
     if let latest, latest.sequence > event.sequence { return .older(latest) }
-    if sender.provider == .imap {
-      let entries = try await list(profile: context.profile).filter {
-        $0.draft.connection == sender.connection && $0.epoch == sender.epoch
-          && $0.invitation?.matches(event, in: message) == true
-          && $0.answers(organizer: event.organizer)
-      }
-      if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: {
-        $0.sequence < $1.sequence
-      }),
-        newer.sequence > event.sequence
-      {
-        return .older(newer)
-      }
-      if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
-        return .pending(shown(pending))
-      }
+    let entries = try await waiting(event, in: context, from: sender)
+    if let newer = newer(than: event, in: entries) { return .older(newer) }
+    if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
+      return .pending(shown(pending))
     }
     guard let latest else { return .unanswered }
     if latest.sequence == event.sequence {
@@ -220,10 +232,12 @@ extension OutboxProcessor {
   /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID,
   /// and an answer whose organizer is not known counts only without one that is this meeting's.
   private func latestAnswer(
-    to event: Invitation, in context: MessageReader.Context
+    to event: Invitation, in context: MessageReader.Context, after sequence: Int = -1
   ) async throws -> InvitationRecord? {
     let message = context.row.message.id, mailbox = context.worker.mailbox
-    var left = try await mailbox.invitationHistory().1.filter { $0.matches(event, in: message) }
+    var left = try await mailbox.invitationHistory().1.filter {
+      $0.sequence > sequence && $0.matches(event, in: message)
+    }
     while let sequence = left.map(\.sequence).max() {
       var unproven: InvitationRecord?
       for record in left where record.sequence == sequence {

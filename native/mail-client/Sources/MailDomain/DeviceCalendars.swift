@@ -42,15 +42,17 @@ public struct DeviceEvent: Equatable, Sendable {
 
   /// How the calendar names an event. It has the first name before it is saved. A calendar server
   /// can replace that one. Then `shared` finds it, and `calendar` tells it from its copies in other
-  /// calendars.
+  /// calendars. `account` tells an event that is gone from one whose account is turned off.
   public struct ID: Codable, Hashable, Sendable {
     public let local: String
     public let calendar: DeviceCalendar.ID
+    public let account: String
     public let shared: String?
 
-    public init(local: String, calendar: DeviceCalendar.ID, shared: String?) {
+    public init(local: String, calendar: DeviceCalendar.ID, account: String, shared: String?) {
       self.local = local
       self.calendar = calendar
+      self.account = account
       self.shared = shared
     }
   }
@@ -63,8 +65,9 @@ public enum DeviceCalendarFailure: Error {
   /// The chosen calendar is gone or takes no events.
   case calendarUnavailable
   case notSaved
-  /// Several calendars have a copy of the event, and nothing tells which one was added.
-  case severalCopies
+  /// Nothing tells where the event is now: its calendar account is turned off, or several calendars
+  /// have a copy of it.
+  case unknownPlace
 }
 
 /// The calendars of this device. Only `requestAccess` may ask the person for permission.

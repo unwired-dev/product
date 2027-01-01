@@ -170,14 +170,19 @@ public actor InvitationCalendar {
     guard let context = reader.context else { return nil }
     let names = Self.names(reader, at: context)
     var other: Place?
+    var unknown: DeviceCalendarFailure?
     for (mailbox, records) in saved.mapValues(\.records) {
       for record in records where record.shares(invitation) {
         // A series has this meeting, unless the meeting was left out or deleted.
         let whole = record.recurrence == nil && invitation.recurrence != nil
         let meeting = whole ? invitation.recurrence : nil
-        guard whole || record.recurrence == invitation.recurrence,
-          let calendar = try await device.calendar(of: record.event, meeting: meeting)
-        else { continue }
+        guard whole || record.recurrence == invitation.recurrence else { continue }
+        let found: DeviceCalendar?
+        do { found = try await device.calendar(of: record.event, meeting: meeting) } catch {
+          unknown = error
+          continue
+        }
+        guard let calendar = found else { continue }
         if mailbox == context.scope.connection.id.rawValue,
           !Set(record.message).isDisjoint(with: names)
         {
@@ -186,6 +191,8 @@ public actor InvitationCalendar {
         other = .added(to: calendar, event: record.event, meeting: meeting, here: false)
       }
     }
+    // Adding the meeting again could make two of it.
+    if other == nil, let unknown { throw unknown }
     return other
   }
 }

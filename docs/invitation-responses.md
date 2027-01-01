@@ -379,14 +379,18 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   to an event.
 - Another Mail Profile learns nothing of what was added, so its copy can add the meeting again.
 - **Couldn’t add to “{calendar}”** means that the calendar was removed or became read-only.
-  **Couldn’t add the event** means that it was not saved, and **Try Again** uses the same calendar.
-  Nothing was added in either case. An event that Unwired cannot record is removed again. The
+  **Couldn’t add the event** means that the calendar did not save it, that every calendar is
+  read-only, or that Unwired could not check or record it. **Try Again** uses the same calendar.
+  Nothing was added in either case. Unwired also adds nothing while it cannot tell whether a newer
+  version of the invitation was answered. An event that Unwired cannot record is removed again. The
   event's identifier is recorded before the calendar saves the event, so an addition that was
   interrupted is found and not repeated. Records that cannot be read, such as those of a newer
-  version, show no section and add nothing. The same holds when a calendar account replaced the
-  event's identifier and several calendars have a copy of the event. A message that stayed open while its mailbox was removed,
-  connected again or moved to another Mail Profile adds nothing.
-- An event that is deleted in the Calendar app can be added again.
+  version, show no section and add nothing. The same holds while the calendar account that has the
+  event is turned off or removed from the device, and when a calendar server replaced the event's
+  identifier, the calendar it was added to no longer has it, and several others have a copy. A
+  message that stayed open while its mailbox was removed, connected again or moved to another Mail
+  Profile adds nothing.
+- An event that is deleted in the Calendar app, alone or with its calendar, can be added again.
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
   removing the mailbox removes the record but keeps the event. Nothing about calendars or events
   reaches the backend or Private Sync, so another device can add the meeting again. A calendar

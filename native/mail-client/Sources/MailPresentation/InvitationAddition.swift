@@ -14,7 +14,14 @@ extension EnvironmentValues {
     case place(InvitationCalendar.Place)
     /// The chosen calendar was removed or takes no events.
     case unavailable(calendar: String)
-    case failed
+    case failed(Failure)
+  }
+
+  enum Failure: String {
+    case unsaved = "failedDetail"
+    case noCalendar = "noCalendarDetail"
+    /// Unwired could not tell what was added or answered before, or could not record the event.
+    case unfinished = "unfinishedDetail"
   }
 
   /// What the person is asked before anything is added.
@@ -57,8 +64,12 @@ extension EnvironmentValues {
       if case .place = state { state = nil }
       return
     }
-    if place == .nowhere, state == .failed { return }
-    if place == .nowhere, case .unavailable = state { return }
+    if place == .nowhere {
+      switch state {
+      case .failed, .unavailable: return
+      case nil, .place: break
+      }
+    }
     state = .place(place)
   }
 
@@ -74,7 +85,7 @@ extension EnvironmentValues {
       }
       let (calendars, preferred) = await calendar.calendars()
       guard let first = calendars.first(where: { $0.id == preferred }) ?? calendars.first else {
-        return .failed
+        return .failed(.noCalendar)
       }
       if host.inbox.presentation === reader.current {
         self.choice = Choice(calendars: calendars, selected: first.id)
@@ -94,19 +105,19 @@ extension EnvironmentValues {
     choice = nil
     refused = nil
     await act(on: reader, in: calendar, for: host) {
-      // A newer version can have been answered since the card was read, which then says so.
-      if case .older = try? await host.outbox?.invitationStatus(reader) { return nil }
       do {
+        // A newer version can have been answered since the card was read, which then says so.
+        if try await host.outbox?.answeredNewer(reader) == true { return nil }
         return .place(
           try await calendar.add(
             reader, titled: invitation.summary ?? host.catalog.text("invitation.untitled"), to: id))
       } catch DeviceCalendarFailure.accessOff {
         return .place(.accessOff)
       } catch DeviceCalendarFailure.calendarUnavailable {
-        return name.map(State.unavailable) ?? .failed
+        return name.map(State.unavailable) ?? .failed(.unsaved)
       } catch {
         self.refused = id
-        throw error
+        return .failed(error as? DeviceCalendarFailure == .notSaved ? .unsaved : .unfinished)
       }
     }
   }
@@ -131,7 +142,7 @@ extension EnvironmentValues {
     busy = true
     changed = false
     let ended: State?
-    do { ended = try await action() } catch { ended = .failed }
+    do { ended = try await action() } catch { ended = .failed(.unfinished) }
     busy = false
     guard host.inbox.presentation === reader.current else { return }
     if let ended {
@@ -168,9 +179,9 @@ extension EnvironmentValues {
       .init(
         "exclamationmark.triangle.fill", .warning, text("unavailable", ["calendar": calendar]),
         text("unavailableDetail"))
-    case .failed:
+    case .failed(let failure):
       .init(
-        "exclamationmark.triangle.fill", .destructive, text("failed"), text("failedDetail"))
+        "exclamationmark.triangle.fill", .destructive, text("failed"), text(failure.rawValue))
     }
   }
 }
@@ -227,7 +238,7 @@ struct InvitationCalendarPrompt: View {
         .scrollBounceBehavior(.basedOnSize)
         .foregroundStyle(colors.primary)
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        .modifier(SheetPanel(colors: colors))
+        .modifier(DarkPresenter(scheme: scheme, fill: colors.panel))
       } else {
         ViewThatFits(in: .vertical) {
           popover.padding(MailSpacing.l)
@@ -236,6 +247,7 @@ struct InvitationCalendarPrompt: View {
         .padding(.bottom, MailSpacing.xs).frame(width: 340)
         // The frame lets it cover the button's edge.
         .background { ArrowlessPopover(above: nil, gap: -6) }
+        .modifier(DarkPresenter(scheme: scheme, fill: .black.opacity(0.6), overhang: MailSpacing.l))
       }
     #endif
   }
@@ -342,13 +354,16 @@ struct InvitationCalendarPrompt: View {
 }
 
 #if os(iOS)
-  /// The frames' sheet is the system's glass in Light, and opaque in Dark.
-  private struct SheetPanel: ViewModifier {
-    let colors: MailColors
+  /// The frames' sheet and popover are the system's glass in Light, and darker than it in Dark.
+  private struct DarkPresenter: ViewModifier {
+    let scheme: ColorScheme
+    let fill: Color
+    /// Covers the edge that the system keeps for the popover's hidden arrow.
+    var overhang: CGFloat = 0
 
     func body(content: Content) -> some View {
-      if colors.scheme == .dark {
-        content.presentationBackground(colors.panel)
+      if scheme == .dark {
+        content.presentationBackground { fill.padding(-overhang) }
       } else {
         content
       }
@@ -358,13 +373,13 @@ struct InvitationCalendarPrompt: View {
 
 #if os(macOS)
   /// SwiftUI's pop-up is as wide as its longest calendar, and takes no shape, menu width, title
-  /// weight or heading color.
+  /// weight or text color.
   private struct CalendarPopUp: NSViewRepresentable {
     let accounts: [(name: String, calendars: [DeviceCalendar])]
     let label: String
     @Binding var selected: DeviceCalendar.ID
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, NSMenuDelegate {
       var selected: Binding<DeviceCalendar.ID>
       init(_ selected: Binding<DeviceCalendar.ID>) { self.selected = selected }
 
@@ -372,14 +387,35 @@ struct InvitationCalendarPrompt: View {
         guard let id = button.selectedItem?.representedObject as? String else { return }
         selected.wrappedValue = id
       }
+
+      // A title with its own color also keeps it on the highlighted row.
+      func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for row in menu.items where row.representedObject != nil {
+          row.attributedTitle = CalendarPopUp.title(
+            row.title, color: row === item ? .selectedMenuItemTextColor : CalendarPopUp.ink)
+        }
+      }
+
+      func menuDidClose(_ menu: NSMenu) { self.menu(menu, willHighlight: nil) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator($selected) }
 
+    private static let font = NSFont.systemFont(
+      ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .medium)
+
+    /// A menu draws `textColor` as the fainter label color, and dims a white that is not dynamic.
+    private static let ink = NSColor(name: nil) {
+      $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .white : .black
+    }
+
+    private static func title(_ name: String, color: NSColor) -> NSAttributedString {
+      NSAttributedString(string: name, attributes: [.font: font, .foregroundColor: color])
+    }
+
     private func button(_ items: [NSMenuItem]) -> NSPopUpButton {
       let button = NSPopUpButton()
-      button.font = .systemFont(
-        ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .medium)
+      button.font = Self.font
       for item in items { button.menu?.addItem(item) }
       return button
     }
@@ -388,21 +424,19 @@ struct InvitationCalendarPrompt: View {
       let scheme = context.environment.colorScheme
       let items = accounts.flatMap { account in
         let heading = NSMenuItem.sectionHeader(title: account.name)
-        heading.attributedTitle = NSAttributedString(
-          string: account.name,
-          attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
-            .foregroundColor: NSColor(MailColors(scheme: scheme).menuHeading),
-          ])
+        heading.attributedTitle = Self.title(
+          account.name, color: NSColor(MailColors(scheme: scheme).menuHeading))
         return [heading]
           + account.calendars.map {
             let item = NSMenuItem(title: $0.title, action: nil, keyEquivalent: "")
             item.representedObject = $0.id
+            item.attributedTitle = Self.title($0.title, color: Self.ink)
             return item
           }
       }
       let button = button(items)
       button.menu?.minimumWidth = 220
+      button.menu?.delegate = context.coordinator
       button.borderShape = .capsule
       // The popover's own appearance is vibrant, which dims the title.
       button.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)

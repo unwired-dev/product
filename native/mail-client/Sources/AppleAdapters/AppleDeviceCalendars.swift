@@ -94,8 +94,10 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         EKRecurrenceRule(
           recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(end: Self.date(last))))
     }
+    let account = calendar.source?.sourceIdentifier ?? ""
     let record = try await record(
-      DeviceEvent.ID(local: event.calendarItemIdentifier, calendar: id, shared: nil))
+      DeviceEvent.ID(
+        local: event.calendarItemIdentifier, calendar: id, account: account, shared: nil))
     do {
       // One commit, so the calendar never has a meeting both in the series and on its own.
       try store.save(event, span: .futureEvents, commit: false)
@@ -112,7 +114,7 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     }
     // Saving gives the event the name that its copies share.
     let saved = DeviceEvent.ID(
-      local: event.calendarItemIdentifier, calendar: id,
+      local: event.calendarItemIdentifier, calendar: id, account: account,
       shared: event.calendarItemExternalIdentifier)
     return (saved, record)
   }
@@ -182,9 +184,12 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     let copies = id.shared.map { store.calendarItems(withExternalIdentifier: $0) } ?? []
     let own = copies.first { $0.calendar?.calendarIdentifier == id.calendar }
     guard own != nil || Set(copies.map(\.calendar?.calendarIdentifier)).count < 2 else {
-      throw .severalCopies
+      throw .unknownPlace
     }
-    return (own ?? copies.first) as? EKEvent
+    if let event = (own ?? copies.first) as? EKEvent { return event }
+    // An account that is turned off takes its events along, and brings them back later.
+    guard store.source(withIdentifier: id.account) != nil else { throw .unknownPlace }
+    return nil
   }
 
   public func changes() -> AsyncStream<Void> {

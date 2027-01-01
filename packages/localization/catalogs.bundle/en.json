@@ -1267,7 +1267,9 @@
       "unavailable": "Couldn’t add to “{{calendar}}”",
       "unavailableDetail": "That calendar was removed or is read-only. Nothing was added.",
       "failed": "Couldn’t add the event",
-      "failedDetail": "Your calendar didn’t save it. Nothing was added."
+      "failedDetail": "Your calendar didn’t save it. Nothing was added.",
+      "noCalendarDetail": "None of your calendars can be changed. Nothing was added.",
+      "unfinishedDetail": "Unwired couldn’t finish this. Nothing was added."
     }
   },
   "summary": {
