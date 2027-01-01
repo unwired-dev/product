@@ -102,9 +102,16 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     // Recording can take long enough for the calendar to change.
     calendar = try writable(id)
     event.calendar = calendar
+    do { try store.save(event, span: .futureEvents, commit: true) } catch {
+      store.reset()
+      _ = try writable(id)
+      throw DeviceCalendarFailure.notSaved
+    }
+    // Saving gives the event the name that its copies share.
+    let name = Self.name(event, in: calendar)
+    guard !meeting.skipped.isEmpty else { return (name, record) }
     do {
-      // One commit, so the calendar never has a meeting both in the series and on its own.
-      try store.save(event, span: .futureEvents, commit: false)
+      // A search finds the meetings of a series only once it is committed.
       for start in meeting.skipped {
         guard let meeting = self.meeting(Self.date(start), of: event) else {
           throw DeviceCalendarFailure.notSaved
@@ -114,11 +121,12 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       try store.commit()
     } catch {
       store.reset()
+      // The series would have the meetings twice. When it cannot be removed, it was added.
+      guard (try? remove(name)) != nil else { return (name, record) }
       _ = try writable(id)
       throw DeviceCalendarFailure.notSaved
     }
-    // Saving gives the event the name that its copies share.
-    return (Self.name(event, in: calendar), record)
+    return (name, record)
   }
 
   private func writable(_ id: DeviceCalendar.ID) throws(DeviceCalendarFailure) -> EKCalendar {
