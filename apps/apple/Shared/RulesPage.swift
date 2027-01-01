@@ -101,6 +101,7 @@
                 edit(nil)
               } label: {
                 SettingsRow(title: catalog.text("rules.new"), icon: "plus", regular: false) {}
+                  .foregroundStyle(colors.ink)
               }.buttonStyle(.plain)
             }.padding(.top, -12)
           }
@@ -765,7 +766,7 @@
           ToolbarItem(placement: .confirmationAction) {
             Button(catalog.text("rules.save_iphone")) {
               Task { if await editor.save() { dismiss() } }
-            }.disabled(!editor.valid || editor.saving)
+            }.tint(colors.ink).disabled(!editor.valid || editor.saving)
           }
         }
         .navigationDestination(item: $detail) { detail in
@@ -852,6 +853,7 @@
       private func add(_ key: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
           SettingsRow(title: catalog.text(key), icon: "plus", regular: false) {}
+            .foregroundStyle(colors.ink)
         }.buttonStyle(.plain)
       }
     }

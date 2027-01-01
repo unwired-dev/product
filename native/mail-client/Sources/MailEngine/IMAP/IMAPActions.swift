@@ -157,6 +157,11 @@ extension IMAPState {
       relocations?.removeAll { $0.from == id }
     }
     arrivals = (arrivals ?? []) + [.init(folder: folder, message: message, id: id)]
+    if folder == "INBOX" {
+      var run = rules ?? RuleRun()
+      run.handle([RuleRun.key(message)] + (id.map { [$0] } ?? []))
+      rules = run
+    }
   }
 
   mutating func finish(_ settlement: Settlement) {

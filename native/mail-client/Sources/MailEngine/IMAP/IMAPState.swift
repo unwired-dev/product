@@ -15,6 +15,9 @@ struct IMAPState: Codable, Sendable {
     let selectable: Bool
     let delimiter: String?
     var priority: Int { name == "INBOX" ? 0 : roles.isEmpty ? 2 : 1 }
+    /// Whether a Mail Rule can name this folder. Sent and All Mail can hold a message that is also
+    /// elsewhere, so a move into this mailbox could not tell a copy that a rule filed there.
+    var takesRules: Bool { selectable && Set(roles).isDisjoint(with: ["sent", "drafts", "all"]) }
     // A folder chosen for one role that the server marks with the other is neither.
     var removal: String? {
       let found = Set(roles).intersection(["junk", "trash"])

@@ -39,12 +39,17 @@ struct RuleRun: Codable, Equatable {
   /// for.
   var waiting = [Arrival]()
   var imports = [Import]()
-  /// The provider no longer knew what changed, so the Inbox is being listed again. Arrivals are then
-  /// found in that list.
-  var relisting = false
+  /// The provider no longer knew what changed, so the Inbox is being listed again for this Profile.
+  /// Arrivals are then found in that list.
+  var relisting: String?
   var profile: String?
 
   static let limit = 500
+
+  // A server gives a returning IMAP message another ID, but keeps when it was received.
+  static func key(_ message: IMAPState.Message) -> String {
+    (message.messageID ?? message.address + " " + message.subject) + " " + message.receivedAt
+  }
 
   mutating func handle(_ keys: [String]) {
     handled = Array((handled.filter { !keys.contains($0) } + keys).suffix(Self.limit))
@@ -79,7 +84,10 @@ extension InboxState {
     let before = run
     defer { if run != before { ruleRun = run } }
     // The mailbox can have moved to another Profile, whose rules never run on this one's mail.
-    if run.profile != owner.profile { run.waiting = [] }
+    if run.profile != owner.profile {
+      run.handle(run.waiting.map { Self.ruleKey($0.message, $0.original) })
+      run.waiting = []
+    }
     run.profile = owner.profile
     let arriving = Set(arrivals.map(\.id))
     let imports = Set(run.imports.filter { $0.until > cutoff }.map(\.key))
@@ -129,10 +137,15 @@ extension InboxState {
     }
   }
 
-  /// What a finished new listing shows of the mail that came since `cutoff`.
-  mutating func relisted(since cutoff: String) -> [InboxMessage] {
-    guard ruleRun?.relisting == true else { return [] }
-    ruleRun?.relisting = false
+  /// What a finished new listing shows of the mail that came since `cutoff`. One that began in
+  /// another Profile shows nothing that is new to this one.
+  mutating func relisted(since cutoff: String, profile: String) -> [InboxMessage] {
+    guard let began = ruleRun?.relisting else { return [] }
+    ruleRun?.relisting = nil
+    guard began == profile else {
+      settle([], recent: cutoff)
+      return []
+    }
     return projectedWindow.filter {
       $0.unread && $0.inView("INBOX") && $0.receivedAt >= cutoff
     }
@@ -142,22 +155,19 @@ extension InboxState {
     Self.ruleKey(message, inboxMessage(message.id))
   }
 
-  // A server gives a returning IMAP message another ID, but keeps when it was received.
   private static func ruleKey(_ message: InboxMessage, _ original: IMAPState.Message?) -> String {
-    guard let original else { return message.id }
-    return (original.messageID ?? original.address + " " + original.subject) + " "
-      + original.receivedAt
+    original.map(RuleRun.key) ?? message.id
   }
 
   private func inboxMessage(_ id: String) -> IMAPState.Message? {
     imap?.cache("INBOX")?.messages.first { $0.id == id }
   }
 
-  /// Whether a rule can move mail into this folder. None moves mail into Drafts.
+  /// Whether a rule can move mail into this folder.
   func takes(_ folder: String) -> Bool {
     guard imap == nil else {
       return imap?.folders.contains {
-        $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) && !$0.roles.contains("drafts")
+        $0.takesRules && $0.name.utf8.elementsEqual(folder.utf8)
       } == true
     }
     let move = Pending.Change(.move(to: folder, from: "INBOX"))
@@ -261,8 +271,12 @@ extension InboxState {
 
   /// A rule does all of its work or leaves the message new. After a refusal the rest is not sent,
   /// and a message that a rule already marked as read is unread again. A later choice of the person
-  /// stands.
+  /// stands, and so does a Mark as Read that the person has asked for too.
   mutating func abandonRule(after head: Pending) {
+    for i in (pending ?? []).indices
+    where pending?[i].claimed == true && pending?[i].message.id == head.message.id {
+      pending?[i].rule = nil
+    }
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
     guard head.rule?.read == .yes, head.action.kind != .unread,
       pending?.contains(where: { $0.message.id == head.message.id }) != true

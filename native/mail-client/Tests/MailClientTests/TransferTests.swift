@@ -224,6 +224,18 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// Sent and All Mail can hold a message that is also elsewhere, so a move cannot tell a rule's copy
+// there. No rule can name them, and every folder that a rule can use is searched.
+@Test func rulesUseOnlyFoldersThatAMoveSearches() async throws {
+  let (_, _, icloud, _) = try await connections()
+  var state = try IMAPState.decode(await icloud.read().document).snapshot()
+  let roles = ["Sent": ["sent"], "All": ["all", "archive"], "Drafts": ["drafts"], "Work": []]
+  state.imap?.folders = roles.map {
+    .init(name: $0.key, roles: $0.value, selectable: true, delimiter: "/")
+  }
+  #expect(roles.keys.filter { state.takes($0) } == ["Work"])
+}
+
 // Without a Message-ID no copy could be proven ours, so nothing is appended or trashed.
 @Test func messageWithoutMessageIDStaysAtTheSource() async throws {
   let (gmail, source, icloud, target) = try await connections()
@@ -848,6 +860,33 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await gmail.state("901").contains("INBOX"))
 }
 
+// The person gives up a move that never reached Gmail. Later mail that looks the same is new.
+@Test func aDiscardedImportLeavesNoExclusion() async throws {
+  let account = UUID().uuidString
+  let (_, _, source) = try await icloudSource(account: account)
+  let gmail = Gmail(count: 1, account: account)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  let (inbox, row) = try await firstRow(source)
+  let id = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await target.expectImport(id, of: row.message)
+  await gmail.failRequests(.unavailable)
+  for _ in 0..<5 { try await source.reconnect() }
+  await gmail.failRequests(nil)
+  try await source.recover(id, .discard)
+  await gmail.deliver("901", from: row.message.address, subject: row.message.subject)
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.imported.isEmpty)
+  #expect(await !gmail.state("901").contains("INBOX"))
+}
+
 // The import lands but its reply is lost, and the app restarts. Gmail's history since the mark
 // names the copy, so nothing is imported again and the source goes to Trash once.
 @Test func interruptedImportResumesWithoutAnotherImport() async throws {
@@ -1161,6 +1200,34 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     try await source.reconnect()
     #expect(await outlook.imports == 1)
     #expect(await gmail.state("1").contains("TRASH"))
+  }
+
+  // An older app's mark names only the copies in the Inbox. One that Outlook already held elsewhere
+  // is not this move's, and taking it for that would trash the only other copy.
+  @Test(.hangLimit) func anOlderMarkNeverClaimsACopyElsewhere() async throws {
+    let (_, source, _, _) = try await connections()
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
+        epoch: "1", generation: "1"))
+    defer { Task { await outlook.close() } }
+    let target = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await target.refresh()
+    await outlook.grantImport()
+    let (inbox, row) = try await firstRow(source)
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    let graph = try #require(await target.graph)
+    let copy = try #require(try await graph.copies("trip@example.org", in: nil)?.first)
+    _ = try await outlook.graph(.move(message: copy, folder: "archive"))
+    let older = try JSONDecoder().decode(Transfer.Mark.self, from: Data(#"{"held":[]}"#.utf8))
+    #expect(
+      try await target.findCopy("INBOX", messageID: "trip@example.org", mark: older) == nil)
+    var mark = older
+    mark.everywhere = true
+    #expect(
+      try await target.findCopy("INBOX", messageID: "trip@example.org", mark: mark)
+        == .graph(copy))
   }
 
   // A Gmail message imports into an Outlook folder whose account holds the grant.

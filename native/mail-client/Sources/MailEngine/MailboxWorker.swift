@@ -1689,6 +1689,10 @@ public actor MailboxWorker {
             }
           }
         }
+        // What the person moved into the Inbox is not new, but Microsoft lists it like new mail.
+        if head.refused != true, head.action.add.contains("INBOX") {
+          current.settle([head.message.id], recent: "~")
+        }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
         // Never revive a row that a newer history page has deleted.
@@ -1880,11 +1884,13 @@ public actor MailboxWorker {
     }
     if relists {
       var run = state.ruleRun ?? RuleRun()
-      run.relisting = true
+      run.relisting = run.relisting ?? owner.profile
       state.ruleRun = run
     }
     let known = Set(arrivals.map(\.id))
-    let found = done ? state.relisted(since: cutoff).filter { !known.contains($0.id) } : []
+    let found =
+      done
+      ? state.relisted(since: cutoff, profile: owner.profile).filter { !known.contains($0.id) } : []
     guard !arrivals.isEmpty || !found.isEmpty || state.ruleRun?.waiting.isEmpty == false else {
       return arrivals
     }
@@ -1925,7 +1931,8 @@ public actor MailboxWorker {
   }
 
   func forgetImport(_ id: UUID) async throws {
-    guard rules != nil else { return }
+    guard try await readable()?.1.ruleRun?.imports.contains(where: { $0.id == id }) == true
+    else { return }
     try await update { $0.ruleRun?.imports.removeAll { $0.id == id } }
   }
 

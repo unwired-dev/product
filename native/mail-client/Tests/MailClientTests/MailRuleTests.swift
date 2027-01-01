@@ -152,6 +152,30 @@ private final class Rules: Sendable {
   #expect(reopened.imap?.pending == nil)
 }
 
+// The server lists what the person just moved into the Inbox like new mail, such as a message that
+// was delivered to Junk. It never was in the Inbox before.
+@Test func imapRuleLeavesMailMovedIntoTheInbox() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let message = try #require(state.imap?.cache("INBOX")?.messages.first)
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  let item = IMAPState.Intent(
+    id: UUID().uuidString, action: .init(kind: .restore, destination: "INBOX"), message: message,
+    attempts: 1, owner: owner)
+  state.imap?.rules = nil
+  state.imap?.pending = [item]
+  state.imap?.finish(
+    .init(item: item, absent: false, moved: .init(uidValidity: message.uidValidity, uid: 90)))
+  let text = try #require(try state.imap?.encoded(over: nil))
+  state = try IMAPState.decode(text).snapshot()
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [message.row], owner: owner, roles: [],
+    choices: [:])
+  #expect(state.imap?.pending?.isEmpty != false)
+}
+
 // Without MOVE, each of two devices would leave its own copy.
 @Test func imapRuleMovesNothingWithoutMove() async throws {
   let store = IMAPFixture()
@@ -227,12 +251,30 @@ private final class Rules: Sendable {
   #expect(rows.rows.contains { $0.message.id == "10" && $0.message.unread })
 }
 
-// Moving a mailbox to another Profile keeps its saved mail.
-@Test func waitingMailNeverMeetsTheRulesOfAnotherProfile() async throws {
+// The person chose Mark as Read while the rule's own was waiting behind a label that Gmail refuses.
+@Test func aRefusedRuleKeepsThePersonsMarkAsRead() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .label("Work"), .read, .archive)]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.claimRead("10", in: inbox))
+  await gmail.failWrite(GmailReply(status: 400, body: ""))
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX"])
+  #expect(try await snapshot(inbox).pending == 0)
+}
+
+// Moving a mailbox to another Profile keeps its saved mail. With `expired`, Gmail then lists the
+// Inbox again, which shows that mail once more.
+@Test(arguments: [false, true])
+func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   let gmail = Gmail(count: 1)
   try await Rules(nil).worker(gmail).refresh(allowBackfill: { false })
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
   try await Rules(nil).worker(gmail).refresh(allowBackfill: { false })
+  if expired { await gmail.expire() }
   let work = Rules([rule("Receipts", .archive)]).worker(gmail, profile: "work")
   try await work.refresh(allowBackfill: { false })
   try await work.reconnect()
@@ -625,6 +667,23 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   try await worker.reconnect()
   #expect(await gmail.state("10") == ["UNREAD"])
   #expect(await gmail.effects == 1)
+}
+
+// The Inbox was being listed again when the mailbox moved to another Profile.
+@Test func aNewListingBelongsToTheProfileThatBeganIt() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  var state = try await worker.read().1
+  for (began, found) in [("work", [String]()), ("personal", ["10"])] {
+    state.ruleRun = RuleRun(relisting: began)
+    let listed = state.relisted(since: "2000", profile: "personal").map(\.id)
+    #expect(listed.filter { $0 == "10" } == found)
+    #expect(state.ruleRun?.relisting == nil)
+    #expect(state.ruleRun?.handled.contains("10") == found.isEmpty)
+  }
 }
 
 // An attempt that was not sent and one whose reply was lost look the same after a relaunch, and the
