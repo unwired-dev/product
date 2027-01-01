@@ -1151,7 +1151,9 @@ decides for what cannot be customized in a provided control:
   the app keeps the system's tracking, so 13pt labels run about 0.08pt per
   letter narrower and 11pt captions about 0.06pt wider, such as 2pt across Fit
   wide messages to the screen
-  ([#2803](https://github.com/unwired-dev/product/issues/2803)).
+  ([#2803](https://github.com/unwired-dev/product/issues/2803)). A 13pt Semibold
+  label runs wider, such as 2pt across Open Invitation
+  ([#1279](https://github.com/unwired-dev/product/issues/1279)).
 - **Mac menus, alerts and sheets:** AppKit draws a menu's highlight, dims the window
   behind a sheet and colors an alert's destructive button. The frames show a blue
   or graphite highlight, an even dim and `status/destructive`
@@ -1377,6 +1379,13 @@ decides for what cannot be customized in a provided control:
   action is 2–3pt narrower than in the [frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=98-58112)
   and Delete starts 5pt earlier. The reader has no message toolbar, which acts on
   received threads.
+- **Swift invitation responses in the Outbox** ([#1279](https://github.com/unwired-dev/product/issues/1279);
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-27811),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-75786) and
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-40051)): the frames count
+  "4 responses" and draw the View Toggle, Select and iPhone's More. The app keeps the Outbox's own
+  header, "2 waiting · 2 need attention", because responses share the list with messages. The card
+  has no calendar section until [#1280](https://github.com/unwired-dev/product/issues/1280).
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
@@ -1604,6 +1613,11 @@ decides for what cannot be customized in a provided control:
   Mailboxes page and the failure alerts have no frame. The owner approved all
   three on 2026-12-19
   ([#4376](https://github.com/unwired-dev/product/issues/4376)).
+- **Responses in the Mac Outbox while selecting:** the approved Outbox selection
+  frames (3480:4492 to 3480:15181) show only messages. An invitation response or
+  unsubscribe request cannot be picked, so its row has no circle, but it moves
+  right by the same 24pt as the messages around it
+  ([#4436](https://github.com/unwired-dev/product/issues/4436)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:

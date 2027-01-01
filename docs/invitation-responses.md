@@ -52,7 +52,9 @@ separately.
 - When Gmail refuses the message the card says **Not sent** and the buttons
   stay available. Offline, it says **You’re offline** and keeps nothing to send
   later. When Gmail needs a new sign-in it says so with **Sign In…**; after
-  signing in, the card shows the earlier confirmed response again, if any.
+  signing in, the card shows the earlier confirmed response again, if any. The
+  Swift apps keep **Try Again** beside it, which reads the response again after
+  signing in.
 - When the mailbox is removed from Unwired while the response is sending, the
   card says **Not sent**, names the removed address and offers no buttons:
   Unwired never sends the response from another mailbox
@@ -220,6 +222,9 @@ mailbox can’t send** with **{address} has no outgoing server, so Unwired can�
 respond from it. It won’t use another address.** It offers no response;
 **Mailbox Settings…** opens Settings at the mailboxes, where entering the password
 again sets up sending. Nothing is sent.
+The Swift clients show the same card, but their Settings cannot give such a mailbox an
+outgoing server yet. It affects only mailboxes saved before Unwired could send from IMAP,
+because connecting one now always sets up both servers.
 
 [#2439](https://github.com/unwired-dev/product/issues/2439) adds the shared
 (`mail-core`) path that the card for a sending IMAP mailbox uses;
@@ -244,6 +249,10 @@ iPad.
   Outbox. A handoff without a confirmed answer reads as **Delivery unknown**:
   it is never submitted again on its own and further choices are ignored;
   **Check Again** looks for it in Sent by its Message-ID.
+- When the mail server can't be reached, the Swift apps check the saved folder list
+  for a Sent folder instead, and the response waits in the Outbox. This covers an
+  invitation that is already open. The contents of IMAP messages are not saved on the
+  device, so after an offline relaunch none can be opened or answered.
 - A response under way ignores further choices, the confirmed choice is not sent
   twice, and an older revision cannot respond. A mailbox without an outgoing
   server or a Sent folder refuses the choice; no other address sends it.
@@ -251,8 +260,8 @@ iPad.
   and title, which the Outbox row needs.
 
 On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, **Maybe** and
-**Decline** and names the mail server: **iCloud’s mail server** or **Fastmail’s
-mail server** for a reviewed provider, **The mail server** for any other.
+**Decline** and names the mail server that sends the response: **iCloud’s mail server** or
+**Fastmail’s mail server** for a reviewed provider, **The mail server** for any other.
 
 - While the response waits out the Undo Send Window the card reads **In the
   Outbox** · _Your {choice} response is queued. Undo is available._, with
@@ -263,9 +272,26 @@ mail server** for a reviewed provider, **The mail server** for any other.
   Outbox. Choose Try Again to undo it._ **Try Again** replaces **Undo** and asks
   again; **View in Outbox** stays and the choices stay unavailable. The notice
   clears when the response leaves the waiting state. There is no toast
-  ([#2462](https://github.com/unwired-dev/product/issues/2462)).
+  ([#2462](https://github.com/unwired-dev/product/issues/2462)). When storage
+  neither confirms Undo nor can be read since, as when the device locks, the Swift
+  card claims neither: it reads **Couldn’t check your response** until the Outbox
+  can be read again.
 - **Accepted** (or the other choice) names the mail server's acceptance time and
-  checks the chosen button; another choice changes it. **Not sent** says the mail
+  checks the chosen button; another choice changes it. The Outbox keeps that time
+  while it files the copy in Sent. Where that time is not known, the card reads
+  _{server} accepted your response._ without one: a response of unknown delivery
+  that is found in Sent later, and each one that the Expo or React Native app or an
+  older Swift build saved, since they kept the time it was found in the same field.
+  A known acceptance time ends in half a millisecond in the saved record, which
+  marks it without a field that older Swift builds refuse.
+  The copy of a response in Sent shows no invitation card.
+  Once a newer revision is answered, a waiting, queued or refused response to an
+  earlier one leaves the Outbox. A response to another organizer's meeting with the
+  same UID stays there and never shows on this card. A saved answer names no organizer, so the
+  Swift apps read the message it answered from the mail server and keep one answer for each
+  organizer. Without that message, an answer counts as this meeting's unless another one is. While the
+  message can't be read, the card reads **Couldn’t check your response** and nothing is sent.
+  **Not sent** says the mail
   server refused the response and leaves every choice; a response to an organizer
   address the [Outbox](outbox.md) could not send to is refused the same way before
   anything is sent. **Delivery unknown** offers
@@ -273,9 +299,14 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - When the mail server refused the password, the card reads **{provider} needs
   you to sign in again** · _{address} can’t send responses until you sign in.
   Nothing has been sent._ and leaves every choice
-  ([#2463](https://github.com/unwired-dev/product/issues/2463)). **Mailbox
-  Settings…** below them opens Settings at the mailboxes, scrolled to that mailbox's
-  password entry, which opens in place beneath its row among the other mailboxes.
+  ([#2463](https://github.com/unwired-dev/product/issues/2463)). Either of the
+  mailbox's servers can refuse the password, so the Swift apps name iCloud or
+  Fastmail only when it runs both, and **IMAP** otherwise, whatever the address.
+  **Mailbox Settings…** below them opens
+  Settings at the mailboxes, scrolled to that mailbox's password entry, which
+  opens in place beneath its row among the other mailboxes. Once the person has
+  signed in again, the card reads **Not sent** · _Nothing was sent. Choose a
+  response to try again._ The Outbox row says the same sentence then.
   This is the accepted reading of the owner's
   [decision](https://github.com/unwired-dev/product/issues/2463): no separate
   mailbox page exists.
@@ -291,6 +322,21 @@ mail server** for a reviewed provider, **The mail server** for any other.
   **Try Again** replaces **Undo**. It has no **Edit**.
   On iPhone and iPad its actions are capsules under its words, as the frames
   draw them.
+- In the Swift clients, **View in Outbox** opens the Outbox in place of the message list, and
+  the row's actions are capsules on Mac too. **Open Invitation** leaves the Outbox for the
+  mailbox's Inbox with the message open. A message that has left the Inbox opens from saved
+  mail, and one that was only found by a search on the mail server opens from there. The message
+  stays open when the response is sent and empties the Outbox.
+- In the Swift clients, **Undo** and its **Try Again** end 10 seconds after the response, also
+  while another message's delivery holds it back. It then reads _Waiting to send your response._
+  An **Undo** chosen in time holds, even when that delivery ends only after the 10 seconds.
+  VoiceOver hears how **Undo** and **Check Again** end once, from the window where the person
+  chose them; the card in another window changes in silence.
+- In the Swift clients, a response never enters the Outbox when SMTP cannot carry the organizer's
+  or the mailbox's own address, such as one with more than 64 characters before the `@`. The card reads
+  **Not sent** · _Nothing was sent. Choose a response to try again._
+- In the Swift clients, a mailbox whose Sent folder Unwired cannot identify reads **Not sent** ·
+  _Unwired can’t identify one Sent folder for {address}, so it can’t send your response._
 
 ## Limitations
 
@@ -300,9 +346,12 @@ mail server** for a reviewed provider, **The mail server** for any other.
   without the card; a later open retries temporary failures. A rejected Gmail
   grant still asks for sign-in. A storage lock, removed mailbox or stale mailbox
   generation keeps that body unavailable.
-- The chosen button does not show a spinner while sending, nor stand out while an IMAP response
-  waits in the Outbox; the status row does. The Mac card's buttons are AppKit push
-  buttons, which hold no spinner, and the iPhone and iPad card matches the Mac.
+- In the Expo and React Native macOS clients, the chosen button does not show a spinner while
+  sending, nor stand out while an IMAP response waits in the Outbox; the status row does. The
+  Mac card's buttons are AppKit push buttons, which hold no spinner, and the iPhone and iPad
+  card matches the Mac. The Swift clients show both, as the frames do.
+- The Swift cards do not offer **Add to Calendar…**, which the frames show under the response
+  ([#1280](https://github.com/unwired-dev/product/issues/1280)).
 
 ## iPhone and iPad
 
@@ -342,7 +391,11 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - VoiceOver hears each status change once, since iOS ignores live regions. In the
   Swift client it hears how each action ends, also when delivery stays unknown, and
   any later change that the card shows, but not the status that the card opens with.
-  Two iPad windows that show the same invitation can both announce one change.
+  When two windows show the same invitation, only one of them announces each change,
+  but the end of each window's own action is heard.
+- In the Swift client, a choice made while another window is still answering the same
+  invitation sends nothing of its own, so the organizer gets one of two answers chosen
+  at once. Both windows show how that one ends, also when it fails.
 
 ## Validation
 
@@ -378,7 +431,12 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - `native/mail-client/Tests/MailClientTests/MessageActionTests.swift` drives the
   Swift client's responses through synthetic Gmail and Microsoft mailboxes: after an
   unknown delivery, a second response only with consent, a failed one that stays
-  unknown, and none once the message is closed.
+  unknown, and none once the message is closed. It also drives IMAP responses through the
+  Outbox: each state's words on the card, **Undo**, and a refused Undo with **Try Again**.
+- `apps/apple/Tests/PilotInvitationTests.swift` answers an iCloud Mail invitation in the Swift
+  iPhone and iPad app against an in-memory mail server: **Undo** on the card and in the
+  Outbox, **Open Invitation**, and an accepted, a refused and an unknown response with
+  **Check Again**.
 - The iPhone and iPad `registration-invitation`
   [Mock Mail journey](mock-mail-sessions.md) opens a Gmail invitation and accepts
   it, keeping captures of the card before and after. It also captures an invitation
@@ -417,8 +475,15 @@ mail server** for a reviewed provider, **The mail server** for any other.
   cover Outlook.com's confirmation and refused permission, the synthetic Graph
   mailbox test covers **Delivery unknown** and **Check Again**, and the shared Gmail
   tests cover the other states.
-- A mailbox removed while its response is sending on the Mac, iPhone and iPad,
-  and a real Gmail
-  organizer receiving the response remain required before release. Only revoking
+- On 31 December 2026 test code sent the Swift Outbox's answers to synthetic meeting requests
+  through live mail servers, without the app or its storage. An iCloud Mail mailbox answered a
+  Seznam Email organizer, and a Seznam mailbox an iCloud organizer; each received one
+  `METHOD:REPLY`. In the second run the test removed the Seznam mailbox between the server's
+  acceptance and the Outbox's record, and connecting it again sent nothing more. Two
+  responses from iCloud reached a Gmail organizer, whose mailbox lists them as calendar mail
+  reading "Accepted". Gmail filed both in Spam.
+- A mailbox removed in the app while its response is sending on the Mac, iPhone and iPad,
+  and a meeting that a Gmail organizer made in Google Calendar showing the response, remain
+  required before release. Only revoking
   the device removes a mailbox mid-send, and that also removes the Mail Profile's
   mail, so no Mock Mail journey can show it.

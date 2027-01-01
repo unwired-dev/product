@@ -438,6 +438,21 @@ failure pauses both kinds of work until the next Inbox synchronization.
   and there are still more saved messages than the server reports, the check
   restarts to catch deletions from segments it already checked. A completed folder is
   checked once per launch and read again after new arrivals.
+- The React Native app saves no Message-ID with a listed message, nor did Swift builds
+  before [#4524](https://github.com/unwired-dev/product/issues/4524). The Swift client
+  reads the envelopes of the rows without one again: those of each saved segment, and then
+  the folder's cached rows that history lacks
+  ([#4693](https://github.com/unwired-dev/product/issues/4693)). It keeps only the
+  Message-IDs. These reads take turns with the history reads above, so frequent Inbox
+  synchronizations, after which every folder is checked again, do not hold them up. After
+  each failure in a row, twice as many history reads come first. Each bounded read has its
+  own commit, so an interruption repeats one read. A message that the server says has none
+  is saved as `nameless`, and a segment with nothing left to ask as `identified`. A row
+  that the server does not answer for, as when its message left the folder, is saved with
+  `nameless` false, and each later launch asks for it alone, so that no other message is
+  read again with it. A changed UIDVALIDITY discards the folder's history as above. The
+  React Native app drops the marks and the Message-IDs when it saves, and the next upgrade
+  reads them again.
 - History does not count against the Inbox's 200 recent messages or the eight cached
   folders: evicting an opened folder's cache keeps its history. A refreshed listing
   retires a removed folder's history and segments. If a skipped namespace LIST could

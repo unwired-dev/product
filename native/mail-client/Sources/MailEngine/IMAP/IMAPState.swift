@@ -32,6 +32,9 @@ struct IMAPState: Codable, Sendable {
     var sentAt: String?
     var draft: Bool?
     var messageID: String?
+    // Whether the server answered that it has no usable Message-ID. False: it was asked and did not
+    // answer. Older apps save neither.
+    var nameless: Bool?
     var thread: String?
     var attachment: Bool?
     var list: String?
@@ -41,6 +44,9 @@ struct IMAPState: Codable, Sendable {
       uidValidity > 0 && uid > 0 && !folder.isEmpty
         && id.utf8.elementsEqual("\(uidValidity).\(uid).\(folder)".utf8)
     }
+
+    /// Saved by an older app without the Message-ID that it can have.
+    var unidentified: Bool { messageID == nil && nameless != true && left != true }
 
     /// Whether this is a server's copy of the same message. The React Native app saved no
     /// Message-ID. The time then tells copies in two folders apart from two messages in one.
@@ -256,6 +262,28 @@ struct IMAPState: Codable, Sendable {
     }
   }
 
+  /// Whether the folder has saved mail whose Message-IDs are still to be read.
+  func unidentified(_ folder: String, skipping skipped: Set<String>) -> Bool {
+    pass(folder)?.segments.contains { $0.identified != true && !skipped.contains($0.name) } == true
+      || cache(folder)?.messages.contains { $0.unidentified && !skipped.contains($0.id) } == true
+  }
+
+  /// An older app's window lacks the Message-IDs that history has since read.
+  mutating func identifyWindow(_ folder: String, validity: UInt32, from rows: [Message]) {
+    guard
+      let box = mailboxes.firstIndex(where: {
+        $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity == validity
+      })
+    else { return }
+    let known = Dictionary(rows.map { ($0.uid, $0) }, uniquingKeysWith: { $1 })
+    for index in mailboxes[box].cache.messages.indices
+    where mailboxes[box].cache.messages[index].unidentified {
+      guard let row = known[mailboxes[box].cache.messages[index].uid] else { continue }
+      mailboxes[box].cache.messages[index].messageID = row.messageID
+      mailboxes[box].cache.messages[index].nameless = row.nameless
+    }
+  }
+
   func snapshot() -> InboxState {
     var state = InboxState(checkpoint: .init(kind: "imap"))
     state.imap = self
@@ -304,7 +332,7 @@ struct IMAPState: Codable, Sendable {
         throw MailboxFailure.unavailable
       }
       let flags = Set(item.flags.map { $0.lowercased() })
-      let messageID = item.messageId.flatMap { isMessageID($0) ? $0 : nil }
+      let messageID = item.validMessageID
       let thread =
         item.references?.first(where: isMessageID)
         ?? item.inReplyTo.flatMap { isMessageID($0) ? $0 : nil } ?? messageID
@@ -332,7 +360,7 @@ struct IMAPState: Codable, Sendable {
         flagged: flags.contains("\\flagged"),
         recipients: recipients, sentAt: sent ? date(when) : nil,
         draft: flags.contains("\\draft") ? true : nil,
-        messageID: messageID,
+        messageID: messageID, nameless: messageID == nil ? true : nil,
         thread: thread, attachment: mixed ? true : nil, list: list)
     }
   }

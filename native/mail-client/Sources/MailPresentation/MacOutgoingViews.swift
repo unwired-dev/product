@@ -157,7 +157,15 @@
               }
               ForEach(groups.others, id: \.id) { row($0) }
             } else {
-              ForEach(model.entries, id: \.id) { row($0.draft, entry: $0) }
+              ForEach(model.entries, id: \.id) { entry in
+                if entry.editable {
+                  row(entry.draft, entry: entry)
+                } else {
+                  // It cannot be picked, but stays in line with the rows that can.
+                  OutboxResponseRow(model: model, entry: entry, compact: false)
+                    .padding(.leading, model.selecting == nil ? 0 : MailSpacing.xxl)
+                }
+              }
             }
           }.padding(.horizontal, 6)
         }

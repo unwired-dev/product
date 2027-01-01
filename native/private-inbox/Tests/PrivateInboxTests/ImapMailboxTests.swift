@@ -401,6 +401,10 @@ extension PrivateInboxTests {
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await access.message(folder: "INBOX", uidValidity: 6, uid: 11)
     }
+    imap.failure = .rejected
+    await #expect(throws: ImapFailure.rejected) {
+      _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
+    }
     imap.failure = .authentication
     await #expect(throws: GmailMailboxAccess.AuthorizationFailure.grantRefused) {
       _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
@@ -974,9 +978,9 @@ extension PrivateInboxTests {
     let unidentified = try await provider.open(account, password: hostedImapPassword)
     await #expect(throws: ImapFailure.changed) { _ = try await unidentified.examine("NoValidity") }
     await unidentified.close()
-    await #expect(throws: ImapFailure.changed) {
+    await #expect(throws: ImapFailure.rejected) {
       _ = try await provider.message(
-        account, password: hostedImapPassword, folder: "NoValidity", uidValidity: 0, uid: 11,
+        account, password: hostedImapPassword, folder: "NoValidity", uidValidity: 7, uid: 11,
         limit: RegistrationStore.imapMessageLimit)
     }
     // The server lies in RFC822.SIZE, declares an oversized BODY[], and sends no body bytes.

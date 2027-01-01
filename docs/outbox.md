@@ -184,7 +184,8 @@ it.
   Invitation but no Edit; on iPhone and iPad they are capsules under its words.
   When storage refuses its Undo, the row reads _Couldn’t undo. Still waiting to
   send._ with an amber triangle and **Try Again** in place of Undo while it
-  still waits.
+  still waits. When storage cannot be read after a failed Undo, the row makes no
+  claim: VoiceOver hears that the Outbox didn’t open.
 - On Mac, when a send of the window's Mail Profile is refused or its outcome
   becomes unknown while the window lists something other than the Outbox, a
   toast above the search bar says **Message wasn’t sent** or **Sending status
@@ -378,7 +379,8 @@ sidebar row follows Sent while a message waits, and hides its count while it is 
 [#4382](https://github.com/unwired-dev/product/issues/4382)).
 
 On the Mac, **Select** in the list's header picks several messages for one of these actions, as the
-[architecture guide](architecture/swift-client-architecture.md) describes.
+[architecture guide](architecture/swift-client-architecture.md) describes. Invitation responses and
+unsubscribe requests cannot be picked, because none of these actions apply to them.
 
 When storage refuses an action, its notice offers Try Again only while the message is in a
 list that could be read. If the Outbox cannot be read, the list's own Try Again reads it

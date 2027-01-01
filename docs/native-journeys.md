@@ -2493,3 +2493,35 @@ on the main queue after them. For both apps the test also opens five messages
 and queries nothing for a second after each; `bodyAloneStallsMs` lists the
 stalls of that second. XCTest is still attached and recording the screen during
 those opens.
+
+On an iPhone or iPad, the UI test's switch and message-open times stay above
+200 ms because of its own queries and waits. To judge the
+[200 ms budget](agents/native-validation.md#performance-qualification) for the
+Swift app, run [`shown.zsh`](../apps/mobile/native-tests/performance/shown.zsh)
+twice after `run.zsh`, before removing the apps:
+
+```sh
+mise exec -- zsh "$bench/shown.zsh" "$d" "$device" phone-shown-1
+```
+
+It opens the same bodies and switches the same mailboxes in a newly launched app.
+Nothing queries the app for a second after each tap; then the test checks that
+the right mailbox or message is there. The app checks its own views on every
+frame. These endpoints stand in for what a person sees; they do not observe the
+display itself:
+
+- `shown.switch`: the frame after the list last changed height within the second.
+  More than one value for a mailbox in `heights` means that a list was still
+  settling. The iPad does this on its first switch to All Inboxes after a launch.
+- `found`: the reader has given the web view its height, and WebKit has answered
+  with the message text.
+- `shown` for a message: WebKit's next presentation after `found`.
+
+The checks themselves take time that has not been measured, so a result just
+over the budget does not prove a miss. The first open after a launch is included.
+Each sample ends about a second after the tap, when the test logs its `SHOWN`
+line. `shown.py` rejects the whole run when the probe has not recorded the message
+by then, or when the list's last recorded event is a change, even if the UI test
+passed. Keep the logs of a rejected run: the app may have been slow, but the
+rejection alone does not prove it.
+Discard a run that a notification or system prompt interrupts.

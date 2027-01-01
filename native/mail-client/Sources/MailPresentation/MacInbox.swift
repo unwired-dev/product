@@ -236,6 +236,8 @@
     @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
     private(set) var query = ""
     public private(set) var searchRequest = 0
+    /// Counts the searches that the window ended, also one still being typed.
+    public private(set) var searchEnds = 0
     public var updatedAt: Date?
     public var profiles: MacProfiles?
     /// Opens the Profile menu below the switcher's frame in the window.
@@ -471,6 +473,11 @@
         files: reader.attachments)
       return (draft, reader)
     }
+    /// Says that a message could not be opened.
+    public var openFailed: () -> Void = {}
+    // The message to open once its mailbox's list is read.
+    @ObservationIgnored private var requested: String?
+    @ObservationIgnored private var opening: Task<Void, Never>?
     public var printMessage: () -> Void = {}
     public var exportMessage: () -> Void = {}
     public var showOriginal: (MacMessageSource) -> Void = { _ in }
@@ -555,6 +562,40 @@
         model.readerCovered = coversMail
       }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(nil) }
+      outgoing?.openInvitation = { [weak self] in self?.open($1, of: $0) }
+    }
+
+    /// Opens a message in its mailbox's Inbox, or from saved mail once it has left the Inbox.
+    private func open(_ message: String, of entry: OutboxEntry) {
+      guard let scope = connections.compactMap(\.id).first(where: entry.belongs(to:))
+      else { return openFailed() }
+      go(.mailbox(scope, folder: nil))
+      opening?.cancel()
+      requested = message
+      if model.loadedQuery != nil, let listed = model.snapshot, let row = takeRequested(in: listed)
+      {
+        model.select(row)
+      }
+    }
+
+    /// The requested message's row. One that is not listed is looked up in saved mail.
+    private func takeRequested(in listed: MailboxProjection) -> MailboxProjection.ID? {
+      guard let message = requested, let scope = destination.scope else { return nil }
+      requested = nil
+      if let row = listed.rows.first(where: { $0.id.message == message }) { return row.id }
+      // The lookup withdraws an unlisted message that is still open behind the Outbox. Closing it
+      // first keeps that from counting as newer navigation.
+      model.select(nil)
+      let model = model, since = model.selections
+      opening = Task { [weak self] in
+        if await !model.reveal(
+          message, thread: false, in: scope, since: since, online: true),
+          !Task.isCancelled, self?.model === model, model.selections == since
+        {
+          self?.openFailed()
+        }
+      }
+      return nil
     }
 
     public var place: MacPlace? {
@@ -644,6 +685,7 @@
         var learned = mailboxes
         learned.learn(value.coverage + value.otherConnections)
         if learned != mailboxes { mailboxes = learned }
+        if let row = takeRequested(in: value) { return row }
         guard let restored = pending else { return nil }
         guard current.selection == nil else { pending = nil; return nil }
         let row = value.rows.first {
@@ -667,6 +709,11 @@
     // Replacing results must not disable the active field and drop keyboard focus.
     public func canEditSearch(focused: Bool) -> Bool {
       !coversMail && !noMailboxes && (focused || model.snapshot != nil)
+    }
+
+    func endSearch() {
+      searchEnds += 1
+      search("")
     }
 
     public func search(_ text: String) {
@@ -700,6 +747,8 @@
     }
 
     private func reload(keepingPending: Bool = false) {
+      opening?.cancel()
+      requested = nil
       if !keepingPending { pending = nil }
       reopened = false
       // Leaving the view forgets its summary before the next render.

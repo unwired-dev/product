@@ -194,7 +194,7 @@
         case .edit where editsOne: asks(.edit) ? "outbox.selected.editAsk" : "outbox.editDraft"
         case .edit: asks(.edit) ? "outbox.selected.moveAsk" : "outbox.selected.move"
         case .retry: asks(.retry) ? "outbox.selected.retryAsk" : "outbox.tryAgain"
-        case .delete: "outbox.selected.deleteAsk"
+        default: "outbox.selected.deleteAsk"
         }
       return catalog.text(key)
     }

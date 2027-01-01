@@ -55,6 +55,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func announceChange() { signalIdle = true }
   var invitationSequence = 1
   func reviseInvitation() { invitationSequence += 1 }
+  var invitationOrganizer: String?
+  func reviseInvitation(organizer: String?) { invitationOrganizer = organizer }
   private var sent = 0
   private var autoFiled: String?
   private var ambiguous = false

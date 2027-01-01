@@ -1,5 +1,6 @@
 // Linked only into the two physical-device benchmark builds.
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
 #import <mach/mach.h>
 #import <objc/runtime.h>
 #import <sys/sysctl.h>
@@ -70,6 +71,96 @@ static double listHeight(UIView *view) {
 }
 @end
 
+@interface WKWebView (Presentation)
+- (void)_doAfterNextPresentationUpdate:(void (^)(void))block;
+@end
+
+// The reader keeps a message one point tall until it has measured the text.
+static BOOL showsText(WKWebView *view) {
+  if (!view.window || view.bounds.size.height < 10) return NO;
+  for (UIView *parent = view; parent; parent = parent.superview)
+    if (parent.hidden || parent.alpha < 0.01) return NO;
+  return YES;
+}
+
+static void webViews(UIView *view, NSMutableArray<WKWebView *> *found) {
+  if ([view isKindOfClass:WKWebView.class]) {
+    if (showsText((WKWebView *)view)) [found addObject:(WKWebView *)view];
+    return;
+  }
+  for (UIView *child in view.subviews) webViews(child, found);
+}
+
+// Counts taps, so an answer from before a tap is not taken for its result.
+static NSUInteger taps;
+
+// Records what the app shows after a tap without an accessibility query.
+@interface ShownWatch : NSObject
+@end
+@implementation ShownWatch {
+  double lastHeight;
+  BOOL heightChanged;
+  NSUInteger tap;
+  NSMapTable<WKWebView *, NSString *> *texts;
+  NSHashTable<WKWebView *> *asking;
+}
+- (instancetype)init {
+  self = [super init];
+  texts = [NSMapTable weakToStrongObjectsMapTable];
+  asking = [NSHashTable weakObjectsHashTable];
+  return self;
+}
+- (void)frame:(CADisplayLink *)link {
+  if (tap != taps) [texts removeAllObjects];
+  tap = taps;
+  double height = 0;
+  NSMutableArray<WKWebView *> *views = [NSMutableArray new];
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) continue;
+    for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+      height = height ?: listHeight(window);
+      webViews(window, views);
+    }
+  }
+  // The change, then the frame after it, once the list was handed over for drawing.
+  BOOL changes = height != lastHeight;
+  if (changes || heightChanged) {
+    fprintf(logFile, "{\"event\":\"%s\",\"uptime\":%.3f,\"height\":%.0f}\n",
+            changes ? "changed-list" : "shown-list", now(), height);
+    fflush(logFile);
+  }
+  heightChanged = changes;
+  lastHeight = height;
+  for (WKWebView *view in views) {
+    if ([asking containsObject:view]) continue;
+    [asking addObject:view];
+    NSUInteger asked = taps;
+    [view evaluateJavaScript:@"document.body ? document.body.innerText : ''" inFrame:nil
+              inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id text, NSError *error) {
+      [self->asking removeObject:view];
+      if (asked != taps || !showsText(view)) return;
+      NSRange end = [text isKindOfClass:NSString.class] ? [text rangeOfString:@" body."]
+                                                        : NSMakeRange(NSNotFound, 0);
+      if (end.location == NSNotFound) return;
+      NSString *subject = [text substringToIndex:end.location];
+      if ([subject isEqual:[self->texts objectForKey:view]]) return;
+      [self->texts setObject:subject forKey:view];
+      double found = now();
+      [view _doAfterNextPresentationUpdate:^{
+        if (asked != taps) return;
+        if (!showsText(view)) {
+          [self->texts removeObjectForKey:view];
+          return;
+        }
+        fprintf(logFile, "{\"event\":\"shown-body\",\"uptime\":%.3f,\"found\":%.3f,\"subject\":\"%s\"}\n",
+                now(), found, subject.UTF8String);
+        fflush(logFile);
+      }];
+    }];
+  }
+}
+@end
+
 __attribute__((constructor)) static void startDeviceProbe(void) {
   @autoreleasepool {
     const char *mode = getenv("UNWIRED_LIFECYCLE_PATH");
@@ -89,13 +180,18 @@ __attribute__((constructor)) static void startDeviceProbe(void) {
       UIApplication.sharedApplication.idleTimerDisabled = YES;
       [[CADisplayLink displayLinkWithTarget:[ListWatch new] selector:@selector(frame:)]
         addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+      if (getenv("UNWIRED_RECORD_SHOWN"))
+        [[CADisplayLink displayLinkWithTarget:[ShownWatch new] selector:@selector(frame:)]
+          addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     });
 
     Method send = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:));
     void (*original)(UIApplication *, SEL, UIEvent *) = (void *)method_getImplementation(send);
     method_setImplementation(send, imp_implementationWithBlock(^(UIApplication *app, UIEvent *event) {
-      if (event.type == UIEventTypeTouches && event.allTouches.anyObject.phase == UITouchPhaseEnded)
+      if (event.type == UIEventTypeTouches && event.allTouches.anyObject.phase == UITouchPhaseEnded) {
         record("touch", event.timestamp * 1000, 0);
+        taps++;
+      }
       original(app, @selector(sendEvent:), event);
     }));
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification

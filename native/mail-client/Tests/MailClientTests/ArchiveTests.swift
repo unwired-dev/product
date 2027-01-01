@@ -1319,6 +1319,42 @@
     try await waitUntil { removed.place != nil }
     #expect(removed.destination == .mailbox(one, folder: nil) && removed.place?.view.folder == nil)
 
+    // The Outbox opens an invitation from any view: one that has left the Inbox, then a listed one.
+    let outgoing = Outgoing(
+      profile: "personal", outbox: DeliveryFixture().reopen(), catalog: InterfaceCatalog()
+    ) { _ in }
+    let window = try #require(
+      MacInbox(profile: "personal", connections: accounts, outgoing: outgoing))
+    var missed = 0
+    window.openFailed = { missed += 1 }
+    func response(_ connection: String, epoch: String) -> OutboxEntry {
+      let draft = Draft(connection: .init(stringLiteral: connection), from: "", updatedAt: 0)
+      return OutboxEntry(
+        id: draft.id, draft: draft, message: .init(segments: [], size: 0, threadId: nil),
+        sendAt: 0, epoch: epoch, state: .failed)
+    }
+    let first = try #require(rows.first { $0.id.thread.scope == one }?.id)
+    for (connection, message) in [("two", "132"), ("one", first.message)] {
+      let before = Task { await window.observe() }
+      defer { before.cancel() }
+      try await waitUntil { window.model.snapshot != nil }
+      window.search("plan")
+      window.openOutbox()
+      #expect(outgoing.folder == .outbox && window.query.isEmpty)
+      // The same connection held another mailbox before.
+      outgoing.openInvitation(response(connection, epoch: "old"), message)
+      #expect(outgoing.folder == .outbox && missed == 1)
+      missed = 0
+      outgoing.openInvitation(response(connection, epoch: "1"), message)
+      #expect(outgoing.folder == nil)
+      let after = Task { await window.observe() }
+      defer { after.cancel() }
+      try await waitUntil { window.selectedID != nil }
+      #expect(window.selectedID?.message == message)
+      #expect(window.selectedID?.thread.scope.connection.id.rawValue == connection)
+      #expect(missed == 0)
+    }
+
     // A restored Pins window whose Pins cannot be read offers Try Again.
     let vault = PinsVault(account: try #require(accounts.first?.workers.first).scope.account)
     let pinsWindow = try #require(
@@ -1333,6 +1369,37 @@
     defer { retry.cancel() }
     try await waitUntil { pinsWindow.model.snapshot != nil }
     #expect(pinsWindow.model.snapshot?.rows.isEmpty == true)
+  }
+
+  // The first invitation stays open behind the Outbox while the second is looked up.
+  @Test(.hangLimit) @MainActor func outboxOpensOneUnlistedInvitationAfterAnother() async throws {
+    let vault = DeliveryFixture()
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let outgoing = Outgoing(
+      profile: "personal", outbox: vault.reopen(), catalog: InterfaceCatalog()
+    ) { _ in }
+    let window = try #require(
+      MacInbox(
+        profile: "personal",
+        connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+        outgoing: outgoing))
+    var missed = 0
+    window.openFailed = { missed += 1 }
+    window.choose(worker.scope)
+    let observing = Task { await window.observe() }
+    defer { observing.cancel() }
+    try await waitUntil { window.model.snapshot != nil }
+    let draft = Draft(connection: worker.scope.connection.id, from: "", updatedAt: 0)
+    let response = OutboxEntry(
+      id: draft.id, draft: draft, message: .init(segments: [], size: 0, threadId: nil),
+      sendAt: 0, epoch: "original", state: .failed)
+    for message in ["7.3.Filed", "9.3.Saved", "7.3.Filed"] {
+      window.openOutbox()
+      outgoing.openInvitation(response, message)
+      try await waitUntil { window.selectedID?.message == message }
+      #expect(outgoing.folder == nil && missed == 0)
+    }
   }
 
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {

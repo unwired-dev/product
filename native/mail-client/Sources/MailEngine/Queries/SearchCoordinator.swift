@@ -87,7 +87,9 @@ public actor SearchCoordinator {
     let id: String
     let thread: Bool
   }
-  private var holding: Holding?
+  private var holding: Holding? { didSet { if holding == nil { heldMatch = nil } } }
+  // The mail server's answer for a held message that this device has not saved.
+  private var heldMatch: MailboxWorker.Found?
   private var held = [MailboxProjection.Row]()
   // The revision of the last completed lookup. Nil when one failed since, so nothing waits for it.
   private var heldRevision: Int?
@@ -1214,19 +1216,33 @@ extension SearchCoordinator {
   }
 
   /// Opens a message outside the list from its connection's saved mail, by ID or by Thread, as a
-  /// notification or link does. Returns its row once this window has published it, or nil when the
-  /// saved mail has no such message.
-  package func hold(_ id: String, thread: Bool, in scope: MailboxScope) async
-    -> MailboxProjection.ID?
-  {
-    guard observer != nil, sources[scope] != nil else { return nil }
+  /// notification or link does. With `online`, an IMAP message that was never saved comes from its
+  /// mail server. Returns its row once this window has published it, or nil when there is no such
+  /// message.
+  package func hold(
+    _ id: String, thread: Bool, in scope: MailboxScope, online: Bool = false
+  ) async -> MailboxProjection.ID? {
+    guard observer != nil, let source = sources[scope] else { return nil }
+    // Selecting the mail server's match asks for its saved copy again, which there is none of.
+    if heldMatch != nil, let row = held.first?.id, row.message == id, row.thread.scope == scope {
+      return row
+    }
     holds += 1
     let attempt = holds
-    holding = Holding(scope: scope, id: id, thread: thread)
-    held = []
-    heldRevision = -1
-    await settleActions(in: scope)
-    return holds == attempt ? held.first?.id : nil
+    func look(_ match: MailboxWorker.Found?) async -> MailboxProjection.ID? {
+      holding = Holding(scope: scope, id: id, thread: thread)
+      heldMatch = match
+      held = []
+      heldRevision = -1
+      await settleActions(in: scope)
+      return holds == attempt ? held.first?.id : nil
+    }
+    if let saved = await look(nil) { return saved }
+    guard online, !thread, holds == attempt,
+      let match = try? await source.worker.find(message: id, in: source.inbox),
+      holds == attempt, observer != nil
+    else { return nil }
+    return await look(match)
   }
 
   /// Ends the hold when that message is no longer open.
@@ -1249,8 +1265,18 @@ extension SearchCoordinator {
     for _ in 0...1 {
       try check(token)
       do {
-        let row = try await source.worker.located(
+        var row = try await source.worker.located(
           request.id, thread: request.thread, in: source.inbox)
+        var match: MailboxWorker.Found?
+        if row == nil, let found = heldMatch {
+          let listed = try await source.worker.list(found, in: source.inbox)
+          match = listed.found
+          row = listed.rows.first.map {
+            .init(
+              $0, scope: request.scope, profile: profile, savedBody: listed.bodies[$0.message.id],
+              found: true)
+          }
+        }
         try check(token)
         guard holding == request else { return true }
         held = row.map { [$0] } ?? []
@@ -1258,6 +1284,8 @@ extension SearchCoordinator {
         // Keep the message that opened, even when its Thread gains a newer one. A message
         // that is gone ends the hold.
         holding = row.map { Holding(scope: request.scope, id: $0.message.id, thread: false) }
+        // Once saved, the message follows its saved copy.
+        if row != nil { heldMatch = match }
         return true
       } catch MailboxFailure.conflict {
         continue

@@ -79,8 +79,8 @@
         open = { [weak self] in self?.opened.append($0) }
         outgoing.openRefused = { [weak self] draft, _ in self?.refused.append(draft) }
         runtime.outgoingChanged = { [weak self] in self?.changes += 1 }
-        outgoing.announce = { [weak self] in self?.announced.append($0) }
-        inbox.announce = outgoing.announce
+        outgoing.announceSelected = { [weak self] in self?.announced.append($0) }
+        inbox.announce = outgoing.announceSelected
         outgoing.confirm = { [weak self] in
           self?.questions.append($0)
           return self?.confirms == true
@@ -1439,6 +1439,26 @@
       inbox.run(inbox.deleteKey)
       try await waitUntil { outgoing.drafts.isEmpty && outgoing.selecting == nil }
       #expect(window.questions.count == 3)
+    }
+
+    // It was never a Draft, so none of the actions apply to it.
+    @Test func selectAllSkipsAnInvitationResponse() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      var response = try await DeliveryFixture().admit()
+      response.invitation = InvitationRecord(
+        uid: "meeting", sequence: 0, recurrence: nil, choice: .accepted, start: nil, end: nil,
+        message: nil)
+      window.outgoing.folder = .outbox
+      window.outgoing.admitted(response)
+      #expect(!window.inbox.allows(.selectMessages) && !window.inbox.allows(.selectAll))
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.outgoing.reload()
+      let sent = window.outgoing.entries.map(\.id)
+      window.outgoing.admitted(response)
+      window.inbox.run(.selectAll)
+      #expect(sent.count == 2 && window.outgoing.selecting?.chosen == Set(sent))
+      #expect(window.inbox.allows(.deleteSelected))
     }
 
     // The question can stay open while the person picks something else.

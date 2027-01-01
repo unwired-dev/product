@@ -92,11 +92,13 @@ import SwiftUI
     #if os(iOS)
       let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
       if mode == nil, let sample = MobileWindow.mode,
-        ["invitation", "unsubscribe"].contains(sample)
+        ["invitation", "response", "unsubscribe"].contains(sample)
       {
         // Its mailboxes stay apart from the interactive pilot's, which has the same identifier.
         let name = identifier + "." + sample
         let folder = URL.applicationSupportDirectory.appending(path: name)
+        // Its Outbox is in memory, so an earlier launch's answer must not stay either.
+        if sample == "response" { try? FileManager.default.removeItem(at: folder) }
         try await createDirectory(folder)
         return try await MobileWindow.fixtures(
           mode: sample, directory: folder, identifier: name)

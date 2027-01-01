@@ -6,7 +6,7 @@ import SwiftUI
 /// A window owns selection only. Admission, recovery and Undo use the account's one repository.
 @Observable public final class Outgoing {
   enum Folder { case drafts, outbox }
-  enum Action { case edit, retry, delete }
+  enum Action { case edit, retry, delete, undo, check, open }
   /// A step that could lose or repeat a message asks first.
   public struct Question {
     public let title, detail, action: String
@@ -14,7 +14,7 @@ import SwiftUI
   }
 
   let profile: String
-  private let outbox: OutboxProcessor
+  let outbox: OutboxProcessor
   private let readReminders: (String) async -> [Draft.ID: DraftReminder]
   private let notificationsAllowed: () async -> Bool
   private let senders: () -> [Draft.Sender]
@@ -25,8 +25,18 @@ import SwiftUI
   public var confirm: (Question) async -> Bool = { _ in false }
   /// Tells VoiceOver how an action on picked messages ended. It can name a message, so a window
   /// that has moved to another Profile stays silent.
-  public var announce: (String) -> Void = { _ in }
+  public var announceSelected: (String) -> Void = { _ in }
   public var openNotificationSettings: () -> Void = {}
+  /// Opens the message whose invitation a response answers.
+  var openInvitation: (OutboxEntry, String) -> Void = { _, _ in }
+  @ObservationIgnored var announce: (String) -> Void = {
+    // The pressed button changes, and VoiceOver's new focus would cut this short.
+    var text = AttributedString($0)
+    text.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(text).post()
+  }
+  /// Whether the window still shows this Profile. One it left says nothing more.
+  public var isCurrent: () -> Bool = { true }
   private(set) var drafts = [Draft]()
   private var warnings = Set<Draft.ID>()
   private(set) var reminders = [Draft.ID: DraftReminder]()
@@ -80,10 +90,19 @@ import SwiftUI
   var refused: (entry: OutboxEntry, action: Action)? {
     refusal.flatMap { entries.contains($0.entry) ? $0 : nil }
   }
+  var undoRefused: Set<Draft.ID> { outbox.undoRefused }
+  /// Whether storage refused Undo and the person can still ask again.
+  func refusedUndo(_ entry: OutboxEntry) -> Bool {
+    undoRefused.contains(entry.id) && outbox.shown(entry).state == .waiting
+  }
   private(set) var working = Set<Draft.ID>()
+  /// Whether an action on the message runs. Every window shows a check of Sent.
+  func busy(_ entry: OutboxEntry) -> Bool {
+    working.contains(entry.id) || outbox.checking.contains(entry.id)
+  }
   private(set) var failed = false
   /// Whether a read has settled. Nothing can be counted before.
-  private var settled = false
+  private(set) var settled = false
   private var generation = 0
 
   init(
@@ -117,7 +136,7 @@ import SwiftUI
   #endif
 
   func open(_ draft: Draft) {
-    if let refused = outbox.refusals[draft.id], refused.draft == draft {
+    if let refused = outbox.sendRefusals[draft.id], refused.draft == draft {
       openRefused(draft, refused.reason)
     } else {
       show(draft)
@@ -125,7 +144,7 @@ import SwiftUI
   }
 
   /// The composer shows why Send refused the Draft. Until then, opening it tries again.
-  public func explained(_ draft: Draft.ID) { outbox.refusals[draft] = nil }
+  public func explained(_ draft: Draft.ID) { outbox.sendRefusals[draft] = nil }
 
   /// Drafts that need attention come first, each group with its newest edit first.
   var groups: (attention: [Draft], others: [Draft]) {
@@ -134,9 +153,10 @@ import SwiftUI
     )
   }
 
-  /// The folder's rows, in list order.
+  /// The folder's rows that can be opened or picked, in list order. An invitation response or
+  /// unsubscribe request has only its own buttons.
   var listed: [Draft.ID] {
-    guard folder == .drafts else { return entries.map(\.id) }
+    guard folder == .drafts else { return entries.filter(\.editable).map(\.id) }
     let groups = groups
     return (groups.attention + groups.others).map(\.id)
   }
@@ -165,6 +185,8 @@ import SwiftUI
       nextReminder = self.reminders.values.filter { !overdue($0) }.map(\.due).min()
       notificationsOff = !allowed
       entries = pending
+      outbox.undoRefused.subtract(pending.filter { $0.state != .waiting }.map(\.id))
+      outbox.unconfirmed.subtract(pending.filter { $0.state != .unknown }.map(\.id))
       if refused == nil { refusal = nil }
       if pending.isEmpty && folder == .outbox && !outbox.retrying {
         if covered { emptied = true } else { leaveOutbox() }
@@ -216,7 +238,16 @@ import SwiftUI
   }
 
   func actions(_ entry: OutboxEntry) -> [Action] {
-    guard entry.editable else { return [] }
+    // An invitation response or unsubscribe request was never a Draft, so it has no Edit.
+    guard entry.editable else {
+      let next: [Action] =
+        switch outbox.shown(entry).state {
+        case .waiting: [.undo]
+        case .unknown: [.check]
+        case .queued, .sending, .filing, .failed: []
+        }
+      return entry.invitation?.message == nil ? next : next + [.open]
+    }
     return switch entry.state {
     case .waiting, .queued: [.edit]
     // The device that claimed this message may have sent it.
@@ -226,22 +257,26 @@ import SwiftUI
     }
   }
 
-  func perform(_ action: Action, on entry: OutboxEntry) async {
-    _ = await changes(action, on: entry)
+  /// Returns whether storage confirmed that Undo took the request back.
+  @discardableResult func perform(_ action: Action, on entry: OutboxEntry) async -> Bool {
+    await change(action, entry).undone
   }
 
-  /// Whether the message changed.
-  private func changes(_ action: Action, on entry: OutboxEntry) async -> Bool {
-    guard actions(entry).contains(action), entries.contains(entry),
+  private func change(_ action: Action, _ entry: OutboxEntry) async -> (
+    changed: Bool, undone: Bool
+  ) {
+    guard actions(entry).contains(action), entries.contains(entry), !busy(entry),
       working.insert(entry.id).inserted
-    else { return false }
+    else { return (false, false) }
     refusal = nil
     if let question = question(action, entry), await !confirm(question) {
       working.remove(entry.id)
-      return false
+      return (false, false)
     }
-    var changed = true
+    var changed = true, undone = false
     let uncertain = entry.state == .unknown
+    // The card says how its own Undo ends in its own words.
+    let inOutbox = folder == .outbox
     do {
       switch action {
       case .edit:
@@ -262,14 +297,56 @@ import SwiftUI
       case .delete:
         try await outbox.delete(
           entry, profile: profile, acknowledgingUnknown: uncertain)
+      case .undo:
+        try await outbox.undoRequest(entry, profile: profile)
+        undone = true
+        outbox.undoRefused.remove(entry.id)
+        if inOutbox { say(catalog.text("outbox.undone", values: ["subject": title(entry)])) }
+      case .check:
+        // Another window can check again before this one has read its list.
+        let found = await outbox.check(entry)
+        await reload()
+        if found == .confirmed {
+          say(catalog.text("outbox.inSent", values: ["subject": title(entry)]))
+        } else {
+          // The check answers also when the list can't be read or another window emptied it.
+          let left = entries.first { $0.id == entry.id } ?? entry
+          say(left.state == .unknown && found == .inconclusive ? unconfirmed(left) : standing(left))
+        }
+      case .open:
+        if let message = entry.invitation?.message {
+          openInvitation(entry, message)
+        }
       }
     } catch {
       changed = false
-      refusal = (entry, action)
+      if action == .undo {
+        outbox.undoRefused.remove(entry.id)
+        // Only storage can say that the response still waits. This window's list can be older.
+        let result: String
+        switch try? await outbox.standing(entry) {
+        case .held(let left):
+          // One whose Undo has ended cannot repeat it.
+          if outbox.shown(left).state == .waiting { outbox.undoRefused.insert(entry.id) }
+          result = status(left)
+        case .sent: result = catalog.text("outbox.inSent", values: ["subject": title(entry)])
+        case .removed:
+          undone = true
+          result = catalog.text("outbox.undone", values: ["subject": title(entry)])
+        case nil: result = catalog.text("outbox.listFailed")
+        }
+        if inOutbox { say(result) }
+      } else {
+        refusal = (entry, action)
+      }
     }
     working.remove(entry.id)
     await reload()
-    return changed
+    return (changed, undone)
+  }
+
+  private func say(_ text: String) {
+    if isCurrent() { announce(text) }
   }
 
   #if os(macOS)
@@ -327,16 +404,16 @@ import SwiftUI
       if folder == .drafts { return await deleteDrafts(chosenDrafts) }
       let chosen = chosenEntries, picked = picks
       if let entry = chosen.first, chosen.count == 1, action != .edit || editsOne {
-        let changed = await changes(action, on: entry)
+        let changed = await change(action, entry).changed
         // A new attempt can keep the ID of the one it repeats.
         if picks == picked {
           leave(changed ? [] : [entry.id])
         }
         // An edited message opens in the composer instead.
         if changed, action != .edit {
-          announce(result(of: action, in: .outbox, changed: 1, of: 1))
+          announceSelected(result(of: action, in: .outbox, changed: 1, of: 1))
         } else if refused?.entry == entry, let refusedText {
-          announce(refusedText)
+          announceSelected(refusedText)
         }
         return
       }
@@ -366,6 +443,8 @@ import SwiftUI
             }
           case .delete:
             try await outbox.delete(entry, profile: profile, acknowledgingUnknown: uncertain)
+          // Only a request has these, and it cannot be picked.
+          case .undo, .check, .open: continue
           }
           changed += 1
         } catch { left.insert(entry.id) }
@@ -426,7 +505,7 @@ import SwiftUI
           folder: folder, action: action, changed: changed, count: count, left: left)
       }
       if changed == count || partialText != nil {
-        announce(result(of: action, in: folder, changed: changed, of: count))
+        announceSelected(result(of: action, in: folder, changed: changed, of: count))
       }
     }
 
@@ -447,7 +526,7 @@ import SwiftUI
         case (.drafts, _): "drafts.selected.partial"
         case (_, .edit): "outbox.selected.partial.move"
         case (_, .retry): "outbox.selected.partial.retry"
-        case (_, .delete): "outbox.selected.partial.delete"
+        default: "outbox.selected.partial.delete"
         }
       return catalog.text(
         key, count: count, values: ["changed": changed.formatted(.number.locale(catalog.locale))])
@@ -477,7 +556,7 @@ import SwiftUI
             chosenEntries.allSatisfy { [.waiting, .queued].contains($0.state) }
               ? "outbox.selected.left.waiting" : "outbox.selected.left.move"
           case (_, .retry): "outbox.selected.left.retry"
-          case (_, .delete): "outbox.selected.left.delete"
+          default: "outbox.selected.left.delete"
           }
         return catalog.text(key, count: ids.count)
       }
@@ -574,12 +653,13 @@ import SwiftUI
           : every
             ? text(count == 2 ? "deleteUnknownBoth" : "deleteUnknownAll")
             : text("deleteUnknownSome", unknown.count)
+      case .undo, .check, .open: return nil
       }
       let (title, button) =
         switch action {
         case .edit: ("moveTitle", "outbox.selected.move")
         case .retry: ("retryTitle", "outbox.tryAgain")
-        case .delete: ("deleteTitle", "outbox.delete")
+        default: ("deleteTitle", "outbox.delete")
         }
       return Question(
         title: text(title), detail: detail, action: catalog.text(button),
@@ -596,12 +676,13 @@ import SwiftUI
         title: catalog.text("outbox.deleteTitle"), detail: catalog.text("outbox." + detail),
         action: catalog.text("outbox.delete"), destructive: true)
     }
-    let (detail, label) =
-      switch action {
-      case .edit: ("confirming", "outbox.unknown.editAnyway")
-      case .retry: ("retrying", "outbox.unknown.sendAgain")
-      case .delete: ("deleting", "outbox.delete")
-      }
+    let detail: String, label: String
+    switch action {
+    case .edit: (detail, label) = ("confirming", "outbox.unknown.editAnyway")
+    case .retry: (detail, label) = ("retrying", "outbox.unknown.sendAgain")
+    case .delete: (detail, label) = ("deleting", "outbox.delete")
+    case .undo, .check, .open: return nil
+    }
     return Question(
       title: catalog.text("outbox.notice.unknown"),
       detail: catalog.text("outbox.unknown." + detail + suffix(entry)),
@@ -619,6 +700,29 @@ import SwiftUI
 
   /// Where a message stands, in the words every client shares (`outbox-copy.ts`).
   func status(_ entry: OutboxEntry) -> String {
+    if refusedUndo(entry) { return catalog.text("outbox.invitation.undoRefused") }
+    return outbox.unconfirmed.contains(entry.id) ? unconfirmed(entry) : standing(entry)
+  }
+
+  private func unconfirmed(_ entry: OutboxEntry) -> String {
+    catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
+  }
+
+  /// What its saved state says, whatever the last Undo or check found.
+  private func standing(_ entry: OutboxEntry) -> String {
+    let entry = outbox.shown(entry)
+    if entry.invitation != nil {
+      switch (entry.state, entry.problem) {
+      case (.waiting, _): return catalog.text("outbox.invitation.waiting")
+      case (.queued, nil): return catalog.text("outbox.invitation.queued")
+      case (.sending, nil): return catalog.text("outbox.invitation.sending")
+      case (.failed, nil), (.failed, .refused): return catalog.text("outbox.invitation.refused")
+      case (.failed, .authorization) where outbox.signedIn(since: entry):
+        return catalog.text("invitation.notSentDetail")
+      case (.unknown, _): return catalog.text("outbox.invitation.unknown")
+      default: break
+      }
+    }
     let state = "outbox.state." + entry.state.rawValue
     switch entry.state {
     case .unknown: return catalog.text(state + suffix(entry))
@@ -649,6 +753,22 @@ import SwiftUI
 
   func title(_ draft: Draft) -> String {
     draft.subject.isEmpty ? catalog.text("drafts.noSubject") : draft.subject
+  }
+
+  func title(_ entry: OutboxEntry) -> String {
+    guard let invitation = entry.invitation else { return title(entry.draft) }
+    return invitation.summary.flatMap { $0.isEmpty ? nil : $0 }
+      ?? catalog.text("invitation.untitled")
+  }
+
+  /// Whom a message goes to, or which choice an invitation response carries.
+  func purpose(_ entry: OutboxEntry) -> String {
+    if let invitation = entry.invitation {
+      return catalog.text(
+        "outbox.invitation.response",
+        values: ["choice": catalog.text("invitation." + invitation.choice.label)])
+    }
+    return catalog.text("message.to", values: ["recipients": recipients(entry.draft)])
   }
 
   func recipients(_ draft: Draft) -> String {
@@ -778,6 +898,12 @@ import SwiftUI
       let date = sent(entry)
       return Calendar.current.isDateInToday(date) ? catalog.clock(date) : day(date)
     }
+  }
+
+  /// When the person chose the response.
+  func answered(_ entry: OutboxEntry) -> String {
+    let date = Date(timeIntervalSince1970: entry.draft.updatedAt / 1000)
+    return Calendar.current.isDateInToday(date) ? catalog.clock(date) : day(date)
   }
 
   func tried(_ entry: OutboxEntry) -> String? {

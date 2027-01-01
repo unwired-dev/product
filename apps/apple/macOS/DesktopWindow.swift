@@ -197,13 +197,14 @@ import SwiftUI
       }
     }
     outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
-    outgoing.announce = { [weak self, weak mail] in
+    outgoing.announceSelected = { [weak self, weak mail] in
       // Signing out leaves the Profile as it was. The sheet of a question can still be key.
       guard let self, let mail, self.mail === mail, mail === MacRuntime.shared.mail, !closed,
         profile == id, window.isMainWindow
       else { return }
       announce($0)
     }
+    outgoing.isCurrent = { [weak self, weak outgoing] in self?.inbox?.outgoing === outgoing }
     outgoing.openNotificationSettings = {
       let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id="
       guard let url = URL(string: pane + (Bundle.main.bundleIdentifier ?? "")) else { return }
@@ -231,7 +232,7 @@ import SwiftUI
     #endif
     next.collections = mail.collections[id]
     next.pinsChanged = { [weak mail] in mail?.pinsChanged() }
-    next.announce = outgoing.announce
+    next.announce = outgoing.announceSelected
     next.respond = { [weak self] in self?.respond($0) }
     next.moveTo = { [weak self] in self?.openMovePicker() }
     next.compose = { [weak self] in self?.newMessage() }
@@ -245,6 +246,7 @@ import SwiftUI
       guard let self, !blocked else { return }
       UnwiredMac.shared.showProfileMenu(in: self, below: frame)
     }
+    next.openFailed = { [weak self] in self?.explain("messageBody.unavailable") }
     next.printMessage = { [weak self] in self?.printMessage() }
     next.exportMessage = { [weak self] in self?.printMessage(exporting: true) }
     next.showOriginal = { UnwiredMac.shared.showOriginal($0) }

@@ -109,6 +109,12 @@ public actor MailboxWorker {
   let graph: GraphReader?
   let imap: IMAPReader?
   private var settled = Set<String>()
+  // Saved IMAP mail whose missing Message-IDs could not all be read. The next launch asks again.
+  private var unidentified = Set<String>()
+  // Reading them takes turns with history, also across Inbox synchronizations, which check every
+  // folder again. This many history steps come first, twice as many after each failure in a row.
+  private var identificationWait = 1
+  private var identificationFailures = 0
   private var blockedMove: (id: String, token: UUID)?
   private struct RecoveryAttempt {
     let action: Recovery
@@ -1872,18 +1878,41 @@ public actor MailboxWorker {
           return false
         }
         if let imap, var current = state.imap {
-          guard
-            let folder = current.folders.filter(\.selectable).sorted(by: {
-              $0.priority < $1.priority
-            })
-            .first(where: {
-              !settled.contains($0.name) && !failedFolders.contains($0.name)
-                && wanted?.utf8.elementsEqual($0.name.utf8) != false
-            })
-          else { return wanted == nil ? finished() : false }
+          let folders = current.folders.filter {
+            $0.selectable && !failedFolders.contains($0.name)
+          }.sorted { $0.priority < $1.priority }
+          let unread = folders.first {
+            !settled.contains($0.name) && wanted?.utf8.elementsEqual($0.name.utf8) != false
+          }
+          // The first history page of a folder also names its window.
+          let unnamed =
+            wanted == nil && (unread == nil || identificationWait == 0)
+            ? folders.first {
+              (unread == nil || current.pass($0.name) != nil)
+                && current.unidentified($0.name, skipping: unidentified)
+            } : nil
+          guard let folder = unnamed ?? unread else { return wanted == nil ? finished() : false }
           let step: (files: [String: String], settled: Bool)
+          var skipped = unidentified
           do {
-            step = try await imap.backfill(&current, folder: folder.name, store: store)
+            if unnamed == nil {
+              step = try await imap.backfill(&current, folder: folder.name, store: store)
+            } else {
+              switch try await imap.identify(
+                &current, folder: folder.name, skipping: &skipped, store: store)
+              {
+              case .read(let files): step = (files, false)
+              case .unchanged:
+                unidentified = skipped
+                identificationWait = 1
+                identificationFailures = 0
+                return true
+              case .renumbered:
+                // A history read discards what is saved of it.
+                settled.remove(folder.name)
+                step = try await imap.backfill(&current, folder: folder.name, store: store)
+              }
+            }
           } catch IMAPFailure.missingFolder {
             // Listing the folders again drops this one's mail, also from an open search. The limit
             // ends the download even if every listing names a new folder that cannot be opened.
@@ -1893,10 +1922,25 @@ public actor MailboxWorker {
             // Only now, so that a conflict above does not skip the folder with its mail still listed.
             failedFolders.insert(folder.name)
             return true
+          } catch let error as MailboxFailure
+            where error != .cancelled && unnamed != nil && unread != nil
+          {
+            // New mail does not wait for it. If the connection failed, so does the next read.
+            identificationFailures = min(identificationFailures + 1, 20)
+            identificationWait = 1 << identificationFailures
+            return true
           }
           try Task.checkCancellation()
           if wanted == nil { paused = false }
           try await commit(current.snapshot(), over: base, files: step.files)
+          // Only now, so that a conflict above does not lose the answers for the other rows.
+          unidentified = skipped
+          if unnamed == nil {
+            identificationWait = max(0, identificationWait - 1)
+          } else {
+            identificationWait = 1
+            identificationFailures = 0
+          }
           if step.settled {
             settled.insert(folder.name)
             historyDue.remove(folder.name)
@@ -2540,6 +2584,18 @@ extension MailboxWorker {
     return Found(
       result.rows, saved: state, next: try notRead(result.next), cut: false, revision: base.revision
     )
+  }
+
+  /// Asks the mail server for one message that this device never saved, as a search can show it.
+  /// Nil unless its folder still holds it under the same UID.
+  func find(message id: String, in inbox: Inbox) async throws -> Found? {
+    let (base, state) = try await read()
+    guard windows[inbox.id] != nil, !base.cacheOnly, let imap, let saved = state.imap,
+      let match = try await imap.message(id)
+    else { return nil }
+    return Found(
+      imap: [match.row], folders: match.folders, saved: saved, next: [], cut: false,
+      revision: base.revision)
   }
 
   /// The found mail that is still in the place where the search found it, at one revision, which

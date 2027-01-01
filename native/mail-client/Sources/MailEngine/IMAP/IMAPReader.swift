@@ -136,6 +136,8 @@ struct IMAPReader: Sendable {
     let recipients: [String]
     let messageId, inReplyTo: String?
     let references, contentTypes, listIds: [String]?
+
+    var validMessageID: String? { messageId.flatMap { isMessageID($0) ? $0 : nil } }
   }
 
   struct Flags: Decodable {
@@ -405,6 +407,26 @@ struct IMAPReader: Sendable {
         rows += matches.filter { !query.attachment || $0.attachment == true }
       }
       return (rows.sorted { $0.receivedAt > $1.receivedAt }, next, skipped, live)
+    }
+  }
+
+  /// The message with this ID, while its folder still holds it under the same UID.
+  func message(_ id: String) async throws -> (
+    row: IMAPState.Message, folders: [IMAPState.Folder]
+  )? {
+    guard let place = IMAPState.place(of: id) else { return nil }
+    return try await session { session in
+      let folders = try await session.listing().folders
+      guard folders.contains(where: { $0.name == place.folder && $0.selectable }) else {
+        return nil
+      }
+      let selected: Selection = try await session.read(.examine(place.folder))
+      guard selected.uidValidity == place.validity else { return nil }
+      let page: Envelopes = try await session.read(.envelopes([place.uid]))
+      return try IMAPState.rows(
+        page.messages.filter { $0.uid == place.uid }, folder: place.folder,
+        validity: place.validity, limit: 1, sent: folders.retainsRecipients(in: place.folder)
+      ).first.map { ($0, folders) }
     }
   }
 
