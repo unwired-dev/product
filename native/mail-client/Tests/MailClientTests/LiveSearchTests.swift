@@ -370,8 +370,9 @@ private final class TypingPause: Sendable {
   }
 
   // Gmail still finds it in All Mail, but it has left the place where the search found it.
-  @Test func aMatchArchivedBeforeHistoryDownloadsLeavesTheSearch() async throws {
-    let gmail = Gmail(count: 2)
+  @Test(arguments: [false, true])
+  func aMatchArchivedBeforeHistoryDownloadsLeavesTheSearch(saving: Bool) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find(["1", "2"])
     let worker = await gmail.worker()
     try await worker.refresh(allowBackfill: { false })
@@ -388,6 +389,8 @@ private final class TypingPause: Sendable {
     let row = try #require(await snapshots.next()?.rows.first { $0.message.id == "1" })
     _ = try await worker.archive(row, in: inbox)
     try await waitUntil { model.snapshot?.pending == 1 }
+    // The window then lists the matches again in the same update.
+    if saving { await gmail.saveWhileListing() }
     try await worker.reconnect()
     await reply.entered()
     try await waitUntil {

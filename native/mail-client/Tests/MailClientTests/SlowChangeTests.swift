@@ -828,6 +828,9 @@ import Testing
     #expect(outcome.changed == 1)
     await window.settleActions(in: worker.scope)
     #expect(shown?.rows.map(\.message.id) == ["3", "2"])
+    // A read that still runs would change a message of the closed inbox.
+    observing.cancel()
+    _ = await observing.result
     await worker.close(inbox)
   }
 

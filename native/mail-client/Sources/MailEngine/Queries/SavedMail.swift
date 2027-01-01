@@ -365,7 +365,7 @@ extension MailboxWorker {
           read = true
           // No text outlives its body, also when this search leaves out the message or another
           // one is still reading it.
-          let asked = Set(ids).union(texts.keys).union(readingTexts)
+          let asked = Set(ids).union(textIDs).union(readingTexts)
           saved = try await savedBodies(Array(asked))
           if let bodies = saved {
             keepTexts(of: bodies, among: Array(asked))
@@ -398,27 +398,27 @@ extension MailboxWorker {
         // save. A list without it would close its reader. Another search can forget it meanwhile.
         let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
         let shown = others.map(\.message.id).filter(before.contains)
-        while forgotten == textsForgotten, shown.contains(where: { texts[$0] == nil }) {
+        while forgotten == textsForgotten, shown.contains(where: { savedText($0) == nil }) {
           read = true
           try await readTexts(shown)
         }
         var unread = [InboxMessage]()
         for row in others {
           try Task.checkCancellation()
-          switch texts[row.message.id] {
+          switch savedText(row.message.id) {
           case nil: unread.append(row.message)
           case .missing: break
           case .unreadable: coverage.bodyFailure = true
           case .read(let text, _): if query.matches(text: text) { inBodies.append(row) }
           }
         }
-        let unchecked = listed.map(\.message).filter { texts[$0.id] == nil }
+        let unchecked = listed.map(\.message).filter { savedText($0.id) == nil }
         coverage.searchPending = !unread.isEmpty || !unchecked.isEmpty
         result.unreadBodies = [unread, unchecked].flatMap {
           $0.sorted { $0.receivedAt > $1.receivedAt }.map(\.id)
         }
         for row in listed {
-          if case .unreadable = texts[row.message.id] { coverage.bodyFailure = true }
+          if case .unreadable = savedText(row.message.id) { coverage.bodyFailure = true }
         }
         coverage.savedBodies = bodyIDs.count { hasBody($0, in: bodyIDs) == true }
       }
@@ -474,7 +474,7 @@ extension MailboxWorker {
   /// that can also say that there is no body.
   func hasBody(_ id: String, in saved: Set<String>) -> Bool? {
     guard saved.contains(id) else { return false }
-    return switch texts[id] {
+    return switch savedText(id) {
     case .read: true
     case .missing: false
     case .unreadable, nil: nil
@@ -486,7 +486,7 @@ extension MailboxWorker {
   func readTexts(
     _ ids: [String], for query: SavedQuery? = nil, found: @Sendable () -> Void = {}
   ) async throws {
-    let ids = ids.filter { texts[$0] == nil }
+    let ids = ids.filter { savedText($0) == nil }
     // A lock also ends the reads that wait for their turn.
     let forgotten = textsForgotten
     var matched = false, next = 50
@@ -494,7 +494,7 @@ extension MailboxWorker {
       let part = ids[start..<min(start + 50, ids.count)]
       guard try await textReads.run({ try await readBatch(part, since: forgotten) }) else { return }
       for id in part {
-        if case .read(let text, _) = texts[id], query?.matches(text: text) == true {
+        if case .read(let text, _) = savedText(id), query?.matches(text: text) == true {
           matched = true
         }
       }
@@ -510,7 +510,7 @@ extension MailboxWorker {
   private func readBatch(_ ids: ArraySlice<String>, since forgotten: Int) async throws -> Bool {
     guard textsForgotten == forgotten else { return false }
     // The search before this one can have read some of them.
-    let batch = ids.filter { texts[$0] == nil }
+    let batch = ids.filter { savedText($0) == nil }
     let saves = bodySaves
     readingTexts = Set(batch)
     defer {
@@ -547,7 +547,7 @@ extension MailboxWorker {
 
   /// Lets a search end without the bodies that it could not read.
   func skipTexts(_ ids: [String]) {
-    let skipped = ids.filter { texts[$0] == nil }.map { ($0, BodyText.unreadable) }
+    let skipped = ids.filter { savedText($0) == nil }.map { ($0, BodyText.unreadable) }
     _ = keep(.init(skipped) { $1 }, unlessForgottenSince: textsForgotten)
   }
 

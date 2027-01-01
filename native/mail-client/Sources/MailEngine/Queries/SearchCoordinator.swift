@@ -304,7 +304,7 @@ public actor SearchCoordinator {
       answers[scope]?.rows = latest.rows
       answers[scope]?.bodies = latest.bodies
       answers[scope]?.bodiesChanged = false
-      if answer.revision >= 0, latest.missed || !answer.current {
+      if answer.revision >= 0, latest.missed || answer.stale || !answer.current {
         // Until the server answers again, a match that has left the list does not return to it.
         let shown = Set(answer.rows.map(\.message.id))
         answers[scope]?.rows.removeAll { !shown.contains($0.message.id) }

@@ -150,11 +150,12 @@ public actor MailboxWorker {
   // The bodies that are read now, without those that changed or left meanwhile.
   var readingTexts = Set<String>()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
-  private let savedTexts = Mutex(
+  let savedTexts = Mutex(
     (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0))
-  /// What searches have read of the saved bodies, until the mailbox locks or this session ends.
-  /// Ask for one entry at a time, because a copy of them all would outlive a lock.
-  nonisolated var texts: [String: BodyText] { savedTexts.withLock { $0.texts } }
+  /// What searches have read of this saved body, until the mailbox locks or this session ends. Never
+  /// copy the whole dictionary, or its keys, out of the lock: that would outlive a locked device.
+  nonisolated func savedText(_ id: String) -> BodyText? { savedTexts.withLock { $0.texts[id] } }
+  nonisolated var textIDs: Set<String> { savedTexts.withLock { Set($0.texts.keys) } }
   nonisolated var textsForgotten: Int { savedTexts.withLock { $0.forgotten } }
   // When the last synchronization ended, whose recent bodies are read until none is left or a read
   // failed.

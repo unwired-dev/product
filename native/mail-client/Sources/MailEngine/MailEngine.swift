@@ -317,7 +317,7 @@ extension MailboxWorker {
     if body == nil {
       // The read removes a body that is damaged, and a search that has read it, or is still reading
       // others with it, is not told.
-      let known = if case .read = texts[id] { true } else { readingTexts.contains(id) }
+      let known = if case .read = savedText(id) { true } else { readingTexts.contains(id) }
       if known { bodiesChanged(replacing: id) }
     }
     return body

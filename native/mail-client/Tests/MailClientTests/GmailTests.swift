@@ -142,7 +142,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func failBodyLists(_ count: Int, with failure: MailboxFailure = .unavailable) {
     (bodyListFailures, bodyListFailure) = (count, failure)
   }
+  private var savesWhileListing = false
+  /// Each list of the saved bodies then meets a save in another mailbox of the account.
+  func saveWhileListing() { savesWhileListing = true }
   func savedBodies(_ ids: [String]) throws -> Set<String> {
+    if savesWhileListing { BodyWrites.add(in: scope.account) }
     deviceChecks += 1
     bodyLists += 1
     guard !locked else { throw MailboxFailure.locked }
@@ -1644,4 +1648,8 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
   #expect(await runtime.handleWake(.push("hint")) == .synchronized)
   await runtime.takeOver()
   try await waitUntil { await gmail.pages.last == 100 }
+}
+
+extension MailboxWorker {
+  nonisolated var texts: [String: BodyText] { savedTexts.withLock { $0.texts } }
 }
