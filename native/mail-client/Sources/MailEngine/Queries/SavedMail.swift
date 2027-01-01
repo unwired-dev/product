@@ -330,13 +330,12 @@ extension MailboxWorker {
       if bodies == .none {
         coverage.searchPending = true
         // A new search tries them again.
-        keepTexts { if case .unreadable = $0 { false } else { true } }
+        keepTexts { if case .read = $0 { true } else { false } }
       } else {
         let ids = (matched + others).map(\.message.id)
         saved = try await savedBodies(ids)
         if let saved {
           coverage.checkedBodies = ids.count
-          coverage.savedBodies = saved.count
           keepTexts(of: saved, among: ids)
           others.removeAll { !saved.contains($0.message.id) }
         } else {
@@ -345,8 +344,10 @@ extension MailboxWorker {
           let texts = texts
           others.removeAll { texts[$0.message.id] == nil }
         }
+        // The bodies of what matches already come last, to learn whether they can be opened.
+        let listed = matched.filter { saved?.contains($0.message.id) == true }
         if bodies == .all {
-          try await readTexts(others.map(\.message.id))
+          try await readTexts((others + listed).map(\.message.id))
         }
         let texts = texts
         var unread = [InboxMessage]()
@@ -354,12 +355,18 @@ extension MailboxWorker {
           try Task.checkCancellation()
           switch texts[row.message.id] {
           case nil: unread.append(row.message)
+          case .missing: break
           case .unreadable: coverage.bodyFailure = true
           case .read(let text, _): if query.matches(text: text) { inBodies.append(row) }
           }
         }
-        coverage.searchPending = !unread.isEmpty
-        result.unreadBodies = unread.sorted { $0.receivedAt > $1.receivedAt }.map(\.id)
+        let unchecked = listed.map(\.message).filter { texts[$0.id] == nil }
+        coverage.searchPending = !unread.isEmpty || !unchecked.isEmpty
+        result.unreadBodies = [unread, unchecked].flatMap {
+          $0.sorted { $0.receivedAt > $1.receivedAt }.map(\.id)
+        }
+        saved = saved?.filter { if case .missing = texts[$0] { false } else { true } }
+        coverage.savedBodies = saved?.count ?? 0
       }
     }
     func list(_ rows: [Row], matchedBody: Bool) -> [MailboxProjection.Row] {
@@ -393,6 +400,8 @@ extension MailboxWorker {
   enum BodyText {
     /// Folded. The text of a `final` body never changes under the same ID.
     case read(String, final: Bool)
+    /// The entry is gone, or only says that the message has no saved body.
+    case missing
     case unreadable
   }
 
@@ -413,10 +422,10 @@ extension MailboxWorker {
       do {
         for (index, id) in batch.enumerated() {
           // One unreadable body does not hide the others.
-          let body =
-            if let bodies { bodies[index] } else { try await readBodies([id])?.first ?? nil }
+          let body: CachedBody?? =
+            if let bodies { bodies[index] } else { try await readBodies([id])?.first }
           try Task.checkCancellation()
-          read[id] = try await text(of: body)
+          read[id] = if let body { try await text(of: body) } else { .unreadable }
         }
       } catch { stopped = error }
       if since.saves != bodySaves {
@@ -445,7 +454,7 @@ extension MailboxWorker {
   }
 
   private func text(of body: CachedBody?) async throws -> BodyText {
-    guard let body else { return .unreadable }
+    guard let body else { return .missing }
     do {
       // Microsoft's drafts keep their ID when they are edited and sent.
       return .read(

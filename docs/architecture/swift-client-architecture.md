@@ -711,7 +711,8 @@ checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches
 readable text from both alternatives in memory. It asks Unwired's server about this device once to
 list the saved bodies, then `readTexts` reads those of the messages that do not match by sender,
-address or subject, 50 at a time and without asking again. Never read one body per message there:
+address or subject, 50 at a time and without asking again. The bodies of those that do match come last,
+because an entry can also say that the message has no saved body. Never read one body per message there:
 each separate read asks the server ([#4927](https://github.com/unwired-dev/product/issues/4927)).
 The worker keeps the readable text in memory for the next search until the mailbox locks, the iPhone
 or iPad locks, this device is removed or its runtime retires, as when the person signs out or removes

@@ -113,6 +113,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   }
   func exportBody(id: String) -> String? { savedBodies[id] }
   func evictBody(_ id: String) { savedBodies[id] = nil }
+  /// Takes the place of text that must not open and could not be replaced.
+  func excludeBody(_ id: String) {
+    savedBodies[id] = #"{"version":2,"id":"\#(id)","excluded":true}"#
+  }
   func saveBody(_ id: String, text: String) {
     savedBodies[id] = #"{"version":2,"id":"\#(id)","text":"\#(text)"}"#
   }
@@ -149,8 +153,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return ids.map { savedBodies[$0] }
   }
   @discardableResult func cache(
-    _ document: String, id: String, excluded: Bool = false, preflight: Bool = true,
-    protectedIDs: [String], revision: MailboxRevision
+    _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
+    revision: MailboxRevision
   ) throws(MailboxFailure) -> Bool {
     if preflight { deviceChecks += 1 }
     guard try revision == stored().revision else { throw .conflict }

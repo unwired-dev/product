@@ -336,14 +336,10 @@
     }
     func body(id: String, readOnly: Bool) -> String? { bodies[id] }
     func evictBodies() { bodies = [:] }
-    private var excluded = Set<String>()
-    func savedBodies(_ ids: [String]) async throws -> Set<String> {
-      Set(ids).intersection(bodies.keys).subtracting(excluded)
-    }
 
     @discardableResult func cache(
-      _ document: String, id: String, excluded: Bool = false, preflight: Bool = true,
-      protectedIDs: [String], revision: MailboxRevision
+      _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
+      revision: MailboxRevision
     ) throws(MailboxFailure) -> Bool {
       guard revision.number == self.revision else { throw .conflict }
       if let how = refusal {
@@ -353,7 +349,6 @@
       }
       guard try send(["cache": document]).status == 200 else { throw .unavailable }
       bodies[id] = document
-      if excluded { self.excluded.insert(id) } else { self.excluded.remove(id) }
       return true
     }
 
@@ -649,10 +644,7 @@
     #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
     try await store.command("send")
     await store.refuseNextCache(refusal)
-    #expect(try await store.savedBodies([draft.message.id]) == [draft.message.id])
     #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
-    // A search must not say that it can be read offline.
-    #expect(try await store.savedBodies([draft.message.id]) == [])
     await store.offline()
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(draft, in: inbox) }
   }

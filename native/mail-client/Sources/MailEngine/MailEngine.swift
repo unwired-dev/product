@@ -172,8 +172,8 @@ struct BodyAdmission: Sendable {
     try Task.checkCancellation()
     do {
       let fits = try await store.cache(
-        String(decoding: data, as: UTF8.self), id: body.id, excluded: body.excluded == true,
-        preflight: !ahead, protectedIDs: recent.map(\.id), revision: revision)
+        String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
+        protectedIDs: recent.map(\.id), revision: revision)
       guard fits || !ahead else { throw MailboxFailure.unavailable }
       await changed()
       return true
@@ -303,6 +303,7 @@ extension MailboxWorker {
 
   /// Nil when they could not be read, and nil for each one that is no longer there or not valid.
   func readBodies(_ ids: [String]) async throws -> [CachedBody?]? {
+    guard !ids.isEmpty else { return [] }
     guard let store = mailbox as? any CachedBodyStore else { return nil }
     return try await readable {
       zip(ids, try await store.bodies(ids)).map { CachedBody.decode($1, id: $0) }

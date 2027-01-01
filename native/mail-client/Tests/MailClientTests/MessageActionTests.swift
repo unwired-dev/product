@@ -234,8 +234,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
         .utf8)
   }
   @discardableResult func cache(
-    _ document: String, id: String, excluded: Bool = false, preflight: Bool = true,
-    protectedIDs: [String], revision: MailboxRevision
+    _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
+    revision: MailboxRevision
   ) throws(MailboxFailure) -> Bool {
     guard revision == (try current()).revision else { throw .conflict }
     cached = document

@@ -115,10 +115,9 @@ public protocol CachedBodyStore: MailboxStore {
 
 public protocol WritableBodyStore: CachedBodyStore {
   /// False when the body does not fit beside the protected ones. Without `preflight`, it is saved
-  /// without asking Unwired's server about this device. An `excluded` document only says that the
-  /// message has no saved body, so `savedBodies` leaves it out.
+  /// without asking Unwired's server about this device.
   @discardableResult func cache(
-    _ document: String, id: String, excluded: Bool, preflight: Bool, protectedIDs: [String],
+    _ document: String, id: String, preflight: Bool, protectedIDs: [String],
     revision: MailboxRevision
   ) async throws(MailboxFailure) -> Bool
 }

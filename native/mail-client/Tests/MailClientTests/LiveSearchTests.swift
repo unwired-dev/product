@@ -1002,6 +1002,8 @@ extension MailboxWorker {
     let reading = Gate()
     defer { reading.open() }
     await gmail.beforeBody { try await reading.hold() }
+    // The gate holds the search's read, not the check of the server's match.
+    await gmail.beforeSearchReply { await reading.entered() }
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: "timetable") }
     defer { observing.cancel() }
@@ -1055,6 +1057,8 @@ extension MailboxWorker {
     let reading = Gate()
     defer { reading.open() }
     await gmail.beforeBody { try await reading.hold() }
+    // The gate holds the search's read, not the check of the server's match.
+    await gmail.beforeSearchReply { await reading.entered() }
     let window = try SearchCoordinator(
       account: worker.scope.account, profile: "personal", workers: [worker], peers: [peer])
     var shown: MailboxProjection?
@@ -1336,6 +1340,26 @@ extension MailboxWorker {
     second.open()
     try await reading.value
     #expect(Array(worker.texts.keys) == ["2"])
+  }
+
+  @Test func anEntryWithoutABodyIsNotSavedMail() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    await gmail.find(["2"])
+    for id in ["1", "2", "11"] { await gmail.excludeBody(id) }
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil {
+      model.snapshot?.coverage.first?.searchPending == false
+        && model.snapshot?.online.isEmpty == false
+    }
+    #expect(model.snapshot?.rows.map(\.savedBody) == [false])
+    #expect(model.snapshot?.online.map(\.savedBody) == [false])
+    #expect(model.snapshot?.coverage.first?.bodyFailure == false)
   }
 
   // Typing another letter stops a search between two bodies.
@@ -1798,7 +1822,7 @@ extension MailboxWorker {
   }
 
   @Test func readingSavedMailDoesNotDelayTheServers() async throws {
-    let gmail = Gmail(count: 1)
+    let gmail = Gmail(count: 1, account: UUID().uuidString)
     await gmail.find(["1"])
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -1806,10 +1830,11 @@ extension MailboxWorker {
     let reading = Gate()
     defer { reading.open() }
     await gmail.beforeBody { try await reading.hold() }
+    // The gate holds the search's read, not the check of the server's match.
+    await gmail.beforeSearchReply { await reading.entered() }
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: "timetable") }
     defer { observing.cancel() }
-    await reading.entered()
     try await waitUntil { model.snapshot?.online.count == 1 }
     // The list still reads as Searching.
     let waiting = try SearchStatus(
