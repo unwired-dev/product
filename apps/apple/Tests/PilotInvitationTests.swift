@@ -109,9 +109,9 @@ final class PilotInvitationTests: XCTestCase {
     XCTAssertTrue(status("Delivery unknown").waitForExistence(timeout: 5))
   }
 
-  /// #1280: adds to the simulator's own calendars, after the system asks for permission.
-  @MainActor func testAddsAnInvitationToADeviceCalendar() throws {
-    continueAfterFailure = false
+  /// Opens the invitation with the device's own calendars, before the system asked for permission.
+  /// A launch can restore the message that was open.
+  @MainActor private func openInvitation() -> (app: XCUIApplication, offer: XCUIElement) {
     let app = XCUIApplication()
     app.resetAuthorizationStatus(for: .calendar)
     app.launchArguments = [
@@ -120,6 +120,23 @@ final class PilotInvitationTests: XCTestCase {
     ]
     app.launchEnvironment["TZ"] = "Europe/Prague"
     app.launch()
+    let message = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review")
+    ).firstMatch
+    let offer = app.buttons["Add to Calendar…"]
+    if !offer.waitForExistence(timeout: 5) {
+      XCTAssertTrue(message.waitForExistence(timeout: 20))
+      message.tap()
+      XCTAssertTrue(offer.waitForExistence(timeout: 10))
+    }
+    if !offer.isHittable { app.swipeUp() }
+    return (app, offer)
+  }
+
+  /// #1280: adds to the simulator's own calendars, after the system asks for permission.
+  @MainActor func testAddsAnInvitationToADeviceCalendar() throws {
+    continueAfterFailure = false
+    let (app, offer) = openInvitation()
     defer { app.terminate() }
     func capture(_ name: String) {
       let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -131,14 +148,6 @@ final class PilotInvitationTests: XCTestCase {
       app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-    let message = app.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review")
-    ).firstMatch
-    XCTAssertTrue(message.waitForExistence(timeout: 20))
-    message.tap()
-    let offer = app.buttons["Add to Calendar…"]
-    XCTAssertTrue(offer.waitForExistence(timeout: 10))
-    if !offer.isHittable { app.swipeUp() }
     capture("Not in a calendar")
     let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
     XCTAssertFalse(alert.exists, "Only the action asks for permission")
@@ -172,5 +181,19 @@ final class PilotInvitationTests: XCTestCase {
       NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review"))
     XCTAssertTrue(event.firstMatch.waitForExistence(timeout: 15))
     capture("Calendar")
+  }
+
+  /// #1280: a refusal in the system's alert adds nothing and leaves the response as it was.
+  @MainActor func testSaysWhenCalendarAccessIsRefused() throws {
+    continueAfterFailure = false
+    let (app, offer) = openInvitation()
+    defer { app.terminate() }
+    offer.tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 10))
+    alert.buttons["Don’t Allow"].tap()
+    XCTAssertTrue(app.buttons["Open Settings"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Add"].exists)
+    XCTAssertTrue(app.buttons["Accept"].exists)
   }
 }

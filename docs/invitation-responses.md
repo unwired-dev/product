@@ -383,7 +383,7 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   account, such as iCloud, syncs the event itself.
 
 The pilot's invitation fixtures add to synthetic calendars. Launch with `-DeviceCalendarFixture` and
-`undecided`, `refused`, `readOnly` or `unsaved` for the other states, or `device` for the real
+`undecided`, `refused`, `readOnly`, `unsaved` or `copied` for the other states, or `device` for the real
 calendars of the device. The [invitation test](../apps/apple/Tests/PilotInvitationTests.swift) uses
 `device` on a simulator.
 

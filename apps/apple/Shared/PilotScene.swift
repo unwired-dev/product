@@ -20,12 +20,13 @@ import SwiftUI
 
   /// `-DeviceCalendarFixture device` adds to the real calendars of the device.
   @MainActor func sampleCalendars() -> Calendars {
+    let fixture = UserDefaults.standard.string(forKey: "DeviceCalendarFixture")
     let device: any DeviceCalendarOperations =
-      UserDefaults.standard.string(forKey: "DeviceCalendarFixture") == "device"
-      ? AppleDeviceCalendars() : ScenarioDeviceCalendars()
+      fixture == "device" ? AppleDeviceCalendars() : ScenarioDeviceCalendars()
     return Calendars(
       ScenarioCalendars(profile: "personal"),
-      invitations: InvitationCalendar(device, store: ScenarioInvitationEvents()))
+      invitations: InvitationCalendar(
+        device, store: fixture == "copied" ? .copied : ScenarioInvitationEvents()))
   }
 
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
@@ -137,6 +138,25 @@ import SwiftUI
       let environment = ProcessInfo.processInfo.environment
       // Xcode previews take no launch settings, so they show the design's mail.
       let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+      if environment["UNWIRED_MAC_DESIGN"] == "invitation" {
+        let name = identifier + ".design-invitation"
+        let folder = URL.applicationSupportDirectory.appending(path: name)
+        try await createDirectory(folder)
+        let fixture = MobileMailbox.gmail
+        let seed = try fixture.seed(tablet: true, sample: .invitation)
+        let store = PilotMailbox(
+          provider: try fixture.provider(
+            account: "mac-invitation", directory: folder, unread: seed.unread),
+          directory: folder, identifier: name, slot: 0)
+        try await store.prepare(seed: seed.document, bodies: seed.bodies)
+        await store.reconnect()
+        return [
+          InboxConnection(
+            address: fixture.address,
+            worker: MailboxWorker(mailbox: store, profile: "personal", readsOpenedViews: false)
+          ) { await store.reconnect() }
+        ]
+      }
       if let design = environment["UNWIRED_MAC_DESIGN"] ?? (previewing ? "1" : nil),
         ["1", "sign-in", "thread", "empty", "no-mail", "delivery", "original-offline"].contains(
           design)

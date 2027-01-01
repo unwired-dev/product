@@ -261,7 +261,11 @@ struct InvitationCalendarPrompt: View {
   private var row: some View {
     #if os(macOS)
       Picker(selection: $choice.selected) {
-        choices
+        ForEach(accounts, id: \.name) { account in
+          Section(account.name) {
+            ForEach(account.calendars) { Text($0.title).tag($0.id) }
+          }
+        }
       } label: {
         Text(text("calendar")).foregroundStyle(colors.secondary)
       }
@@ -271,8 +275,18 @@ struct InvitationCalendarPrompt: View {
         Text(text("calendar")).font(sheet ? .body : .subheadline)
           .frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
         Menu {
-          Picker(text("calendar"), selection: $choice.selected) { choices }
-            .pickerStyle(.inline).labelsHidden()
+          // A picker in a menu drops the titles of its sections.
+          ForEach(accounts, id: \.name) { account in
+            Section(account.name) {
+              ForEach(account.calendars) { calendar in
+                Toggle(
+                  calendar.title,
+                  isOn: Binding(
+                    get: { choice.selected == calendar.id },
+                    set: { _ in choice.selected = calendar.id }))
+              }
+            }
+          }
         } label: {
           HStack(spacing: 3) {
             Text(chosen)
@@ -292,12 +306,10 @@ struct InvitationCalendarPrompt: View {
   }
 
   /// Two accounts can each have a calendar with the same title.
-  private var choices: some View {
-    let accounts = Dictionary(grouping: choice.calendars, by: \.account)
-    return ForEach(accounts.keys.sorted(), id: \.self) { account in
-      Section(account) {
-        ForEach(accounts[account] ?? []) { Text($0.title).tag($0.id) }
-      }
-    }
+  private var accounts: [(name: String, calendars: [DeviceCalendar])] {
+    let order = KeyPathComparator(\DeviceCalendar.title, comparator: .localizedStandard)
+    return Dictionary(grouping: choice.calendars.sorted(using: order), by: \.account)
+      .sorted(using: KeyPathComparator(\.key, comparator: .localizedStandard))
+      .map { ($0.key, $0.value) }
   }
 }

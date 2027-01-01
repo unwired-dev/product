@@ -1363,6 +1363,7 @@ time and the response address wrap to a second line under a short message. On iP
 Its in-memory mail server takes Accept, never confirms Maybe and refuses Decline.
 With `-DeviceCalendarFixture device` another test allows access in the system's alert, adds the
 invitation to the simulator's own calendar and opens it in Calendar.
+A third refuses access and checks that the card says so and still takes a response.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.
@@ -2110,7 +2111,9 @@ launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
 Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
 whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
 Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
-leave Work without a mailbox and check Manage Profiles. With `UNWIRED_MAC_DESIGN=sign-in`
+leave Work without a mailbox and check Manage Profiles. `UNWIRED_MAC_DESIGN=invitation` opens the
+iPad invitation frames' Gmail mailbox, and `-DeviceCalendarFixture` picks the
+[device calendar's state](../invitation-responses.md#add-to-calendar). With `UNWIRED_MAC_DESIGN=sign-in`
 the iCloud mailbox's server refuses the password, and Email Accounts also lists a refused IMAP and a
 refused Microsoft mailbox. The password form refuses every password. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send

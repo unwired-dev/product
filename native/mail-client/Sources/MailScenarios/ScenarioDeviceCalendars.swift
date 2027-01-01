@@ -5,8 +5,9 @@ import MailDomain
 public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   public enum State: String, Sendable {
     /// `undecided` allows access when asked, and `refused` does not. `readOnly` loses the chosen
-    /// calendar before it adds, and `unsaved` fails the first time.
-    case allowed, undecided, refused, readOnly, unsaved
+    /// calendar before it adds, and `unsaved` fails the first time. `copied` has the sample
+    /// invitation's event already, with the record in `ScenarioInvitationEvents.copied`.
+    case allowed, undecided, refused, readOnly, unsaved, copied
   }
 
   public static let calendars = [
@@ -35,6 +36,12 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       case .undecided, .refused: .undecided
       default: .on
       }
+    if state == .copied {
+      let time = MeetingTime(.distantPast, allDay: false)
+      events[.init(local: "copy", shared: nil)] = (
+        DeviceEvent(title: "", location: nil, start: time, end: nil, timeZone: nil), "work"
+      )
+    }
   }
 
   public func access() -> DeviceCalendarAccess { permission }
@@ -99,6 +106,14 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
   public var refuses = false
 
   public init(_ documents: [String: StoredPreferences] = [:]) { self.documents = documents }
+
+  /// The sample invitation, added from another copy of it.
+  public static let copied = ScenarioInvitationEvents([
+    "copy": (
+      1,
+      #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"event":{"local":"copy"}}]"#
+    )
+  ])
 
   public func invitationEvents() -> [String: StoredPreferences] { documents }
 
