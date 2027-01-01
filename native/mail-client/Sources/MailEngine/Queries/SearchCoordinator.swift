@@ -179,8 +179,9 @@ public actor SearchCoordinator {
   package func withdraw(_ scope: MailboxScope, after failure: MailboxFailure) async {
     if failure == .deviceRevoked {
       _ = await revoke()
-    } else if !closed {
-      observer?.yield(.locked(scope))
+    } else {
+      sources[scope]?.worker.forgetTexts()
+      if !closed { observer?.yield(.locked(scope)) }
     }
   }
 
@@ -596,6 +597,7 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     } catch MailboxFailure.locked {
+      source.worker.forgetTexts()
       // The lock concerns the whole window, also when nobody waits for this message any more.
       if request == token, !closed { observer?.yield(.locked(row.id.thread.scope)) }
       try check(token)

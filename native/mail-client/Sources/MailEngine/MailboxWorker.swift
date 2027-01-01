@@ -573,6 +573,16 @@ public actor MailboxWorker {
     savedTexts.withLock { $0 = ([:], $0.forgotten + 1) }
   }
 
+  /// Any read can be the first to find that this device lost access to the mailbox.
+  func forgettingTextsOnceLocked<Value>(_ read: () async throws -> Value) async throws -> Value {
+    do { return try await read() } catch let error as MailboxFailure
+      where [.locked, .deviceRevoked, .invalidated].contains(error)
+    {
+      forgetTexts()
+      throw error
+    }
+  }
+
   /// Of these messages, the cache holds only the bodies in `saved`. A read that is still running
   /// does not bring back another.
   func keepTexts(of saved: Set<String>, among ids: [String]) {
@@ -720,7 +730,9 @@ public actor MailboxWorker {
     }
     for _ in 0...2 {
       let start = latest.publication
-      let document = try await locally ? mailbox.readLocally() : mailbox.read()
+      let document = try await forgettingTextsOnceLocked {
+        try await locally ? mailbox.readLocally() : mailbox.read()
+      }
       guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
       guard document.revision.number >= latest.revision else { throw MailboxFailure.conflict }
       // Availability can change without a commit. Recheck a read overtaken by reconnect.

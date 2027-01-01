@@ -286,8 +286,9 @@ extension MailboxWorker {
     let (base, state, initial) = try await savedState(view, in: inbox)
     var coverage = initial
     if coverage.dropped && query != nil { throw MailboxFailure.invalidated }
-    // The first list of a search has only the cached views, however long the history is.
-    let first = query != nil && bodies == .none
+    // The first list of a search has only the cached views, however long the history is. Pins leave
+    // out drafts, and only the history knows all of Microsoft's.
+    let first = query != nil && bodies == .none && !(view == .pins && state.isGraph)
     // Without a page limit, count both passes and the changes the list cannot scroll to yet.
     let scan = !first && (query != nil || view == .pins || pages == .max)
     coverage.revision = base.revision.number

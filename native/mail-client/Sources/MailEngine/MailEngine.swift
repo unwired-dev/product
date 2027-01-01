@@ -287,8 +287,10 @@ extension MailboxWorker {
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
-    try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
-      try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
+    try await forgettingTextsOnceLocked {
+      try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
+        try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
+      }
     }
   }
 

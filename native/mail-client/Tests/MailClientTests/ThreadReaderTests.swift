@@ -133,6 +133,13 @@
         workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
       #expect(try await companions(of: "1", in: window) == ["2"])
       await window.close()
+      // The first list of a Pins search leaves out the draft that only the history knows.
+      let worker = MailboxWorker(mailbox: outlook, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      let first = try await worker.saved(
+        .pins, in: inbox, query: SavedQuery("Lisbon"), pins: ["trip"], byConversation: true,
+        bodies: .none)
+      #expect(Set(first.rows.map(\.id.message)) == ["1", "2"])
     }
 
     // A draft keeps its ID when it moves or is sent, and one folder can be from before that.

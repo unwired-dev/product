@@ -1409,6 +1409,13 @@ extension MailboxWorker {
     let locked = try await window.project(.inboxes, query: "timetable")
     #expect(locked.rows.isEmpty && locked.coverage.first?.failure == .locked)
     #expect(worker.texts.isEmpty)
+    // Opening a message can also be what finds the lock.
+    await gmail.lock(false)
+    let row = try #require(try await window.project(.inboxes, query: "timetable").rows.first)
+    #expect(!worker.texts.isEmpty)
+    await gmail.lock(true)
+    await #expect(throws: MailboxFailure.locked) { try await window.reader(row.id) }
+    #expect(worker.texts.isEmpty)
     await window.close()
   }
 
