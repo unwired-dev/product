@@ -2411,6 +2411,7 @@
                       Button(text("onboarding.back"), systemImage: "chevron.left") {
                         signingOut = true
                       }
+                      .topBarGlass()
                     }
                   }.modifier(signOutDialog)
                 }
@@ -3077,7 +3078,7 @@
           }
           ToolbarItem(placement: .topBarLeading) {
             Button(text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
-              .disabled(busy)
+              .topBarGlass().disabled(busy)
           }
           ToolbarItem(placement: .topBarTrailing) {
             confirm.buttonStyle(.glassProminent)

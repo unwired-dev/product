@@ -36,7 +36,7 @@ public actor SearchCoordinator {
     case answered(
       MailboxScope, UUID, Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>)
     case searchAgain, searchMore
-    case pins
+    case pins, openAgain
     // A read of a message found that its mailbox is locked.
     case locked(MailboxScope)
   }
@@ -1093,10 +1093,14 @@ extension SearchCoordinator {
   /// Lists the current Pins without ending the subscription, so the open message stays open.
   package func pinsChanged() { observer?.yield(.pins) }
 
+  /// The person opened the listed view again. An IMAP folder is read each time.
+  package func openAgain() { observer?.yield(.openAgain) }
+
   package func observe(
     _ view: MailboxSelection, pins: @MainActor @Sendable () -> Set<MailboxProjection.PinID>,
     query: String = "",
     initialPages: Int = 0, observeOthers: Bool = false, automatic: Bool = false,
+    openAgain: Bool = false,
     openResult: @MainActor @Sendable () async -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
@@ -1135,6 +1139,7 @@ extension SearchCoordinator {
     }
     try check(token)
     guard !sources.isEmpty || shown.isEmpty else { throw MailboxFailure.unavailable }
+    if openAgain { sink.yield(.openAgain) }
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       if searchesServers {
@@ -1324,6 +1329,11 @@ extension SearchCoordinator {
           reload = Array(sources.keys)
         case .pins:
           reload = Array(sources.keys)
+        case .openAgain:
+          for source in sources.values where source.worker.imap != nil {
+            group.addTask { try? await source.worker.openView(view, in: source.inbox) }
+          }
+          continue
         case .locked(let scope):
           // A locked mailbox keeps nothing, even when it can be read again by now.
           locked = [scope]
