@@ -270,6 +270,70 @@
       }
     }
 
+    // New mail pushes the last picked message off the first page while the command waits.
+    @Test func aMessagePushedOffTheFirstPageChangesWithTheOthers() async throws {
+      let gmail = Gmail(count: 240), worker = await gmail.worker()
+      try await worker.refresh()
+      let model = InboxModel(workers: [worker], readOnOpen: .immediately)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.isEmpty == false }
+      let ids = [try #require(model.selectable.first), try #require(model.selectable.last)]
+      try #require(model.selectable.count < 240)
+      let save = Gate()
+      defer { save.open() }
+      await gmail.duringCommit { try? await save.hold() }
+      model.select(ids[0])
+      await save.entered()
+      model.runSelecting(.selectMessages)
+      for id in ids { model.toggle(id, extending: false) }
+      model.changeSelection(.archive)
+      await gmail.deliver("241", from: "Lena <lena@example.org>", subject: "New")
+      try await worker.refresh()
+      save.open()
+      try await waitUntil {
+        for id in ids where await gmail.state(id.message).contains("INBOX") { return false }
+        return !model.saving && model.canUndo
+      }
+      #expect(!model.selectable.contains(ids[1]))
+      #expect(model.lastSelection?.count == 2 && !model.actionFailed)
+      model.restore()
+      try await waitUntil {
+        for id in ids where await !gmail.state(id.message).contains("INBOX") { return false }
+        return !model.saving
+      }
+    }
+
+    // The command reads saved mail for a message that the search lost, while the other mailbox has
+    // just become readable.
+    @Test func aMailboxUnlockedBeforeTheChangeIsStillFollowed() async throws {
+      let gmails = [Gmail(count: 2), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      await gmails[1].lock(true)
+      let model = InboxModel(workers: workers, readOnOpen: .immediately)
+      let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.count == 2 && model.loadedQuery == "is:unread" }
+      let save = Gate()
+      defer { save.open() }
+      await gmails[0].duringCommit { try? await save.hold() }
+      model.select(model.selectable[0])
+      await save.entered()
+      model.runSelecting(.selectAll)
+      model.changeSelection(.archive)
+      await gmails[1].lock(false)
+      save.open()
+      try await waitUntil { !model.saving && model.lastSelection?.count == 2 }
+      try await waitUntil { model.snapshot?.rows.count == 2 }
+      await gmails[1].deliver("3", from: "Lena <lena@example.org>", subject: "New")
+      try await workers[1].refresh()
+      try await waitUntil { model.snapshot?.rows.count == 3 }
+    }
+
     // The edited search shows a new list, which says what the earlier one changed.
     @Test func anEditedSearchStillSaysHowManyWereMarkedAsRead() async throws {
       let window = try await Window(mailboxes: 1)
@@ -736,6 +800,22 @@
         #expect(vault.saves == (pinned ? 1 : 2))
       }
       #expect(window.announced == ["Pinned 5 Messages", "Unpinned 5 Messages"])
+    }
+
+    @Test func everyPinThatFailsIsANewFailure() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox
+      let vault = Pins(try #require(inbox.model.snapshot?.rows.first).pin.scope.account)
+      inbox.collections = MailCollections(vault, profile: "personal", workers: [])
+      await inbox.refreshCollections()
+      for _ in 1...2 {
+        let last = inbox.model.failure
+        window.pickAll(.pin)
+        try await waitUntil { inbox.model.failure.isNew(since: last) && inbox.allows(.pin) }
+        #expect(!inbox.model.failure.isNew(since: inbox.model.failure))
+      }
+      #expect(vault.saves == 0 && window.announced.isEmpty)
     }
 
     @Test func aPinThatWaitedLeavesALaterSelectionOfTheSameMessages() async throws {

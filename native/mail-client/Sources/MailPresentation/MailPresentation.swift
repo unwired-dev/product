@@ -76,6 +76,8 @@ import Observation
     var rejected = Set<MailboxScope?>()
     /// Tells a new refusal from the one its mailbox already reports.
     private(set) var reports = 0
+    /// Counts the commands that failed, also while an earlier failure still shows.
+    fileprivate(set) var refusals = 0
     /// The star changes that a provider refused. An alert names them, because no list shows them.
     var refusedStars = [RefusedStar]()
 
@@ -233,7 +235,24 @@ import Observation
   /// Whether to say that mail moved or left Trash or Spam, or that its star changed. Without an
   /// Undo, the toast leaves on its own.
   var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
-  func actionRefused() { failures.insert(nil) }
+  func actionRefused() {
+    failures.insert(nil)
+    notices.refusals += 1
+  }
+
+  /// What VoiceOver hears of: a first failure, or another failed command while one still shows.
+  struct Failure: Equatable {
+    let notices: ObjectIdentifier
+    let shown: Bool
+    let refusals: Int
+    func isNew(since last: Self) -> Bool {
+      shown && (!last.shown || (notices == last.notices && refusals != last.refusals))
+    }
+  }
+  var failure: Failure {
+    .init(notices: ObjectIdentifier(notices), shown: otherFailure, refusals: notices.refusals)
+  }
+
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
@@ -1319,10 +1338,7 @@ import Observation
       let rows = changing(action), unread = rows.contains(where: \.message.unread)
       // A message can show as read while its automatic read can still be refused.
       let picked = chosen, view = opened ?? .inboxes, command = Command()
-      let report: @Sendable (MailboxScope) -> Void = { [reject] scope in
-        Task { @MainActor in command.refused = true }
-        reject(scope)
-      }
+      let report = reject(command)
       selecting = nil
       apply(
         action, unread: unread,
@@ -1354,7 +1370,7 @@ import Observation
 
   func move(_ id: MailboxProjection.ID, to target: SearchCoordinator.MoveTarget) {
     guard canChange, snapshot?.row(id) != nil else { return }
-    let report = reject
+    let report = reject(Command())
     apply(.move(target.folder), to: id, preview: { $0.removing(id) }) { window in
       try await window.move(id, to: target, report: { report(id.thread.scope) })
     }
@@ -1362,13 +1378,20 @@ import Observation
 
   func restore() {
     guard canUndo else { return }
-    let report = reject
+    let report = reject(Command())
     apply { try await $0.undo(report: report) }
   }
 
   /// Tells this window that a mailbox refused a change, whichever list it shows by then.
-  private var reject: @Sendable (MailboxScope) -> Void {
-    { [weak notices] scope in Task { @MainActor in notices?.reject(scope) } }
+  private func reject(_ command: Command) -> @Sendable (MailboxScope) -> Void {
+    { [weak notices] scope in
+      Task { @MainActor in
+        // A provider can refuse several messages of one command.
+        if !command.refused { notices?.refusals += 1 }
+        command.refused = true
+        notices?.reject(scope)
+      }
+    }
   }
 
   private func apply(
@@ -1484,6 +1507,7 @@ import Observation
 
   /// Once the list that asked is gone, the scene reports what failed.
   private func report(_ failed: [MailboxScope?], from window: SearchCoordinator) {
+    if !failed.isEmpty { notices.refusals += 1 }
     if self.window === window {
       failures.formUnion(failed)
     } else {

@@ -849,6 +849,8 @@ public actor SearchCoordinator {
     let unread: Set<MailboxProjection.ID>
     /// The messages still to change.
     var left: [MailboxProjection.Row]
+    /// What to change instead of the listed rows, in a mailbox whose list has lost one of them.
+    var copies = [MailboxProjection.ID: MailboxProjection.Row]()
     var total = Outcome()
     var change: UUID?
     var receipts = [MailboxScope: WindowUndo.Receipt]()
@@ -934,7 +936,8 @@ public actor SearchCoordinator {
         selection = []
         if batch.change == nil { batch.change = await latest.begin() }
         var (part, saved) = try await organize(
-          batch.action, kind, selected, together: true, report: report)
+          batch.action, kind, selected.map { batch.copies[$0.id] ?? $0 }, together: true,
+          report: report)
         for scope in parts.keys where ready[scope] == nil { part.failures[scope] = .invalidated }
         batch.total.changed += part.changed
         batch.total.saved += part.saved
@@ -955,31 +958,46 @@ public actor SearchCoordinator {
   }
 
   /// A search can lose a picked message that its view still has, as `is:unread` does once the
-  /// message is read. The change then follows the saved copy, as for one message.
+  /// message is read. The change then follows the saved copy, as for one message. The mailbox takes
+  /// rows of one revision only, so its other messages follow their saved copies too.
   private func holdUnlisted(_ batch: inout Batch) async throws {
-    let unlisted = batch.left.filter { savedRow($0.id) == nil }
-    guard !unlisted.isEmpty, !closed else { return }
-    var saved = MailboxProjection(), failure: MailboxFailure?, attempts = 0
-    repeat {
-      attempts += 1
-      do {
-        saved = try await savedMail(view, pins: Set(unlisted.map(\.pin)))
-        failure = nil
-      } catch MailboxFailure.deviceRevoked {
-        throw MailboxFailure.deviceRevoked
-      } catch { failure = error as? MailboxFailure ?? .unavailable }
+    batch.copies = [:]
+    guard !closed else { return }
+    let listed = Set(current.rows.map(\.id))
+    let parts = Dictionary(grouping: batch.left, by: \.id.thread.scope)
+    for (scope, rows) in parts where !rows.allSatisfy({ listed.contains($0.id) }) {
+      var saved: MailboxProjection?, attempts = 0
+      var failure = current.coverage.first { $0.scope == scope }?.failure ?? .unavailable
+      // Only the list's observer opens a mailbox, because it also follows its changes.
+      while let source = sources[scope], saved == nil, attempts < 4 {
+        attempts += 1
+        do {
+          saved = try await localMail(
+            view, source: source, filter: nil, pins: Set(rows.map(\.pin)), token: request,
+            pages: .max)
+        } catch MailboxFailure.deviceRevoked {
+          throw await revoke()
+        } catch {
+          failure = error as? MailboxFailure ?? .unavailable
+          if failure != .conflict { break }
+        }
+      }
       guard !closed else { return }
-    } while failure == .conflict && attempts < 4
-    for asked in unlisted where savedRow(asked.id) == nil {
-      let scope = asked.id.thread.scope
-      if let row = saved.row(asked.id) {
-        current.held.append(row)
-      } else if let failure {
-        batch.missed[scope] = failure
-      } else if let status = saved.coverage.first(where: { $0.scope == scope }) {
-        // A mailbox or page that could not be read says nothing about its messages.
-        batch.missed[scope] =
-          status.failure ?? (status.failedFolders.isEmpty ? batch.missed[scope] : .unavailable)
+      for asked in rows {
+        if let row = saved?.row(asked.id) {
+          batch.copies[asked.id] = row
+          if savedRow(asked.id) == nil { current.held.append(row) }
+        } else if savedRow(asked.id) == nil {
+          // A mailbox or page that could not be read says nothing about its messages.
+          let status = saved?.coverage.first
+          if saved == nil {
+            batch.missed[scope] = failure
+          } else if let failure = status?.failure {
+            batch.missed[scope] = failure
+          } else if status?.failedFolders.isEmpty == false {
+            batch.missed[scope] = .unavailable
+          }
+        }
       }
     }
   }
