@@ -204,7 +204,7 @@ Write SwiftUI views by the [SwiftUI conventions](swiftui.md).
 
 ## Warnings fail the build
 
-Both packages treat every warning as an error (`treatAllWarnings` in each
+All three packages treat every warning as an error (`treatAllWarnings` in each
 manifest), and so do the pilot app targets (`SWIFT_TREAT_WARNINGS_AS_ERRORS`).
 Fix the cause.
 
