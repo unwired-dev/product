@@ -230,20 +230,19 @@ extension RegistrationStore {
     _ connection: MailboxConnection, _ product: ProductRegistrationReceipt, topic: String
   ) async throws -> (Verification, Double) {
     guard connection.receipt.mailProvider == .gmail else { throw RegistrationError.unavailable }
-    let gmail = try await provider.refresh(connection.credential)
-    guard gmail.subject == connection.receipt.subject else {
-      throw RegistrationError.invalidIdentity
-    }
+    let gmail = try await renewedGoogle(
+      connection.id, credential: connection.credential, subject: connection.receipt.subject)
     let relayConnection = Self.relayConnection(
       account: product.productAccountId, subject: gmail.subject)
     let _: Ignored = try await relay(
       .action, "pushRelay:registerGmailConnection",
       ["gmailIdentityToken": gmail.idToken, "opaqueConnectionId": relayConnection], product)
-    let (status, data) = try await provider.gmail(
-      gmail, url: Self.watchURL,
-      body: try JSONSerialization.data(withJSONObject: [
-        "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
-      ]))
+    let body = try JSONSerialization.data(withJSONObject: [
+      "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
+    ])
+    // A 403 can also refuse only the topic.
+    let (status, data) = try await mailReply(connection.id, refuses: { status, _ in status == 401 })
+    { try await provider.gmail(gmail, url: Self.watchURL, body: body) }
     guard status == 200, let watch = try? JSONDecoder().decode(Watch.self, from: data),
       let expiration = Double(watch.expiration)
     else { throw RegistrationError.unavailable }
@@ -274,12 +273,11 @@ extension RegistrationStore {
       $0.pushVerified = false
     }
     try save(next)
-    let gmail = try await provider.refresh(connection.credential)
-    guard gmail.subject == connection.receipt.subject else {
-      throw RegistrationError.invalidIdentity
+    let gmail = try await renewedGoogle(
+      connection.id, credential: connection.credential, subject: connection.receipt.subject)
+    let (status, _) = try await mailReply(connection.id, refuses: { status, _ in status == 401 }) {
+      try await provider.gmail(gmail, url: Self.stopURL, body: Data())
     }
-    let (status, _) = try await provider.gmail(
-      gmail, url: Self.stopURL, body: Data())
     guard (200..<300).contains(status) else { throw RegistrationError.unavailable }
   }
 

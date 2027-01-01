@@ -457,7 +457,9 @@ extension RegistrationStore {
     }
     let identity: GoogleRegistrationIdentity
     do {
-      identity = try await outside(gate) { try await self.provider.refresh(credential) }
+      identity = try await outside(gate) {
+        try await self.renewedGoogle(id, credential: credential, subject: mailbox.subject)
+      }
     } catch is CancellationError {
       throw CancellationError()
     } catch  where !current() {
@@ -471,7 +473,6 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     try Task.checkCancellation()
-    guard identity.subject == mailbox.subject else { throw refused(id) }
     guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep a renewed access token unless the connection changed while it was renewed.
     if identity.credential != credential, var latest = try load(),
@@ -495,10 +496,17 @@ extension RegistrationStore {
     }
     do {
       let request = {
-        try await GmailTransport.$progress.withValue(progress) {
-          try await GmailTransport.$source.withValue(source) {
-            try await self.provider.gmail(
-              identity, url: url, body: body, contentType: contentType, method: method)
+        try await self.mailReply(
+          id,
+          refuses: { status, data in
+            status == 401 || (status == 403 && !(data.map(GmailTransport.usageLimited) ?? false))
+          }
+        ) {
+          try await GmailTransport.$progress.withValue(progress) {
+            try await GmailTransport.$source.withValue(source) {
+              try await self.provider.gmail(
+                identity, url: url, body: body, contentType: contentType, method: method)
+            }
           }
         }
       }
@@ -518,9 +526,6 @@ extension RegistrationStore {
       throw PrivateInboxError.mailboxInvalidated
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
-    }
-    if status == 401 || (status == 403 && !GmailTransport.usageLimited(data)) {
-      loseAccess(to: id)
     }
     guard sending || current() else { throw PrivateInboxError.mailboxInvalidated }
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]
@@ -951,6 +956,8 @@ enum GmailTransport {
   // Given while a message's original source is read, takes a successful answer as it arrives. The
   // body returned with it is then empty.
   @TaskLocal static var source: GmailSource?
+  // Hears the status of an answer whose text did not arrive in full.
+  @TaskLocal static var cutOff: (@MainActor @Sendable (Int) -> Void)?
 
   static func send(
     token: String?, url: URL, body: Data?, session: URLSession,
@@ -1085,19 +1092,24 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
     let receiver = BoundedResponse(limit: limit, progress: progress, source: source)
     let task = session.dataTask(with: request)
     task.delegate = receiver
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        // No suspension between checking permission and starting this task.
-        if permitted?() == false {
-          task.cancel()
-          continuation.resume(throwing: SubmissionDenied())
-          return
+    do {
+      return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          // No suspension between checking permission and starting this task.
+          if permitted?() == false {
+            task.cancel()
+            continuation.resume(throwing: SubmissionDenied())
+            return
+          }
+          receiver.start(continuation)
+          task.resume()
         }
-        receiver.start(continuation)
-        task.resume()
+      } onCancel: {
+        task.cancel()
       }
-    } onCancel: {
-      task.cancel()
+    } catch {
+      if let status = receiver.lock.withLock({ receiver.status }) { GmailTransport.cutOff?(status) }
+      throw error
     }
   }
 

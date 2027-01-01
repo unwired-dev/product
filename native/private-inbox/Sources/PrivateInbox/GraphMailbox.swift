@@ -456,7 +456,9 @@ extension RegistrationStore {
     let microsoft = try microsoftProvider()
     let identity: MicrosoftMailIdentity
     do {
-      identity = try await outside(gate) { try await microsoft.refresh(credential) }
+      identity = try await outside(gate) {
+        try await self.asking(id) { try await microsoft.refresh(credential) }
+      }
     } catch is CancellationError {
       throw CancellationError()
     } catch  where !current() {
@@ -489,11 +491,19 @@ extension RegistrationStore {
     let allowed: @MainActor @Sendable () -> Bool = { [self] in
       current() && permitted() && (!sending || deliveryAllowed())
     }
+    // A 403 for anything but mail, such as the categories or an import, refuses only that.
+    let mail =
+      url.path.range(
+        of: #"^/v1\.0/me/(mail[Ff]olders|messages)\b"#, options: .regularExpression) != nil
     do {
       let request = {
-        try await GmailTransport.$progress.withValue(progress) {
-          try await microsoft.graph(
-            identity, url: url, method: method, body: body, contentType: contentType)
+        try await self.mailReply(
+          id, refuses: { status, _ in status == 401 || (status == 403 && mail) }
+        ) {
+          try await GmailTransport.$progress.withValue(progress) {
+            try await microsoft.graph(
+              identity, url: url, method: method, body: body, contentType: contentType)
+          }
         }
       }
       if body != nil {
@@ -513,11 +523,6 @@ extension RegistrationStore {
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
     }
-    // A 403 for anything but mail, such as the categories or an import, refuses only that.
-    let mail =
-      url.path.range(
-        of: #"^/v1\.0/me/(mail[Ff]olders|messages)\b"#, options: .regularExpression) != nil
-    if status == 401 || (status == 403 && mail) { loseAccess(to: id) }
     guard sending || current() else { throw PrivateInboxError.mailboxInvalidated }
     if raw { return ["status": status, "data": data] }
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]

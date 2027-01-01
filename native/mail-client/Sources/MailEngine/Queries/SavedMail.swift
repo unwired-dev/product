@@ -548,10 +548,11 @@ extension MailboxWorker {
   ) async throws -> Set<String> {
     let ended = textReadsEnded
     var failed = Set<String>()
-    while ended == textReadsEnded,
-      ids.contains(where: { isUnread($0, retrying: retrying.subtracting(failed)) })
-    {
-      failed.formUnion(try await readTexts(ids, retrying: retrying.subtracting(failed)))
+    var retrying = retrying
+    while ended == textReadsEnded, ids.contains(where: { isUnread($0, retrying: retrying) }) {
+      let unreadable = try await readTexts(ids, retrying: retrying)
+      failed.formUnion(unreadable)
+      retrying.subtract(unreadable)
     }
     return failed
   }

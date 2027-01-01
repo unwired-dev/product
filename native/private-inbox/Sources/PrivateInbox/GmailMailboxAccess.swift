@@ -121,8 +121,9 @@ public struct MailboxSnapshot: Sendable {
   /// Private Sync can give the connection to another Profile while a change has released the gate.
   private func owned() -> Bool { (try? validate()) != nil }
 
+  /// A closed IMAP session also counts as invalidated, which tells nothing of the access.
   private func perform<Value>(
-    preflight: Bool, _ work: () async throws -> Value
+    preflight: Bool, inSession: Bool = false, _ work: () async throws -> Value
   ) async throws -> Value {
     do {
       return try await gate.perform {
@@ -138,8 +139,8 @@ public struct MailboxSnapshot: Sendable {
         return value
       }
     } catch {
+      if !inSession { store.loseAccess(to: connection, after: error) }
       // The purge may have failed, or another operation may have learned of the removal first.
-      // Tells the searches when it failed for want of access, and not because a session closed.
       _ = owned()
       if store.removedDevice == owner.device { throw AuthorizationFailure.deviceRevoked }
       guard case RegistrationError.gmailUnavailable = error else { throw error }
@@ -374,7 +375,6 @@ public struct MailboxSnapshot: Sendable {
         struct Profile: Decodable { let emailAddress: String }
         let profile = try JSONDecoder().decode(Profile.self, from: Data(body.utf8))
         guard profile.emailAddress.lowercased() == owner.address.lowercased() else {
-          store.loseAccess(to: connection)
           throw PrivateInboxError.mailboxInvalidated
         }
       }
@@ -605,7 +605,7 @@ extension GmailMailboxAccess {
     guard isIMAP else { throw PrivateInboxError.mailboxInvalidated }
     var opened: String?
     do {
-      return try await perform(preflight: false) {
+      return try await perform(preflight: false, inSession: true) {
         let data = try await withTaskCancellationHandler {
           try await gate.released {
             let value = try await command(request, session: session)

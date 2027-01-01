@@ -100,11 +100,11 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   }
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
     refreshed.append(credential)
-    if let refreshFailure { throw refreshFailure }
-    refreshes += 1
     let pause = beforeRefresh
     beforeRefresh = nil
     await pause?()
+    if let refreshFailure { throw refreshFailure }
+    refreshes += 1
     return identity()
   }
   func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt {

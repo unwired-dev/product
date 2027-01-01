@@ -800,11 +800,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let grant: MailboxGrant
     switch connection.receipt.mailProvider {
     case .gmail:
-      let gmail = try await provider.refresh(connection.credential)
-      guard gmail.subject == connection.receipt.subject else {
-        throw RegistrationError.invalidIdentity
-      }
-      grant = .google(gmail)
+      grant = .google(
+        try await renewedGoogle(
+          id, credential: connection.credential, subject: connection.receipt.subject))
     case .microsoftGraph:
       grant = .microsoft(try await microsoftProvider().refresh(connection.credential))
     // An IMAP password is no token; it never reaches Google or Microsoft.
@@ -921,9 +919,12 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func confirmMailbox(_ id: String) throws {
     let (grant, receipt) = try verifiedAuthorization()
     var saved = try saved()
-    guard MailboxConnection.id(receipt) == id, saved.connection(id) != nil else {
+    guard MailboxConnection.id(receipt) == id else {
+      // The grant belongs to another account now.
+      loseAccess(to: id)
       throw RegistrationError.unavailable
     }
+    guard saved.connection(id) != nil else { throw RegistrationError.unavailable }
     saved.update(id) {
       $0.credential = grant.credential
       $0.receipt = receipt
@@ -1001,6 +1002,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A connection that did not verify: open from its cache only, waiting for Gmail authorization
   // again, or unverified while it already waits.
   func markMailbox(_ id: String, access: String) throws {
+    // Also when the device fails to save it.
+    if access != "cached" { loseAccess(to: id) }
     switch access {
     case "cached": cacheOnlyMailboxes.insert(id)
     case "unverified": break
@@ -1013,7 +1016,6 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     default: throw RegistrationError.unavailable
     }
     verifiedMailboxes.remove(id)
-    if access != "cached" { loseAccess(to: id) }
   }
 
   // Why the latest mailbox authorization ended without a usable mailbox.

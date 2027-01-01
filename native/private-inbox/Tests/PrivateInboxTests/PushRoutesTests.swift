@@ -393,8 +393,10 @@ extension PrivateInboxTests {
     let credential = try #require(saved.connection(id)?.credential)
     saved.update(id) { $0.credential = google.value("synthetic-other-subject").credential }
     try store.save(saved)
+    let losses = LossCount(store.accessLosses(of: id))
     try await store.stopMailboxWatches()
     #expect(google.gmailRequests.isEmpty)
+    #expect(losses.count > 0)
     saved = try store.saved()
     saved.update(id) { $0.credential = credential }
     try store.save(saved)

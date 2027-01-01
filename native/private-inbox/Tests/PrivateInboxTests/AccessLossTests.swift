@@ -23,6 +23,7 @@ extension PrivateInboxTests {
     let microsoft = SyntheticMicrosoftMailProvider()
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let store: RegistrationStore
+    let gate = RegistrationOperationGate()
     let gmail: GmailMailboxAccess
     let outlook: GmailMailboxAccess
     let gmailLosses: LossCount
@@ -54,7 +55,6 @@ extension PrivateInboxTests {
       try await store.retryMailboxCleanup()
       try store.storeMailbox()
       let account = try store.mailboxAccount(id).productAccountId
-      let gate = RegistrationOperationGate()
       gmail = try GmailMailboxAccess(
         store: store, gate: gate, account: account,
         connection: MailboxConnection.id(subject: google.subject))
@@ -160,6 +160,119 @@ extension PrivateInboxTests {
     #expect(mailboxes.gmailLosses.count > 0 && mailboxes.outlookLosses.count == 0)
   }
 
+  // Google can name another account's addresses for the grant, and the saved mail can be another's.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func mailOfAnotherAddressTellsOnlyItsMailbox() async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let gmail = mailboxes.gmail
+    mailboxes.google.gmailResponse = (
+      200, Data(#"{"sendAs":[{"sendAsEmail":"other@example.org","isPrimary":true}]}"#.utf8)
+    )
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await gmail.acceptedAliases()
+    }
+    #expect(mailboxes.gmailLosses.count > 0)
+    _ = try #require(mailboxes.store.mailCache).commitMailbox(
+      connection: gmail.connection, address: "other@example.org", subject: "other",
+      expectedRevision: 0, document: "{}")
+    for work in [LocalWork.read, .exportSnapshot, .commit] {
+      let before = mailboxes.gmailLosses.count
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) { try await work(gmail) }
+      #expect(mailboxes.gmailLosses.count > before, "\(work)")
+    }
+    #expect(mailboxes.outlookLosses.count == 0)
+  }
+
+  // The outbox and each launch verify the grant apart from any mail request.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func aGrantThatDoesNotVerifyTellsOnlyItsMailbox() async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let (gmail, outlook) = (mailboxes.gmail.connection, mailboxes.outlook.connection)
+    let vault = SessionVault(mailboxes.store)
+    mailboxes.google.scopes = []
+    await #expect(throws: RegistrationError.declined) { try await vault.verify(gmail) }
+    #expect(mailboxes.gmailLosses.count > 0 && mailboxes.outlookLosses.count == 0)
+    let before = mailboxes.gmailLosses.count
+    mailboxes.microsoft.subject = "another-account"
+    await #expect(throws: RegistrationError.unavailable) { try await vault.verify(outlook) }
+    #expect(mailboxes.outlookLosses.count > 0 && mailboxes.gmailLosses.count == before)
+    // The refusal counts even when the device cannot save it.
+    mailboxes.keychain.failNextUpdate()
+    #expect(throws: (any Error).self) { try vault.mark(gmail, cached: false, refused: true) }
+    #expect(mailboxes.gmailLosses.count > before)
+  }
+
+  // The status of an answer arrives before its text, which a closed reader or a lost connection
+  // can cut off. The provider then hears only an error.
+  @Test(.timeLimit(.minutes(1)), arguments: [200, 401, 403], [false, true])
+  @MainActor func aRefusalWhoseTextIsCutOffTellsOnlyItsMailbox(
+    status: Int, oversized: Bool
+  ) async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [CutOffHTTP.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let request: () async -> Void = {
+      await #expect(throws: GmailRequestInterrupted.self) {
+        _ = try await GmailTransport.send(
+          token: nil, url: URL(string: "https://example.invalid/\(status)")!, body: nil,
+          session: session, limit: oversized ? 1 : 2)
+      }
+    }
+    mailboxes.google.beforeGmail = request
+    mailboxes.google.gmailFailure = GmailRequestInterrupted()
+    _ = try? await mailboxes.gmail.source(id: "1")
+    #expect((mailboxes.gmailLosses.count > 0) == (status != 200))
+    #expect(mailboxes.outlookLosses.count == 0)
+    let before = mailboxes.gmailLosses.count
+    mailboxes.microsoft.duringGraph = request
+    mailboxes.microsoft.graphReply = { _, _, _ in throw GmailRequestInterrupted() }
+    _ = try? await mailboxes.outlook.source(id: "1")
+    #expect((mailboxes.outlookLosses.count > 0) == (status != 200))
+    #expect(mailboxes.gmailLosses.count == before)
+  }
+
+  // A sign-in holds the registration for as long as the person leaves it open.
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
+  @MainActor func aRefusalWaitsForNoOpenSignIn(microsoft: Bool, renewing: Bool) async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let gate = mailboxes.gate
+    let held = AsyncStream<Void>.makeStream(), dismissed = AsyncStream<Void>.makeStream()
+    let signIn: () async -> Void = {
+      Task {
+        await gate.perform {
+          held.continuation.yield()
+          for await _ in dismissed.stream { break }
+        }
+      }
+      for await _ in held.stream { break }
+    }
+    if renewing {
+      mailboxes.google.beforeRefresh = signIn
+      mailboxes.google.refreshFailure = RegistrationError.gmailUnavailable
+      mailboxes.microsoft.beforeRefresh = signIn
+      mailboxes.microsoft.refreshFailure = RegistrationError.gmailUnavailable
+    } else {
+      mailboxes.google.beforeGmail = signIn
+      mailboxes.google.gmailResponse = (401, Data())
+      mailboxes.microsoft.duringGraph = signIn
+      mailboxes.microsoft.graphReply = { _, _, _ in (401, Data()) }
+    }
+    let (mailbox, losses) =
+      microsoft
+      ? (mailboxes.outlook, mailboxes.outlookLosses) : (mailboxes.gmail, mailboxes.gmailLosses)
+    let request = Task { try await mailbox.source(id: "1") }
+    while gate.waiting.isEmpty { await Task.yield() }
+    #expect(losses.count > 0)
+    dismissed.continuation.yield()
+    _ = try? await request.value
+  }
+
   // A reader that closed meanwhile does not hide the answer.
   @Test(.timeLimit(.minutes(1)), arguments: [401, 403], [false, true])
   @MainActor func aMicrosoftReplyThatRefusesAccessTellsOnlyItsMailbox(
@@ -207,4 +320,21 @@ extension PrivateInboxTests {
     _ = try? await mailboxes.outlook.source(id: "1")
     #expect(mailboxes.outlookLosses.count > 0 && mailboxes.gmailLosses.count == before)
   }
+}
+
+/// Answers with the status that the URL names and one byte more than a limit of 1, and then loses
+/// the connection. Without a type, URLSession holds the answer back to guess one from its text.
+private final class CutOffHTTP: URLProtocol, @unchecked Sendable {
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let response = HTTPURLResponse(
+      url: request.url!, statusCode: Int(request.url!.lastPathComponent)!,
+      httpVersion: "HTTP/1.1",
+      headerFields: ["Content-Type": "application/json", "Content-Length": "2"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data([1, 2]))
+    client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+  }
+  override func stopLoading() {}
 }

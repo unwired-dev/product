@@ -249,10 +249,12 @@ import Foundation
     guard let connection = try store.saved().connection(id) else {
       throw RegistrationError.unavailable
     }
-    if connection.receipt.mailProvider == .imap { return try await store.verifyImap(id) }
-    _ = try await store.refreshMailbox(id)
-    try await verifyGrant(connection.receipt.mailProvider)
-    try store.confirmMailbox(id)
+    try await store.asking(id) {
+      if connection.receipt.mailProvider == .imap { return try await store.verifyImap(id) }
+      _ = try await store.refreshMailbox(id)
+      try await verifyGrant(connection.receipt.mailProvider)
+      try store.confirmMailbox(id)
+    }
   }
 
   public func mark(_ id: String, cached: Bool, refused: Bool) throws {

@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 
 /// Hears at once when any operation finds that this device has no access to a connection's mail,
@@ -40,9 +41,55 @@ extension RegistrationStore {
     case PrivateInboxError.locked, GmailMailboxAccess.AuthorizationFailure.deviceRevoked:
       loseAccess()
     case PrivateInboxError.mailboxInvalidated, RegistrationError.gmailUnavailable,
+      RegistrationError.declined, RegistrationError.invalidIdentity, ImapFailure.authentication,
       GmailMailboxAccess.AuthorizationFailure.grantRefused:
       if let connection { loseAccess(to: connection) }
-    default: break
+    default:
+      // Google refused to renew the grant.
+      if let connection, (error as NSError).domain == "org.openid.appauth.oauth_token" {
+        loseAccess(to: connection)
+      }
+    }
+  }
+
+  /// Asks the connection's provider, and tells of a refusal at once: the caller can then wait for the
+  /// gate for as long as a sign-in stays open. A refusal counts even when a closed reader or the
+  /// connection cuts its text off. The token endpoint refuses a grant with 400.
+  func asking<Value>(
+    _ connection: String,
+    cutOff refuses: @escaping @Sendable (Int) -> Bool = { [400, 401, 403].contains($0) },
+    _ work: () async throws -> Value
+  ) async throws -> Value {
+    do {
+      return try await GmailTransport.$cutOff.withValue({ [weak self] status in
+        if refuses(status) { self?.loseAccess(to: connection) }
+      }) { try await work() }
+    } catch {
+      loseAccess(to: connection, after: error)
+      throw error
+    }
+  }
+
+  /// Another account's grant is a refusal too.
+  func renewedGoogle(
+    _ connection: String, credential: Data, subject: String
+  ) async throws -> GoogleRegistrationIdentity {
+    try await asking(connection) {
+      let identity = try await provider.refresh(credential)
+      guard identity.subject == subject else { throw RegistrationError.invalidIdentity }
+      return identity
+    }
+  }
+
+  /// One request for mail. `refuses` gets no text when the answer was cut off.
+  func mailReply(
+    _ connection: String, refuses: @escaping @Sendable (Int, Data?) -> Bool,
+    _ request: () async throws -> (Int, Data)
+  ) async throws -> (Int, Data) {
+    try await asking(connection, cutOff: { refuses($0, nil) }) {
+      let (status, data) = try await request()
+      if refuses(status, data) { loseAccess(to: connection) }
+      return (status, data)
     }
   }
 

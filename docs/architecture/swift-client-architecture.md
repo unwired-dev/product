@@ -734,9 +734,12 @@ first to find that this device has no access: each checks that first, and the pr
 it. The private-inbox package tells of it where it finds it
 ([`AccessLosses`](../../native/private-inbox/Sources/PrivateInbox/AccessLosses.swift)), also when
 the operation was cancelled or its caller learns only that it failed, and the worker then drops the
-text. A caller must not do so itself. A lock or a removed device concerns every mailbox, and a
-provider's refusal only its own. A refusal of Microsoft's categories or import is not one. An open
-search of a mailbox that stays can read the text again.
+text. Each request to a provider goes through `asking` or `mailReply`, which tell of a refusal before
+the request waits for the registration gate, because a sign-in can hold that for as long as it stays
+open, and from the status alone when the answer's text is cut off. A caller must not drop the text
+itself. A lock or a removed device concerns every mailbox, and a provider's refusal only its own. A
+refusal of Microsoft's categories or import is not one. An open search of a mailbox that stays can
+read the text again.
 `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app right after. The
 text of a body that the cache no longer holds goes with the next search, and at once when the
 person clears the downloads (`downloadsCleared`). All mailboxes share the cache's
