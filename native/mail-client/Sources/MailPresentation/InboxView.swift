@@ -435,56 +435,60 @@ struct MailWindow<Document: View, Settings: View>: View {
         #endif
       } else {
         #if os(iOS)
-          GeometryReader { bounds in
-            if bounds.size.width < threeColumnWidth || type.isAccessibilitySize {
-              // A three-column split overlays the reader in portrait. Keep both mail panes visible.
-              let listWidth = min(391, bounds.size.width * 0.47)
-              HStack(spacing: 0) {
-                NavigationStack {
-                  ZStack {
-                    if let mobile, mobile.showsMailboxes {
-                      MobileSidebar(scene: mobile) {
-                        withAnimation { mobile.showsMailboxes = false }
+          if let mobile, mobile.showsCalendar, let page = mobile.calendar {
+            calendar(page, in: mobile)
+          } else {
+            GeometryReader { bounds in
+              if bounds.size.width < threeColumnWidth || type.isAccessibilitySize {
+                // A three-column split overlays the reader in portrait. Keep both mail panes visible.
+                let listWidth = min(391, bounds.size.width * 0.47)
+                HStack(spacing: 0) {
+                  NavigationStack {
+                    ZStack {
+                      if let mobile, mobile.showsMailboxes {
+                        MobileSidebar(scene: mobile) {
+                          withAnimation { mobile.showsMailboxes = false }
+                        }
+                        .sidebarPanel(scale: scale)
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                        .zIndex(1)
+                      } else {
+                        list(narrow: true)
                       }
-                      .sidebarPanel(scale: scale)
-                      .transition(reduceMotion ? .opacity : .move(edge: .leading))
-                      .zIndex(1)
-                    } else {
-                      list(narrow: true)
+                    }
+                    .animation(
+                      .search(opening: mobile?.searching == true), value: mobile?.searching
+                    )
+                    .toolbarVisibility(.hidden, for: .navigationBar)
+                  }
+                  .frame(width: listWidth)
+                  // The search bar keeps clear of Mailboxes, as beside three columns.
+                  .onChange(of: mobile?.showsMailboxes == true ? listWidth + 1 : 0, initial: true) {
+                    let width = $1
+                    // Opening Search closes Mailboxes, and the field grows on one curve.
+                    withAnimation(mobile?.searching == true ? .search(opening: true) : .default) {
+                      mobile?.sidebarWidth = width
                     }
                   }
-                  .animation(
-                    .search(opening: mobile?.searching == true), value: mobile?.searching
-                  )
-                  .toolbarVisibility(.hidden, for: .navigationBar)
+                  colors.rule.frame(width: 1).ignoresSafeArea(edges: .bottom)
+                  NavigationStack { detail(narrow: true) }
+                    .onGeometryChange(for: CGFloat.self) {
+                      $0.size.width
+                    } action: {
+                      mobile?.readerWidth = $0
+                    }
                 }
-                .frame(width: listWidth)
-                // The search bar keeps clear of Mailboxes, as beside three columns.
-                .onChange(of: mobile?.showsMailboxes == true ? listWidth + 1 : 0, initial: true) {
-                  let width = $1
-                  // Opening Search closes Mailboxes, and the field grows on one curve.
-                  withAnimation(mobile?.searching == true ? .search(opening: true) : .default) {
-                    mobile?.sidebarWidth = width
-                  }
+                .background(colors.content.ignoresSafeArea())
+                // Not on disappearance: a replaced window disappears after its successor is measured.
+                .onAppear {
+                  // Each rotation starts with the list beside the reader.
+                  mobile?.showsMailboxes = false
+                  // The columns return with a rotation. The system can otherwise leave only the reader.
+                  visibility = .all
                 }
-                colors.rule.frame(width: 1).ignoresSafeArea(edges: .bottom)
-                NavigationStack { detail(narrow: true) }
-                  .onGeometryChange(for: CGFloat.self) {
-                    $0.size.width
-                  } action: {
-                    mobile?.readerWidth = $0
-                  }
+              } else {
+                columns.onAppear { mobile?.showsMailboxes = false }
               }
-              .background(colors.content.ignoresSafeArea())
-              // Not on disappearance: a replaced window disappears after its successor is measured.
-              .onAppear {
-                // Each rotation starts with the list beside the reader.
-                mobile?.showsMailboxes = false
-                // The columns return with a rotation. The system can otherwise leave only the reader.
-                visibility = .all
-              }
-            } else {
-              columns.onAppear { mobile?.showsMailboxes = false }
             }
           }
         #else
@@ -536,12 +540,40 @@ struct MailWindow<Document: View, Settings: View>: View {
             PushedPage {
               switch page {
               case .list: list(mobile)
+              case .calendar:
+                if let page = mobile.calendar {
+                  MobileCalendar(page: page, end: mobile.listEnd).calendarPage(page)
+                }
               case .reader: detail()
               case .settings: settings()
               }
             }
           }
       }
+    }
+
+    /// The calendar needs the room of the list and the reader, so Mailboxes covers it where both
+    /// do not fit.
+    private func calendar(_ page: CalendarPage, in mobile: MobileScene) -> some View {
+      NavigationSplitView(columnVisibility: $visibility) {
+        VStack(spacing: 0) {
+          if showsSidebar {
+            MobileSidebar(scene: mobile) { withAnimation { visibility = .detailOnly } }
+          }
+        }
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .sidebarPanel(scale: scale)
+        .navigationSplitViewColumnWidth(236 * scale + 16)
+      } detail: {
+        PadCalendar(
+          page: page,
+          showSidebar: visibility == .detailOnly ? { withAnimation { visibility = .all } } : nil
+        )
+        .calendarPage(page)
+      }
+      .navigationSplitViewStyle(.balanced)
+      .onAppear { visibility = .all }
+      .onDisappear { visibility = .all }
     }
 
     private func list(_ mobile: MobileScene) -> some View {
@@ -611,7 +643,9 @@ struct MailWindow<Document: View, Settings: View>: View {
     } content: {
       #if os(macOS)
         Group {
-          if let outgoing = desktop?.outgoing, outgoing.folder != nil {
+          if let desktop, desktop.showsCalendar, let page = desktop.calendar {
+            MacCalendarColumn(page: page)
+          } else if let outgoing = desktop?.outgoing, outgoing.folder != nil {
             outgoing.list(colors: colors)
           } else if let desktop, desktop.noMailboxes {
             desktop.emptyInbox(colors: colors)
@@ -635,7 +669,9 @@ struct MailWindow<Document: View, Settings: View>: View {
     } detail: {
       #if os(macOS)
         Group {
-          if let outgoing = desktop?.outgoing, outgoing.folder != nil {
+          if let desktop, desktop.showsCalendar, let page = desktop.calendar {
+            MacCalendarDay(page: page).calendarPage(page)
+          } else if let outgoing = desktop?.outgoing, outgoing.folder != nil {
             outgoing.detail(colors: colors)
               .frame(maxWidth: .infinity, maxHeight: .infinity)
               .background(colors.content.ignoresSafeArea())

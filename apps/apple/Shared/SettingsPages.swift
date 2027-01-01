@@ -42,7 +42,7 @@
     }
   }
 
-  private struct CardDivider: View {
+  struct CardDivider: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {

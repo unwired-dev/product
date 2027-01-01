@@ -204,6 +204,13 @@ import SwiftUI
     guard
       let next = MacInbox(
         profile: id, connections: connections, senders: mail.senders, outgoing: outgoing,
+        calendar: CalendarPage(
+          mail.calendars, profile: id, name: { [weak mail] in mail?.profiles.name(id) ?? "" },
+          suggesting: mail.calendarAddress(in: id), catalog: catalog,
+          present: { [weak self] in
+            guard let self else { throw SessionFailure.cancelled }
+            try await signInCalendar($0)
+          }),
         restoring: place)
     else { return }
     next.share(notices)
@@ -430,6 +437,20 @@ import SwiftUI
     editor.commands = { [weak target] in target?.palette.toggle() }
     target.composer = editor
     target.show()
+  }
+
+  /// Runs Google's sign-in for calendars over this window, which stays open meanwhile.
+  func signInCalendar(_ signIn: @MainActor () async throws -> Void) async throws {
+    #if REGISTRATION
+      registering = true
+      defer { registering = false }
+      try await ApplicationSession.shared.perform(in: window) { _ in
+        guard !closed else { throw SessionFailure.cancelled }
+        try await signIn()
+      }
+    #else
+      try await signIn()
+    #endif
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
