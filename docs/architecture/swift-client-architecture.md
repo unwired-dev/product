@@ -732,9 +732,10 @@ removes the mailbox. A locked Mac screen does not drop it. An open search of a m
 can read it again. `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app
 right after. The text of a body that the cache no longer holds goes with the next search, and at
 once when the person clears the downloads (`downloadsCleared`). All mailboxes share the cache's
-limit, so an open search also checks its bodies after another mailbox of the account saved one. That
-of a Microsoft draft is read again after a body was saved, and that of any body after it was saved
-again, for example with an alternative that Gmail had not sent before.
+limit, so an open search also checks its bodies after another mailbox of the account saved one, and
+its next list after any attempt to save one (`BodyWrites`), such as one that failed or read ahead.
+That of a Microsoft draft is read again after a body was saved, and that of any body after it was
+saved again, for example with an alternative that Gmail had not sent before.
 Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself

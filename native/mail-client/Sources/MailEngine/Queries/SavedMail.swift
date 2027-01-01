@@ -355,7 +355,11 @@ extension MailboxWorker {
         coverage.searchPending = true
       } else {
         let ids = (matched + others).map(\.message.id)
-        if let known = earlier?.bodies, known.asked.isSuperset(of: ids) {
+        // Read before the list of saved bodies, so that it cannot hide a later eviction.
+        let writes = BodyWrites.count(in: scope.account)
+        let unchanged = previous?.bodyWrites == writes
+        result.bodyWrites = writes
+        if let known = earlier?.bodies, unchanged, known.asked.isSuperset(of: ids) {
           saved = known.saved
         } else {
           read = true
@@ -368,8 +372,9 @@ extension MailboxWorker {
           } else {
             // Reading every body tells which ones are saved, also of those an earlier search read.
             coverage.bodyFailure = true
+            result.scan?.bodies = nil
             // Only what this list read since the last change of the mailbox is known to be saved.
-            if previous?.unreadBodies == nil
+            if previous?.unreadBodies == nil || !unchanged
               || previous?.coverage.first?.revision != coverage.revision
             {
               keepTexts(of: [], among: Array(asked))

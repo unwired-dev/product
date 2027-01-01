@@ -172,6 +172,8 @@ public struct MailboxProjection: Sendable {
   // The saved bodies a search of one mailbox has still to read, newest first. Nil until it has asked
   // which are saved.
   var unreadBodies: [String]?
+  /// The count of `BodyWrites` when a search asked which bodies are saved.
+  var bodyWrites: Int?
   var scan: SavedScan?
   // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening
   // the list or sync counts.

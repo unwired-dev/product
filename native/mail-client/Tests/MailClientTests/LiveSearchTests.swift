@@ -1638,6 +1638,41 @@ private final class TypingPause: Sendable {
     await window.close()
   }
 
+  // Bodies read ahead are announced together at the end, and a failed save is not announced, but
+  // both can have evicted a body of any mailbox.
+  @Test(arguments: [false, true], [0, 2])
+  func theNextListForgetsABodyThatAQuietSaveEvicted(fails: Bool, failures: Int) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
+    let other = Gmail(count: 1, account: worker.scope.account.id)
+    await other.fillCache(fails)
+    let admission = BodyAdmission(
+      revision: try await other.read().revision, inbox: [], selected: 0, now: 0, changed: { _ in })
+    let body = CachedBody(version: 2, id: "1", text: "Lisbon", html: nil, excluded: nil)
+    let saved = try? await admission.save(body, ahead: true, in: other)
+    #expect((saved == nil) == fails)
+    await gmail.evictBody("1")
+    await gmail.failBodyLists(failures)
+    // The same revision again, as when previews are published.
+    await worker.publishPreviews()
+    try await waitUntil { shown.last?.rows.isEmpty == true }
+    #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
+    await window.close()
+  }
+
   // A search that uses its history again must still notice a change saved while it reads a body.
   @Test func aBodyReadAfterTheSearchListsNoArchivedMessage() async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)

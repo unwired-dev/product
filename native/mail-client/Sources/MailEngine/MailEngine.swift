@@ -171,15 +171,33 @@ struct BodyAdmission: Sendable {
     let data = try JSONEncoder().encode(body)
     try Task.checkCancellation()
     do {
-      let fits = try await store.cache(
-        String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
-        protectedIDs: recent.map(\.id), revision: revision)
+      let fits: Bool
+      do {
+        defer { BodyWrites.add(in: revision.scope.account) }
+        fits = try await store.cache(
+          String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
+          protectedIDs: recent.map(\.id), revision: revision)
+      }
       guard fits || !ahead else { throw MailboxFailure.unavailable }
       await changed(body.id)
       return true
     } catch MailboxFailure.conflict {
       return false  // Each window revalidates the row before presentation.
     }
+  }
+}
+
+/// Counts the attempts to save a body. The mailboxes of a Product Account share one limit, so each
+/// attempt, also one that failed, can have evicted a body of any of them.
+enum BodyWrites {
+  private static let counts = Mutex([MailboxScope.Account: Int]())
+
+  static func count(in account: MailboxScope.Account) -> Int {
+    counts.withLock { $0[account, default: 0] }
+  }
+
+  static func add(in account: MailboxScope.Account) {
+    counts.withLock { $0[account, default: 0] += 1 }
   }
 }
 
