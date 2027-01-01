@@ -664,9 +664,10 @@
       #if REGISTRATION
         .onChange(of: session.mobile.firstRecoveryKey) { dropReplacedKey() }
         .onChange(of: session.mobile.replacements) { closeReplacedRepair() }
-        // A mailbox that waits for sign-in has no runtime to replace when it moves to a Profile that
-        // this device cannot read, and the question names its messages.
-        .onChange(of: session.mobile.signedOut) { removing = nil }
+        // The question names messages, which a move to a Profile that this device cannot read hides.
+        .onChange(of: session.mobile.assignments) { before, now in
+          if let id = removing?.id, before[id] != now[id] { removing = nil }
+        }
         .onChange(of: state) { closeReplacedRepair() }
       #endif
       .onChange(of: state) { before, now in
@@ -2206,7 +2207,11 @@
       let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
       Task {
         #if REGISTRATION
-          guard let unsent = await session.unsent(mailbox.id, for: account.account) else {
+          let profile = session.mobile.assignments[mailbox.id]
+          let unsent = await session.unsent(mailbox.id, for: account.account)
+          // The mailbox can move or go while its messages are read.
+          guard let profile, session.mobile.assignments[mailbox.id] == profile else { return }
+          guard let unsent else {
             removalFailure = MailboxRemoval.unchecked(
               address: data.address, device: device, catalog: catalog)
             return

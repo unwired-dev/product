@@ -55,6 +55,8 @@
       private(set) var sending: Sending?
       /// Nil when unknown. See `MobileScene.signedOut`.
       private(set) var signedOut: [String: [String]]?
+      /// Each mailbox's Profile, also while it waits for sign-in. Nil when this device cannot read it.
+      private(set) var assignments = [MailboxScope.Connection.ID: String?]()
       /// The account's Profiles besides the Default Profile. Syncing a new name redraws Settings.
       private(set) var profiles = [ProfileDetails]()
       /// Kept while the device is locked, because an export continues after it.
@@ -130,6 +132,14 @@
             (try? session.adapter?.profiles(account: current.account.id)) ?? []
           } else { [ProfileDetails]() }
         if !listed.elementsEqual(profiles, by: ==) { profiles = listed }
+        var assigned = [MailboxScope.Connection.ID: String?]()
+        if case .account(let current) = state, !current.pendingDevice {
+          for mailbox in current.mailboxes {
+            assigned.updateValue(
+              try? session.adapter?.assignedProfile(mailbox.id), forKey: mailbox.id)
+          }
+        }
+        if assigned != assignments { assignments = assigned }
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
