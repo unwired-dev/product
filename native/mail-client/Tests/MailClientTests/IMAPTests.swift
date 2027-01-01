@@ -1399,8 +1399,9 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
 }
 
 // The name of a folder that is no longer listed can open another one, which can have a message with
-// the same UID. Undo must not return that message.
-@Test func imapUndoLeavesTheMessagesOfAnotherFolderWithTheSameName() async throws {
+// the same UID. Undo must not return that message, also if the list only skipped the folder.
+@Test(arguments: [false, true])
+func imapUndoLeavesTheMessagesOfAnotherFolderWithTheSameName(skipped: Bool) async throws {
   let store = IMAPFixture()
   await store.useCopy()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1414,7 +1415,7 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   await store.markFiled(as: "\\Archive")
   try await worker.reconnect()
   #expect(try await worker.undo(undo, in: inbox) == 1)
-  await store.removeArchive()
+  if skipped { await store.skipShared() } else { await store.removeArchive() }
   try await worker.reconnect()
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty != false)
   #expect(await store.changes == ["copy", "delete 3"])

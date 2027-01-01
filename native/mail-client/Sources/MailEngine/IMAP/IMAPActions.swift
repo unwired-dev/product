@@ -243,8 +243,6 @@ extension IMAPReader {
   /// Whether the copy that the server confirmed is still live in its folder. Nil proves neither,
   /// such as after the folder was renumbered.
   ///
-  /// The name of a folder that is no longer listed can open another one, in another namespace.
-  ///
   /// A folder that has no UIDVALIDITY or refuses the read fails like a lost connection. Only a
   /// deletion is worth another try then. Otherwise read the source next: that fails if the
   /// connection is lost.
@@ -252,8 +250,7 @@ extension IMAPReader {
     _ copy: IMAPState.Copy, in folder: String, of folders: [IMAPState.Folder], deleting: Bool,
     _ session: Session
   ) async throws -> Bool? {
-    guard folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) })
-    else { return nil }
+    guard folders.lists(folder) else { return nil }
     do {
       let target: Selected = try await session.read(.examine(folder))
       guard target.uidValidity == copy.uidValidity else { return nil }
@@ -317,13 +314,8 @@ extension IMAPReader {
       if let destination = item.action.destination {
         let listing = try await session.listing()
         let resolved = listing.folders.resolving(transport.imapChoices)
-        // Like the copy's folder, the source must be listed: an Undo takes the message from there.
-        var budget = 1 << 24
         destinationValid =
-          listing.retains(message.folder, budget: &budget)
-          && listing.folders.contains {
-            $0.selectable && $0.name.utf8.elementsEqual(destination.utf8)
-          }
+          listing.folders.lists(message.folder) && listing.folders.lists(destination)
           && !(protectDrafts
             && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {
@@ -390,6 +382,14 @@ extension IMAPReader {
       guard let copy = reply.mapping else { throw MailboxFailure.unavailable }
       return .copied(copy)
     }
+  }
+}
+
+extension [IMAPState.Folder] {
+  /// Whether the name opens exactly this folder. One that is not listed, even for a moment, can open
+  /// a folder of another namespace. INBOX is the same everywhere.
+  fileprivate func lists(_ name: String) -> Bool {
+    name == "INBOX" || contains { $0.selectable && $0.name.utf8.elementsEqual(name.utf8) }
   }
 }
 
