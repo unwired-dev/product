@@ -364,15 +364,22 @@ struct Recovery: Codable {
       else { return nil }
     }
     // Another window can have saved a sender that the edit and its base do not have.
-    guard let home = stored ?? record.base, (try? vault.profile(home.connection)) == profile,
-      let owner = try? vault.profile(record.version.connection),
-      let baseOwner = try? vault.profile((record.base ?? home).connection)
+    guard let home = stored ?? record.base, (try? vault.profile(home.connection)) == profile
     else { return nil }
+    // False when that sender was removed or moved to another Profile. The edit stays with its Draft.
+    func keepsSender(_ draft: Draft) throws -> Bool {
+      guard draft.connection != home.connection else { return true }
+      return try vault.profile(draft.connection) == profile && vault.isConnected(draft.connection)
+    }
     var version = record.version
     var base = record.base ?? home
-    // That sender was removed or moved to another Profile. The edit stays with its Draft.
-    if owner != profile { version.returnSender(to: home) }
-    if baseOwner != profile { base.returnSender(to: home) }
+    do {
+      if try !keepsSender(version) { version.returnSender(to: home) }
+      if try !keepsSender(base) {
+        // Save must still see a signature that another window edited as a change.
+        base.returnSender(to: home, withSignature: home.signatureEdit == .unedited)
+      }
+    } catch { return nil }
     return (version, base)
   }
 

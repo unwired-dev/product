@@ -34,7 +34,8 @@ import Foundation
 
   let store: RegistrationStore
   let gate = RegistrationOperationGate()
-  /// How long a mailbox that already opens here may keep the others waiting for its server.
+  /// How long Google's renewal, or the server of a mailbox that already opens here, may keep other
+  /// work waiting.
   var verificationLimit = Duration.seconds(10)
   var link: (ticket: String, provider: SignInProvider, account: String)?
 
@@ -221,7 +222,9 @@ import Foundation
   }
 
   public func renewGoogle() async throws {
-    _ = try await store.renewIdentity()
+    _ = try await gate.answering(until: .now + verificationLimit) {
+      try await store.renewIdentity()
+    }
     try Task.checkCancellation()
     guard let identity = store.identity, try store.opens(store.load(), identity) else {
       throw RegistrationError.invalidIdentity

@@ -168,7 +168,8 @@ too, but [ends its provider requests](../outbox.md) as if offline. The other mai
 then open from their saved access, before their providers are asked again. A mailbox that
 already opens and whose provider takes over ten seconds to confirm its access, then or
 before a message is sent, counts as offline until the next attempt, so that it does not
-hold up the others. A command that
+hold up the others. Renewing a Google Product Sign-In without a prompt has the same limit.
+A command that
 changes the mailboxes during an activation [starts it
 again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
 once the messages being sent have their answers, or after five seconds without them,

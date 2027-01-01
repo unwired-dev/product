@@ -991,7 +991,8 @@ extension PrivateInboxTests {
 ) throws -> RefreshCoordinator {
   RefreshCoordinator(
     outbox: try session.outbox {
-      try DraftRepository(adapter.drafts(account: mailboxes[0].scope.account))
+      try DraftRepository(
+        adapter.drafts(account: mailboxes[0].scope.account), automaticSync: false)
     },
     workers: mailboxes.map { MailboxWorker(mailbox: $0, profile: "default") }, replacing: previous,
     refusals: session.refusals, hold: { _ in false }, release: {}, route: { _ in nil },
@@ -2286,6 +2287,39 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   #expect(try store.load() == nil)
 }
 
+/// Trying a removal again can first need a new Product Sign-In, which Google then does not answer.
+@Test(.timeLimit(.minutes(1))) @MainActor func googleCannotHoldUpARemovalTriedAgain() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  store.session = nil
+  adapter.vault.verificationLimit = .milliseconds(200)
+  var held: CheckedContinuation<Void, Never>?
+  google.beforeRefresh = { await withCheckedContinuation { held = $0 } }
+  let session = SessionCoordinator(adapter)
+  await #expect(throws: SessionFailure.offline) {
+    try await session.finishRemoval(for: account)
+  }
+  #expect(held != nil)
+  google.beforeRefresh = nil
+  _ = try await DraftRepository(adapter.drafts(account: account)).list(profile: "default")
+  guard case .account(let finished) = try await session.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!finished.mailboxRemovalPending)
+  held?.resume()
+}
+
 /// Microsoft keeps a request, even one that was cancelled, past the time a removal waits for it.
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])
 @MainActor func microsoftCannotHoldUpARemoval(preparing: Bool) async throws {
@@ -2499,11 +2533,11 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   let entry = try await outbox.admit(revision, profile: "default")
   try await expireUndoDelay(adapter.drafts(account: account), keeping: [file.id])
   var held: CheckedContinuation<Void, Never>?
-  microsoft.graphReply = { [unowned microsoft] method, url, _ in
+  microsoft.graphReply = { [weak microsoft] method, url, _ in
     switch (method, url.lastPathComponent) {
     case ("GET", _): return (200, Data(#"{"value":[]}"#.utf8))
     case (_, "attachments"):
-      microsoft.duringGraph = { await withCheckedContinuation { held = $0 } }
+      microsoft?.duringGraph = { await withCheckedContinuation { held = $0 } }
       return (201, Data("{}".utf8))
     case (_, "send"): return (400, Data())
     default: return (201, Data(#"{"id":"AAMk-draft="}"#.utf8))

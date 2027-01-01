@@ -17,7 +17,9 @@ public typealias EmptyDraftClose = (id: Draft.ID, tokens: Set<String>)
 // One account and Trusted Device. Only the repository opens the combined document.
 @MainActor public protocol DraftOperations {
   var accountID: String { get }
+  /// What is left of a removed mailbox belongs to the Default Profile.
   func profile(_ connection: MailboxScope.Connection.ID) throws -> String
+  func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool
   func read() async throws -> (revision: Int, document: String?)
   func commit(
     _ document: String, expected: Int, keep: [String], consuming: String?,

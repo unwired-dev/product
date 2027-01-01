@@ -33,11 +33,11 @@ extension Draft {
     if signatureEdit == .unedited { signature = sender.signature }
   }
 
-  mutating func returnSender(to saved: Draft) {
+  mutating func returnSender(to saved: Draft, withSignature: Bool = true) {
     connection = saved.connection
     from = saved.from
     // A signature that nobody edited is the other sender's.
-    guard signatureEdit == .unedited else { return }
+    guard withSignature, signatureEdit == .unedited else { return }
     signature = saved.signature
     signatureEdit = saved.signatureEdit
     signaturePending = saved.signaturePending

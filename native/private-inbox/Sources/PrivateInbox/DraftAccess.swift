@@ -49,6 +49,11 @@ import Synchronization
     return try store.profile(of: mailbox, saved: saved)
   }
 
+  public func isConnected(_ connection: String) throws -> Bool {
+    try validate()
+    return try store.saved().connection(connection) != nil
+  }
+
   /// The Mail Profile a connection is assigned to, also while it is quarantined.
   public func assignment(_ connection: String) throws -> String {
     try validate()

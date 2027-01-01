@@ -63,6 +63,10 @@
       try Self.profile(connection, in: draftScopes)
     }
 
+    public func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool {
+      draftScopes.contains { $0.connection.id == connection }
+    }
+
     public func assignment(_ connection: MailboxScope.Connection.ID) throws -> String {
       try profile(connection)
     }

@@ -40,10 +40,16 @@ import Testing
   var quarantined = Set<MailboxScope.Connection.ID>()
   var profiles = [MailboxScope.Connection.ID: String]()
 
+  /// Mailboxes that were removed.
+  var removedMailboxes = Set<MailboxScope.Connection.ID>()
+
+  func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool {
+    !removedMailboxes.contains(connection)
+  }
   func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
     if let profileFailure { throw profileFailure }
     if invalidated || quarantined.contains(connection) { throw DraftFailure.stale }
-    return profiles[connection] ?? "personal"
+    return removedMailboxes.contains(connection) ? "personal" : profiles[connection] ?? "personal"
   }
   func read() async throws -> (revision: Int, document: String?) {
     let snapshot = (revision, document)
@@ -675,35 +681,40 @@ func textThatStorageRefusedIsOfferedFromMemory(checkpointed: Bool, discards: Boo
   #expect(try await relaunched.recovered(profile: "personal") == (discards ? [] : [edit]))
 }
 
-// Unsaved edits changed From to a mailbox that was then removed, or from one. The Default Profile
-// owns what is left of a removed mailbox.
-@Test(arguments: ["one", "two"]) @MainActor
-func textStaysWithItsDraftWhenASenderIsRemoved(removed: MailboxScope.Connection.ID) async throws {
+private func sender(_ name: String) throws -> Draft.Sender {
+  try Draft.Sender(
+    connection: .init(stringLiteral: name), address: name + "@example.org",
+    signature: Draft.signature(from: #"[{"kind":"paragraph","spans":[{"text":"\#(name)"}]}]"#))
+}
+
+// Unsaved edits changed From to a mailbox that was then removed, or from one. The Default Profile,
+// "personal" here, owns what is left of a removed mailbox.
+@Test(arguments: ["one", "two"], ["work", "personal"]) @MainActor
+func textStaysWithItsDraftWhenASenderIsRemoved(
+  removed: MailboxScope.Connection.ID, profile: String
+) async throws {
   let vault = DraftFixture()
-  vault.profiles = ["one": "work", "two": "work"]
+  vault.profiles = ["one": profile, "two": profile]
   let repository = DraftRepository(vault, automaticSync: false)
-  func sender(_ name: String) throws -> Draft.Sender {
-    try Draft.Sender(
-      connection: .init(stringLiteral: name), address: name + "@example.org",
-      signature: Draft.signature(from: #"[{"kind":"paragraph","spans":[{"text":"\#(name)"}]}]"#))
-  }
   let saved = try sender("one").message()
-  _ = try await repository.create(saved, profile: "work")
-  let editor = try await repository.open(id: saved.id, profile: "work")
+  _ = try await repository.create(saved, profile: profile)
+  let editor = try await repository.open(id: saved.id, profile: profile)
   var edit = saved
   edit.changeSender(try sender("two"))
   edit.subject = "Unsaved"
   try editor.edit(edit)
   let retired = try #require(editor.retire(edit))
-  vault.profiles[removed] = nil
+  vault.removedMailboxes = [removed]
   let next = DraftRepository(vault, automaticSync: false)
   next.adopt([retired], replacing: repository)
   #expect(await next.finishAdopting())
-  let (owner, other) = removed == "one" ? ("personal", "work") : ("work", "personal")
-  var kept = saved
+  let owner = removed == "one" ? "personal" : profile
+  // In the Default Profile, the unsaved sender stays when it is the saved one that was removed.
+  var kept = removed == "one" && profile == "personal" ? edit : saved
   kept.subject = "Unsaved"
   for repository in [next, DraftRepository(vault, automaticSync: false)] {
     #expect(try await repository.recovered(profile: owner) == [kept])
+    let other = owner == "work" ? "personal" : "work"
     #expect(try await repository.recovered(profile: other).isEmpty)
   }
   let restored = try await next.open(id: saved.id, profile: owner, restoring: true)
@@ -713,37 +724,48 @@ func textStaysWithItsDraftWhenASenderIsRemoved(removed: MailboxScope.Connection.
   #expect(vault.recovery.isEmpty)
 }
 
+enum OtherWindowsEdit: CaseIterable { case sender, subject, signature }
+
 // One window saved another sender. The edit in the other window still has the removed one.
-@Test(arguments: [false, true]) @MainActor
-func textFollowsTheSenderThatAnotherWindowSaved(conflicting: Bool) async throws {
+@Test(arguments: OtherWindowsEdit.allCases, ["work", "personal"]) @MainActor
+func textFollowsTheSenderThatAnotherWindowSaved(also: OtherWindowsEdit, profile: String)
+  async throws
+{
   let vault = DraftFixture()
-  vault.profiles = ["one": "work", "two": "work"]
+  vault.profiles = ["one": profile, "two": profile]
   let repository = DraftRepository(vault, automaticSync: false)
-  let original = Draft(connection: "one", from: "one@example.org", updatedAt: 1)
-  _ = try await repository.create(original, profile: "work")
-  let first = try await repository.open(id: original.id, profile: "work")
-  let second = try await repository.open(id: original.id, profile: "work")
+  let original = try sender("one").message()
+  _ = try await repository.create(original, profile: profile)
+  let first = try await repository.open(id: original.id, profile: profile)
+  let second = try await repository.open(id: original.id, profile: profile)
+  func sign(_ draft: inout Draft, _ text: String) throws {
+    draft.signature = try sender(text).signature
+    draft.signatureEdit = .edited
+  }
   var saved = original
-  saved.connection = "two"
-  saved.from = "two@example.org"
-  if conflicting { saved.subject = "Saved" }
+  saved.changeSender(try sender("two"))
+  if also == .subject { saved.subject = "Saved" }
+  if also == .signature { try sign(&saved, "Saved") }
   try first.edit(saved)
   _ = try await first.save()
   var edit = original
   edit.subject = "Unsaved"
+  if also == .signature { try sign(&edit, "Unsaved") }
   let retired = try #require(second.retire(edit))
-  vault.profiles["one"] = nil
+  vault.removedMailboxes = ["one"]
   let next = DraftRepository(vault, automaticSync: false)
   next.adopt([retired], replacing: repository)
   #expect(await next.finishAdopting())
-  let recovered = try await next.recovered(profile: "work")
-  #expect(recovered.map(\.subject) == ["Unsaved"] && recovered.map(\.connection) == ["two"])
-  #expect(try await next.recovered(profile: "personal").isEmpty)
-  let restored = try await next.open(id: original.id, profile: "work", restoring: true)
+  var kept = edit
+  kept.connection = "two"
+  kept.from = "two@example.org"
+  if also != .signature { kept.signature = saved.signature }
+  #expect(try await next.recovered(profile: profile) == [kept])
+  let restored = try await next.open(id: original.id, profile: profile, restoring: true)
   _ = try await restored.save()
-  #expect(
-    try await next.list(profile: "work").map(\.draft.subject).sorted()
-      == (conflicting ? ["Saved", "Unsaved"] : ["Unsaved"]))
+  let drafts = try await next.list(profile: profile).map(\.draft)
+  #expect(drafts.contains { $0.sameContent(as: saved) } == (also != .sender))
+  #expect(drafts.count == (also == .sender ? 1 : 2) && drafts.contains { $0.subject == "Unsaved" })
 }
 
 // A mailbox change can replace the repository while its recovery is being discarded, after the

@@ -115,6 +115,10 @@ private struct AppleDrafts: DeliveryOperations {
     } catch { throw AppleSession.sessionFailure(error) }
   }
 
+  func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool {
+    try session.read { try access.isConnected(connection.rawValue) }
+  }
+
   func assignment(_ connection: MailboxScope.Connection.ID) throws -> String {
     try session.read { try access.assignment(connection.rawValue) }
   }
