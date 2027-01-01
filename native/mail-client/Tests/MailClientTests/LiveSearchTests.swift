@@ -992,6 +992,44 @@ extension MailboxWorker {
     await window.close()
   }
 
+  // Listing a server's answer reads the bodies of its matches, so it waits for the saved subjects.
+  @Test func anEarlyAnswerDoesNotDelayTheSavedSubjects() async throws {
+    let account = UUID().uuidString
+    let mailboxes = [Gmail(count: 1, account: account), Gmail(count: 1, account: account)]
+    let reading = Gate()
+    defer { reading.open() }
+    var workers = [MailboxWorker]()
+    for gmail in mailboxes {
+      await gmail.find(["1"])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+      try await worker.refresh()
+      await gmail.saveBody("1", text: "Nothing here")
+      await gmail.beforeBody { try await reading.hold() }
+      workers.append(worker)
+    }
+    let model = InboxModel(workers: workers)
+    let reads = Mutex([0, 0])
+    for (index, gmail) in mailboxes.enumerated() {
+      let other = mailboxes[1 - index].scope
+      await gmail.beforeRead { [weak model] in
+        // The mailbox that is asked last holds the window until the other one has its answer.
+        let last = reads.withLock {
+          $0[index] += 1
+          return $0[index] == 2 && $0[1 - index] >= 2
+        }
+        if last { try? await waitUntil { await model?.window?.replies[other] == 1 } }
+      }
+    }
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot != nil }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "11"])
+    reading.open()
+    try await waitUntil { model.snapshot?.online.map(\.id.message) == ["1", "1"] }
+  }
+
   @Test func whatTheBodiesAddMovesNoListedMatch() async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     let worker = await gmail.worker()
@@ -1272,12 +1310,17 @@ extension MailboxWorker {
       defer { observing.cancel() }
       try await waitUntil {
         model.loadedQuery == query && model.snapshot?.coverage.first?.searchPending == false
+          && model.snapshot?.coverage.first?.server == .complete
       }
       #expect(model.snapshot?.rows.count == count)
     }
     try await search("timetable", finds: 60)
+    // Nor does listing a server's matches.
+    await gmail.find(["1", "2"])
     try await search("timetable 60", finds: 1)
+    #expect(model.snapshot?.online.map(\.savedBody) == [true, true])
     #expect(await gmail.bodyBatches.map(\.count) == [50, 10])
+    await gmail.find([])
     // A new body is read alone.
     await gmail.deliver("61", from: "a@example.org", subject: "New")
     try await worker.refresh()
@@ -1400,16 +1443,27 @@ extension MailboxWorker {
     try await worker.refresh()
     await gmail.find(["2"])
     for id in ["1", "2", "11"] { await gmail.excludeBody(id) }
-    let model = InboxModel(workers: [worker])
-    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
     defer { observing.cancel() }
     try await waitUntil {
-      model.snapshot?.coverage.first?.searchPending == false
-        && model.snapshot?.online.isEmpty == false
+      shown.last?.coverage.first?.searchPending == false && shown.last?.online.isEmpty == false
     }
-    #expect(model.snapshot?.rows.map(\.savedBody) == [false])
-    #expect(model.snapshot?.online.map(\.savedBody) == [false])
-    #expect(model.snapshot?.coverage.first?.bodyFailure == false)
+    #expect(shown.last?.rows.map(\.savedBody) == [false])
+    #expect(shown.last?.online.map(\.savedBody) == [false])
+    #expect(shown.last?.coverage.first?.bodyFailure == false)
+    // Until the entries are read, no list promises a body.
+    #expect(
+      shown.contains { $0.coverage.first?.checkedBodies == 3 && $0.rows.first?.savedBody == nil })
+    #expect(shown.allSatisfy { $0.savedRows.allSatisfy { $0.savedBody != true } })
+    #expect(shown.allSatisfy { $0.coverage.first?.savedBodies == 0 })
+    await window.close()
   }
 
   @Test func aSavedBodyThatCannotBeReadIsNotPromisedAndIsTriedAgain() async throws {
@@ -1442,6 +1496,7 @@ extension MailboxWorker {
     let found = try await worker.find("timetable", in: inbox)
     await failReads()
     #expect(try await worker.list(found, in: inbox).bodies == [:])
+    _ = try await window.project(.inboxes, query: "timetable")
     #expect(try await worker.list(found, in: inbox).bodies == ["2": true])
     await window.close()
   }
@@ -1483,6 +1538,10 @@ extension MailboxWorker {
     let all = found
     #expect(try await worker.list(all, in: inbox).bodies.count == 90)
     #expect(await gmail.bodyBatches.map(\.count) == [50, 40])
+    // A commit lists them again, without another read.
+    #expect(try await worker.list(all, in: inbox).bodies.count == 90)
+    #expect(await gmail.bodyBatches.count == 2)
+    worker.forgetTexts()
     let first = Gate()
     defer { first.open() }
     await gmail.beforeBody { try? await first.hold() }

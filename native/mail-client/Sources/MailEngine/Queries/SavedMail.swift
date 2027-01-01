@@ -326,7 +326,7 @@ extension MailboxWorker {
       }
       matched.append(row)
     }
-    var saved: Set<String>?, unreadable = Set<String>()
+    var saved: Set<String>?
     if let query {
       // A new search tries them again.
       if bodies != .known { keepTexts { if case .read = $0 { true } else { false } } }
@@ -360,7 +360,7 @@ extension MailboxWorker {
           switch texts[row.message.id] {
           case nil: unread.append(row.message)
           case .missing: break
-          case .unreadable: unreadable.insert(row.message.id)
+          case .unreadable: coverage.bodyFailure = true
           case .read(let text, _): if query.matches(text: text) { inBodies.append(row) }
           }
         }
@@ -370,18 +370,16 @@ extension MailboxWorker {
           $0.sorted { $0.receivedAt > $1.receivedAt }.map(\.id)
         }
         for row in listed {
-          if case .unreadable = texts[row.message.id] { unreadable.insert(row.message.id) }
+          if case .unreadable = texts[row.message.id] { coverage.bodyFailure = true }
         }
-        if !unreadable.isEmpty { coverage.bodyFailure = true }
-        saved = saved?.filter { if case .missing = texts[$0] { false } else { true } }
-        coverage.savedBodies = saved?.subtracting(unreadable).count ?? 0
+        coverage.savedBodies = saved.map { all in all.count { hasBody($0, in: all) == true } } ?? 0
       }
     }
     func list(_ rows: [Row], matchedBody: Bool) -> [MailboxProjection.Row] {
       rows.map { row in
         .init(
           listed(row), scope: scope, profile: owner.profile,
-          savedBody: unreadable.contains(row.message.id) ? nil : saved?.contains(row.message.id),
+          savedBody: saved.flatMap { hasBody(row.message.id, in: $0) },
           matchedBody: matchedBody)
       }
     }
@@ -412,6 +410,19 @@ extension MailboxWorker {
     /// The entry is gone, or only says that the message has no saved body.
     case missing
     case unreadable
+
+    var isFinal: Bool { if case .read(_, final: true) = self { true } else { false } }
+  }
+
+  /// Whether the message can be read offline. Nil while its entry in `saved` is not read, because
+  /// that can also say that there is no body.
+  func hasBody(_ id: String, in saved: Set<String>) -> Bool? {
+    guard saved.contains(id) else { return false }
+    return switch texts[id] {
+    case .read: true
+    case .missing: false
+    case .unreadable, nil: nil
+    }
   }
 
   /// Reads saved bodies for searches, few at a time. With a query, it calls `found` as they match,
@@ -422,9 +433,12 @@ extension MailboxWorker {
     let known = texts
     let ids = ids.filter { known[$0] == nil }
     var matched = false, next = 50
+    let reading = UUID()
+    defer { readingTexts[reading] = nil }
     for start in stride(from: 0, to: ids.count, by: 50) {
       let batch = Array(ids[start..<min(start + 50, ids.count)])
       let since = (saves: bodySaves, forgotten: textsForgotten)
+      readingTexts[reading] = Set(batch)
       var read = [String: BodyText]()
       let bodies = try await readBodies(batch)
       var stopped: (any Error)?
@@ -437,7 +451,10 @@ extension MailboxWorker {
           read[id] = if let body { try await text(of: body) } else { .unreadable }
         }
       } catch { stopped = error }
-      read = currentTexts(read, since: since.saves)
+      let current = readingTexts[reading] ?? []
+      read = read.filter {
+        current.contains($0.key) && (since.saves == bodySaves || $0.value.isFinal)
+      }
       // The mailbox can have locked meanwhile. A search that stops keeps what it has read.
       let kept = keep(read, unlessForgottenSince: since.forgotten)
       if let stopped { throw stopped }

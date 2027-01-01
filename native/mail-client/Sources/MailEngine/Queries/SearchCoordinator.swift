@@ -29,6 +29,8 @@ public actor SearchCoordinator {
     case rescan(MailboxScope)
     // A search can list what it finds in the saved bodies it has read. It can still read `more`.
     case bodies(MailboxScope, more: Bool)
+    // A server answered before the search first listed saved mail.
+    case listed
     case settled(UUID, [MailboxScope: Int])
     case snapshot(MailboxWorker.Snapshot)
     case observePeers
@@ -1227,6 +1229,7 @@ extension SearchCoordinator {
         case .bodies(let scope, let more):
           if !more { readingBodies.remove(scope) }
           reload = [scope]
+        case .listed: reload = []
         case .rescan(let scope):
           changed = scope
           answers[scope]?.bodiesChanged = true
@@ -1351,6 +1354,8 @@ extension SearchCoordinator {
             try check(token)
           }
           reload = []
+          // Listing an answer reads the bodies of its matches.
+          guard listed else { break }
           for status in parts.values.compactMap(\.coverage.first)
           where try await !refreshAnswer(status.scope, revision: status.revision, token: token) {
             reload.append(status.scope)
@@ -1454,6 +1459,7 @@ extension SearchCoordinator {
         next.refused = refused
         current = next
         await show(next, ready)
+        if !listed, answers.values.contains(where: { $0.found != nil }) { sink.yield(.listed) }
         listed = true
         guard let filter else { continue }
         for part in parts.values {

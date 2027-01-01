@@ -729,7 +729,8 @@ matches by sender, address and subject in its cached views, with the changes tha
 recorded. A Microsoft mailbox reads its history at once, because only the history knows all drafts, which
 offer fewer commands. Only then does each search its downloaded history, whose matches join newest first, and
 read its saved bodies, newest first and beside the window's updates, so that a server's answer does
-not wait for them. What the bodies add moves no listed match: it joins below the other saved ones,
+not wait for them. An answer that comes before the first list waits for it, because `list` reads the
+bodies of the server's matches, unless a search has already read them. What the bodies add moves no listed match: it joins below the other saved ones,
 in place of the same match from a server, or, once servers' matches show, below them under **Saved
 on this device** (`Row.belowServers`). Once all are read, a server match whose body gets saved, as when
 it is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search

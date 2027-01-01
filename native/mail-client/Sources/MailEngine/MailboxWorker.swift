@@ -137,10 +137,8 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
-  // The value of `bodySaves` when the reader last saved each body.
-  private var bodyReplaced = [String: Int]()
-  // The messages without a saved body when a search last listed the bodies.
-  private var withoutBody = Set<String>()
+  // The bodies each running search reads now, without those that changed or left meanwhile.
+  var readingTexts = [UUID: Set<String>]()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
   private let savedTexts = Mutex((texts: [String: BodyText](), forgotten: 0))
   /// What searches have read of the saved bodies, until the mailbox locks or this session ends.
@@ -566,8 +564,10 @@ public actor MailboxWorker {
   func bodiesChanged(replacing id: String? = nil) {
     awaitingBody = []
     bodySaves += 1
-    if let id { bodyReplaced[id] = bodySaves }
-    savedTexts.withLock { $0.texts = currentTexts($0.texts, since: bodySaves - 1) }
+    savedTexts.withLock { saved in
+      saved.texts = saved.texts.filter { $0.key != id && $0.value.isFinal }
+    }
+    if let id { for read in readingTexts.keys { readingTexts[read]?.remove(id) } }
     // Admission may evict other bodies without changing the mailbox revision.
     for changed in bodyObservers.values { changed() }
   }
@@ -590,31 +590,20 @@ public actor MailboxWorker {
   /// Of these messages, the cache holds only the bodies in `saved`. A read that is still running
   /// does not bring back another.
   func keepTexts(of saved: Set<String>, among ids: [String]) {
-    withoutBody.formUnion(ids)
-    withoutBody.subtract(saved)
-    let without = withoutBody
+    let gone = Set(ids).subtracting(saved)
     savedTexts.withLock { saved in
-      saved.texts = saved.texts.filter { !without.contains($0.key) }
+      saved.texts = saved.texts.filter { !gone.contains($0.key) }
     }
+    for read in readingTexts.keys { readingTexts[read]?.subtract(gone) }
   }
 
   func keepTexts(where keeps: (BodyText) -> Bool) {
     savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
   }
 
-  /// The texts read at `saves` that still hold after a later save.
-  func currentTexts(_ read: [String: BodyText], since saves: Int) -> [String: BodyText] {
-    guard saves != bodySaves else { return read }
-    return read.filter { id, text in
-      guard case .read(_, final: true) = text else { return false }
-      return bodyReplaced[id, default: 0] <= saves
-    }
-  }
-
   /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
   func keep(_ read: [String: BodyText], unlessForgottenSince forgotten: Int) -> Bool {
-    let read = read.filter { !withoutBody.contains($0.key) }
-    return savedTexts.withLock { saved in
+    savedTexts.withLock { saved in
       guard saved.forgotten == forgotten else { return false }
       saved.texts.merge(read) { $1 }
       return true
@@ -2492,20 +2481,11 @@ extension MailboxWorker {
     let missed = found.revision.number < followable
     found.revision = base.revision
     var bodies = [String: Bool]()
-    if let saved = try await savedBodies(rows.map(\.message.id)) {
-      for (message, _) in rows { bodies[message.id] = saved.contains(message.id) }
-      // An entry can also say that the message has no saved body, or be unreadable.
-      let ids = Array(saved)
-      for start in stride(from: 0, to: ids.count, by: 50) {
-        try Task.checkCancellation()
-        let batch = Array(ids[start..<min(start + 50, ids.count)])
-        let read = try await readBodies(batch)
-        for (index, id) in batch.enumerated() {
-          let body: CachedBody?? =
-            if let read { read[index] } else { try await readBodies([id])?.first }
-          bodies[id] = body.map { $0 != nil }
-        }
-      }
+    let ids = rows.map(\.message.id)
+    if let saved = try await savedBodies(ids) {
+      keepTexts(of: saved, among: ids)
+      try await readTexts(ids.filter(saved.contains))
+      for id in ids { bodies[id] = hasBody(id, in: saved) }
     }
     return (
       found, rows.map { row(for: $0, in: inbox, revision: revision) }, bodies, revision, missed

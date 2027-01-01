@@ -233,6 +233,12 @@ windows' lists and the unread counts leave them out, and once the query is clear
   mailbox, or one of its folders), search shows **All Mailboxes** and **Current
   Mailbox** at the top. Current Mailbox is chosen when search opens; All Mailboxes
   searches, and asks the mail servers about, every Inbox of the Profile.
+  The Swift client lists the matches by sender, address and subject in this order. It reads the
+  saved bodies after that, and what it finds only there moves no listed row, however new the message
+  is ([#4927](https://github.com/unwired-dev/product/issues/4927)):
+  - Before server results show, such a match goes below the saved ones.
+  - Once they show, it goes below them, under **Saved on this device**.
+  - A match that a server result already shows keeps that result's place, as a saved message.
 - **Results.** On iPhone and iPad, results are listed in that order under **Top Results**, whose spoken
   label also gives the number of saved and online results and where they were found.
   On iPad the first saved result sits directly under that heading and the others keep their day dividers
@@ -364,10 +370,8 @@ Servers** and **Try Again** are system buttons
   as they were. Each mailbox returns 20 results per page, newest first across
   mailboxes, and **More from Mail Servers** asks every mailbox with another page for it. The Swift
   client asks for 50 results per page
-  ([#4574](https://github.com/unwired-dev/product/issues/4574)). It lists saved matches before it
-  has read the saved bodies. A match in a body that it reads once server results show goes below
-  them, under **Saved on this device**, so that no listed row moves
-  ([#4927](https://github.com/unwired-dev/product/issues/4927)).
+  ([#4574](https://github.com/unwired-dev/product/issues/4574)), and
+  [what it finds later in the saved bodies](#searching-saved-mail) moves none of them.
   When a complete search finds no matches below saved results, the list shows **Mail servers
   found no mail matching “…”**; when no saved mail matches either, **No Results** alone says so,
   as the frames draw it. On iPhone and iPad the heading appears only above mail server rows, a mailbox it could
