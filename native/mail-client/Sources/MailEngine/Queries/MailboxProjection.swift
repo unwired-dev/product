@@ -449,9 +449,12 @@ extension MailboxProjection {
     }
     var copy = self
     copy.rows = show(rows, while: listed)
-    // A mail server's match leaves with the place where the search found it.
+    // A mail server's match leaves with the place where the search found it. A saved match listed
+    // among them leaves with its list.
     copy.online = show(online) { row, changed in
-      changed.stays(at: row.source.place(in: status), graph: status.graph)
+      row.found
+        ? changed.stays(at: row.source.place(in: status), graph: status.graph)
+        : listed(row, changed)
     }
     copy.held = show(held, while: listed)
     // Reading a message ends its match of is:unread, but it stays while open.

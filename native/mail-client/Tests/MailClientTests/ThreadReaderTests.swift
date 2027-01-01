@@ -166,6 +166,28 @@
       #expect(read.online.isEmpty)
     }
 
+    @Test func archivingASavedMatchAmongTheServersKeepsItInAllMail() async throws {
+      let outlook = try Outlook()
+      defer { Task { await outlook.close() } }
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        views: [.init(label: "ARCHIVE", messages: [])])
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      let worker = MailboxWorker(mailbox: outlook, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      func archived(in view: MailboxSelection) async throws -> [String] {
+        var list = try await worker.saved(view, in: inbox, query: SavedQuery("lisbon"), pins: [])
+        let row = try #require(list.rows.first)
+        // A match that only its body adds goes there once servers' matches show.
+        (list.rows, list.online) = ([], list.rows)
+        return list.previewing(.archive, of: row, in: view, query: "lisbon", open: row.id)
+          .online.map(\.id.message)
+      }
+      #expect(try await archived(in: .unified(.all)) == ["1"])
+      #expect(try await archived(in: .inboxes) == [])
+    }
+
     // A draft keeps its ID when it moves or is sent, and one folder can be from before that.
     @Test(arguments: [
       ["ARCHIVE", "SENT", "TRASH"], ["ARCHIVE", "TRASH", "SENT"], ["SENT", "ARCHIVE", "TRASH"],
