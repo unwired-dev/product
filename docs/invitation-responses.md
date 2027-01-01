@@ -296,8 +296,15 @@ mail server** for a reviewed provider, **The mail server** for any other.
   draw them.
 - In the Swift clients, **View in Outbox** opens the Outbox in place of the message list, and
   the row's actions are capsules on Mac too. **Open Invitation** leaves the Outbox for the
-  mailbox's Inbox with the message open, and a message that has left the Inbox opens from saved
-  mail. The message stays open when the response is sent and empties the Outbox.
+  mailbox's Inbox with the message open. A message that has left the Inbox opens from saved
+  mail, and one that was only found by a search on the mail server opens from there. The message
+  stays open when the response is sent and empties the Outbox.
+- In the Swift clients, **Undo** and its **Try Again** end 10 seconds after the response, also
+  while another message's delivery holds it back. It then reads _Waiting to send your response._
+  VoiceOver hears how **Undo** and **Check Again** end once, from the window where the person
+  chose them; the card in another window changes in silence.
+- In the Swift clients, a mailbox whose Sent folder Unwired cannot identify reads **Not sent** ·
+  _Unwired can’t identify one Sent folder for {address}, so it can’t send your response._
 
 ## Limitations
 

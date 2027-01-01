@@ -530,7 +530,7 @@ import Observation
   /// message meanwhile. Returns whether the saved mail has it.
   func reveal(_ id: String, thread: Bool, in scope: MailboxScope, since: Int) async -> Bool {
     guard !Task.isCancelled, let window,
-      let found = await window.hold(id, thread: thread, in: scope)
+      let found = await window.hold(id, thread: thread, in: scope, online: true)
     else {
       return false
     }

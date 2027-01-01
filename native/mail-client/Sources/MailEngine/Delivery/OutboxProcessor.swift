@@ -26,6 +26,7 @@ import Observation
     var undoRefused = Set<Draft.ID>()
     var unconfirmed = Set<Draft.ID>()
     var checking = Set<Draft.ID>()
+    @ObservationIgnored var handled = Set<Draft.ID>()
     @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
   }
   private(set) var live = LiveRequests()
@@ -41,6 +42,8 @@ import Observation
   }
   /// The messages that Check Again looks for now.
   package var checking: Set<Draft.ID> { live.checking }
+  /// The requests that the person took back or found in Sent. The window where they did so says it.
+  package var handled: Set<Draft.ID> { live.handled }
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -310,6 +313,7 @@ import Observation
     unconfirmed.remove(entry.id)
     guard active, entry.state == .unknown else { return .deferred }
     live.checking.insert(entry.id)
+    live.handled.insert(entry.id)
     defer { live.checking.remove(entry.id) }
     retryAt[entry.id] = nil
     needsPass = true
@@ -317,6 +321,7 @@ import Observation
     if (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true {
       return .confirmed
     }
+    live.handled.remove(entry.id)
     guard retryAt[entry.id] == .infinity else { return .deferred }
     // Another window can check again as soon as this one ends, so the answer is saved first.
     unconfirmed.insert(entry.id)

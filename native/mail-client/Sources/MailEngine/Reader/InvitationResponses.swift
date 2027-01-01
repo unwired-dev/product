@@ -185,7 +185,7 @@ extension OutboxProcessor {
         return .older(newer)
       }
       if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
-        return .pending(pending)
+        return .pending(shown(pending))
       }
     }
     guard let latest else { return .unanswered }

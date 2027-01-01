@@ -650,14 +650,20 @@ extension MailboxWorker {
 }
 
 extension IMAPState {
-  // The IMAP message an Inbox row names: its ID is UIDVALIDITY, UID and folder.
-  static func message(_ row: InboxMessage) -> Message? {
-    let parts = row.id.split(separator: ".", maxSplits: 2)
+  static func place(of id: String) -> (validity: UInt32, uid: UInt32, folder: String)? {
+    let parts = id.split(separator: ".", maxSplits: 2)
     guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
       return nil
     }
+    return (validity, uid, String(parts[2]))
+  }
+
+  // The IMAP message an Inbox row names: its ID is UIDVALIDITY, UID and folder.
+  static func message(_ row: InboxMessage) -> Message? {
+    guard let place = place(of: row.id) else { return nil }
     let message = Message(
-      id: row.id, folder: String(parts[2]), uidValidity: validity, uid: uid, sender: row.sender,
+      id: row.id, folder: place.folder, uidValidity: place.validity, uid: place.uid,
+      sender: row.sender,
       address: row.address, subject: row.subject, preview: row.preview,
       receivedAt: row.receivedAt, unread: row.unread)
     return message.valid ? message : nil

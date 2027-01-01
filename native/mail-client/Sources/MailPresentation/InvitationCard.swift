@@ -335,6 +335,7 @@ extension InboxConnection {
     guard actions == started, asking == nil, !Task.isCancelled,
       host.inbox.presentation === reader.current
     else { return false }
+    let before = status
     switch next {
     case .success(let next):
       failure = nil
@@ -345,7 +346,7 @@ extension InboxConnection {
       guard reason != nil || status == nil else { return false }
       failure = reason ?? .locked
     }
-    speak(reader: reader, in: host, acted: false)
+    speak(reader: reader, in: host, after: before)
     return true
   }
 
@@ -370,9 +371,25 @@ extension InboxConnection {
       guard !busy, let outbox = host.outbox else { continue }
       let next = await Result { try await outbox.invitationStatus(reader) }
       guard !busy, !Task.isCancelled, host.inbox.presentation === reader.current else { continue }
+      let before = status
       do { status = try next.get() } catch { failure = error as? DeliveryFailure ?? .locked }
-      speak(reader: reader, in: host, acted: false)
+      speak(reader: reader, in: host, after: before)
     }
+  }
+
+  /// A change that the person did not make here. Where they took the response back or checked it,
+  /// that window says how it ended, so this one shows it in silence.
+  private func speak(
+    reader: MessageReader, in host: any InvitationHost, after before: InvitationStatus?
+  ) {
+    let told =
+      switch (before, status) {
+      case (_, .pending(let entry)): host.outgoing?.refusedUndo(entry) == true
+      case (.pending(let entry), _): host.outbox?.handled.contains(entry.id) == true
+      default: false
+      }
+    if told { said = notice(reader: reader, in: host) }
+    speak(reader: reader, in: host, acted: false)
   }
 
   /// VoiceOver hears how each action of the person's ends, also when that changes nothing, and
@@ -509,6 +526,8 @@ extension InboxConnection {
       text("authenticationDetail" + variant, ["address": mailbox]))
     let removed = InvitationNotice(
       warning, .destructive, text("refused"), text("removedDetail", ["address": mailbox]))
+    let sentFolder = InvitationNotice(
+      warning, .destructive, text("refused"), text("sentFolderDetail", ["address": mailbox]))
     switch (failure, choice) {
     case (nil, _): break
     case (.offline, _):
@@ -516,6 +535,7 @@ extension InboxConnection {
         "wifi.slash", .quiet, text("offline"), text("offlineDetail"))
     case (.authorization, _): return authentication
     case (.mailbox, .some): return removed
+    case (.sentFolder, .some): return sentFolder
     case (.refused, .some(let choice)):
       return .init(
         warning, .destructive, text("refused"),
@@ -576,6 +596,7 @@ extension InboxConnection {
         return switch entry.problem {
         case .authorization: authentication
         case .mailbox: removed
+        case .sentFolder: sentFolder
         default: .init(warning, .destructive, text("refused"), text("refusedDetail_imap", server))
         }
       }

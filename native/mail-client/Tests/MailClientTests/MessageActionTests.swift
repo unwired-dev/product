@@ -625,6 +625,7 @@ extension Gmail: GmailSource {
     (.failed, .refused, "Not sent", "The mail server refused", false),
     (.failed, .authorization, "IMAP needs you to sign in again", "Nothing has been sent", false),
     (.failed, .mailbox, "Not sent", "was removed from Unwired", false),
+    (.failed, .sentFolder, "Not sent", "one Sent folder for from@example.org", false),
   ]
   for (state, problem, title, detail, underWay) in expected {
     let response = InvitationResponse(
@@ -738,6 +739,12 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   await response.update(reader: reader, in: scene, choice: .accepted)
   await outgoing.reload()
   #expect(response.failure == .authorization && outgoing.entries.isEmpty)
+  await vault.server.beforeRequest {
+    if case .list = $0 { throw DeliveryFailure.sentFolder }
+  }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  let refused = response.notice(reader: reader, in: scene)
+  #expect(refused?.detail.contains("one Sent folder for from@example.org") == true)
   await vault.server.beforeRequest { _ in }
 
   await response.update(reader: reader, in: scene, choice: .accepted)
@@ -800,6 +807,105 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   gate.continuation.finish()
   await newer?.value
   #expect(response.status == .unanswered && outgoing.entries.isEmpty)
+}
+
+// The window where the person acts says how that ends. A card in another window follows in silence.
+@Test(.hangLimit) @MainActor
+func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outgoing = try #require(scene.outgoing)
+  var spoken = [String](), card = [String]()
+  let window = Outgoing(profile: "personal", outbox: outgoing.outbox, catalog: catalog) { _ in }
+  window.announce = { spoken.append($0) }
+  window.folder = .outbox
+  let response = InvitationResponse { card.append($0) }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  await window.reload()
+  card = []
+  let watching = Task { await response.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  let following = Task { await response.follow(reader: reader, in: scene) }
+  defer { following.cancel() }
+
+  let entry = try #require(window.entries.first)
+  vault.beforeCommit = { throw DraftFailure.unavailable }
+  await window.perform(.undo, on: entry)
+  #expect(spoken == ["Couldn’t undo. Still waiting to send."])
+  // The card reads the response again each second.
+  try await Task.sleep(for: .milliseconds(1_200))
+  vault.beforeCommit = nil
+  await window.perform(.undo, on: entry)
+  #expect(spoken.last == "Project review was taken out of the Outbox and won’t be sent.")
+  await outgoing.reload()
+  try await waitUntil { response.status == .unanswered }
+  #expect(spoken.count == 2 && card.isEmpty)
+
+  // An earlier delivery can hold the pass beyond the deadline, and the saved row still waits.
+  await response.update(reader: reader, in: scene, choice: .declined)
+  await window.reload()
+  // The window left its Outbox when that emptied.
+  window.folder = .outbox
+  let late = try #require(window.entries.first)
+  vault.beforeCommit = { throw DraftFailure.unavailable }
+  await window.perform(.undo, on: late)
+  #expect(window.refusedUndo(late) && window.actions(late) == [.undo, .open])
+  vault.beforeCommit = {
+    vault.time += 10_000
+    throw DraftFailure.unavailable
+  }
+  await window.perform(.undo, on: late)
+  vault.beforeCommit = nil
+  #expect(window.entries == [late] && late.state == .waiting)
+  #expect(!window.refusedUndo(late) && window.actions(late) == [.open])
+  #expect(spoken.last == "Waiting to send your response.")
+  await response.update(reader: reader, in: scene)
+  guard case .pending(let shown) = response.status else { Issue.record("Not queued"); return }
+  #expect(shown.state == .queued)
+  #expect(
+    response.notice(reader: reader, in: scene)?.detail
+      == "Waiting to send your Decline response from from@example.org.")
+}
+
+// An invitation found only on the mail server opens again from the Outbox.
+@Test(.hangLimit) @MainActor func outboxOpensAnInvitationThatWasNeverSaved() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let inbox = scene.inbox
+  func reveal(_ id: String) async -> Bool {
+    await inbox.reveal(id, thread: false, in: worker.scope, since: inbox.selections)
+  }
+  // The same UID of another generation, or in a folder that is gone, is another message.
+  #expect(await !reveal("8.3.Filed"))
+  #expect(await !reveal("7.3.Gone"))
+  #expect(await reveal("7.3.Filed"))
+  #expect(inbox.selection?.message == "7.3.Filed")
+  try await waitUntil { inbox.presentation?.invitation != nil }
+
+  // It stays open through a later commit, and follows the saved copy once there is one.
+  let session = try await worker.open(profile: "personal")
+  let before = inbox.selected?.readerRevision
+  _ = try await worker.folder("Saved", in: session)
+  try await waitUntil { inbox.selected?.readerRevision != before }
+  #expect(inbox.selection?.message == "7.3.Filed" && inbox.selected?.found == true)
+  _ = try await worker.folder("Filed", in: session)
+  try await waitUntil { inbox.selected?.found != true }
+  #expect(inbox.selection?.message == "7.3.Filed" && inbox.selected != nil)
+  await worker.close(session)
 }
 
 // Each window's own check is heard, also when both leave delivery unknown.
@@ -876,6 +982,9 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
       return true
     }, catalog: catalog
   ) { _ in }
+  var spoken = [String]()
+  slow.announce = { spoken.append("slow: " + $0) }
+  other.announce = { spoken.append("other: " + $0) }
   await slow.reload()
   held = true
   let first = Task { await slow.perform(.check, on: entry) }
@@ -887,6 +996,12 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
   held = false
   list.continuation.finish()
   await first.value
+  // Each window says what its own check found.
+  #expect(
+    spoken == [
+      "other: " + unknown,
+      "slow: Your Sent folder did not confirm this message. Check it on the mail server.",
+    ])
   #expect(outgoing.status(entry) == unknown)
 }
 

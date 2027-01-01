@@ -315,16 +315,34 @@ extension OutboxProcessor {
     return admitted
   }
 
+  /// A request as the person can still act on it. Once its Undo has ended it only waits to be
+  /// sent, also while another message's delivery keeps the saved row from moving on.
+  package func shown(_ entry: OutboxEntry) -> OutboxEntry {
+    guard !entry.editable, entry.state == .waiting, now() >= entry.sendAt else { return entry }
+    return entry.moving(to: .queued)
+  }
+
   public func undoRequest(_ entry: OutboxEntry, profile: String) async throws {
-    guard !entry.editable, entry.state == .waiting, now() < entry.sendAt,
+    guard !entry.editable, shown(entry).state == .waiting,
       entry.unsubscribe == nil
         || (entry.unsubscribe?.account == vault.accountID && entry.unsubscribe?.profile == profile)
     else { throw DraftFailure.stale }
-    _ = try await repository.update { document in
-      guard now() < entry.sendAt, try vault.profile(entry.draft.connection) == profile,
-        try vault.sender(entry.draft.connection)?.epoch == entry.epoch
-      else { throw DraftFailure.stale }
-      try document.replace(entry, with: nil)
+    live.handled.insert(entry.id)
+    do {
+      _ = try await repository.update { document in
+        guard now() < entry.sendAt, try vault.profile(entry.draft.connection) == profile,
+          try vault.sender(entry.draft.connection)?.epoch == entry.epoch
+        else { throw DraftFailure.stale }
+        try document.replace(entry, with: nil)
+      }
+    } catch {
+      // The write may have committed even if the acknowledgement was lost.
+      guard let document = try? await repository.read().document,
+        (try? document.hasDelivery(entry.id)) == false
+      else {
+        live.handled.remove(entry.id)
+        throw error
+      }
     }
   }
 

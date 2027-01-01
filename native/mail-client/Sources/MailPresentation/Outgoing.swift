@@ -26,6 +26,12 @@ import SwiftUI
   public var openNotificationSettings: () -> Void = {}
   /// Opens the message whose invitation a response answers.
   var openInvitation: (OutboxEntry, String) -> Void = { _, _ in }
+  @ObservationIgnored var announce: (String) -> Void = {
+    // The pressed button changes, and VoiceOver's new focus would cut this short.
+    var text = AttributedString($0)
+    text.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(text).post()
+  }
   /// Whether the window still shows this Profile. One it left says nothing more.
   public var isCurrent: () -> Bool = { true }
   private(set) var drafts = [Draft]()
@@ -60,6 +66,10 @@ import SwiftUI
     refusal.flatMap { entries.contains($0.entry) ? $0 : nil }
   }
   var undoRefused: Set<Draft.ID> { outbox.undoRefused }
+  /// Whether storage refused Undo and the person can still ask again.
+  func refusedUndo(_ entry: OutboxEntry) -> Bool {
+    undoRefused.contains(entry.id) && outbox.shown(entry).state == .waiting
+  }
   private(set) var working = Set<Draft.ID>()
   /// Whether an action on the message runs. Every window shows a check of Sent.
   func busy(_ entry: OutboxEntry) -> Bool {
@@ -171,7 +181,7 @@ import SwiftUI
     // An invitation response or unsubscribe request was never a Draft, so it has no Edit.
     guard entry.editable else {
       let next: [Action] =
-        switch entry.state {
+        switch outbox.shown(entry).state {
         case .waiting: [.undo]
         case .unknown: [.check]
         case .queued, .sending, .filing, .failed: []
@@ -197,6 +207,8 @@ import SwiftUI
       return
     }
     let uncertain = entry.state == .unknown
+    // The card says how its own Undo ends in its own words.
+    let inOutbox = folder == .outbox
     do {
       switch action {
       case .edit:
@@ -218,13 +230,15 @@ import SwiftUI
       case .undo:
         try await outbox.undoRequest(entry, profile: profile)
         outbox.undoRefused.remove(entry.id)
+        if inOutbox { say(catalog.text("outbox.undone", values: ["subject": title(entry)])) }
       case .check:
-        let confirmed = await outbox.check(entry) == .confirmed
+        // Another window can check again before this one has read its list.
+        let found = await outbox.check(entry)
         await reload()
-        if confirmed {
+        if found == .confirmed {
           say(catalog.text("outbox.inSent", values: ["subject": title(entry)]))
         } else if let left = entries.first(where: { $0.id == entry.id }) {
-          say(status(left))
+          say(left.state == .unknown && found == .inconclusive ? unconfirmed(left) : standing(left))
         }
       case .open:
         if let message = entry.invitation?.message {
@@ -234,11 +248,10 @@ import SwiftUI
     } catch {
       if action == .undo {
         await reload()
-        // One that has left meanwhile was not refused.
-        if failed || entries.contains(entry) {
-          outbox.undoRefused.insert(entry.id)
-          // The card says it in its own words.
-          if folder == .outbox { say(status(entry)) }
+        // One that has left meanwhile was not refused, and one whose Undo has ended cannot repeat it.
+        if let left = failed ? entry : entries.first(where: { $0.id == entry.id }) {
+          if outbox.shown(left).state == .waiting { outbox.undoRefused.insert(entry.id) }
+          if inOutbox { say(status(left)) }
         }
       } else {
         refusal = (entry, action)
@@ -249,11 +262,7 @@ import SwiftUI
   }
 
   private func say(_ text: String) {
-    guard isCurrent() else { return }
-    // The pressed button changes, and VoiceOver's new focus would cut this short.
-    var text = AttributedString(text)
-    text.accessibilitySpeechAnnouncementPriority = .high
-    AccessibilityNotification.Announcement(text).post()
+    if isCurrent() { announce(text) }
   }
 
   private func question(_ action: Action, _ entry: OutboxEntry) -> Question? {
@@ -289,14 +298,22 @@ import SwiftUI
 
   /// Where a message stands, in the words every client shares (`outbox-copy.ts`).
   func status(_ entry: OutboxEntry) -> String {
-    if undoRefused.contains(entry.id) { return catalog.text("outbox.invitation.undoRefused") }
-    if outbox.unconfirmed.contains(entry.id) {
-      return catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
-    }
+    if refusedUndo(entry) { return catalog.text("outbox.invitation.undoRefused") }
+    return outbox.unconfirmed.contains(entry.id) ? unconfirmed(entry) : standing(entry)
+  }
+
+  private func unconfirmed(_ entry: OutboxEntry) -> String {
+    catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
+  }
+
+  /// What its saved state says, whatever the last Undo or check found.
+  private func standing(_ entry: OutboxEntry) -> String {
+    let entry = outbox.shown(entry)
     if entry.invitation != nil {
       switch (entry.state, entry.problem) {
       case (.waiting, _): return catalog.text("outbox.invitation.waiting")
-      case (.queued, nil), (.sending, nil): return catalog.text("outbox.invitation.sending")
+      case (.queued, nil): return catalog.text("outbox.invitation.queued")
+      case (.sending, nil): return catalog.text("outbox.invitation.sending")
       case (.failed, nil), (.failed, .refused): return catalog.text("outbox.invitation.refused")
       case (.unknown, _): return catalog.text("outbox.invitation.unknown")
       default: break

@@ -24,7 +24,7 @@ struct OutboxResponseRow: View {
   #endif
 
   private var symbol: (name: String, tint: Color) {
-    if model.undoRefused.contains(entry.id) {
+    if model.refusedUndo(entry) {
       return ("exclamationmark.triangle.fill", colors.warning)
     }
     return switch entry.state {
@@ -35,12 +35,19 @@ struct OutboxResponseRow: View {
   }
 
   var body: some View {
+    // Undo ends at its deadline, also while nothing in the Outbox changes.
+    TimelineView(.explicit([.distantPast, Date(timeIntervalSince1970: entry.sendAt / 1000)])) {
+      _ in row
+    }
+  }
+
+  private var row: some View {
     let actions = model.actions(entry)
     let heading =
       type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout(spacing: MailSpacing.s))
-    VStack(alignment: .leading, spacing: compact ? 10 : 6 * scale) {
+    return VStack(alignment: .leading, spacing: compact ? 10 : 6 * scale) {
       VStack(alignment: .leading, spacing: 2 * scale) {
         heading {
           Text(model.title(entry)).font(compact ? .headline : font.weight(.semibold))
@@ -93,7 +100,7 @@ struct OutboxResponseRow: View {
   private func label(_ action: Outgoing.Action) -> String {
     switch action {
     case .undo:
-      catalog.text(model.undoRefused.contains(entry.id) ? "outbox.tryAgain" : "outbox.undo")
+      catalog.text(model.refusedUndo(entry) ? "outbox.tryAgain" : "outbox.undo")
     case .check:
       catalog.text(
         model.busy(entry) ? "outbox.unknown.checking" : "outbox.unknown.check")
