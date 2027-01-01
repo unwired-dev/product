@@ -429,6 +429,7 @@ struct MiniMonth: View {
   var body: some View {
     let colors = MailColors(scheme: scheme)
     let touch = scale != 1
+    let shown = page.shownDays
     VStack(alignment: .leading, spacing: touch ? 5 : MailSpacing.s) {
       Text(page.monthTitle).font(.subheadline.weight(.semibold))
         .accessibilityAddTraits(.isHeader)
@@ -442,7 +443,9 @@ struct MiniMonth: View {
         }
         ForEach(page.month, id: \.first) { week in
           HStack(spacing: 0) {
-            ForEach(week, id: \.self) { day in cell(day, touch: touch, colors: colors) }
+            ForEach(week, id: \.self) { day in
+              cell(day, shown: shown.contains(day), touch: touch, colors: colors)
+            }
           }
           .background {
             if page.layout == .week, week.contains(page.day) {
@@ -455,8 +458,9 @@ struct MiniMonth: View {
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
   }
 
-  private func cell(_ day: CalendarDate, touch: Bool, colors: MailColors) -> some View {
-    let shown = page.shownDays.contains(day)
+  private func cell(_ day: CalendarDate, shown: Bool, touch: Bool, colors: MailColors)
+    -> some View
+  {
     // A week shows as a band, and the disc is today's.
     let filled = day == (page.layout == .week ? page.today : page.day)
     return Button {

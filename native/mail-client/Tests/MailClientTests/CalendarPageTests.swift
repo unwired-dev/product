@@ -783,11 +783,11 @@ extension CalendarConnection {
     let directory = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
     let catalog = InterfaceCatalog(directory: directory, preferred: { ["en"] })
-    let times = [1.75, 2, 2.75, 3, 3.25, 4].map {
-      catalog.distinctClock(day.start + $0 * 3_600, zone: calendar.timeZone)
-    }
-    #expect(times.map { $0.hasSuffix(" CEST") } == [false, true, true, false, false, false])
-    #expect(times.map { $0.hasSuffix(" CET") } == [false, false, false, true, true, false])
+    let times = [1.75, 2, 2.75, 3, 3.75, 4].map { day.start + $0 * 3_600 }
+    let distinct = times.map { catalog.distinctClock($0, zone: calendar.timeZone) }
+    let plain = times.map { catalog.clock($0, zone: calendar.timeZone) }
+    #expect(plain[1...2] == plain[3...4] && Set(distinct).count == 6)
+    #expect(zip(distinct, plain).map(==) == [true, false, false, false, false, true])
     // One that ends as the clocks go back takes up the first pass, which a call at 2:30 is in.
     let first = DayBlock.blocks(
       [event("Deploy", 1.5, 3), event("Call", 2.5, 2.75)], in: day, clock: calendar)
