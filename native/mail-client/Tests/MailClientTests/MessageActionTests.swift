@@ -4064,6 +4064,28 @@ func aMeetingThatReturnsWhileItsSeriesIsAddedIsNotDoubled() async throws {
   #expect(await device.events.values.map(\.event.skipped).contains([starts[1]]))
 }
 
+@Test(.hangLimit) @MainActor
+func aSeriesHasAMeetingThatIsDeletedWhileItIsAdded() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+  let (first, _, _, watching) = try await openInvitation(
+    invitation.replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261103T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(first, titled: "Project review", to: "work")
+  let event = try #require(await device.events.first?.key)
+  await #expect(throws: DeviceCalendarFailure.notSaved) {
+    try await calendar.add(whole, titled: "Project review", to: "home") {
+      await device.remove(event)
+    }
+  }
+  _ = try await calendar.add(whole, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.event.skipped) == [[]])
+}
+
 /// A calendar account tells nothing of its events once it is turned off.
 @Test(.hangLimit) @MainActor
 func aDeletedEventCanBeAddedAgainAfterItsAccountIsOff() async throws {
@@ -4283,6 +4305,10 @@ func anOlderInvitationIsNotAdded(answer: String) async throws {
   #expect(addition.state == (readable ? .older : .failed(.unfinished)))
   #expect(addition.choice == nil && !addition.busy)
   #expect(await device.events.isEmpty)
+  // An answer that can no longer be read does not say that it is gone.
+  await letters.takeBack(#""sequence":2,"zoned":true,"choice":"accepted","#)
+  await addition.refresh(reader, in: calendar, for: scene)
+  #expect(addition.state == (readable ? .older : .failed(.unfinished)))
 }
 
 /// The addition can wait for the calendar or the mailbox after it was checked.

@@ -169,10 +169,11 @@ public actor InvitationCalendar {
         try await reader.requireCurrent()
         try await check()
         if (try? await held(invitation, in: reader, among: returning)) != nil { throw Returned() }
-        for record in alone where record.gone == true {
-          if (try? await device.current(record.event)) != nil {
-            throw DeviceCalendarFailure.notSaved
-          }
+        for record in alone {
+          // What cannot be looked up now is taken to be as it was.
+          let gone: Bool
+          do { gone = try await device.current(record.event) == nil } catch { continue }
+          guard gone == (record.gone == true) else { throw DeviceCalendarFailure.notSaved }
         }
         try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }

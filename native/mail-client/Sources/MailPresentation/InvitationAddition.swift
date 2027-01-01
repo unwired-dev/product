@@ -78,12 +78,14 @@ extension EnvironmentValues {
     let read = reads
     let place = try? await calendar.place(of: reader)
     // Also for a copy that someone forwarded, whose status says nothing about answers.
-    let older = try? await host.outbox?.answeredNewer(reader)
+    let answered = try? await host.outbox?.answeredNewer(reader)
     guard !Task.isCancelled, read == reads else { return }
     guard !busy else { return changed = true }
+    // Answers that cannot be read do not say that the newer one is gone.
+    let older = answered ?? (state == .older)
     // The person can no longer choose, such as after Settings took the access away.
-    if place != .nowhere || older == true { choice = nil }
-    if older == true { return state = .older }
+    if place != .nowhere || older { choice = nil }
+    if older { return state = .older }
     // What cannot be read says nothing, neither that the meeting is in a calendar nor that it is
     // in none.
     guard let place else {
