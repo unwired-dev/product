@@ -79,6 +79,7 @@
         outgoing.openRefused = { [weak self] draft, _ in self?.refused.append(draft) }
         runtime.outgoingChanged = { [weak self] in self?.changes += 1 }
         outgoing.announce = { [weak self] in self?.announced.append($0) }
+        inbox.announce = outgoing.announce
         outgoing.confirm = { [weak self] in
           self?.questions.append($0)
           return self?.confirms == true
@@ -258,6 +259,7 @@
       save.open()
       try await waitUntil { !inbox.model.saving && inbox.showsToast }
       #expect(inbox.model.lastSelection?.count == 2 && inbox.model.lastSelection?.unread == true)
+      #expect(window.announced == ["Marked 2 Messages as Read"])
       #expect(!inbox.allows(.undo) && !inbox.model.actionFailed)
     }
 
@@ -546,6 +548,47 @@
       await list.close()
     }
 
+    // A check whether Undo is offered finds the first mailbox empty after Undo asked it.
+    @Test func undoReturnsTheOthersWhenAnotherCheckFindsOneGone() async throws {
+      let gmails = [Gmail(count: 2), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      let list = try SearchCoordinator(
+        account: gmails[0].scope.account, profile: "personal", workers: workers)
+      let rows = try await list.project(.inboxes).rows
+      #expect(try await list.apply(.trash, to: rows) { _ in }.hasUndo)
+      // Each mailbox holds its next read. The check takes the first one's and Undo the other's.
+      let reads = [Gate(), Gate()], (asked, entries) = AsyncStream.makeStream(of: Int.self)
+      defer { reads.forEach { $0.open() } }
+      for (index, gmail) in gmails.enumerated() {
+        await gmail.duringRead {
+          entries.yield(index)
+          try? await reads[index].hold()
+        }
+      }
+      var order = asked.makeAsyncIterator()
+      let check = Task { await list.canUndo() }
+      let first = try #require(await order.next())
+      let undo = Task { try await list.undo() }
+      let second = try #require(await order.next())
+      await gmails[first].change(["1", "2"], to: nil, event: "messagesDeleted")
+      try await workers[first].reconnect()
+      reads[first].open()
+      _ = await check.value
+      reads[second].open()
+      let outcome = try await undo.value
+      #expect(first != second && outcome.changed == 2 && outcome.failures.isEmpty)
+      _ = await list.send(outcome)
+      for id in ["1", "2"] {
+        #expect(await gmails[second].state(id).contains("INBOX"))
+        #expect(await gmails[first].state(id).isEmpty)
+      }
+      await list.close()
+    }
+
     // The automatic read and the other window's change are both sent while the command claims the
     // read.
     @Test func markAsReadLeavesAMessageMarkedUnreadWhileItsReadIsClaimed() async throws {
@@ -633,6 +676,7 @@
         }
         #expect(vault.saves == (pinned ? 1 : 2))
       }
+      #expect(window.announced == ["Pinned 5 Messages", "Unpinned 5 Messages"])
     }
 
     @Test func aPinThatWaitedLeavesALaterSelectionOfTheSameMessages() async throws {

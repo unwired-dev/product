@@ -81,13 +81,13 @@ package actor WindowUndo {
       guard source, target || !sent else { return false }
       return try await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
-    var ids = receipts.mapValues(\.undo.id)
-    for (scope, receipt) in receipts
+    let asked = receipts
+    for (scope, receipt) in asked
     where try await !receipt.worker.permits(receipt.undo, in: receipt.inbox) {
       guard await dropIfEmpty(receipt, of: scope) else { return false }
-      ids[scope] = nil
     }
-    return !ids.isEmpty && ids == receipts.mapValues(\.undo.id)
+    // Another check can drop an empty one meanwhile, but a newer change was not asked about.
+    return !receipts.isEmpty && receipts.allSatisfy { asked[$0]?.undo.id == $1.undo.id }
   }
 
   /// A mailbox can find at any time that all its messages were already gone. Undo then belongs to

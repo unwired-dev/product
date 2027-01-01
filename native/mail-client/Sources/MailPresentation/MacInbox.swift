@@ -284,6 +284,8 @@
     }
     public var collections: MailCollections?
     public var pinsChanged: () -> Void = {}
+    /// Tells VoiceOver what a change of several messages did.
+    @ObservationIgnored public var announce: (String) -> Void = { _ in }
     private var pins: Set<MailboxProjection.PinID>?
     private var pinning = false
     public var selectedID: MailboxProjection.ID? {
@@ -845,7 +847,7 @@
     }
 
     private func changeSelection(_ action: SearchCoordinator.Action) {
-      model.changeSelection(action) { [model, catalog] in
+      model.changeSelection(action) { [model, catalog, announce] in
         // The pane that VoiceOver was in closes with the selection.
         if let selection = model.lastSelection {
           announce(ChangeLabel.text(action, selection, catalog))

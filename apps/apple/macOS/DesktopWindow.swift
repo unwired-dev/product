@@ -231,6 +231,7 @@ import SwiftUI
     #endif
     next.collections = mail.collections[id]
     next.pinsChanged = { [weak mail] in mail?.pinsChanged() }
+    next.announce = outgoing.announce
     next.respond = { [weak self] in self?.respond($0) }
     next.moveTo = { [weak self] in self?.openMovePicker() }
     next.compose = { [weak self] in self?.newMessage() }
