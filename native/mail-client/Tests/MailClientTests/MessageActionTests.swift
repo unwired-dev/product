@@ -4518,6 +4518,33 @@ func aSeriesDeletedWhileItIsRecordedCanBeAddedAgain() async throws {
   #expect(await device.events.values.map(\.calendar).sorted() == ["home", "work"])
 }
 
+@Test(.hangLimit) @MainActor
+func anEventMovedWhileItIsRecordedIsNotAddedAgain() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = EndingInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  let adding = Task { try await calendar.add(reader, titled: "Project review", to: "work") }
+  defer { Task { await store.end() } }
+  try await waitUntil { await store.writes == 2 }
+  let moved = await device.move(try #require(await device.events.first?.key), to: "shared")
+  await store.end()
+  #expect(
+    try await adding.value
+      == .added(
+        to: ScenarioDeviceCalendars.calendars[2], event: moved, meeting: nil, here: true))
+  // Without the account that it is in now, only its new name tells that it can still be there.
+  let scope = try #require(reader.context).scope
+  let saved = await store.saved.invitationEvents(beside: scope).values.compactMap(\.document)
+  #expect(saved.count == 1 && saved[0].contains(moved.local))
+  await device.lose(moved)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(reader, titled: "Project review", to: "work")
+  }
+  #expect(await device.events.count == 1)
+}
+
 /// The card can be read before another device's answer to a newer version arrives. An answer that
 /// cannot be read can be one.
 @Test(

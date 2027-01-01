@@ -147,7 +147,8 @@ public actor InvitationCalendar {
         _ = try? await write(own.records, of: mailbox, at: context, expected: revision)
       }
     }
-    let event: DeviceEvent.ID, revision: Int
+    let event: DeviceEvent.ID
+    var revision: Int
     do {
       (event, revision) = try await device.add(
         DeviceEvent(
@@ -181,7 +182,7 @@ public actor InvitationCalendar {
       if !found.has { missing.append(start) }
     }
     do {
-      _ = try await record(event, without: missing, expected: revision)
+      revision = try await record(event, without: missing, expected: revision)
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
       if (try? await device.remove(event)) != nil {
@@ -189,12 +190,16 @@ public actor InvitationCalendar {
         throw error
       }
     }
-    guard let place = try? await device.find(event, meeting: nil)?.calendar else {
+    guard let found = try? await device.find(event, meeting: nil) else {
       // An event that was found before can have been deleted since.
       if !seen { unverified.insert(event.local) }
       throw Unverified()
     }
-    return .added(to: place, event: event, meeting: nil, here: true)
+    // It was moved meanwhile. Its old name tells nothing once the account it is in is turned off.
+    if found.event != event {
+      _ = try? await record(found.event, without: missing, expected: revision)
+    }
+    return .added(to: found.calendar, event: found.event, meeting: nil, here: true)
   }
 
   private static func names(_ reader: MessageReader, at context: MessageReader.Context) -> [String]
