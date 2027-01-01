@@ -198,7 +198,8 @@ public actor InvitationCalendar {
 
   /// The records, with the events of this meeting as the calendars name them now. The old name of
   /// an event that was moved to another account tells nothing once that account is turned off. The
-  /// open mailbox also records what another one added, because that one can be removed.
+  /// open mailbox also records what another one added, because that one can be removed. Throws when
+  /// that cannot be recorded, so that no card relies on it.
   private func located(_ invitation: Invitation, at context: MessageReader.Context) async throws
     -> Saved
   {
@@ -227,8 +228,8 @@ public actor InvitationCalendar {
     saved[open] = own
     for mailbox in changed {
       guard let (revision, records) = saved[mailbox] else { continue }
-      let next = try? await write(records, of: mailbox, at: context, expected: revision)
-      saved[mailbox]?.revision = next ?? revision
+      saved[mailbox]?.revision = try await write(
+        records, of: mailbox, at: context, expected: revision)
     }
     return saved
   }

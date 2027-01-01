@@ -103,6 +103,9 @@ extension EnvironmentValues {
   func begin(_ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost)
     async
   {
+    guard !busy else { return }
+    // The person chooses anew.
+    refused = nil
     await act(on: reader, in: calendar, for: host) {
       let access = await calendar.requestAccess()
       let place = try await calendar.place(of: reader)
@@ -243,7 +246,9 @@ struct InvitationCalendarPrompt: View {
   var body: some View {
     #if os(macOS)
       // In Light the system's glass shows through the panel.
-      popover.padding(MailSpacing.l).frame(width: 300)
+      // A long title scrolls, because the popover ends at the edge of the screen.
+      ScrollView { popover.padding(MailSpacing.l) }.scrollBounceBehavior(.basedOnSize)
+        .frame(width: 300)
         .presentationBackground(colors.panel.opacity(scheme == .dark ? 1 : 0.8))
     #else
       if sheet {

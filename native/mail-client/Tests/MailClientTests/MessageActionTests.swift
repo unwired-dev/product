@@ -826,6 +826,37 @@ func followedInvitationReportsARefusedMailbox() async throws {
     #expect(button.itemTitles.contains(title))
   }
 
+  @Test(.hangLimit) @MainActor func aLongTitleScrollsInTheCalendarPopover() async throws {
+    let (reader, _, _, observing) = try await openInvitation(
+      invitation.replacing(
+        "SUMMARY:Project review",
+        with: "SUMMARY:" + String(repeating: "Agenda ", count: 400)))
+    defer { observing.cancel() }
+    let catalog = shippedCatalog(), event = try #require(reader.invitation)
+    let content = NSHostingView(
+      rootView: InvitationCalendarPrompt(
+        choice: .constant(.init(calendars: ScenarioDeviceCalendars.calendars, selected: "work")),
+        event: event, summary: InvitationSummary(event, catalog: catalog), catalog: catalog,
+        add: {}, cancel: {}))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 600), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = content
+    window.orderFront(nil)
+    content.layoutSubtreeIfNeeded()
+    func scroll(in view: NSView) -> NSScrollView? {
+      view as? NSScrollView ?? view.subviews.lazy.compactMap(scroll).first
+    }
+    let view = try #require(scroll(in: content))
+    #expect(view.frame.height == 600)
+    try await waitUntil {
+      content.layoutSubtreeIfNeeded()
+      return (view.documentView?.frame.height ?? 0) > 1000
+    }
+  }
+
   @MainActor private func click(_ window: NSWindow, at point: NSPoint) throws {
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       window.sendEvent(
@@ -3865,6 +3896,28 @@ func aCopyKeepsTheEventOnceTheFirstMailboxIsRemoved(seen: Bool) async throws {
   #expect(await device.events.count == 1)
 }
 
+/// What could not be recorded for the open mailbox would be forgotten with the other one.
+@Test(.hangLimit) @MainActor
+func anEventIsNotShownUntilItsCopyIsRecorded() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, scene, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let addition = InvitationAddition { _ in }
+  await store.refuse(after: 0)
+  await addition.refresh(copy, in: calendar, for: scene)
+  #expect(addition.state == nil)
+  await addition.refresh(copy, in: calendar, for: scene)
+  guard case .place(.added(_, _, _, here: false)) = addition.state else {
+    Issue.record("The event was not found again")
+    return
+  }
+  #expect(await store.invitationEvents(beside: try #require(copy.context).scope).count == 2)
+}
+
 @Test(.hangLimit) @MainActor
 func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   let series = invitation.replacing(
@@ -4223,6 +4276,19 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   await leaving.setWritable(false)
   await addition.retry(reader, in: calendar, for: scene)
   #expect(title(addition) == "Couldn’t add to “Work”")
+
+  // After a new start, Try Again asks for the calendar instead of taking the one that failed before.
+  let restarted = ScenarioDeviceCalendars(.unsaved)
+  calendar = InvitationCalendar(restarted, store: store)
+  await addition.begin(reader, in: calendar, for: scene)
+  await addition.add(reader, in: calendar, for: scene)
+  await restarted.setWritable(false)
+  await addition.begin(reader, in: calendar, for: scene)
+  #expect(addition.state == .failed(.noCalendar))
+  await restarted.setWritable(true)
+  await addition.retry(reader, in: calendar, for: scene)
+  #expect(addition.choice != nil)
+  #expect(await restarted.events.isEmpty)
 
   // Try Again adds to the calendar that was chosen, without asking once more.
   let failing = ScenarioDeviceCalendars(.unsaved)
