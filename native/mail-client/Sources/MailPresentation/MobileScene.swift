@@ -1330,6 +1330,13 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
+    defer {
+      switch route {
+      case .drafts, .draft, .account, .sendingIdentities: break
+      // The route can end where the window already was, and then nothing else saves the place.
+      default: keepPlace()
+      }
+    }
     cancelReveal(for: route)
     account = false
     showSendingIdentities = false
@@ -1339,8 +1346,6 @@ struct InboxFilter: Equatable {
     case .drafts, .draft, .account, .sendingIdentities: break
     case .search, .outbox: showsCalendar = false
     case .list, .calendar, .profile, .incoming, .inbox, .allInboxes:
-      // The route can end where the window already is, and then nothing else saves the place.
-      keepPlace()
       outgoing?.folder = nil
       showsCalendar = false
     }

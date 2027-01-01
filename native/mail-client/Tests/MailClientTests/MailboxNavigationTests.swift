@@ -106,13 +106,18 @@
       // What the person chose before the place was read stays open, also in the next launch and
       // where the choice leaves the window at its Inbox.
       let saved = file.saved
-      let scope = workers[0].scope
-      let gone = MailDestination.message(
-        account: scope.account.id, connection: scope.connection.id,
-        epoch: try #require(scope.connection.epoch), message: "gone")
+      let gone = try workers.map { worker in
+        MailDestination.message(
+          account: worker.scope.account.id, connection: worker.scope.connection.id,
+          epoch: try #require(worker.scope.connection.epoch), message: "gone")
+      }
       let choices: [(MobileScene) -> Void] = [
         { $0.navigate(.list(inbox)) }, { $0.navigate(.profile("personal")) },
-        { $0.navigate(.search) }, { $0.filtering = true }, { $0.receive(gone) },
+        { $0.navigate(.search) }, { $0.filtering = true }, { $0.receive(gone[0]) },
+        // A notification and a link can arrive together.
+        {
+          $0.receive(gone[1]); $0.receive(gone[0])
+        },
       ]
       for choose in choices {
         file.saved = saved
