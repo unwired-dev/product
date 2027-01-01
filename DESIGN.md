@@ -1394,11 +1394,12 @@ decides for what cannot be customized in a provided control:
   keeps the system's padding and is 81pt wide for 55pt, with the system's fill. The system draws the
   open menus: on the Mac with a lighter glass in Light (`#F9F9F9` for `#E0E0E0`) and the chosen row
   highlighted, and on iPhone and iPad also with its own place, headings, widths, leading checkmark
-  and a line between the accounts, rows 42pt (iPhone) and 38pt (iPad) apart for 40pt, and a lighter
-  glass in Dark (`#313131` and `#454545` for `#1A1A1A`). iPad's popover has the system's glass,
-  shadow and rim, under the frame's 60% black in Dark. iPhone's sheet has the system's height,
-  scale, dimming and grabber, as the Swift Calendar sheets below. Where a second line would hold a
-  single word, such as "affected." in C2 (716:250821), the system moves one more word to it.
+  and a line between the accounts, rows 42pt (iPhone) and 38pt (iPad) apart for 40pt, iPad's names
+  at 15pt for 17pt, and a lighter glass in Dark (`#313131` and `#454545` for `#1A1A1A`). iPad's
+  popover has the system's glass, shadow and rim, under the frame's 60% black in Dark. iPhone's
+  sheet has the system's height, scale, dimming and grabber, as the Swift Calendar sheets below.
+  Where a second line would hold a single word, such as "affected." in C2 (716:250821), the system
+  moves one more word to it.
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
