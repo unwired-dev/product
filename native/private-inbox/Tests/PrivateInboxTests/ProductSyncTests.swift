@@ -1159,7 +1159,8 @@ extension PrivateInboxTests {
     _ = try await device.handle.savedBodies(["1"])
     order.append("check")
     let bodies = Task {
-      #expect(try await device.handle.bodies((1...50).map(String.init)).count == 50)
+      let read = try await device.handle.bodies((1...50).map(String.init))
+      #expect(read.count == 50)
       order.append("bodies")
     }
     let list = Task {
