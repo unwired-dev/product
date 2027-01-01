@@ -1715,7 +1715,7 @@ private final class TypingPause: Sendable {
       // The save comes while the window reads the mailbox that has an update.
       let reading = Gate()
       defer { reading.open() }
-      await second.beforeRead { try await reading.hold() }
+      await second.beforeRead { try? await reading.hold() }
       await workers[1].publishPreviews()
       await reading.entered()
       let before = shown.count
