@@ -1,3 +1,5 @@
+import MessageDocument
+
 public enum DeletionPhase: String, Sendable {
   case idle, pending, offline, failed, complete, missing
 
@@ -12,7 +14,7 @@ public enum ReportedFailure: Sendable {
   public init?(_ error: any Error) {
     switch error {
     case SessionFailure.unavailable, MailboxFailure.unavailable, DraftFailure.unavailable,
-      DraftFailure.invalid:
+      DraftFailure.invalid, DocumentFailure.invalid:
       self = .operation
     case SyncFailure.rejected: self = .sync
     default: return nil

@@ -244,29 +244,10 @@ import Foundation
 
   public func switchIdentity() async throws { try await store.connectIdentity(.switch) }
 
-  private func verifyGrant(_ provider: MailProvider) async throws {
-    guard let scopes = store.mailboxAuthorization?.grant.scopes else {
-      throw RegistrationError.unavailable
-    }
-    switch provider {
-    case .gmail:
-      guard
-        scopes.contains(RegistrationStore.gmailScope) || scopes.contains("https://mail.google.com/")
-      else { throw RegistrationError.declined }
-    case .microsoftGraph:
-      guard Self.grants("mail.read", in: scopes) || Self.grants("mail.readwrite", in: scopes)
-      else { throw RegistrationError.declined }
-    case .imap: throw RegistrationError.unavailable
-    }
+  private func verifyGrant() async throws {
+    guard let grant = store.mailboxAuthorization?.grant else { throw RegistrationError.unavailable }
+    guard grant.readsMail else { throw RegistrationError.declined }
     _ = try await store.verifyMailbox()
-    try Task.checkCancellation()
-  }
-
-  // Microsoft may name a scope in full.
-  private static func grants(_ scope: String, in scopes: Set<String>) -> Bool {
-    scopes.contains {
-      [scope, "https://graph.microsoft.com/" + scope].contains($0.lowercased())
-    }
   }
 
   /// Returns the connection that got the permission, and whether that covers sending.
@@ -280,7 +261,8 @@ import Foundation
     try Task.checkCancellation()
     _ = try await store.signInMailbox(connection, suggest: suggest, provider: provider)
     try Task.checkCancellation()
-    try await verifyGrant(provider)
+    try await verifyGrant()
+    try Task.checkCancellation()
     guard let authorization = store.mailboxAuthorization, let receipt = authorization.receipt
     else { throw RegistrationError.unavailable }
     let authorized = MailboxConnection.id(receipt)
@@ -290,7 +272,7 @@ import Foundation
     try store.storeMailbox()
     // Gmail's one scope covers sending.
     return (
-      authorized, provider == .gmail || Self.grants("mail.send", in: authorization.grant.scopes)
+      authorized, provider == .gmail || authorization.grant.grants("mail.send")
     )
   }
 
@@ -306,10 +288,13 @@ import Foundation
     guard let connection = try store.saved().connection(id) else {
       throw RegistrationError.unavailable
     }
-    if connection.receipt.mailProvider == .imap { return try await store.verifyImap(id) }
-    _ = try await store.refreshMailbox(id)
-    try await verifyGrant(connection.receipt.mailProvider)
-    try store.confirmMailbox(id)
+    try await store.asking(id) {
+      if connection.receipt.mailProvider == .imap { return try await store.verifyImap(id) }
+      _ = try await store.refreshMailbox(id)
+      try await verifyGrant()
+      // Compares the accounts before it stops for a cancellation.
+      try store.confirmMailbox(id)
+    }
   }
 
   public func mark(_ id: String, cached: Bool, refused: Bool) throws {

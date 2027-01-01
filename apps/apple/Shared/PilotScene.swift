@@ -101,11 +101,13 @@ import SwiftUI
     #if os(iOS)
       let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
       if mode == nil, let sample = MobileWindow.mode,
-        ["invitation", "removal", "unsubscribe"].contains(sample)
+        ["invitation", "removal", "response", "unsubscribe"].contains(sample)
       {
         // Its mailboxes stay apart from the interactive pilot's, which has the same identifier.
         let name = identifier + "." + sample
         let folder = URL.applicationSupportDirectory.appending(path: name)
+        // Its Outbox is in memory, so an earlier launch's answer must not stay either.
+        if sample == "response" { try? FileManager.default.removeItem(at: folder) }
         try await createDirectory(folder)
         return try await MobileWindow.fixtures(
           mode: sample, directory: folder, identifier: name)
@@ -225,6 +227,12 @@ import SwiftUI
     func body(id: String, readOnly: Bool) async throws -> String? {
       try await store.body(id: id, readOnly: readOnly)
     }
+
+    func savedBodies(_ ids: [String]) async throws -> Set<String> {
+      try await store.savedBodies(ids)
+    }
+
+    func bodies(_ ids: [String]) async throws -> [String?] { try await store.bodies(ids) }
 
     func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
       try await store.request(request)
@@ -773,7 +781,7 @@ import SwiftUI
       poller = nil
       activation.cancel()
       refresh?.suspend()
-      if locked { refresh?.expire() }
+      if locked { refresh?.lock() }
     }
 
     func wake(route: String?) async -> RefreshCoordinator.Result {

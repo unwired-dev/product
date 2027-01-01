@@ -9,6 +9,8 @@ public enum MobileMailbox: String, Sendable {
     case inbox, search, reading, invitation, thread, unsubscribe
     // The approved S16, S17 and S18 states of the same meeting.
     case series, meeting, ambiguous
+    // The same invitation in the iCloud mailbox, which sends its responses through the Outbox.
+    case response
 
     var invites: Bool { [.invitation, .series, .meeting, .ambiguous].contains(self) }
   }
@@ -156,6 +158,7 @@ public enum MobileMailbox: String, Sendable {
     }
 
     if self == .icloud {
+      if sample == .response { try add("roadmap", .lena, 0, 9, 41) }
       try add("family", .mum, 1, 13, 30)
       try add("photos", .lukas, 3, 10, 30)
       try add(

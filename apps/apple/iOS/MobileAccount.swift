@@ -554,8 +554,13 @@
     @State private var removalFailure: String?
     #if PILOT_TESTING
       @State private var page: Page? = QuietSample.selected == nil ? nil : .notifications
+      @State private var refused = UserDefaults.standard.string(forKey: "RefusedMailbox").flatMap {
+        MailboxScope.Connection.ID(rawValue: $0)
+      }
     #else
       @State private var page: Page?
+      /// The mailbox whose password entry Email Accounts scrolls to.
+      @State private var refused: MailboxScope.Connection.ID?
     #endif
     @State private var query = ""
     @State private var languageOverride = catalog.override
@@ -815,6 +820,7 @@
           settings(account).onAppear {
             if scene?.showSendingIdentities == true {
               scene?.showSendingIdentities = false
+              refused = scene?.settingsMailbox
               page = .mailboxes
             }
           }
@@ -1543,71 +1549,84 @@
         )
         .id(profile)
       } else {
-        ScrollView {
-          VStack(alignment: .leading, spacing: regular ? 20.7 : 24) {
-            switch page {
-            case .account: devices(account)
-            case .mailboxes: emailAccounts(account)
-            case .appearance:
-              AppearancePage(
-                catalog: catalog, regular: regular,
-                list: writing(account)?.list(scene?.activeProfile ?? "default"))
-            case .signatures:
-              if let model = writing(account) {
-                SignaturesPage(
-                  model: model, catalog: catalog, regular: regular,
-                  identities: scene?.signatureIdentities ?? []
-                ) { command in
-                  #if REGISTRATION
-                    guard let window = anchor.window else { throw SessionFailure.unavailable }
-                    _ = try await session.perform(in: window) {
-                      try await $0.synchronize(command, for: account.account)
-                    }
-                  #endif
-                }.id(ObjectIdentifier(model))
-              }
-            case .templates:
-              if let model = writing(account) {
-                TemplatesPage(
-                  model: model, catalog: catalog, regular: regular,
-                  profiles: templateProfiles(account)
-                ).id(ObjectIdentifier(model))
-              }
-            case .calendar: calendars(account)
-            case .reading:
-              #if REGISTRATION
-                let model = session.markReadSettings(for: account.account)
-                let readingProfiles = profiles(account)
-              #else
-                let model = sampleReading
-                // The pilot mailbox worker opens Personal messages under "personal".
-                let readingProfiles = profiles(account).map {
-                  (id: $0.id == "default" ? "personal" : $0.id, name: $0.name)
+        let reveal =
+          page == .mailboxes
+          ? account.mailboxes.first { $0.id == refused }.map(current)?.access : nil
+        ScrollViewReader { proxy in
+          ScrollView {
+            VStack(alignment: .leading, spacing: regular ? 20.7 : 24) {
+              switch page {
+              case .account: devices(account)
+              case .mailboxes: emailAccounts(account)
+              case .appearance:
+                AppearancePage(
+                  catalog: catalog, regular: regular,
+                  list: writing(account)?.list(scene?.activeProfile ?? "default"))
+              case .signatures:
+                if let model = writing(account) {
+                  SignaturesPage(
+                    model: model, catalog: catalog, regular: regular,
+                    identities: scene?.signatureIdentities ?? []
+                  ) { command in
+                    #if REGISTRATION
+                      guard let window = anchor.window else { throw SessionFailure.unavailable }
+                      _ = try await session.perform(in: window) {
+                        try await $0.synchronize(command, for: account.account)
+                      }
+                    #endif
+                  }.id(ObjectIdentifier(model))
                 }
-              #endif
-              ReadingSettings(profiles: readingProfiles, model: model, regular: regular)
-            case .profiles:
-              group(Page.profiles.title) {
-                ForEach(profiles(account), id: \.id) { profile in
-                  Label(profile.name, systemImage: "person.crop.circle").frame(minHeight: 52)
+              case .templates:
+                if let model = writing(account) {
+                  TemplatesPage(
+                    model: model, catalog: catalog, regular: regular,
+                    profiles: templateProfiles(account)
+                  ).id(ObjectIdentifier(model))
                 }
-              }
-            case .privacy: privacy(account)
-            case .language:
-              group(Page.language.title) {
-                languageRow(text("language.systemDefault"), code: nil)
-                ForEach(catalog.languages, id: \.code) { language in
-                  languageRow(language.name, code: language.code)
+              case .calendar: calendars(account)
+              case .reading:
+                #if REGISTRATION
+                  let model = session.markReadSettings(for: account.account)
+                  let readingProfiles = profiles(account)
+                #else
+                  let model = sampleReading
+                  // The pilot mailbox worker opens Personal messages under "personal".
+                  let readingProfiles = profiles(account).map {
+                    (id: $0.id == "default" ? "personal" : $0.id, name: $0.name)
+                  }
+                #endif
+                ReadingSettings(profiles: readingProfiles, model: model, regular: regular)
+              case .profiles:
+                group(Page.profiles.title) {
+                  ForEach(profiles(account), id: \.id) { profile in
+                    Label(profile.name, systemImage: "person.crop.circle").frame(minHeight: 52)
+                  }
                 }
+              case .privacy: privacy(account)
+              case .language:
+                group(Page.language.title) {
+                  languageRow(text("language.systemDefault"), code: nil)
+                  ForEach(catalog.languages, id: \.code) { language in
+                    languageRow(language.name, code: language.code)
+                  }
+                }
+              case .notifications: EmptyView()
               }
-            case .notifications: EmptyView()
+            }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
+              .padding(.top, regular ? 0 : (page == .account ? 8 : 21)).padding(.bottom, 24)
+          }.background(colors.content.ignoresSafeArea()).privacySensitive()
+            .task(id: page == .mailboxes && phase == .active) {
+              if page == .mailboxes && phase == .active { await scene?.refreshSenders() }
             }
-          }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
-            .padding(.top, regular ? 0 : (page == .account ? 8 : 21)).padding(.bottom, 24)
-        }.background(colors.content.ignoresSafeArea()).privacySensitive()
-          .task(id: page == .mailboxes && phase == .active) {
-            if page == .mailboxes && phase == .active { await scene?.refreshSenders() }
-          }
+            // The password entry can appear below its row after the mailbox was checked again.
+            .task(id: reveal) {
+              guard let reveal, let refused else { return }
+              proxy.scrollTo(refused, anchor: .center)
+              // At large text sizes the row alone can fill the screen.
+              proxy.scrollTo("password.\(refused)", anchor: .center)
+              if reveal == .authorizationRequired { self.refused = nil }
+            }
+        }
       }
     }
 
@@ -2243,7 +2262,7 @@
       ) {
         imapFailure = nil
         repairingIMAP = repair
-      }
+      }.id("password.\(repair.id)")
     }
 
     /// A push button in the mailbox's row, or a row of its own below it.

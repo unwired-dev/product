@@ -16,7 +16,15 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   public let message: String?
   public internal(set) var summary: String?
   var kind, boundary: String?
+  /// When the provider confirmed it, a mail server accepted it or its copy was found in Sent.
   public internal(set) var at: Double?
+  /// When the mail server accepted it, if that is known. Such a time ends in half a millisecond:
+  /// other apps and older builds saved the time of either in `at`, and older Swift builds refuse a
+  /// record with a field they do not know.
+  public var acceptedAt: Double? {
+    at.flatMap { $0.truncatingRemainder(dividingBy: 1) == 0.5 ? $0 : nil }
+  }
+  var sent: Bool { kind == "sent" }
 
   func matches(_ invitation: Invitation, in message: String) -> Bool {
     sameMeeting(as: invitation.answer(choice, in: message))
@@ -32,12 +40,12 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
       || (recurrenceWallClock ?? recurrence) == (other.recurrenceWallClock ?? other.recurrence)
   }
 
-  func confirmed(_ time: Double) -> Self {
+  func confirmed(_ time: Double, accepted: Bool = false) -> Self {
     var copy = self
     copy.summary = nil
     copy.kind = "sent"
     copy.boundary = nil
-    copy.at = time
+    copy.at = accepted ? time.rounded(.down) + 0.5 : time
     return copy
   }
 }
@@ -60,6 +68,11 @@ public enum InvitationStatus: Sendable, Equatable {
   case unknownElsewhere(InvitationRecord)
 }
 
+extension MailboxScope.Connection {
+  /// The key of an answered message in `LiveRequests.organizers`.
+  func answered(_ message: String) -> [String] { [id.rawValue, epoch ?? "legacy", message] }
+}
+
 extension MailboxStore {
   func invitationHistory() async throws -> (MailboxDocument, [InvitationRecord]) {
     let base = try await read()
@@ -74,18 +87,19 @@ extension MailboxStore {
     guard
       records.allSatisfy({ record in
         record.summary == nil
-          && (record.kind == "sent" && record.at != nil && record.boundary == nil
+          && (record.sent && record.at != nil && record.boundary == nil
             || record.kind == "unknown" && record.at == nil && record.boundary != nil)
       })
     else { throw MailboxFailure.unavailable }
     return (base, records)
   }
 
-  // A stale answer cannot replace a newer choice. Unrelated mailbox commits can be retried.
+  // A stale answer cannot replace a newer choice. Unrelated mailbox commits can be retried. The
+  // answers in `others` stay beside this one.
   @discardableResult
   func saveResponse(
     _ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord,
-    expected: Int? = nil
+    beside others: [InvitationRecord] = [], expected: Int? = nil
   ) async throws -> (base: Int, saved: Int) {
     for attempt in 0...2 {
       let (base, records) = try await invitationHistory()
@@ -96,7 +110,7 @@ extension MailboxStore {
         var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
       else { throw MailboxFailure.unavailable }
       let series = records.filter { $0.sameMeeting(as: revision) }
-      let current = series.first { $0.sequence == revision.sequence }
+      let current = series.first { $0.sequence == revision.sequence && !others.contains($0) }
       guard current == previous,
         next?.kind != "unknown" || !series.contains(where: { $0.sequence > revision.sequence })
       else { throw DraftFailure.stale }
@@ -142,8 +156,8 @@ extension OutboxProcessor {
     else { return .unavailable }
     if try vault.sender(context.scope.connection.id) == nil {
       try await reader.requireCurrent()
-      _ = try vault.receivingAddress(context.scope)
-      return .receiveOnly
+      // Settings cannot help an address that was not invited.
+      return event.invites(try vault.receivingAddress(context.scope)) ? .receiveOnly : .unavailable
     }
     let sender: DeliveryMailbox
     do { sender = try mailbox(of: context) } catch {
@@ -168,14 +182,14 @@ extension OutboxProcessor {
     _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
   ) async throws -> InvitationStatus {
     guard event.invites(sender.address) else { return .unavailable }
-    let (_, records) = try await context.worker.mailbox.invitationHistory()
     let message = context.row.message.id
-    let latest = records.filter { $0.matches(event, in: message) }.max { $0.sequence < $1.sequence }
+    let latest = try await latestAnswer(to: event, in: context)
     if let latest, latest.sequence > event.sequence { return .older(latest) }
     if sender.provider == .imap {
       let entries = try await list(profile: context.profile).filter {
         $0.draft.connection == sender.connection && $0.epoch == sender.epoch
           && $0.invitation?.matches(event, in: message) == true
+          && $0.answers(organizer: event.organizer)
       }
       if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: {
         $0.sequence < $1.sequence
@@ -185,22 +199,84 @@ extension OutboxProcessor {
         return .older(newer)
       }
       if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
-        return .pending(pending)
+        return .pending(shown(pending))
       }
     }
     guard let latest else { return .unanswered }
     if latest.sequence == event.sequence {
-      if latest.at != nil { return .sent(latest) }
+      if latest.sent { return .sent(latest) }
       return await answers(latest, event, in: context)
         ? .unknown(latest) : .unknownElsewhere(latest)
     }
     // An older build may have misread a time without the `zoned` mark; an all-day time names no zone.
-    if latest.at != nil, let start = latest.start, latest.zoned == true || start.allDay,
+    if latest.sent, let start = latest.start, latest.zoned == true || start.allDay,
       start != event.start || latest.end != event.end
     {
       return .updated(latest)
     }
     return .unanswered
+  }
+
+  /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID,
+  /// and an answer whose organizer is not known counts only without one that is this meeting's.
+  private func latestAnswer(
+    to event: Invitation, in context: MessageReader.Context
+  ) async throws -> InvitationRecord? {
+    let message = context.row.message.id, mailbox = context.worker.mailbox
+    var left = try await mailbox.invitationHistory().1.filter { $0.matches(event, in: message) }
+    while let sequence = left.map(\.sequence).max() {
+      var unproven: InvitationRecord?
+      for record in left where record.sequence == sequence {
+        if context.row.imap == nil || record.message == message { return record }
+        let organizer = try await organizer(of: record, in: mailbox)
+        if organizer?.lowercased() == event.organizer.lowercased() { return record }
+        if organizer == nil, unproven == nil { unproven = record }
+      }
+      if let unproven { return unproven }
+      left.removeAll { $0.sequence == sequence }
+    }
+    return nil
+  }
+
+  /// Whose meeting a saved answer is about. The record does not say, but the message it answered
+  /// does. Nil once that message or its folder is gone. Throws when it cannot be told now.
+  func organizer(
+    of record: InvitationRecord, in mailbox: any MailboxStore
+  ) async throws -> String? {
+    guard let message = record.message else { return nil }
+    let key = mailbox.scope.connection.answered(message)
+    if let known = live.organizers[key] { return known }
+    var calendar = try await CachedBody.read(mailbox, id: message, readOnly: true)?.calendar
+    if calendar == nil {
+      guard let store = mailbox as? any IMAPBodyStore,
+        let id = IMAPMessageID(message, scope: mailbox.scope)
+      else { return nil }
+      let source = try await store.source()
+      do {
+        calendar = try await BodyReads.shared.load(mailbox.scope) {
+          try await MessageReader.read(id, from: source).calendar()
+        }
+      } catch let failure as MailboxFailure {
+        switch failure {
+        case .invalidated: try await source.validate()
+        case .unavailable:
+          // The server refuses to open a folder that was renamed or deleted.
+          let listing = try await IMAPReader(transport: store).session { try await $0.listing() }
+          var budget = 1 << 24
+          guard listing.folders.contains(where: { $0.name == "INBOX" }),
+            !listing.retains(id.folder, budget: &budget)
+          else { throw failure }
+        default: throw failure
+        }
+        live.organizers[key] = .some(nil)
+        return nil
+      }
+    }
+    guard let organizer = calendar.flatMap(Invitation.organizer) else {
+      throw MailboxFailure.unavailable
+    }
+    live.organizers[key] = organizer
+    return organizer
   }
 
   // The record names no organizer, but the message it answered does while this device keeps its
@@ -220,16 +296,75 @@ extension OutboxProcessor {
       && answered.weeklyStarts == event.weeklyStarts
   }
 
+  private func key(_ event: Invitation, in context: MessageReader.Context) -> [String] {
+    // On IMAP, two organizers can use one UID.
+    [
+      context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence),
+      context.row.imap == nil ? "" : event.organizer.lowercased(),
+    ]
+  }
+
+  /// Whether VoiceOver still has to hear this about the meeting. Every window shows each change,
+  /// and the first one to find it says it. Actions that end alike are each heard.
+  package func claim(
+    announcement text: [String], about reader: MessageReader, acted: Bool
+  ) -> Bool {
+    guard let context = reader.context, let event = reader.invitation else { return true }
+    let key = key(event, in: context)
+    let last = live.spoken[key]
+    guard acted || last?.text != text else { return false }
+    live.spoken[key] = (text, acted)
+    return last?.text != text || last?.acted == true
+  }
+
+  /// The person acts on the meeting, so they hear how that ends, also when it changes nothing.
+  package func renewAnnouncement(about reader: MessageReader) {
+    guard let context = reader.context, let event = reader.invitation else { return }
+    live.spoken[key(event, in: context)] = nil
+  }
+
   /// `again` is the unknown response that the person agreed to repeat. The consent covers no other.
   public func respond(
     _ choice: InvitationChoice, to reader: MessageReader, again: InvitationRecord? = nil
   ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
-    let key = [
-      context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence),
-    ]
-    guard live.responding.insert(key).inserted else { throw DraftFailure.busy }
-    defer { live.responding.remove(key) }
+    let key = key(event, in: context)
+    while let other = live.responding[key] {
+      // The consent is for another response than the one on its way.
+      if again != nil { return try await invitationStatus(reader) }
+      let outcome = await other.task.result
+      // Two windows that answer at once send one response, and both show how it stands.
+      guard other.sequence == event.sequence else { continue }
+      let status = try? await invitationStatus(reader)
+      // The other window may not know that its receipt was saved, and this choice may be the
+      // answer that stood before.
+      if case .sent(let answer) = status, [choice, other.choice].contains(answer.choice) {
+        return .sent(answer)
+      }
+      do {
+        let ended = try outcome.get()
+        return status ?? ended
+      } catch DeliveryFailure.refused where choice != other.choice {
+        // The provider never got this choice.
+        throw DraftFailure.busy
+      }
+    }
+    let task = Task {
+      defer { live.responding[key] = nil }
+      return try await send(choice, to: reader, event: event, in: context, again: again)
+    }
+    live.responding[key] = (event.sequence, choice, task)
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  private func send(
+    _ choice: InvitationChoice, to reader: MessageReader, event: Invitation,
+    in context: MessageReader.Context, again: InvitationRecord?
+  ) async throws -> InvitationStatus {
     let status = try await invitationStatus(reader)
     if let again, status != .unknown(again) || again.choice != choice { return status }
     var previous: InvitationRecord?
@@ -237,11 +372,9 @@ extension OutboxProcessor {
     case .unavailable, .receiveOnly, .older, .unknownElsewhere: return status
     case .pending(let entry) where entry.state != .failed: return status
     case .pending(let failed):
-      let (_, history) = try await context.worker.mailbox.invitationHistory()
-      if let confirmed = history.first(where: {
-        $0.matches(event, in: context.row.message.id) && $0.sequence == event.sequence
-          && $0.at != nil && $0.choice == choice
-      }) {
+      if let confirmed = try await latestAnswer(to: event, in: context),
+        confirmed.sequence == event.sequence, confirmed.sent, confirmed.choice == choice
+      {
         try await reader.requireCurrent()
         _ = try await repository.update { document in
           guard try self.sender(for: context).epoch == failed.epoch else {

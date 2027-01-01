@@ -54,7 +54,8 @@
     private var agenda: some View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
-          CalendarNotices(page: page, days: page.agenda).padding(.top, MailSpacing.s)
+          CalendarNotices(page: page, notices: page.notices(on: page.agenda)).padding(
+            .top, MailSpacing.s)
           if let loading = page.loading(on: page.agenda) {
             Text(loading).font(.footnote).foregroundStyle(colors.secondary)
               .padding(.vertical, MailSpacing.s)
@@ -274,8 +275,15 @@
             // The swipe's 44pt target leaves the row as high as its buttons.
             .commandHeader(scene).frame(height: 41)
           Spacer(minLength: 0)
-          HStack(spacing: 0) { DayStep(page: page) }
-            .labelStyle(StepLabel()).glassEffect(.regular.interactive(), in: .capsule)
+          HStack(spacing: 0) {
+            Button(catalog.text("calendar.previousDay"), systemImage: "chevron.left") {
+              page.day = page.day(-1, from: page.day)
+            }
+            Button(catalog.text("calendar.nextDay"), systemImage: "chevron.right") {
+              page.day = page.day(1, from: page.day)
+            }
+          }
+          .labelStyle(StepLabel()).glassEffect(.regular.interactive(), in: .capsule)
           Button {
             page.day = page.today
           } label: {

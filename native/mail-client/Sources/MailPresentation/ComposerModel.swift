@@ -1,6 +1,8 @@
 import Foundation
 import MailDomain
 import MailEngine
+import MessageDocument
+import MessageEditor
 import Observation
 import UniformTypeIdentifiers
 
@@ -67,33 +69,28 @@ import UniformTypeIdentifiers
   private let openedID: Draft.ID
   var expanded = false
   var picking = false
-  #if os(iOS)
-    var slash: SlashMenu?
-    var editingBody = false
-    /// The Format panel, which takes the keyboard's place on iPhone.
-    var formatting = false
-  #endif
-  /// What the body's selection holds, for the format controls.
-  struct BodyFormat: Equatable {
-    var marks = Set<Draft.Span.Mark>()
-    var kind = Draft.Block.Kind.paragraph
-    var link: DraftLink?
-    /// Nil is a caret. A nonempty range can contain only whitespace.
-    var text: Bool?
-  }
-  var format = BodyFormat()
+  var format: DocumentEditor.Format { editor.format }
   var selectedText: Bool? { format.text }
   public private(set) var closed = false
   public private(set) var busy = false
   public private(set) var question = false
   private(set) var problem: Problem?
   private(set) var notices: [Draft.Field: Draft.EntryNotice] = [:]
+  /// The recipients that the last Send could not reach from this mailbox.
+  private var uncarried: (connection: MailboxScope.Connection.ID, addresses: Set<String>)?
+  func cannotCarry(_ person: Draft.Recipient) -> Bool {
+    uncarried?.connection == draft.connection
+      && uncarried?.addresses.contains(person.address) == true
+  }
+  /// Storage did not say whether the last Send reached the Outbox, so the message may be sent.
+  private var unconfirmed = false
   private(set) var offered: Draft.Sender?
   // A mobile window retains its editor while protected data hides the whole view hierarchy.
   weak var mobileOwner: MobileScene?
   private var detached = false
   private var reading = Set<String>()
-  @ObservationIgnored lazy var editor = BodyEditor(self)
+  @ObservationIgnored private lazy var host = ComposerDocument(self)
+  @ObservationIgnored lazy var editor = host.editor()
 
   public var draft: Draft { session.value }
   public func isEditing(_ draft: Draft) -> Bool { !closed && session.isEditing(draft) }
@@ -120,7 +117,21 @@ import UniformTypeIdentifiers
 
   /// Says why Try Again could not send the Draft that this composer opened.
   public func explainRefusedSend(_ reason: any Error) {
-    problem = sendProblem ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
+    // Also marks the recipients when another problem comes first.
+    let address = addressProblem(reason)
+    problem =
+      sendProblem ?? address
+      ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
+  }
+
+  private func addressProblem(_ reason: any Error) -> Problem? {
+    switch reason as? UncarriedAddress {
+    case .sender: return .sender
+    case .recipients(let addresses):
+      uncarried = (draft.connection, addresses)
+      return .address
+    case nil: return nil
+    }
   }
 
   #if os(macOS)
@@ -163,7 +174,7 @@ import UniformTypeIdentifiers
 
   var notice: Problem? {
     switch problem {
-    case nil, .send, .save(.send): moved ? .moved : problem
+    case nil, .send, .save(.send): moved || unconfirmed ? .moved : problem
     default: problem
     }
   }
@@ -279,11 +290,7 @@ import UniformTypeIdentifiers
     case (.close, _): assistance.cancel()
     case (.editDraft, .failed(.clarification)):
       assistance.cancel()
-      #if os(macOS)
-        editor.view.window?.makeFirstResponder(editor.view)
-      #else
-        editor.view.becomeFirstResponder()
-      #endif
+      editor.focus()
     case (.retry, .dropped):
       if case .edit(let tool) = live.kind { assist(.edit(tool)) }
     case (.retry, _):
@@ -293,7 +300,7 @@ import UniformTypeIdentifiers
       accept(preview)
       if draft.body != previous { assistance.applied(live.kind) }
     case (.undo, .applied):
-      guard let undo = editor.view.undoManager, undo.canUndo else { return }
+      guard let undo = editor.undoManager, undo.canUndo else { return }
       assistance.cancel()
       undo.undo()
     default: break
@@ -331,8 +338,8 @@ import UniformTypeIdentifiers
   @discardableResult func collectText() -> Bool {
     // Text that the Draft already has must not clear the composer's notice.
     guard !editor.text.utf8.elementsEqual(draft.body.text.utf8) else { return true }
-    guard let text = editor.finalText else { return false }
-    return edit { $0.body = try $0.body.editing(text) }
+    guard editor.finalText != nil else { return false }
+    return edit { $0.body = try editor.finalDocument() ?? $0.body }
   }
 
   @discardableResult
@@ -369,19 +376,19 @@ import UniformTypeIdentifiers
     let unavailable = signatureUnavailable
     let sender = Draft.Sender(connection: old.connection, address: old.from).choiceID
     let absence = confirmedAbsences[sender]
-    editor.view.undoManager?.registerUndo(withTarget: self) { model in
-      guard !model.busy, !model.closed, !model.detached else { return }
-      model.undoSender(model.draft, offer: model.offered)
-      let settled = old.signaturePending == true && absence != model.confirmedAbsences[sender]
-      model.edit {
+    editor.registerUndo { [weak self] in
+      guard let self, !busy, !closed, !detached else { return }
+      undoSender(draft, offer: offered)
+      let settled = old.signaturePending == true && absence != confirmedAbsences[sender]
+      edit {
         $0.connection = old.connection
         $0.from = old.from
         $0.signature = old.signature
         $0.signatureEdit = old.signatureEdit
         $0.signaturePending = settled ? nil : old.signaturePending
       }
-      model.signatureUnavailable = unavailable && !settled
-      model.offered = offer
+      signatureUnavailable = unavailable && !settled
+      offered = offer
     }
   }
 
@@ -408,7 +415,21 @@ import UniformTypeIdentifiers
       caret = try $0.insert(template, at: offset)
     }
     guard draft != cached else { return }
-    editor.replace(body: old.body, subject: old.subject, caret: caret)
+    show(insteadOf: old, caret: caret)
+  }
+
+  /// Shows a body and subject that changed together, which one Undo puts back.
+  private func show(insteadOf old: Draft, caret: Int) {
+    let previous = editor.selectionEnd ?? 0
+    editor.replace(caret: caret) { [weak self] in
+      guard let self else { return }
+      let current = draft
+      edit {
+        $0.body = old.body
+        $0.subject = old.subject
+      }
+      show(insteadOf: current, caret: previous)
+    }
   }
 
   /// Use the descriptor paired with this source when the response was created.
@@ -503,7 +524,7 @@ import UniformTypeIdentifiers
   public func retire() -> UnsavedDraft? {
     guard !closed, !detached else { return nil }
     var value = draft
-    if let text = editor.finalText, let body = try? value.body.editing(text), body != value.body {
+    if let body = try? editor.finalDocument(), body != value.body {
       value.body = body
       value.updatedAt = Date.now.timeIntervalSince1970 * 1000
     }
@@ -593,11 +614,14 @@ import UniformTypeIdentifiers
         failure = .save(action)
         if action == .send && moved { return }
         let saved = try await session.save(action == .send ? .send : .displayed)
+        // Storage still had the Draft, so the Outbox never got it.
+        unconfirmed = false
         guard !detached, !Task.isCancelled, saved.draft == draft else { return }
         if action == .send {
           guard editor.finalText == body else { problem = .editor; return }
           if let reason = sendProblem { problem = reason; return }
           failure = .send
+          uncarried = nil
           try await admit(saved)
         } else if action == .expand {
           guard let expand else { throw DraftFailure.unavailable }
@@ -612,7 +636,8 @@ import UniformTypeIdentifiers
       }
       closed = true
     } catch {
-      if !detached { problem = failure }
+      if error is UnconfirmedSend { unconfirmed = true }
+      if !detached { problem = addressProblem(error) ?? failure }
     }
   }
 }

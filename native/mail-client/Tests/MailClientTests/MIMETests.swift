@@ -37,10 +37,13 @@ private func mime(_ text: String) throws -> MIMEMessage {
 func gmailSelectsOnlySanitizedInlineImages(failure: String) async throws {
   let store = Gmail(count: 1)
   try await store.worker().refresh()
+  // An inbox that closes saves its previews, and a body that is read meanwhile is then not saved.
+  var inboxes = [MailboxWorker.Inbox]()
   func open(offline: Bool) async throws -> ReaderBody.Rich {
     await store.useCache(offline)
     let worker = await store.worker()
     let inbox = try await worker.open(profile: "personal")
+    inboxes.append(inbox)
     var snapshots = inbox.snapshots.makeAsyncIterator()
     let row = try #require(await snapshots.next()?.rows.first)
     return try #require(try await worker.reader(row, in: inbox).rich)

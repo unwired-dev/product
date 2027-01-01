@@ -77,9 +77,10 @@ public struct Invitation: Hashable, Sendable {
 
     var address: String? {
       guard value.prefix(7).lowercased() == "mailto:" else { return nil }
-      guard let address = value.dropFirst(7).removingPercentEncoding, sendable(address) else {
-        return nil
-      }
+      // What follows "?" or "#" in the link is no address. One that belongs to it is encoded.
+      guard !value.contains(where: { "?#".contains($0) }),
+        let address = value.dropFirst(7).removingPercentEncoding, sendable(address)
+      else { return nil }
       return address
     }
 
@@ -128,12 +129,58 @@ public struct Invitation: Hashable, Sendable {
     return format
   }
 
+  /// Whether it is a guest's response, such as the copy in Sent of one sent here.
+  package static func isReply(_ calendar: String) -> Bool {
+    // A damaged calendar can name another method on a line that is not understood.
+    let methods = unfold(calendar).split(separator: "\n").filter {
+      $0.trimmingCharacters(in: .whitespaces).uppercased().starts(with: #/METHOD[:;]/#)
+    }
+    guard methods.count == 1, let lines = outline(calendar),
+      let method = lines.first(where: { $0.line.name == "METHOD" })
+    else { return false }
+    return method.parents == ["VCALENDAR"] && lines.count(where: { $0.parents.isEmpty }) == 1
+      && method.line.value.trimmingCharacters(in: .whitespaces).uppercased() == "REPLY"
+  }
+
+  /// Who organizes the calendar's one event, also when the rest of it is not understood.
+  package static func organizer(_ calendar: String) -> String? {
+    guard let lines = outline(calendar) else { return nil }
+    let events = lines.count { $0.line.name == "BEGIN" && $0.line.value.uppercased() == "VEVENT" }
+    let organizers = lines.filter {
+      $0.line.name == "ORGANIZER" && $0.parents == ["VCALENDAR", "VEVENT"]
+    }
+    return events == 1 && organizers.count == 1 ? organizers[0].line.address : nil
+  }
+
+  /// The lines that are understood, each with the components around it. Nil when those do not nest
+  /// or nest too deep.
+  private static func outline(_ calendar: String) -> [(line: Line, parents: [String])]? {
+    var stack = [String](), lines = [(line: Line, parents: [String])]()
+    for raw in unfold(calendar).split(separator: "\n") {
+      guard let line = try? Line(raw) else { continue }
+      let value = line.value.uppercased()
+      if line.name == "END" {
+        guard stack.popLast() == value else { return nil }
+        continue
+      }
+      lines.append((line, stack))
+      if line.name == "BEGIN" {
+        guard stack.count <= 16 else { return nil }
+        stack.append(value)
+      }
+    }
+    return stack.isEmpty ? lines : nil
+  }
+
+  private static func unfold(_ calendar: String) -> String {
+    calendar.replacing("\r\n", with: "\n").replacing(#/\n[ \t]/#, with: "")
+  }
+
   package init(_ calendar: String) throws {
     guard calendar.utf8.count <= 256 * 1024, !calendar.contains("\u{fffd}") else {
       throw MIMEFailure.limit
     }
-    let unfolded = calendar.replacing("\r\n", with: "\n").replacing(
-      #/\n[ \t]/#, with: "")
+    let unfolded = Self.unfold(calendar)
     var stack = [String](), fields = [String: [Line]](), method: String?
     var opened = false, event = false, version = false
     for raw in unfolded.split(separator: "\n") {

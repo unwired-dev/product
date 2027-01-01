@@ -45,6 +45,7 @@ jobs:
         with:
           path: |
             native/mail-client/.build
+            native/message-editor/.build
             native/private-inbox/.build
           key: swift-test-build-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
@@ -57,6 +58,7 @@ jobs:
       - name: Test the Swift client packages and Archive replay
         run: |
           xcodebuild -version
+          swift test --package-path native/message-editor
           cp native/private-inbox/Package.resolved native/mail-client/
           # Without the cap all tests start together, and a slow runner outlasts their time limits.
           swift test --package-path native/mail-client --force-resolved-versions \

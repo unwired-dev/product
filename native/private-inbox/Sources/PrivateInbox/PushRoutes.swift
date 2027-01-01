@@ -230,11 +230,9 @@ extension RegistrationStore {
     _ connection: MailboxConnection, _ product: ProductRegistrationReceipt, topic: String
   ) async throws -> (Verification, Double) {
     guard connection.receipt.mailProvider == .gmail else { throw RegistrationError.unavailable }
-    let gmail = try await answer { [credential = connection.credential] in
-      try await self.provider.refresh(credential)
-    }
-    guard gmail.subject == connection.receipt.subject else {
-      throw RegistrationError.invalidIdentity
+    let gmail = try await answer {
+      [id = connection.id, credential = connection.credential, subject = connection.receipt.subject]
+      in try await self.renewedGoogle(id, credential: credential, subject: subject)
     }
     let relayConnection = Self.relayConnection(
       account: product.productAccountId, subject: gmail.subject)
@@ -244,8 +242,11 @@ extension RegistrationStore {
     let request = try JSONSerialization.data(withJSONObject: [
       "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
     ])
-    let (status, data) = try await answer { [access = gmail.access] in
-      try await self.provider.gmail(access, url: Self.watchURL, body: request)
+    // A 403 can also refuse only the topic, for which an open search just reads its bodies again.
+    let (status, data) = try await answer { [id = connection.id, access = gmail.access] in
+      try await self.mailReply(id, refuses: GmailTransport.refuses) {
+        try await self.provider.gmail(access, url: Self.watchURL, body: request)
+      }
     }
     guard status == 200, let watch = try? JSONDecoder().decode(Watch.self, from: data),
       let expiration = Double(watch.expiration)
@@ -285,10 +286,13 @@ extension RegistrationStore {
     guard try await shouldStopWatch(subject) else { return }
     // A removal that stopped waiting may be over, and the mailbox connected and watched again.
     try Task.checkCancellation()
-    let access = try await provider.refresh(try unwatchedCredential(id)).access
-    guard access.subject == subject else { throw RegistrationError.invalidIdentity }
+    let access = try await renewedGoogle(
+      id, credential: try unwatchedCredential(id), subject: subject
+    ).access
     try Task.checkCancellation()
-    let (status, _) = try await provider.gmail(access, url: Self.stopURL, body: Data())
+    let (status, _) = try await mailReply(id, refuses: GmailTransport.refuses) {
+      try await provider.gmail(access, url: Self.stopURL, body: Data())
+    }
     guard (200..<300).contains(status) else { throw RegistrationError.unavailable }
   }
 

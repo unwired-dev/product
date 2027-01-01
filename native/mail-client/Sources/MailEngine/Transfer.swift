@@ -82,6 +82,14 @@ final class TransferPeers: Sendable {
     }
   }
 
+  /// The other workers of the Product Account, whose mailboxes share the limit of saved bodies.
+  func others(than worker: MailboxWorker) -> [MailboxWorker] {
+    entries.withLock { entries in
+      entries.filter { $0.key[0] == worker.scope.account.id }.values.joined()
+        .compactMap(\.worker).filter { $0 !== worker }
+    }
+  }
+
   // The newest live session worker: a reauthorized connection's replacement wins over the worker
   // it retires. Callers still check that it receives the move's generation and Profile.
   func worker(_ destination: Transfer.Destination) -> MailboxWorker? {
@@ -121,10 +129,10 @@ extension MailboxWorker {
   // server whose Undo can move the copy to a trustworthy Trash. Drafts, All Mail and Trash are
   // left out.
   // Undo trashes a copy already made, which needs no import grant.
-  func copyFolders(importing: Bool = true) async -> [GmailLabel] {
+  func copyFolders(importing: Bool = true, locally: Bool = false) async -> [GmailLabel] {
     // A connection no window has opened reads its saved folders.
     var saved = published
-    if saved == nil { saved = try? await read(displayOnly: true).1 }
+    if saved == nil { saved = try? await read(displayOnly: true, locally: locally).1 }
     guard let imap else {
       guard takesCopies, let labels = saved?.labels else { return [] }
       if importing, let graph, await !graph.transport.importsMIME() { return [] }
@@ -140,8 +148,10 @@ extension MailboxWorker {
   }
 
   // Undo can still move a copy out of this folder into Trash.
-  func trashes(_ folder: String) async -> Bool {
-    await copyFolders(importing: false).contains { $0.id.utf8.elementsEqual(folder.utf8) }
+  func trashes(_ folder: String, locally: Bool = false) async -> Bool {
+    await copyFolders(importing: false, locally: locally).contains {
+      $0.id.utf8.elementsEqual(folder.utf8)
+    }
   }
 
   func copyMark(_ folder: String, messageID: String) async throws -> Transfer.Mark {
@@ -420,13 +430,15 @@ extension MailboxWorker {
         target.receives(done.transfer.destination)
       else { return false }
       if imap != nil, !done.restored,
-        try await readable()?.1.imap?.permits(done.trash, original: done.transfer.message) != true
+        try await readable(locally: true)?.1.imap?
+          .permits(done.trash, original: done.transfer.message) != true
       {
         return false
       }
-      return await target.trashes(done.transfer.destination.folder)
+      return await target.trashes(done.transfer.destination.folder, locally: true)
     }
-    return try await readable()?.1.transfers?.contains { $0.id == id && $0.mark == nil } == true
+    return try await readable(locally: true)?.1.transfers?
+      .contains { $0.id == id && $0.mark == nil } == true
   }
 
   /// Returns the mailboxes that now have a change to send. `report` hears which of them permanently
@@ -662,14 +674,20 @@ extension MailboxWorker {
 }
 
 extension IMAPState {
-  // The IMAP message an Inbox row names: its ID is UIDVALIDITY, UID and folder.
-  static func message(_ row: InboxMessage) -> Message? {
-    let parts = row.id.split(separator: ".", maxSplits: 2)
+  static func place(of id: String) -> (validity: UInt32, uid: UInt32, folder: String)? {
+    let parts = id.split(separator: ".", maxSplits: 2)
     guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
       return nil
     }
+    return (validity, uid, String(parts[2]))
+  }
+
+  // The IMAP message an Inbox row names: its ID is UIDVALIDITY, UID and folder.
+  static func message(_ row: InboxMessage) -> Message? {
+    guard let place = place(of: row.id) else { return nil }
     let message = Message(
-      id: row.id, folder: String(parts[2]), uidValidity: validity, uid: uid, sender: row.sender,
+      id: row.id, folder: place.folder, uidValidity: place.validity, uid: place.uid,
+      sender: row.sender,
       address: row.address, subject: row.subject, preview: row.preview,
       receivedAt: row.receivedAt, unread: row.unread)
     return message.valid ? message : nil

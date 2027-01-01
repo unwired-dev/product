@@ -425,7 +425,9 @@ protocol ImapProvider: Sendable {
       return try await session(account, password, literalLimit: window) { server in
         // Every range must belong to the same selection and UIDVALIDITY check.
         await server.setReconnectsInsideCommands(false)
-        let selection = try await Self.examine(server, folder: folder)
+        let selection = try await server.examineMailbox(folder)
+        // EXAMINE can omit UIDVALIDITY. That does not prove that the message is gone.
+        guard selection.uidValidity.value > 0 else { throw ImapFailure.rejected }
         guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
         guard
           let info = try Self.replies(
@@ -576,7 +578,7 @@ extension RegistrationStore {
     guard let saved = try load(), saved.accountRemoval == nil,
       let connection = saved.connection(id),
       connection.authorizationNeeded != true, let account = connection.imap
-    else { throw RegistrationError.gmailUnavailable }
+    else { throw refused(id) }
     return (account, String(decoding: connection.credential, as: UTF8.self), connection)
   }
 
@@ -649,7 +651,7 @@ extension RegistrationStore {
     do {
       value = try await work(account, password)
     } catch ImapFailure.authentication {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     }
     guard generation == mailboxGeneration(id), verifiedMailboxes.contains(id),
       (try? imapConnection(id))?.2.receipt.subject == receipt.subject

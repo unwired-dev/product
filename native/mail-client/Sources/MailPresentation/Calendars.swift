@@ -264,6 +264,9 @@ public typealias CalendarSignIn =
 
   enum Content: Equatable { case loading, unreadable, unconnected, unselected, events }
 
+  /// How much of the calendar the Mac shows at once. iPad shows one day, and iPhone its own list.
+  enum Layout { case day, week }
+
   /// What a window's read depends on. Another page starts its own.
   struct Reading: Equatable {
     let page: ObjectIdentifier
@@ -294,6 +297,11 @@ public typealias CalendarSignIn =
     get { chosen ?? today }
     set { chosen = newValue }
   }
+  var layout = Layout.day {
+    didSet { open = nil }
+  }
+  /// The days on screen on iPad and the Mac.
+  var shownDays: [CalendarDate] { layout == .week ? days(inWeekOf: day) : [day] }
   private(set) var snapshot: CalendarSnapshot?
   /// The week and the choice that the snapshot is of. Others can be on screen before their own
   /// arrives.
@@ -306,6 +314,8 @@ public typealias CalendarSignIn =
   @ObservationIgnored private var asked: Task<Void, Never>?
   /// The event whose details are open.
   var open: CalendarEvent.ID?
+  /// The day of the week that the details are beside. An event past midnight stands on two.
+  var openDay: CalendarDate?
   var request: CalendarRequest?
   /// What an alert says about a change that failed.
   var refusal: String?
@@ -338,7 +348,13 @@ public typealias CalendarSignIn =
     calendar.firstWeekday = Calendar.current.firstWeekday
     return calendar
   }
-  var today: CalendarDate { CalendarDate(now(), in: zone) }
+  var today: CalendarDate {
+    access(keyPath: \.today)
+    return CalendarDate(now(), in: zone)
+  }
+
+  /// Tells whatever shows today that another day began.
+  func beginDay() { withMutation(keyPath: \.today) {} }
 
   func date(_ day: CalendarDate) -> Date { day.interval(in: zone)?.start ?? now() }
 
@@ -368,8 +384,19 @@ public typealias CalendarSignIn =
 
   /// The weeks that show the day's month, which can begin and end in its neighbours.
   var month: [[CalendarDate]] {
-    let first = CalendarDate(year: day.year, month: day.month, day: 1)
+    var first = CalendarDate(year: day.year, month: day.month, day: 1)
+    #if os(macOS)
+      // Its days are the Mac's only way to an earlier week, also from a month that begins with one.
+      first = self.day(-1, from: first)
+    #endif
     return (0..<6).map { days(inWeekOf: self.day($0 * 7, from: first)) }
+  }
+
+  /// The time zone that the days are in.
+  var zoneTitle: String {
+    // At noon, after any clock change of the day.
+    let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date(day)) ?? date(day)
+    return catalog.zoneTitle(zone, at: noon)
   }
 
   func format(_ day: CalendarDate, _ style: (Date.FormatStyle) -> Date.FormatStyle) -> String {
@@ -559,12 +586,61 @@ public typealias CalendarSignIn =
     }
   }
   /// Whether events of the day can be missing from it.
-  var isIncomplete: Bool { shown == nil || !incomplete(on: [day]).isEmpty }
+  var isIncomplete: Bool { isIncomplete(on: day) }
+  func isIncomplete(on day: CalendarDate) -> Bool {
+    shown == nil || !incomplete(on: [day]).isEmpty
+  }
   /// Whether this device still looks up what it holds of the week on screen.
   var isLookingUp: Bool { shown == nil && !unreadable }
   /// What a day without events says. Only a day that was read is free.
   var emptyDay: String {
     catalog.text(isIncomplete ? "calendar.notLoaded" : "calendar.noEvents")
+  }
+
+  /// What VoiceOver says with the name of one of the week's days.
+  func summary(of day: CalendarDate) -> String {
+    if isIncomplete(on: day) { return catalog.text("calendar.notLoaded") }
+    return events(on: day).isEmpty ? catalog.text("calendar.noEvents") : ""
+  }
+
+  /// The days on screen that are not fully read, as runs of neighbors.
+  var gaps: [[CalendarDate]] {
+    shownDays.filter(isIncomplete(on:)).reduce(into: []) { runs, day in
+      if let last = runs.last?.last, self.day(1, from: last) == day {
+        runs[runs.count - 1].append(day)
+      } else {
+        runs.append([day])
+      }
+    }
+  }
+
+  /// Names an account whose events are missing from a run of the week's days, and those days.
+  func missing(on run: [CalendarDate]) -> String? {
+    let accounts = incomplete(on: run)
+    let failed = accounts.filter { $0.needsSignIn || failures.contains($0.id) }
+    // A notice already names the one that failed.
+    let loading =
+      isReading ? accounts.first { account in !failed.contains { $0.id == account.id } } : nil
+    guard let waiting = loading ?? failed.first else { return nil }
+    let days = run.filter { day in incomplete(on: [day]).contains { $0.id == waiting.id } }
+    let message = naming(
+      days, loading == nil ? "calendar.missing" : "calendar.loading",
+      ["address": catalog.source(waiting.address)])
+    let unread = incomplete(on: days).map(\.id)
+    let others = sources.contains {
+      !unread.contains($0.id) && !parts($0.connection, on: days).isEmpty
+    }
+    return others ? catalog.text("calendar.othersShown", values: ["message": message]) : message
+  }
+
+  /// A message about one day or several neighbors, by the names of the first and the last.
+  private func naming(_ days: [CalendarDate], _ key: String, _ values: [String: String]) -> String {
+    func name(_ day: CalendarDate?) -> String {
+      day.map { format($0) { $0.weekday(.wide) } } ?? ""
+    }
+    return catalog.text(
+      key + (days.count == 1 ? "Day" : "Days"),
+      values: values.merging(["first": name(days.first), "last": name(days.last)]) { $1 })
   }
 
   private var failures: Set<String> {
@@ -584,7 +660,7 @@ public typealias CalendarSignIn =
       "calendar.loading", values: ["address": catalog.source(waiting.address)])
   }
 
-  public var notices: [Notice] { notices(on: [day]) }
+  public var notices: [Notice] { notices(on: shownDays) }
 
   /// The accounts that need attention in this week, with what that means for the days on screen.
   func notices(on days: [CalendarDate]) -> [Notice] {
@@ -602,8 +678,15 @@ public typealias CalendarSignIn =
         guard refused || failures.contains(connection.id) else { return nil }
         let updated = (updated(connection, on: days)?.date).map(time)
         let missing = incomplete(on: days).contains { $0.id == connection.id }
+        let gap =
+          layout == .week
+          ? days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } } : []
         let detail =
-          if let updated {
+          if let updated, gap.count < days.count, let first = gap.first,
+            self.day(gap.count - 1, from: first) == gap.last
+          {
+            naming(gap, "calendar.showing", ["time": updated])
+          } else if let updated {
             catalog.text(
               missing ? "calendar.showingPartly" : "calendar.showing", values: ["time": updated])
           } else { missing ? catalog.text("calendar.notLoaded") : "" }
@@ -611,7 +694,11 @@ public typealias CalendarSignIn =
           connection: connection,
           title: catalog.text(
             refused ? "calendar.signInDetail" : "calendar.refreshFailed",
-            values: ["address": connection.address]),
+            values: [
+              // The week names it as its days do.
+              "address": layout == .week && !refused
+                ? catalog.source(connection.address) : connection.address
+            ]),
           detail: detail, signIn: refused)
       }
   }
@@ -636,7 +723,21 @@ public typealias CalendarSignIn =
   }
 
   /// When the events on some days were read, for the calendar that waited longest.
-  func freshness(on days: [CalendarDate]) -> String? {
+  func freshness(on days: [CalendarDate]) -> String? { freshness(of: sources, on: days) }
+
+  /// The same, and apart from it what the accounts that couldn't refresh still show.
+  func freshnessLines(on days: [CalendarDate]) -> [String?] {
+    let failed = failures
+    let stale = sources.filter { $0.connection.needsSignIn || failed.contains($0.id) }
+    let read = stale.compactMap { updated($0.connection, on: days) }.min()
+    return [
+      freshness(of: sources.filter { source in !stale.contains { $0.id == source.id } }, on: days),
+      read.map { catalog.text("calendar.stale", values: ["time": time($0.date)]) },
+    ]
+  }
+
+  private func freshness(of sources: [CalendarSnapshot.Source], on days: [CalendarDate]) -> String?
+  {
     guard let read = sources.compactMap({ updated($0.connection, on: days) }).min()
     else { return nil }
     guard let instant = read.instant else {
@@ -692,12 +793,17 @@ public typealias CalendarSignIn =
     return title.isEmpty ? catalog.text("calendar.untitled") : title
   }
 
+  /// A week gives both passes of a repeated hour one place, so their times name the zone.
+  private func clock(_ date: Date) -> String {
+    layout == .week ? catalog.distinctClock(date, zone: zone) : catalog.clock(date, zone: zone)
+  }
+
   /// The event's time as one of its days shows it.
   func time(_ event: CalendarEvent, on day: CalendarDate) -> String {
     guard case .timed(let start, let end) = event.time, let interval = day.interval(in: zone) else {
       return catalog.text("calendar.allDayEvent")
     }
-    let from = catalog.clock(start, zone: zone), to = catalog.clock(end, zone: zone)
+    let from = clock(start), to = clock(end)
     switch (start < interval.start, end > interval.end) {
     case (true, true): return catalog.text("calendar.allDayEvent")
     case (true, false): return catalog.text("calendar.ends", values: ["time": to])
@@ -727,7 +833,7 @@ public typealias CalendarSignIn =
         ])
     case .timed(let start, let end):
       let first = CalendarDate(start, in: zone), last = CalendarDate(end, in: zone)
-      let from = catalog.clock(start, zone: zone), to = catalog.clock(end, zone: zone)
+      let from = clock(start), to = clock(end)
       func at(_ day: CalendarDate, _ time: String) -> String {
         catalog.text("calendar.when", values: ["date": long(day), "time": time])
       }
@@ -738,11 +844,20 @@ public typealias CalendarSignIn =
     }
   }
 
+  /// The time in an event of the week, where only its start has room.
+  func start(_ event: CalendarEvent, on day: CalendarDate) -> String {
+    guard case .timed(let start, _) = event.time, CalendarDate(start, in: zone) == day else {
+      return time(event, on: day)
+    }
+    return clock(start)
+  }
+
+  /// With its date in a week, which shows others beside it.
   func spoken(_ event: CalendarEvent, on day: CalendarDate) -> String {
     catalog.text(
       "calendar.spokenEvent",
       values: [
-        "title": title(event), "time": time(event, on: day),
+        "title": title(event), "time": layout == .week ? when(event) : time(event, on: day),
         "calendar": calendar(of: event)?.name ?? "",
       ])
   }
@@ -770,6 +885,33 @@ extension InterfaceCatalog {
   /// Where a calendar comes from: its provider and account.
   public func source(_ address: String) -> String {
     text("calendar.source", values: ["address": address])
+  }
+
+  /// A zone's short name at a time, such as CET.
+  func zoneName(_ zone: TimeZone, at date: Date) -> String {
+    // American English has no short names for Europe's zones, such as CET, and British has.
+    let names = [locale, Locale(identifier: "en_GB")].map {
+      date.formatted(Date.FormatStyle(locale: $0, timeZone: zone).timeZone(.specificName(.short)))
+    }
+    return names.first { !$0.hasPrefix("GMT") } ?? names[0]
+  }
+
+  /// A zone's place and short name, such as Prague · CET. Zones such as GMT have no place.
+  func zoneTitle(_ zone: TimeZone, at date: Date) -> String {
+    let name = zoneName(zone, at: date)
+    guard zone.identifier.contains("/"), !zone.identifier.hasPrefix("Etc/") else { return name }
+    let style = Date.FormatStyle(locale: locale, timeZone: zone).timeZone(.exemplarLocation)
+    return text("calendar.timeZone", values: ["place": date.formatted(style), "zone": name])
+  }
+
+  /// A time, with its zone's name in an hour that clocks repeat: 2:15 CEST, and then 2:15 CET.
+  func distinctClock(_ date: Date, zone: TimeZone) -> String {
+    let time = clock(date, zone: zone)
+    guard let (change, repeated) = zone.clockChange(after: date - 7_200),
+      date >= change - repeated, date < change + repeated
+    else { return time }
+    return text(
+      "calendar.timeInZone", values: ["time": time, "zone": zoneName(zone, at: date)])
   }
 }
 
@@ -811,13 +953,31 @@ nonisolated struct DayBlock: Identifiable, Equatable {
   var columns = 1
   var id: CalendarEvent.ID { event.id }
 
-  /// Events that overlap, also through others, share the width equally.
-  static func blocks(_ events: [CalendarEvent], in day: DateInterval) -> [DayBlock] {
+  /// Events that overlap, also through others, share the width equally. Offsets count the time that
+  /// really passes, or with a calendar what its clock shows, which days beside each other share.
+  static func blocks(
+    _ events: [CalendarEvent], in day: DateInterval, clock: Calendar? = nil
+  ) -> [DayBlock] {
+    let length = clock == nil ? day.duration : 86_400
+    func offset(_ date: Date) -> TimeInterval {
+      guard let clock else { return date.timeIntervalSince(day.start) }
+      return date < day.start ? 0 : date >= day.end ? length : clock.timeOfDay(date)
+    }
     var blocks = events.compactMap { event -> DayBlock? in
       guard case .timed(let start, let end) = event.time else { return nil }
-      let from = max(0, start.timeIntervalSince(day.start))
-      let to = min(day.duration, max(end.timeIntervalSince(day.start), from + shortest))
-      return DayBlock(event: event, start: min(from, day.duration - shortest), end: to)
+      var from = offset(start)
+      var to = offset(end)
+      // An event that runs while clocks go back takes up all of the hour that they repeat.
+      if let clock,
+        let (change, repeated) = clock.timeZone.clockChange(after: max(start, day.start)),
+        change <= min(end, day.end)
+      {
+        if change < end { from = min(from, offset(change)) }
+        to = max(to, offset(change) + repeated)
+      }
+      from = max(0, from)
+      to = min(length, max(to, from + shortest))
+      return DayBlock(event: event, start: min(from, length - shortest), end: to)
     }.sorted { ($0.start, $1.end) < ($1.start, $0.end) }
     var group = 0..<0
     var ends = [TimeInterval]()
@@ -836,5 +996,154 @@ nonisolated struct DayBlock: Identifiable, Equatable {
     }
     close()
     return blocks
+  }
+}
+
+extension TimeZone {
+  /// The next time that clocks change, and how much they repeat. They skip a negative time.
+  nonisolated func clockChange(after date: Date) -> (Date, repeated: TimeInterval)? {
+    nextDaylightSavingTimeTransition(after: date).map {
+      ($0, TimeInterval(secondsFromGMT(for: $0 - 1) - secondsFromGMT(for: $0)))
+    }
+  }
+}
+
+extension Calendar {
+  /// The seconds since midnight that a clock shows, whatever the day's clock changes.
+  nonisolated func timeOfDay(_ date: Date) -> TimeInterval {
+    let parts = dateComponents([.hour, .minute, .second], from: date)
+    return TimeInterval(
+      (parts.hour ?? 0) * 3_600 + (parts.minute ?? 0) * 60 + (parts.second ?? 0))
+  }
+}
+
+/// An all-day event over the days of a week that it covers.
+nonisolated struct WeekBar: Identifiable, Equatable {
+  let event: CalendarEvent
+  /// Positions in the week.
+  let days: ClosedRange<Int>
+  var lane = 0
+  var id: CalendarEvent.ID { event.id }
+
+  /// Each event takes the first lane that is free on all its days.
+  static func bars(_ events: [CalendarEvent], over days: [CalendarDate]) -> [WeekBar] {
+    var bars = events.compactMap { event -> WeekBar? in
+      guard case .allDay(let start, let end) = event.time,
+        let first = days.firstIndex(where: { $0 >= start && ($0 < end || $0 == start) }),
+        let last = days.lastIndex(where: { $0 < end || $0 == start })
+      else { return nil }
+      return WeekBar(event: event, days: first...max(first, last))
+    }.sorted {
+      ($0.days.lowerBound, $1.days.count, $0.event.title ?? "", $0.id.event)
+        < ($1.days.lowerBound, $0.days.count, $1.event.title ?? "", $1.id.event)
+    }
+    var ends = [Int]()
+    for index in bars.indices {
+      let days = bars[index].days
+      let lane = ends.firstIndex { $0 < days.lowerBound } ?? ends.count
+      if lane == ends.count { ends.append(0) }
+      ends[lane] = days.upperBound
+      bars[index].lane = lane
+    }
+    return bars
+  }
+}
+
+/// Where a week's events stand, and which of them an arrow key reaches next.
+nonisolated struct CalendarWeek {
+  /// An event on one of its days. An event past midnight stands on two.
+  struct Slot: Hashable {
+    let event: CalendarEvent.ID
+    let day: CalendarDate
+    var isAllDay = false
+  }
+
+  enum Direction { case up, down, left, right }
+
+  let days: [CalendarDate]
+  let bars: [WeekBar]
+  /// The timed events of each day.
+  let blocks: [[DayBlock]]
+  private let columns: [[(slot: Slot, start: TimeInterval)]]
+
+  init(_ days: [CalendarDate], calendar: Calendar, events: (CalendarDate) -> [CalendarEvent]) {
+    let all = days.map(events)
+    var known = Set<CalendarEvent.ID>()
+    let bars = WeekBar.bars(all.joined().filter { known.insert($0.id).inserted }, over: days)
+    let blocks = zip(days, all).map { day, events in
+      day.interval(in: calendar.timeZone).map { DayBlock.blocks(events, in: $0, clock: calendar) }
+        ?? []
+    }
+    self.days = days
+    self.bars = bars
+    self.blocks = blocks
+    columns = days.indices.map { index in
+      // An event of several days takes the focus on its first one.
+      bars.filter { $0.days.lowerBound == index }.sorted { $0.lane < $1.lane }
+        .map { (Slot(event: $0.id, day: days[index], isAllDay: true), -1) }
+        + blocks[index].map { (Slot(event: $0.id, day: days[index]), $0.start) }
+    }
+  }
+
+  /// The first hour to show: 8:00, or the line before an earlier event that begins in the week.
+  func opening(in calendar: Calendar) -> Double {
+    let starts = zip(days, blocks).flatMap { day, blocks in
+      blocks.filter {
+        if case .timed(let start, _) = $0.event.time {
+          CalendarDate(start, in: calendar.timeZone) == day
+        } else {
+          false
+        }
+      }.map(\.start)
+    }
+    return min(8, ((starts.min() ?? .infinity) / 3_600).rounded(.down))
+  }
+
+  /// The first time from another that no event on these days takes up for a while, or in which none
+  /// shows its title and time or ends.
+  func free(
+    on days: [CalendarDate], from: TimeInterval, for length: TimeInterval,
+    besideTitles: Bool = false
+  ) -> TimeInterval? {
+    var time = from
+    let blocks = zip(self.days, blocks).filter { days.contains($0.0) }.flatMap(\.1)
+    // The title and time of an event take up to 40 minutes.
+    let taken = blocks.flatMap { block in
+      besideTitles
+        ? [(block.start, min(block.end, block.start + 2_400)), (block.end, block.end)]
+        : [(block.start, block.end)]
+    }
+    for (start, end) in taken.sorted(by: { $0.0 < $1.0 }) where start < time + length {
+      time = max(time, end)
+    }
+    return time + length <= 86_400 ? time : nil
+  }
+
+  func start(of slot: Slot) -> TimeInterval? {
+    columns.joined().first { $0.slot == slot && $0.start >= 0 }?.start
+  }
+
+  /// The slot, or where its event stands once a refresh has moved it.
+  func current(_ slot: Slot) -> Slot? {
+    let slots = columns.joined().map(\.slot).filter { $0.event == slot.event }
+    return slots.contains(slot) ? slot : slots.first
+  }
+
+  /// The event before or after on the same day, or the one nearest in time on the next day with any.
+  func neighbor(of slot: Slot, _ direction: Direction) -> Slot? {
+    guard let column = columns.firstIndex(where: { $0.contains { $0.slot == slot } }),
+      let row = columns[column].firstIndex(where: { $0.slot == slot })
+    else { return nil }
+    let start = columns[column][row].start
+    func nearest(_ column: [(slot: Slot, start: TimeInterval)]?) -> Slot? {
+      column?.min { abs($0.start - start) < abs($1.start - start) }?.slot
+    }
+    switch direction {
+    case .up: return row > 0 ? columns[column][row - 1].slot : nil
+    case .down:
+      return row + 1 < columns[column].count ? columns[column][row + 1].slot : nil
+    case .left: return nearest(columns[..<column].last { !$0.isEmpty })
+    case .right: return nearest(columns[(column + 1)...].first { !$0.isEmpty })
+    }
   }
 }

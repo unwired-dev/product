@@ -448,6 +448,16 @@ extension DraftAccess {
     }.sorted()
   }
 
+  public func imapHost(_ connection: String) throws -> String? {
+    try validate()
+    return try store.saved().connection(connection)?.imap?.host
+  }
+
+  public func smtpHost(_ connection: String) throws -> String? {
+    try validate()
+    return try store.saved().connection(connection)?.smtp?.host
+  }
+
   public func previousAliases(_ connection: String) throws -> [String] {
     try validate()
     guard let mailbox = try store.saved().connection(connection),
@@ -868,6 +878,11 @@ extension DraftAccess {
     _ = try verified(connection, generation: generation, provider: .imap)
     return try GmailMailboxAccess(
       store: store, gate: gate, account: account, connection: connection, provider: .imap)
+  }
+
+  /// Whether SMTP can carry this address, by the rules of the client that would submit it.
+  public nonisolated static func carries(_ address: String) -> Bool {
+    SwiftMailSmtp.carries(address)
   }
 
   public func smtp(

@@ -85,6 +85,15 @@ public nonisolated struct MailColors {
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
   /// Text and symbols on an `accent` fill, such as a selected row.
   public var accentOnFill: Color { .white }
+  func recipientToken(chosen: Bool, invalid: Bool) -> (text: Color, fill: Color) {
+    if chosen { return (accentOnFill, accent) }
+    guard invalid else { return (primary, quiet) }
+    #if os(macOS)
+      return (destructive, destructive.opacity(0.14))
+    #else
+      return (content, destructive)
+    #endif
+  }
   /// Dims the content behind a touch card, such as the iPad New Message card.
   var scrim: Color { .black.opacity(scheme == .light ? 0.22 : 0.4) }
   var cardShadow: Color { .black.opacity(0.22) }

@@ -1,93 +1,60 @@
 import MailDomain
-import MailEngine
+import MessageDocument
+import MessageEditor
 import SwiftUI
 
-struct SlashMenu {
-  struct Row: Equatable, Identifiable {
-    nonisolated enum ID: Hashable {
-      case block(Draft.Block.Kind), attachFile, writing(WritingCommand)
-    }
-    let kind: Draft.Block.Kind?
-    let title, marker: String
-    var icon: String = ""
-    var writing: WritingCommand?
+extension SlashMenu {
+  private static let blocks: [(kind: Draft.Block.Kind, icon: String, marker: String)] = [
+    (.paragraph, "textformat", ""), (.heading1, "H1", "#"), (.heading2, "H2", "##"),
+    (.heading3, "H3", "###"), (.bulleted, "list.bullet", "-"),
+    (.numbered, "list.number", "1."), (.quote, "text.quote", ">"),
+    (.code, "curlybraces", "```"),
+  ]
 
-    var id: ID { writing.map(ID.writing) ?? kind.map(ID.block) ?? .attachFile }
+  /// The block styles, Attach File and the Writing tools on offer.
+  static func commands(writing: [WritingCommand], catalog: InterfaceCatalog) -> [Command] {
+    let styles = blocks.map { kind, _, marker in
+      let title = catalog.text(
+        kind == .paragraph ? "drafts.slashMenu.text" : "drafts.blocks." + kind.rawValue)
+      return Command(
+        id: .block(kind), title: title,
+        announcement: marker.isEmpty
+          ? title
+          : catalog.text("drafts.slashMenu.marked", values: ["title": title, "marker": marker]))
+    }
+    let others =
+      [("attachFile", catalog.text("drafts.slashMenu.attachFile"))]
+      + writing.map { ($0.id, $0.title(catalog)) }
+    return styles + others.map { Command(id: .host($0), title: $1, announcement: $1) }
+  }
+
+  fileprivate static func icon(_ kind: Draft.Block.Kind) -> String {
+    blocks.first { $0.kind == kind }?.icon ?? ""
+  }
+}
+
+#if os(iOS)
+  private extension SlashMenu.Command {
+    var kind: Draft.Block.Kind? {
+      if case .block(let kind) = id { kind } else { nil }
+    }
+
+    var writing: WritingCommand? {
+      if case .host(let name) = id { WritingCommand(id: name) } else { nil }
+    }
+
+    func symbol(in scheme: ColorScheme) -> String {
+      writing?.symbol(in: scheme) ?? kind.map(SlashMenu.icon) ?? "paperclip"
+    }
 
     var heading: String? {
       if writing != nil { return nil }
       return kind == nil ? "drafts.slashMenu.insert" : "drafts.slashMenu.basicBlocks"
     }
 
-    func startsGroup(after previous: Row) -> Bool {
+    func startsGroup(after previous: Self) -> Bool {
       guard let writing, let prior = previous.writing else { return heading != previous.heading }
       return !WritingCommand.groups.contains { $0.contains(writing) && $0.contains(prior) }
-    }
-
-    func announcement(_ catalog: InterfaceCatalog) -> String {
-      marker.isEmpty
-        ? title
-        : catalog.text(
-          "drafts.slashMenu.marked", values: ["title": title, "marker": marker])
-    }
-  }
-
-  let query: SlashQuery
-  let rows: [Row]
-  var caret: CGRect
-  var highlight: Row.ID?
-  /// Return chooses the first row until one is highlighted.
-  var choice: Row.ID { highlight ?? rows[0].id }
-
-  init?(_ query: SlashQuery, writing: [WritingCommand], catalog: InterfaceCatalog, caret: CGRect) {
-    let blocks: [(Draft.Block.Kind, String, String)] = [
-      (.paragraph, "textformat", ""), (.heading1, "H1", "#"), (.heading2, "H2", "##"),
-      (.heading3, "H3", "###"), (.bulleted, "list.bullet", "-"),
-      (.numbered, "list.number", "1."), (.quote, "text.quote", ">"),
-      (.code, "curlybraces", "```"),
-    ]
-    var options = blocks.map { kind, icon, marker in
-      let key = kind == .paragraph ? "drafts.slashMenu.text" : "drafts.blocks." + kind.rawValue
-      return Row(kind: kind, title: catalog.text(key), marker: marker, icon: icon)
-    }
-    options.append(
-      Row(
-        kind: nil, title: catalog.text("drafts.slashMenu.attachFile"), marker: "",
-        icon: "paperclip"))
-    for command in writing {
-      options.append(
-        Row(kind: nil, title: command.title(catalog), marker: "", writing: command))
-    }
-    rows = options.filter { query.matches($0.title) }
-    guard !rows.isEmpty else { return nil }
-    self.query = query
-    self.caret = caret
-    highlight = query.text.isEmpty ? nil : rows[0].id
-  }
-}
-
-#if os(iOS)
-  extension ComposerModel {
-    func selectSlash(_ menu: SlashMenu, id: SlashMenu.Row.ID) {
-      guard let current = slash, current.query == menu.query, current.rows == menu.rows,
-        let row = menu.rows.first(where: { $0.id == id }), editor.view.isFirstResponder,
-        let selection = editor.selection, selection.isEmpty,
-        selection.lowerBound == menu.query.range.upperBound,
-        editor.finalText?.utf8.elementsEqual(draft.body.text.utf8) == true
-      else { return }
-      slash = nil
-      let previous = draft.body
-      if let command = row.writing, !writingCommands(removing: menu.query).contains(command) {
-        return
-      }
-      edit { try menu.query.apply(to: &$0.body, kind: row.kind) }
-      guard draft.body != previous else { return }
-      editor.replace(body: previous, caret: menu.query.range.lowerBound)
-      if let command = row.writing {
-        write(command, slash: true)
-      } else if row.kind == nil {
-        picking = true
-      }
     }
   }
 
@@ -101,9 +68,9 @@ struct SlashMenu {
   struct SlashPanel: View {
     /// Identifies a row's button to scroll to. The id from `ForEach` also names the row's
     /// separator and heading, so scrolling to it can leave the button out of view.
-    private nonisolated struct Target: Hashable { let row: SlashMenu.Row.ID }
+    private nonisolated struct Target: Hashable { let row: SlashMenu.Command.ID }
 
-    let model: ComposerModel
+    let editor: DocumentEditor
     let catalog: InterfaceCatalog
     let menu: SlashMenu
     let origin: CGPoint
@@ -151,15 +118,15 @@ struct SlashMenu {
             }
             let selected = menu.highlight == row.id
             Button {
-              model.selectSlash(menu, id: row.id)
+              editor.selectSlash(menu, id: row.id)
             } label: {
               HStack(spacing: 10) {
                 Group {
-                  if row.icon.hasPrefix("H") {
-                    Text(verbatim: row.icon).font(.caption.weight(.semibold))
+                  let symbol = row.symbol(in: scheme)
+                  if symbol.hasPrefix("H") {
+                    Text(verbatim: symbol).font(.caption.weight(.semibold))
                   } else {
-                    Image(systemName: row.writing?.symbol(in: scheme) ?? row.icon)
-                      .font(.subheadline)
+                    Image(systemName: symbol).font(.subheadline)
                   }
                 }
                 .foregroundStyle(
@@ -176,7 +143,7 @@ struct SlashMenu {
             .buttonStyle(.plain)
             .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
             .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 14))
-            .accessibilityLabel(row.announcement(catalog))
+            .accessibilityLabel(row.announcement)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .id(Target(row: row.id))
           }

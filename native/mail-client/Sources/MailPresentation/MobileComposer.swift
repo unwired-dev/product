@@ -1,6 +1,7 @@
 #if os(iOS)
   import MailDomain
   import MailEngine
+  import MessageEditor
   import PhotosUI
   import SwiftUI
 
@@ -18,7 +19,7 @@
     @Bindable var model: ComposerModel
     let catalog: InterfaceCatalog
     let placement: ComposerModel.Placement
-    let focus: (ComposerTextView) -> Void
+    let focus: (DocumentEditor) -> Void
     @Environment(MobileScene.self) private var mobile: MobileScene?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var size
@@ -51,7 +52,7 @@
     private func keepField() {
       let (field, subject) = (field, subject)
       guard field != nil || subject else { return }
-      let window = model.editor.view.window
+      let window = model.editor.window
       let range = window?.editedField?.selectedRange
       moving = true
       Task {
@@ -95,7 +96,7 @@
         if regular {
           PinnedFields(
             model: model, catalog: catalog,
-            limit: short ? (model.editingBody || linking != nil ? 88 : 132) : nil,
+            limit: short ? (model.editor.editing || linking != nil ? 88 : 132) : nil,
             field: $field, subject: $subject, chosen: $chosen
           )
           .padding(.bottom, placement == .dock ? 0 : 6 * MailScale.ipadList)
@@ -123,13 +124,13 @@
       }
       .disabled(model.busy)
       .overlay(alignment: .bottom) {
-        if !regular, model.formatting {
+        if !regular, model.editor.formatting {
           FormatPanel(model: model, catalog: catalog, linking: $linking)
             .padding(MailSpacing.s).ignoresSafeArea(.container, edges: .bottom)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom))
         }
       }
-      .animation(.snappy(duration: 0.25), value: model.formatting)
+      .animation(.snappy(duration: 0.25), value: model.editor.formatting)
       .onChange(of: model.review?.phase == .prompt) {
         if model.review?.phase != .prompt { promptText = "" }
       }
@@ -138,7 +139,7 @@
       .modifier(SheetCommands(scene: mobile, sheet: placement == .sheet))
       // The dock's frames draw no Close. VoiceOver's scrub closes it, as moving to other mail does.
       .accessibilityAction(.escape) { Task { await model.perform(.close) } }
-      .onAppear { focus(model.editor.view) }
+      .onAppear { focus(model.editor) }
       .onChange(of: field) { previous, _ in
         guard !moving else { return }
         chosen = nil
@@ -582,7 +583,7 @@
           if mobile.hasSettings {
             Section {
               Button {
-                mobile.navigate(.sendingIdentities)
+                mobile.navigate(.sendingIdentities())
               } label: {
                 Label(label("manageIdentities"), systemImage: "gearshape")
               }
@@ -907,7 +908,7 @@
     @Environment(\.colorScheme) private var scheme
     @State private var undoes = false
     @State private var redoes = false
-    private var editor: BodyEditor { model.editor }
+    private var editor: DocumentEditor { model.editor }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 
     private static let styles: [(Draft.Block.Kind, String, Font)] = [
@@ -926,8 +927,8 @@
     private static let marksWidth: CGFloat = 176
 
     private func track() {
-      undoes = editor.view.undoManager?.canUndo == true
-      redoes = editor.view.undoManager?.canRedo == true
+      undoes = editor.undoManager?.canUndo == true
+      redoes = editor.undoManager?.canRedo == true
     }
 
     var body: some View {
@@ -936,9 +937,9 @@
         HStack(spacing: MailSpacing.xs) {
           Text(label("format")).font(.title3.weight(.semibold)).lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-          command("undo", "arrow.uturn.backward", 17) { editor.view.undoManager?.undo() }
+          command("undo", "arrow.uturn.backward", 17) { editor.undoManager?.undo() }
             .disabled(!undoes)
-          command("redo", "arrow.clockwise", 16) { editor.view.undoManager?.redo() }
+          command("redo", "arrow.clockwise", 16) { editor.undoManager?.redo() }
             .disabled(!redoes)
           command("closeFormat", "xmark", 20) { editor.showFormat(false) }
             .background(colors.quiet, in: .circle)
@@ -1320,7 +1321,7 @@
                 .transition(.opacity)
             }
             // swiftlint:disable:next accessibility_trait_for_button
-            NativeBody(
+            DocumentView(
               editor: model.editor, label: catalog.text("drafts.body"), regular: regular,
               minHeight: bodyHeight
             )
@@ -1331,7 +1332,7 @@
             ) { target in
               LinkEditor(target, model: model, catalog: catalog, regular: regular) {
                 linking = nil
-                model.editor.view.becomeFirstResponder()
+                model.editor.focus()
               }
               .presentationCompactAdaptation(.sheet)
             }
@@ -1354,7 +1355,8 @@
               }
             // The panel is shorter than the keyboard. The fields stay below it all the same.
             Color.clear.frame(
-              height: Self.pill + (model.formatting ? max(0, room - Self.panel - height) : 0))
+              height: Self.pill + (model.editor.formatting ? max(0, room - Self.panel - height) : 0)
+            )
           }
         }
         .frame(minHeight: regular ? nil : height, alignment: .top)
@@ -1376,7 +1378,7 @@
         $0.size.height
       } action: {
         // The Format panel takes the keyboard's place, so the page keeps its length.
-        if !model.formatting { height = $0 }
+        if !model.editor.formatting { height = $0 }
       }
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height + $0.safeAreaInsets.bottom
@@ -1388,10 +1390,12 @@
         review.announce(catalog)
         if review.phase != .dropped { scroll.scrollTo(edge: .top) }
       }
-      .contentMargins(.bottom, !regular && model.formatting ? Self.panel : 0, for: .scrollContent)
+      .contentMargins(
+        .bottom, !regular && model.editor.formatting ? Self.panel : 0, for: .scrollContent
+      )
       .overlay(alignment: .bottomTrailing) {
-        if !regular, model.slash == nil, !model.formatting,
-          review == nil || (review?.phase == .applied && model.editingBody)
+        if !regular, model.editor.slash == nil, !model.editor.formatting,
+          review == nil || (review?.phase == .applied && model.editor.editing)
         {
           HStack(spacing: 10) {
             FormatPill(model: model, catalog: catalog, pickingPhoto: $pickingPhoto)
@@ -1402,10 +1406,10 @@
         }
       }
       .overlayPreferenceValue(BodyAnchor.self) { anchor in
-        if let anchor, let menu = model.slash, !model.busy, !model.question {
+        if let anchor, let menu = model.editor.slash, !model.busy, !model.question {
           GeometryReader { proxy in
             SlashPanel(
-              model: model, catalog: catalog, menu: menu, origin: proxy[anchor].origin,
+              editor: model.editor, catalog: catalog, menu: menu, origin: proxy[anchor].origin,
               size: proxy.size)
           }
         }
@@ -1670,7 +1674,7 @@
               ForEach(people, id: \.address) { person in
                 RecipientToken(
                   person: person, field: name, catalog: catalog, regular: regular,
-                  chosen: chosen == person.address
+                  chosen: chosen == person.address, invalid: model.cannotCarry(person)
                 ) { remove(person) }
               }
               entry(name)
@@ -1725,7 +1729,7 @@
     let person: Draft.Recipient
     let field: String
     let catalog: InterfaceCatalog
-    let regular, chosen: Bool
+    let regular, chosen, invalid: Bool
     let remove: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1734,15 +1738,16 @@
       let colors = MailColors(scheme: scheme)
       let large = typeSize.isAccessibilitySize
       let height: CGFloat = regular ? 23.6 : 28
+      let style = colors.recipientToken(chosen: chosen, invalid: invalid)
       Button(action: remove) {
         // Without a language, a part of an address longer than the line takes no hyphen.
         Text(person.name ?? (large ? person.address.wrappable : person.address))
           .typesettingLanguage(.init(identifier: "zxx"), isEnabled: large && person.name == nil)
           .lineLimit(large ? nil : 1).truncationMode(.middle)
-          .foregroundStyle(chosen ? colors.accentOnFill : colors.primary)
+          .foregroundStyle(style.text)
           .padding(.horizontal, regular ? 9.2 : 10).frame(minWidth: 44, minHeight: height)
           .background(
-            chosen ? colors.accent : colors.quiet,
+            style.fill,
             in: .rect(cornerRadius: MailRadius.control * (regular ? MailScale.ipadList : 1))
           )
           .touchTarget(height: height)
@@ -1759,6 +1764,7 @@
             } ?? person.address,
           ])
       )
+      .accessibilityValue(invalid ? catalog.text("drafts.sendRefused.addresses") : "")
       .accessibilityHint(catalog.text("drafts.removeRecipient"))
     }
   }

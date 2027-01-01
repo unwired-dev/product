@@ -438,6 +438,21 @@ failure pauses both kinds of work until the next Inbox synchronization.
   and there are still more saved messages than the server reports, the check
   restarts to catch deletions from segments it already checked. A completed folder is
   checked once per launch and read again after new arrivals.
+- The React Native app saves no Message-ID with a listed message, nor did Swift builds
+  before [#4524](https://github.com/unwired-dev/product/issues/4524). The Swift client
+  reads the envelopes of the rows without one again: those of each saved segment, and then
+  the folder's cached rows that history lacks
+  ([#4693](https://github.com/unwired-dev/product/issues/4693)). It keeps only the
+  Message-IDs. These reads take turns with the history reads above, so frequent Inbox
+  synchronizations, after which every folder is checked again, do not hold them up. After
+  each failure in a row, twice as many history reads come first. Each bounded read has its
+  own commit, so an interruption repeats one read. A message that the server says has none
+  is saved as `nameless`, and a segment with nothing left to ask as `identified`. A row
+  that the server does not answer for, as when its message left the folder, is saved with
+  `nameless` false, and each later launch asks for it alone, so that no other message is
+  read again with it. A changed UIDVALIDITY discards the folder's history as above. The
+  React Native app drops the marks and the Message-IDs when it saves, and the next upgrade
+  reads them again.
 - History does not count against the Inbox's 200 recent messages or the eight cached
   folders: evicting an opened folder's cache keeps its history. A refreshed listing
   retires a removed folder's history and segments. If a skipped namespace LIST could
@@ -820,6 +835,15 @@ waits to send until the connection's folder list has been read.
   says **Not sent. The mail server refused this message.**, a message over the server's
   advertised size limit is too large, and a temporary refusal, an unreachable server
   or a failed TLS setup waits to send and tries again.
+- SwiftMail itself refuses some addresses before they reach the server: a name of more
+  than 64 characters before the `@`, and a domain whose last part is Punycode, such as
+  `.xn--p1ai`, although that one is valid
+  ([#4937](https://github.com/unwired-dev/product/issues/4937)). The Swift apps check
+  this on Send. The Draft stays open, each such recipient is marked as invalid, and the
+  composer says to use a plain address. When it is the mailbox's own address, it asks
+  for another mailbox instead. A message that an earlier version left waiting ends as
+  not sent with the same words, which do not name the mail server, and can be edited,
+  tried again or deleted.
 - Once the message's end may have reached the server without a final answer, its
   outcome is **Delivery unknown** and it is never submitted again automatically.
   **Check Again** looks for exactly one copy with its Message-ID in the Sent folder,

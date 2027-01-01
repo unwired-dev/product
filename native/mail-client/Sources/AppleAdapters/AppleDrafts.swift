@@ -48,7 +48,8 @@ extension AppleSession {
   }
 
   public func identity(in scope: MailboxScope) throws -> (
-    address: String, canSend: Bool, previousAliases: [String]
+    address: String, canSend: Bool, previousAliases: [String], imapHost: String?,
+    smtpHost: String?
   ) {
     try read {
       let access = try vault.drafts(account: scope.account.id)
@@ -57,7 +58,9 @@ extension AppleSession {
         generation: scope.generation, epoch: scope.connection.epoch)
       return (
         address, try access.sender(scope.connection.id.rawValue) != nil,
-        try access.previousAliases(scope.connection.id.rawValue)
+        try access.previousAliases(scope.connection.id.rawValue),
+        try access.imapHost(scope.connection.id.rawValue),
+        try access.smtpHost(scope.connection.id.rawValue)
       )
     }
   }
@@ -353,6 +356,8 @@ extension AppleDrafts: UnsubscribeOperations {
 }
 
 extension AppleDrafts: SMTPDelivery {
+  func carries(_ address: String) -> Bool { DraftAccess.carries(address) }
+
   func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
     try AppleMailbox(
       access.imap(connection: mailbox.connection.rawValue, generation: mailbox.generation))

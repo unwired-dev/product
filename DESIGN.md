@@ -890,9 +890,10 @@ form accessories, keyboards, status bar).
   saving follows [Draft saving and asset availability](docs/drafts.md#saving).
 - **Compose recipients and sender:** Recipient Suggestions appear beneath the
   active To/Cc/Bcc field; recipients are removable tokens. A selected token
-  takes the accent fill with `accent/on-fill` text, and an invalid one
-  `status/destructive` text on a 14% tint of it. Entry, validation and
-  From follow the
+  takes the accent fill with `accent/on-fill` text. An invalid one takes a solid
+  `status/destructive` fill with `surface/content` text on iPhone and iPad, where
+  the frames draw the name in the fill's own red, and `status/destructive` text
+  on a 14% tint of it on Mac. Entry, validation and From follow the
   [recipient and sender requirements](docs/product/messages-and-delivery.md#sending-identities-and-recipient-entry)
   and [Draft sender contract](docs/drafts.md#composing).
 - **Draft assistance panels:** Rewrite, Translate and Suggest Reply show progress,
@@ -1151,7 +1152,9 @@ decides for what cannot be customized in a provided control:
   the app keeps the system's tracking, so 13pt labels run about 0.08pt per
   letter narrower and 11pt captions about 0.06pt wider, such as 2pt across Fit
   wide messages to the screen
-  ([#2803](https://github.com/unwired-dev/product/issues/2803)).
+  ([#2803](https://github.com/unwired-dev/product/issues/2803)). A 13pt Semibold
+  label runs wider, such as 2pt across Open Invitation
+  ([#1279](https://github.com/unwired-dev/product/issues/1279)).
 - **Mac menus, alerts and sheets:** AppKit draws a menu's highlight, dims the window
   behind a sheet and colors an alert's destructive button. The frames show a blue
   or graphite highlight, an even dim and `status/destructive`
@@ -1384,6 +1387,13 @@ decides for what cannot be customized in a provided control:
   action is 2–3pt narrower than in the [frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=98-58112)
   and Delete starts 5pt earlier. The reader has no message toolbar, which acts on
   received threads.
+- **Swift invitation responses in the Outbox** ([#1279](https://github.com/unwired-dev/product/issues/1279);
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-27811),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-75786) and
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-40051)): the frames count
+  "4 responses" and draw the View Toggle, Select and iPhone's More. The app keeps the Outbox's own
+  header, "2 waiting · 2 need attention", because responses share the list with messages. The card
+  has no calendar section until [#1280](https://github.com/unwired-dev/product/issues/1280).
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
@@ -1652,10 +1662,23 @@ app follows under the issue named:
   ([#1703](https://github.com/unwired-dev/product/issues/1703)), so what the frames
   (iPhone 3659:227562, 1167:26650 and 3659:227468, iPad 3659:228141, 3661:34295 and
   3661:33801, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
-  - iPad and Mac show one day, with Previous Day and Next Day where the frames draw Day,
-    Week and Month and a time zone. Those wait for #1745 on the Mac and #1746 on iPad. The
-    small month marks the shown day, not its week. An event's popover opens above or below the
-    event, which is as wide as the day, without an arrow on iPad.
+  - iPad shows one day, with Previous Day and Next Day where the frames draw Day, Week and
+    Month and a time zone. Those wait for #1746. The small month marks the shown day, not
+    its week.
+  - The Mac offers Day and Week (#1745). Month has no approved frame of its own, so it is not
+    offered. The Calendar row's context menu leaves out Remove from Favorites, which waits for
+    #2106. An account whose refresh failed “hasn’t loaded” for its missing days, where the frame
+    says “is still loading” beside the failure. That line moves below events that would cover it.
+  - The system places that context menu (1164:3087 and 1164:3707) at the pointer. It is as wide as
+    its longest item, about 182pt for the frames' 220pt, with 24pt rows for 28pt and its text 5pt
+    further left. Calendar Settings' symbol takes the menu's text color, as in the Profile menu, and
+    the highlighted item looks slightly heavier. The menu's glass takes its color from what is behind
+    it, about #FAFAFA and #48484A for the frames' #F8F8F8 and #1C1C1D, and its shadow is darker and
+    longer, as in the From menu. SwiftUI's `contextMenu` offers no way to change these.
+  - In a day, an event's popover opens above or below the event, which is as wide as the day,
+    without an arrow on iPad. In the Mac week it opens beside the event, with the system's arrow.
+    The Mac's has `surface/panel` at 75% over the system's glass, so that events show through it as in
+    the frames and secondary text stays legible in Dark.
   - iPhone's page adds Calendars, a button for the choice that iPad and Mac have beside the
     month, and Today once another day shows. Today's heading says so.
   - Consent and Settings name reading alone, until the app adds events (#1749). Settings
@@ -1681,7 +1704,8 @@ app follows under the issue named:
     in `text/secondary` 10pt below, and dims the page behind to #CCCCCC and #101010 for #C7C7C7 and
     #121212. It scales iPhone's inset sheets, and what they hold, to 386/402 of their size.
   - The Mac's toolbar places its buttons 4pt higher and 9pt further right than the frames, on its
-    own glass, which is #3B3B3B in Dark. The Mac popover's shadow is the system's, which is fainter.
+    own glass, which is #3B3B3B in Dark. The system draws the Mac popover's shadow,
+    which is fainter, and its corners, about 20pt for the frames' 12pt.
     The Mac consent sheet has no Close, because Not Now and Escape cancel it.
   - After the last mailbox is removed, iPhone and iPad have no Settings to open, so Add a Mailbox
     adds a plain Calendar link with Privacy & Data. It opens the Settings page as Privacy & Data

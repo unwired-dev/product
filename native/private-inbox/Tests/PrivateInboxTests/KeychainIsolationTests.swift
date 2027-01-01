@@ -11,7 +11,7 @@ final class RecordingKeychain: DeviceKeychain.Store {
     var reads = 0
     var mainThreadReads: [String] = []
     var locked = false
-    var failsNextUpdate = false
+    var nextUpdateFailure: PrivateInboxError?
   }
 
   private let state = Mutex(State())
@@ -21,7 +21,9 @@ final class RecordingKeychain: DeviceKeychain.Store {
 
   func lock(_ locked: Bool) { state.withLock { $0.locked = locked } }
 
-  func failNextUpdate() { state.withLock { $0.failsNextUpdate = true } }
+  func failNextUpdate(_ failure: PrivateInboxError = .unavailable) {
+    state.withLock { $0.nextUpdateFailure = failure }
+  }
 
   // Every stored account, without recording a read.
   var stored: [String] {
@@ -55,9 +57,9 @@ final class RecordingKeychain: DeviceKeychain.Store {
 
   func update(_ data: Data, service: String, account: String) throws -> Bool {
     try state.withLock { state in
-      if state.failsNextUpdate {
-        state.failsNextUpdate = false
-        throw PrivateInboxError.unavailable
+      if let failure = state.nextUpdateFailure {
+        state.nextUpdateFailure = nil
+        throw failure
       }
       guard state.items[service + "/" + account] != nil else { return false }
       state.items[service + "/" + account] = data

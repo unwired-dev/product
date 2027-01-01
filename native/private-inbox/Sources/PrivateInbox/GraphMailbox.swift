@@ -442,14 +442,16 @@ extension RegistrationStore {
     let credential = try connectedMailbox(id).0
     let identity: MicrosoftMailIdentity
     do {
-      identity = try await outside(gate) { try await microsoft.refresh(credential) }
+      identity = try await outside(gate) {
+        try await self.renewedMicrosoft(id, credential: credential)
+      }
     } catch is CancellationError {
       throw CancellationError()
     } catch  where !current() {
       // The connection changed while its old credential renewed.
       throw PrivateInboxError.mailboxInvalidated
     } catch RegistrationError.gmailUnavailable {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     } catch {
       throw RegistrationError.unavailable
     }
@@ -508,11 +510,19 @@ extension RegistrationStore {
     let allowed: @MainActor @Sendable () -> Bool = { [self] in
       current() && permitted() && (!sending || deliveryAllowed())
     }
+    // A 403 for anything but mail, such as the categories or an import, refuses only that.
+    let mail =
+      url.path.range(
+        of: #"^/v1\.0/me/(mail[Ff]olders|messages)\b"#, options: .regularExpression) != nil
     do {
       let request = {
-        try await GmailTransport.$progress.withValue(progress) {
-          try await microsoft.graph(
-            token, url: url, method: method, body: body, contentType: contentType)
+        try await self.mailReply(
+          id, refuses: { status, _ in status == 401 || (status == 403 && mail) }
+        ) {
+          try await GmailTransport.$progress.withValue(progress) {
+            try await microsoft.graph(
+              token, url: url, method: method, body: body, contentType: contentType)
+          }
         }
       }
       if body != nil {

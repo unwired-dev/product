@@ -1,4 +1,5 @@
 import Foundation
+import MessageDocument
 
 extension Draft {
   public enum Field: String, CaseIterable, Sendable {
@@ -29,15 +30,7 @@ extension Draft {
     }
   }
 
-  public static func paragraphs(_ text: String) -> [Block] {
-    text.split(omittingEmptySubsequences: false) { ["\n", "\r", "\r\n"].contains($0) }.map {
-      Block(kind: .paragraph, spans: $0.isEmpty ? [] : [Span(text: String($0))])
-    }
-  }
-}
-
-extension Draft.Span {
-  package init(_ text: String) { self.init(text: text) }
+  public static func paragraphs(_ text: String) -> [Block] { Block.paragraphs(text) }
 }
 
 extension Draft.Recipient {

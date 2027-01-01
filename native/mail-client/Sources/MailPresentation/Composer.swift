@@ -1,5 +1,7 @@
 import MailDomain
 import MailEngine
+import MessageDocument
+import MessageEditor
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,19 +12,18 @@ import UniformTypeIdentifiers
 #endif
 
 #if os(macOS)
-  public typealias ComposerTextView = NSTextView
-#else
-  public typealias ComposerTextView = UITextView
+  /// The Format menu's list commands, which reach the focused body through the responder chain.
+  public typealias ListIndentCommands = MessageEditor.ListIndentCommands
 #endif
 
 extension View {
   /// Install once on the window, outside branches that change with the size class. The app target
-  /// supplies the platform presenters: `focus` makes the body's text view the first responder, and
+  /// supplies the platform presenters: `focus` gives the body's editor the focus, and
   /// `sheetGuard` returns a view that sits in a presented sheet and calls `close` when a downward
   /// swipe tries to dismiss it.
   public func composer<Guard: View>(
     _ model: Binding<ComposerModel?>, readerWidth: CGFloat, catalog: InterfaceCatalog,
-    focus: @escaping (ComposerTextView) -> Void,
+    focus: @escaping (DocumentEditor) -> Void,
     sheetGuard: @escaping (_ close: @escaping () -> Void) -> Guard
   ) -> some View {
     modifier(
@@ -35,7 +36,7 @@ extension View {
     /// The Mac presents no composer as a sheet, so it needs no guard.
     public func composer(
       _ model: Binding<ComposerModel?>, readerWidth: CGFloat, catalog: InterfaceCatalog,
-      focus: @escaping (ComposerTextView) -> Void
+      focus: @escaping (DocumentEditor) -> Void
     ) -> some View {
       composer(model, readerWidth: readerWidth, catalog: catalog, focus: focus) { _ in EmptyView() }
     }
@@ -52,7 +53,7 @@ private struct ComposerHost<Guard: View>: ViewModifier {
   @Binding var model: ComposerModel?
   let readerWidth: CGFloat
   let catalog: InterfaceCatalog
-  let focus: (ComposerTextView) -> Void
+  let focus: (DocumentEditor) -> Void
   let sheetGuard: (@escaping () -> Void) -> Guard
   @State private var area = ComposerArea()
   @Environment(\.colorScheme) private var scheme
@@ -298,13 +299,13 @@ extension ComposerModel.Problem {
 /// What the Link Editor opened on, which stays the same while it is open.
 struct LinkTarget: Identifiable {
   let id = UUID()
-  let link: DraftLink
+  let link: MessageLink
   let source: [Draft.Block]
 }
 
 /// The Link Editor's fields. It opens on the link at the caret, or on selected text to link.
 struct LinkEntry {
-  let link: DraftLink
+  let link: MessageLink
   let source: [Draft.Block]
   var text: String
   var destination: String
@@ -319,10 +320,11 @@ struct LinkEntry {
   }
 
   var target: String? {
-    DraftLink.accepts(text: text) ? DraftLink.destination(destination) : nil
+    MessageLink.accepts(text: text) ? MessageLink.destination(destination) : nil
   }
   var invalid: Bool {
-    checked && !destination.allSatisfy(\.isWhitespace) && DraftLink.destination(destination) == nil
+    checked && !destination.allSatisfy(\.isWhitespace)
+      && MessageLink.destination(destination) == nil
   }
 }
 

@@ -171,6 +171,31 @@ final class PilotSignInTests: XCTestCase {
     attach("removal-enrollment")
   }
 
+  /// Mailbox Settings… on a refused invitation opens at that mailbox's password entry (#2463).
+  @MainActor func testEmailAccountsScrollsToTheRefusedMailbox() {
+    let app = XCUIApplication()
+    for mailbox in [nil, "imap"] {
+      app.launchArguments = [
+        "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "password",
+        "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+      ]
+      if let mailbox { app.launchArguments += ["-RefusedMailbox", mailbox] }
+      app.launch()
+      defer { app.terminate() }
+      let accounts = app.descendants(matching: .any)["Email Accounts"].firstMatch
+      XCTAssertTrue(accounts.waitForExistence(timeout: 30))
+      // The middle of a wrapped row can fall beside its text at this size.
+      accounts.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
+      let enter = app.buttons["Enter the Password for mara@novak.cz Again"]
+      XCTAssertTrue(enter.waitForExistence(timeout: 10))
+      // The page slides in on iPhone.
+      Thread.sleep(forTimeInterval: 2)
+      attach("refused-\(mailbox ?? "none")")
+      let screen = app.windows.firstMatch.frame
+      XCTAssertEqual(screen.contains(enter.frame), mailbox != nil)
+    }
+  }
+
   @MainActor private func attach(_ name: String) {
     let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     capture.name = name

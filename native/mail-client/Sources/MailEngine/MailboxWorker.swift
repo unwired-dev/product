@@ -107,6 +107,12 @@ public actor MailboxWorker {
   let graph: GraphReader?
   let imap: IMAPReader?
   private var settled = Set<String>()
+  // Saved IMAP mail whose missing Message-IDs could not all be read. The next launch asks again.
+  private var unidentified = Set<String>()
+  // Reading them takes turns with history, also across Inbox synchronizations, which check every
+  // folder again. This many history steps come first, twice as many after each failure in a row.
+  private var identificationWait = 1
+  private var identificationFailures = 0
   private var blockedMove: (id: String, token: UUID)?
   private struct RecoveryAttempt {
     let action: Recovery
@@ -145,6 +151,19 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
+  // Searches read the saved bodies in turn, so that no two decrypt the same one.
+  nonisolated let textReads = WaitLine()
+  // The bodies that are read now, without those that changed or left meanwhile.
+  var readingTexts = Set<String>()
+  nonisolated let savedTexts = SavedTexts()
+  /// What searches have read of this saved body, until the mailbox locks or this session ends. Never
+  /// copy the whole dictionary, or its keys, out of the lock: that would outlive a locked device.
+  nonisolated func savedText(_ id: String) -> BodyText? {
+    savedTexts.state.withLock { $0.texts[id] }
+  }
+  nonisolated var textIDs: Set<String> { savedTexts.state.withLock { Set($0.texts.keys) } }
+  nonisolated var textsForgotten: Int { savedTexts.state.withLock { $0.forgotten } }
+  nonisolated var textReadsEnded: Int { savedTexts.state.withLock { $0.ended } }
   // When the last synchronization ended, whose recent bodies are read until none is left or a read
   // failed.
   var bodiesDue: Int64?
@@ -155,6 +174,8 @@ public actor MailboxWorker {
   var prefetching: (id: String, task: Task<BodyAhead, any Error>)?
   // The bodies read since the last commit that `endPrefetch` made.
   var prefetched = 0
+  // Whether a body was saved ahead, or failed to be, since open searches last heard of any.
+  var savesAhead = false
   var failedBodies = [String: Int]()
   // The previews taken from read messages, until a commit had the chance to save them.
   private var previews = [String: String]()
@@ -177,7 +198,7 @@ public actor MailboxWorker {
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var shownViews = [UUID: MailboxSelection]()
   private let viewOpenings = WaitLine()
-  private var bodyObservers = [UUID: @Sendable () -> Void]()
+  private var bodyObservers = [UUID: @Sendable (Set<String>?) -> Void]()
   private var searches = [UUID: UUID]()
   // By window, or by subscription for one that no window opened.
   private var undoable = [UUID: Undo]()
@@ -384,6 +405,8 @@ public actor MailboxWorker {
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
     self.arrived = arrived
+    // Any operation on the connection can be the first to find that this device has no access.
+    (mailbox as? any AccessLossSource)?.onAccessLost { [savedTexts] in savedTexts.forget() }
     if takesCopies && transferPeer { TransferPeers.shared.add(self) }
   }
 
@@ -391,10 +414,11 @@ public actor MailboxWorker {
     try await open(profile: profile, undo: nil)
   }
 
-  func open(profile: String, undo: WindowUndo?) async throws -> Inbox {
+  /// A search opens it `locally`: its first list waits for no server, and its next read asks.
+  func open(profile: String, undo: WindowUndo?, locally: Bool = false) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
     await loadCategories()
-    let (document, state) = try await read(displayOnly: true)
+    let (document, state) = try await read(displayOnly: true, locally: locally)
     try Task.checkCancellation()
     let id = UUID()
     let (stream, continuation) = AsyncStream.makeStream(
@@ -554,29 +578,100 @@ public actor MailboxWorker {
 
   func forgetUndo(of window: UUID) { undoable[window] = nil }
 
-  func observeBodies(in inbox: Inbox, changed: @escaping @Sendable () -> Void) {
+  /// `changed` gets the messages whose saved bodies are gone, or nil when any body can have changed.
+  func observeBodies(in inbox: Inbox, changed: @escaping @Sendable (Set<String>?) -> Void) {
     if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
   }
 
-  func bodiesChanged() {
+  /// A reader can also complete a saved body whose text was final until then.
+  func bodiesChanged(replacing id: String? = nil) {
+    savesAhead = false
     awaitingBody = []
     bodySaves += 1
-    // Admission may evict other bodies without changing the mailbox revision.
-    for changed in bodyObservers.values { changed() }
+    savedTexts.state.withLock { saved in
+      saved.texts = saved.texts.filter { $0.value.isFinal }
+    }
+    if let id { forgetText(of: id) }
+    // Admission may evict other bodies, also of other mailboxes, without changing a revision.
+    bodiesEvicted()
+    for other in TransferPeers.shared.others(than: self) { Task { await other.bodiesEvicted() } }
   }
 
-  func validateScan(_ base: MailboxDocument) async throws {
+  /// Open searches list the saved bodies again, and forget the text of those that are gone.
+  private func bodiesEvicted() {
+    for changed in bodyObservers.values { changed(nil) }
+  }
+
+  /// A read found no saved body for these messages. What is known of the others stays, so that a
+  /// search that cannot list the saved bodies does not read them all again.
+  func bodiesGone(_ ids: Set<String>) {
+    guard !ids.isEmpty else { return }
+    for changed in bodyObservers.values { changed(ids) }
+  }
+
+  /// The body was saved again. A read that is still running does not keep its earlier text.
+  func forgetText(of id: String) {
+    savedTexts.state.withLock { $0.texts[id] = nil }
+    readingTexts.remove(id)
+  }
+
+  /// The person cleared the downloaded copies, which changes no mailbox revision.
+  public func downloadsCleared() {
+    forgetTexts()
+    // The first list after this then leaves out the bodies of all mailboxes.
+    BodyWrites.add(in: scope.account)
+    bodiesChanged()
+  }
+
+  /// Ends the reads of bodies that are still running, which keep none of them.
+  nonisolated func forgetTexts() {
+    savedTexts.state.withLock { $0 = ([:], [:], $0.forgotten + 1, $0.ended + 1) }
+  }
+
+  /// Of these messages, the cache holds only the bodies in `saved`. A read that is still running
+  /// does not bring back another.
+  func keepTexts(of saved: Set<String>, among ids: [String]) {
+    let gone = Set(ids).subtracting(saved)
+    savedTexts.state.withLock { saved in
+      saved.texts = saved.texts.filter { !gone.contains($0.key) }
+    }
+    readingTexts.subtract(gone)
+  }
+
+  func keepTexts(where keeps: (BodyText) -> Bool) {
+    savedTexts.state.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
+  }
+
+  /// Holds the bodies of a batch where a lock can drop them, until each is taken.
+  func hold(_ bodies: [String: CachedBody], unlessForgottenSince forgotten: Int) {
+    savedTexts.state.withLock { if $0.forgotten == forgotten { $0.unread = bodies } }
+  }
+
+  func takeBody(_ id: String) -> CachedBody? {
+    savedTexts.state.withLock { $0.unread.removeValue(forKey: id) }
+  }
+
+  /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
+  func keep(_ read: [String: BodyText], unlessForgottenSince forgotten: Int) -> Bool {
+    savedTexts.state.withLock { saved in
+      guard saved.forgotten == forgotten else { return false }
+      saved.texts.merge(read) { $1 }
+      return true
+    }
+  }
+
+  func validateScan(_ base: MailboxDocument, locally: Bool = false) async throws {
     // Display-only reads suppress a previous Profile's pending operations.
-    let fresh = try await read(displayOnly: true).0
+    let fresh = try await read(displayOnly: true, locally: locally).0
     guard fresh.revision == base.revision, fresh.cacheOnly == base.cacheOnly else {
       throw MailboxFailure.conflict
     }
   }
 
-  func savedState(_ view: MailboxSelection, in inbox: Inbox) async throws -> (
-    MailboxDocument, InboxState, MailboxProjection.Coverage
-  ) {
-    let (base, state) = try await read(displayOnly: true)
+  func savedState(
+    _ view: MailboxSelection, in inbox: Inbox, locally: Bool = false
+  ) async throws -> (MailboxDocument, InboxState, MailboxProjection.Coverage) {
+    let (base, state) = try await read(displayOnly: true, locally: locally)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
@@ -657,8 +752,8 @@ public actor MailboxWorker {
   }
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
-  func readable() async throws -> (MailboxDocument, InboxState)? {
-    do { return try await readAgain() } catch {
+  func readable(locally: Bool = false) async throws -> (MailboxDocument, InboxState)? {
+    do { return try await readAgain(locally: locally) } catch {
       if error as? MailboxFailure == .deviceRevoked { throw error }
       return nil
     }
@@ -666,11 +761,11 @@ public actor MailboxWorker {
 
   /// Reads the mailbox again whenever a commit overtakes the read, so that another change saved
   /// meanwhile does not fail the caller.
-  func readAgain() async throws -> (MailboxDocument, InboxState) {
+  func readAgain(locally: Bool = false) async throws -> (MailboxDocument, InboxState) {
     var conflicts = 0
     while true {
       let started = latest.revision
-      do { return try await read() } catch MailboxFailure.conflict
+      do { return try await read(locally: locally) } catch MailboxFailure.conflict
         where conflicts < 2 || latest.revision > started
       {
         // Commits such as a provider's replies can overtake the read many times.
@@ -771,7 +866,7 @@ public actor MailboxWorker {
     // Texts read ahead are listed several at a time.
     guard !ahead, preview != earlier ?? message.preview else { return }
     publishPreviews()
-    for changed in bodyObservers.values { changed() }
+    bodiesEvicted()
   }
 
   /// No revision of its own: that would withdraw search rows from the reader that just opened.
@@ -911,7 +1006,7 @@ public actor MailboxWorker {
     let instant = now()
     return BodyAdmission(
       revision: revision, inbox: state.projected, selected: selected ?? instant, now: instant
-    ) { [weak self] in await self?.bodiesChanged() }
+    ) { [weak self] in await self?.bodiesChanged(replacing: $0) }
   }
 
   func needsAuthorization() async { await stop(.authorizationRequired) }
@@ -1173,7 +1268,7 @@ public actor MailboxWorker {
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
-    guard let (base, state) = try await readable(), !base.cacheOnly,
+    guard let (base, state) = try await readable(locally: true), !base.cacheOnly,
       let current = undoable[inbox.undo], current.id == undo.id,
       !undoInFlight.contains(undo.id)
     else { return false }
@@ -1811,18 +1906,41 @@ public actor MailboxWorker {
           return false
         }
         if let imap, var current = state.imap {
-          guard
-            let folder = current.folders.filter(\.selectable).sorted(by: {
-              $0.priority < $1.priority
-            })
-            .first(where: {
-              !settled.contains($0.name) && !failedFolders.contains($0.name)
-                && wanted?.utf8.elementsEqual($0.name.utf8) != false
-            })
-          else { return wanted == nil ? finished() : false }
+          let folders = current.folders.filter {
+            $0.selectable && !failedFolders.contains($0.name)
+          }.sorted { $0.priority < $1.priority }
+          let unread = folders.first {
+            !settled.contains($0.name) && wanted?.utf8.elementsEqual($0.name.utf8) != false
+          }
+          // The first history page of a folder also names its window.
+          let unnamed =
+            wanted == nil && (unread == nil || identificationWait == 0)
+            ? folders.first {
+              (unread == nil || current.pass($0.name) != nil)
+                && current.unidentified($0.name, skipping: unidentified)
+            } : nil
+          guard let folder = unnamed ?? unread else { return wanted == nil ? finished() : false }
           let step: (files: [String: String], settled: Bool)
+          var skipped = unidentified
           do {
-            step = try await imap.backfill(&current, folder: folder.name, store: store)
+            if unnamed == nil {
+              step = try await imap.backfill(&current, folder: folder.name, store: store)
+            } else {
+              switch try await imap.identify(
+                &current, folder: folder.name, skipping: &skipped, store: store)
+              {
+              case .read(let files): step = (files, false)
+              case .unchanged:
+                unidentified = skipped
+                identificationWait = 1
+                identificationFailures = 0
+                return true
+              case .renumbered:
+                // A history read discards what is saved of it.
+                settled.remove(folder.name)
+                step = try await imap.backfill(&current, folder: folder.name, store: store)
+              }
+            }
           } catch IMAPFailure.missingFolder {
             // Listing the folders again drops this one's mail, also from an open search. The limit
             // ends the download even if every listing names a new folder that cannot be opened.
@@ -1832,10 +1950,25 @@ public actor MailboxWorker {
             // Only now, so that a conflict above does not skip the folder with its mail still listed.
             failedFolders.insert(folder.name)
             return true
+          } catch let error as MailboxFailure
+            where error != .cancelled && unnamed != nil && unread != nil
+          {
+            // New mail does not wait for it. If the connection failed, so does the next read.
+            identificationFailures = min(identificationFailures + 1, 20)
+            identificationWait = 1 << identificationFailures
+            return true
           }
           try Task.checkCancellation()
           if wanted == nil { paused = false }
           try await commit(current.snapshot(), over: base, files: step.files)
+          // Only now, so that a conflict above does not lose the answers for the other rows.
+          unidentified = skipped
+          if unnamed == nil {
+            identificationWait = max(0, identificationWait - 1)
+          } else {
+            identificationWait = 1
+            identificationFailures = 0
+          }
           if step.settled {
             settled.insert(folder.name)
             historyDue.remove(folder.name)
@@ -2481,14 +2614,29 @@ extension MailboxWorker {
     )
   }
 
+  /// Asks the mail server for one message that this device never saved, as a search can show it.
+  /// Nil unless its folder still holds it under the same UID.
+  func find(message id: String, in inbox: Inbox) async throws -> Found? {
+    let (base, state) = try await read()
+    guard windows[inbox.id] != nil, !base.cacheOnly, let imap, let saved = state.imap,
+      let match = try await imap.message(id)
+    else { return nil }
+    return Found(
+      imap: [match.row], folders: match.folders, saved: saved, next: [], cut: false,
+      revision: base.revision)
+  }
+
   /// The found mail that is still in the place where the search found it, at one revision, which
   /// of it has a saved body, and whether the last look was too long ago to follow every change
-  /// since.
-  func list(_ found: Found, in inbox: Inbox) async throws -> (
+  /// since. Without `readingBodies`, `bodies` leaves out what is not known yet, and `locally` it
+  /// names none.
+  func list(
+    _ found: Found, in inbox: Inbox, readingBodies: Bool = true, locally: Bool = false
+  ) async throws -> (
     found: Found, rows: [Row], bodies: [String: Bool], revision: Int, missed: Bool
   ) {
     var found = found
-    let (base, state) = try await read(displayOnly: true)
+    let (base, state) = try await read(displayOnly: true, locally: locally)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     let revision = base.revision.number
@@ -2496,14 +2644,15 @@ extension MailboxWorker {
     let missed = found.revision.number < followable
     found.revision = base.revision
     var bodies = [String: Bool]()
-    for (message, _) in rows {
-      do {
-        bodies[message.id] = try await cachedBody(message.id, readOnly: true) != nil
-      } catch let error as MailboxFailure where error != .unavailable {
-        throw error
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {}
+    let ids = rows.map(\.message.id)
+    let saved = locally ? nil : try await savedBodies(ids)
+    if let saved { keepTexts(of: saved, among: ids) }
+    // Without the list of the saved bodies, reading those that are not known tells which they are.
+    // What is known stays, because other windows can show it or still be reading it.
+    if saved != nil || readingBodies {
+      let saved = saved ?? Set(ids)
+      if readingBodies { try await readAllTexts(ids.filter(saved.contains)) }
+      for id in ids { bodies[id] = hasBody(id, in: saved) }
     }
     return (
       found, rows.map { row(for: $0, in: inbox, revision: revision) }, bodies, revision, missed

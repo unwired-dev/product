@@ -244,6 +244,9 @@ extension PrivateInboxTests {
     await #expect(throws: SmtpFailure.rejected) {
       try await send(endpoint(ports[0], startTLS: false, "reject-recipient"))
     }
+    // SwiftMail refuses a longer name before the dialogue, and would each time.
+    #expect(DraftAccess.carries(String(repeating: "a", count: 64) + "@example.invalid"))
+    #expect(!DraftAccess.carries(String(repeating: "a", count: 65) + "@example.invalid"))
 
     let imapPort = try #require(
       Int(ProcessInfo.processInfo.environment["UNWIRED_IMAP_TLS_TEST_PORT"] ?? ""))

@@ -27,6 +27,11 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   }
   public internal(set) var problem: DeliveryFailure?
 
+  /// Whether it was sent from this mailbox, and not from one that the same connection held before.
+  package func belongs(to scope: MailboxScope) -> Bool {
+    draft.connection == scope.connection.id && epoch == (scope.connection.epoch ?? "legacy")
+  }
+
   func matches(_ other: Self) -> Bool {
     // Either side of a retry chain can be confirmed while the other is in flight.
     var request = unsubscribe
@@ -214,6 +219,8 @@ extension DraftDocument {
     let discarded = Set(unsent.filter { reviewed.contains($0.message) }.map(\.id))
     let kept = try rows.filter { !discarded.contains($0["id"] as? String ?? "") }
     delivery["outbox"] = kept.isEmpty ? nil : kept
+    let times = accepted.filter { !discarded.contains($0.key) }
+    delivery["accepted"] = times.isEmpty ? nil : times
     let uncertain = Set(unsent.filter { !$0.message.outcome.isCertainlyUnsent }.map(\.id))
     for intent in try cleanup
     where discarded.intersection(uncertain).contains(intent.id.rawValue) {
@@ -242,6 +249,18 @@ extension DraftDocument {
     try replace(nil, with: entry)
   }
 
+  /// When the mail server accepted each response that still waits for its copy in Sent. Older
+  /// builds refuse a row with a field they do not know, but keep this one beside the rows.
+  var accepted: [String: Double] { delivery["accepted"] as? [String: Double] ?? [:] }
+
+  mutating func accept(_ id: Draft.ID, at: Double) throws {
+    // An older build can have completed a response without removing its time.
+    let ids = Set(try rows.compactMap { $0["id"] as? String })
+    var times = accepted.filter { ids.contains($0.key) }
+    times[id.rawValue] = at
+    delivery["accepted"] = times
+  }
+
   mutating func replace(_ prior: OutboxEntry?, with next: OutboxEntry?, receipt: SentReceipt? = nil)
     throws
   {
@@ -262,6 +281,10 @@ extension DraftDocument {
       values.insert(value, at: position)
     }
     delivery["outbox"] = values.isEmpty ? nil : values
+    if let prior, next == nil {
+      let times = accepted.filter { $0.key != prior.id.rawValue }
+      delivery["accepted"] = times.isEmpty ? nil : times
+    }
     if let prior, next == nil, prior.messageId != nil, receipt != nil || prior.state == .unknown {
       try setCleanup(nil, for: prior.id)
     }

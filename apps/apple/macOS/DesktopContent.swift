@@ -57,7 +57,7 @@ struct DesktopContent: View {
                 if let editor = host.composer { host.editorClosed(editor) }
               }), readerWidth: readerWidth, catalog: catalog
           ) {
-            _ = $0.window?.makeFirstResponder($0)
+            $0.focus()
           }
           // Over the list beside a docked Draft, Undo stays in reach at its usual height.
           .overlay(alignment: .bottomLeading) {
@@ -323,6 +323,8 @@ private struct InboxBar: View {
         }
         if !Task.isCancelled { inbox.search(query) }
       }
+      // The invitation card ends the search when it opens the Outbox.
+      .onChange(of: inbox.searchEnds) { query = "" }
       if !query.isEmpty {
         Button(catalog.text("search.clear"), systemImage: "xmark.circle.fill") { query = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain)

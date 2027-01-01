@@ -133,6 +133,189 @@
         workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
       #expect(try await companions(of: "1", in: window) == ["2"])
       await window.close()
+      // The first list of a search leaves out of Pins the draft that only the history marks.
+      let worker = MailboxWorker(mailbox: outlook, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      let first = try await worker.saved(
+        .pins, in: inbox, query: SavedQuery("Lisbon"), pins: ["trip"], byConversation: true,
+        bodies: .none)
+      #expect(Set(first.rows.map(\.id.message)) == ["1", "2"])
+      // Elsewhere it does not wait for the history, and takes each message for a possible draft.
+      for bodies in [MailboxWorker.BodySearch.none, .known] {
+        let archive = try await worker.saved(
+          .unified(.archive), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: bodies)
+        let hidden = try #require(archive.rows.first { $0.id.message == "4" })
+        #expect(hidden.message.isDraft == (bodies == .known) && archive.mayBeDraft(hidden))
+      }
+      let early = try await worker.saved(
+        .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .none)
+      let known = try await worker.saved(
+        .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .known)
+      let mail = try #require(early.rows.first { $0.id.message == "2" })
+      #expect(early.mayBeDraft(mail) && !known.mayBeDraft(mail))
+      // A draft can have moved here from the folder whose history is lost.
+      await outlook.loseSegment("archive")
+      let partial = try await worker.saved(
+        .unified(.all), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .known)
+      let moved = try #require(partial.rows.first { $0.id.message == "2" })
+      #expect(!moved.message.isDraft && partial.mayBeDraft(moved))
+    }
+
+    // Years of Microsoft history can take long to read (#4927), and its file can be lost.
+    @MainActor @Test(arguments: [false, true])
+    func noMailboxWaitsForMicrosoftsHistory(lost: Bool) async throws {
+      let account = UUID().uuidString
+      let gmail = Gmail(count: 1, account: account)
+      let outlook = try Outlook(account: account)
+      defer { Task { await outlook.close() } }
+      // The Inbox window is from before the app asked for drafts. Its history knows this one.
+      let unmarked = message("1", at: 1, ["INBOX", "UNREAD"])
+      var draft = unmarked
+      draft.draft = true
+      let old = message("2", at: 2, ["INBOX"])
+      let state = InboxState(
+        messages: [unmarked, message("3", at: 3, ["INBOX", "UNREAD"])],
+        checkpoint: .init(kind: "graph-listing"),
+        graphHistory: .init(folders: [
+          .init(
+            folder: "INBOX",
+            history: GmailHistory(
+              current: .init(segments: [.init(name: "inbox", count: 2)], complete: true)))
+        ]))
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
+        segments: ["inbox": String(decoding: JSONEncoder().encode([draft, old]), as: UTF8.self)],
+        keep: ["inbox"])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      await gmail.deliver("11", from: "a@example.org", subject: "Lisbon")
+      try await worker.refresh()
+      let history = await outlook.holdNextSegment()
+      defer { history.open() }
+      let window = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal",
+        workers: [worker, MailboxWorker(mailbox: outlook, profile: "personal")])
+      var shown = [MailboxProjection]()
+      let observing = Task {
+        try await window.observe(
+          .inboxes, pins: { [] }, query: "lisbon", openResult: { nil }
+        ) { snapshot, _ in shown.append(snapshot) }
+      }
+      defer { observing.cancel() }
+      await history.entered()
+      try await waitUntil { !shown.isEmpty }
+      #expect(Set(shown[0].rows.map(\.id.message)) == ["1", "3", "11"])
+      // Until the history is read, each of its messages could be a draft.
+      for id in ["1", "3"] {
+        let row = try #require(shown[0].rows.first { $0.id.message == id })
+        try await window.select([row.id])
+        for action in [SearchCoordinator.Action.archive, .toggleRead, .trash] {
+          #expect(await !window.offers(action))
+        }
+        #expect(await window.moveTargets().isEmpty)
+        await #expect(throws: MailboxFailure.invalidated) { try await window.readOpened(row.id) }
+      }
+      if lost { await outlook.loseSegments() }
+      history.open()
+      try await waitUntil { shown.last?.coverage.allSatisfy { !$0.searchPending } == true }
+      #expect(shown.last?.rows.count == (lost ? 3 : 4))
+      for id in ["1", "3"] {
+        let row = try #require(shown.last?.rows.first { $0.id.message == id })
+        try await window.select([row.id])
+        #expect(await window.offers(.toggleRead) == (id == "3" && !lost))
+      }
+      await window.close()
+    }
+
+    @Test(.hangLimit) @MainActor func macAnswersNoPossibleDraft() async throws {
+      let outlook = try Outlook(account: UUID().uuidString)
+      defer { Task { await outlook.close() } }
+      let old = message("2", at: 2, ["INBOX"])
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        graphHistory: .init(folders: [
+          .init(
+            folder: "INBOX",
+            history: GmailHistory(
+              current: .init(segments: [.init(name: "inbox", count: 1)], complete: true)))
+        ]))
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
+        segments: ["inbox": String(decoding: JSONEncoder().encode([old]), as: UTF8.self)],
+        keep: ["inbox"])
+      _ = try await outlook.cache(
+        #"""
+        {"version":2,"id":"1","text":"See you there","attachments":[],"draft":false,
+        "headers":{"from":"ana@example.org","to":"pat@example.org","correspondenceRead":true}}
+        """#, id: "1", protectedIDs: [], revision: outlook.read().revision)
+      let mailbox = InboxConnection(
+        address: "pat@example.org", worker: MailboxWorker(mailbox: outlook, profile: "personal")
+      ) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
+      let history = await outlook.holdNextSegment()
+      defer { history.open() }
+      inbox.search("lisbon")
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { inbox.model.snapshot?.rows.isEmpty == false }
+      let id = try #require(inbox.model.snapshot?.rows.first?.id)
+      inbox.model.select(id)
+      try await waitUntil { inbox.model.body != nil }
+      for command in [MacInbox.Command.reply, .replyAll, .forward] {
+        #expect(!inbox.allows(command))
+      }
+      await #expect(throws: DraftFailure.unavailable) {
+        _ = try await inbox.response(.reply, selection: id) { ImageServer(image: Data()) }
+      }
+      history.open()
+      try await waitUntil { inbox.allows(.reply) }
+      let (reply, source) = try await inbox.response(.reply, selection: id) {
+        ImageServer(image: Data())
+      }
+      await source.close()
+      #expect(reply.response?.kind == .reply)
+    }
+
+    @Test func readingASavedMatchAmongTheServersEndsItsUnreadSearch() async throws {
+      let outlook = try Outlook()
+      defer { Task { await outlook.close() } }
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX", "UNREAD"])],
+        checkpoint: .init(kind: "graph-listing"))
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      let worker = MailboxWorker(mailbox: outlook, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      let query = "is:unread lisbon"
+      var list = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery(query), pins: [])
+      let row = try #require(list.rows.first)
+      // A match that only its body adds goes there once servers' matches show.
+      (list.rows, list.online) = ([], list.rows)
+      let read = list.previewing(.toggleRead, of: row, in: .inboxes, query: query, open: nil)
+      #expect(read.online.isEmpty)
+    }
+
+    @Test func archivingASavedMatchAmongTheServersKeepsItInAllMail() async throws {
+      let outlook = try Outlook()
+      defer { Task { await outlook.close() } }
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        views: [.init(label: "ARCHIVE", messages: [])])
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      let worker = MailboxWorker(mailbox: outlook, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      func archived(in view: MailboxSelection) async throws -> [String] {
+        var list = try await worker.saved(view, in: inbox, query: SavedQuery("lisbon"), pins: [])
+        let row = try #require(list.rows.first)
+        // A match that only its body adds goes there once servers' matches show.
+        (list.rows, list.online) = ([], list.rows)
+        return list.previewing(.archive, of: row, in: view, query: "lisbon", open: row.id)
+          .online.map(\.id.message)
+      }
+      #expect(try await archived(in: .unified(.all)) == ["1"])
+      #expect(try await archived(in: .inboxes) == [])
     }
 
     // A draft keeps its ID when it moves or is sent, and one folder can be from before that.
@@ -2468,7 +2651,7 @@
       try await expectForgottenLink(in: model, of: gmail) {
         switch cover {
         case .settings: scene.navigate(.account)
-        case .sendingIdentities: scene.navigate(.sendingIdentities)
+        case .sendingIdentities: scene.navigate(.sendingIdentities())
         case .drafts: scene.navigate(.drafts)
         case .composer:
           scene.open()

@@ -14,7 +14,9 @@
         catalog: catalog, shows: { !self.coversMail && self.destination == $0 },
         open: { self.go($0) },
         calendar: calendar.map { _ in
-          SidebarCalendar(shown: showsCalendar) { self.showCalendar() }
+          SidebarCalendar(
+            shown: showsCalendar, open: { self.showCalendar() },
+            openWindow: { self.openCalendar() }, openSettings: { self.calendarSettings() })
         }, profile: { profileMenu(colors: colors) },
         outbox: { outgoing?.outboxRow(colors: colors) }
       )

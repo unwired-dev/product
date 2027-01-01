@@ -63,10 +63,21 @@ extension OutboxEntry {
       && (unsubscribe.sentAt == nil || [.sending, .unknown, .filing].contains(state))
   }
 
+  func answers(organizer: String) -> Bool {
+    draft.to.first?.address.lowercased() == organizer.lowercased()
+  }
+
+  /// Whether both answer one meeting. Another organizer can use the same UID.
+  func sameMeeting(as other: Self) -> Bool {
+    guard let invitation, let prior = other.invitation, let organizer = other.draft.to.first
+    else { return false }
+    return invitation.sameMeeting(as: prior) && answers(organizer: organizer.address)
+  }
+
   func sameRequest(as other: Self) -> Bool {
     guard draft.connection == other.draft.connection, epoch == other.epoch else { return false }
     if let invitation, let prior = other.invitation {
-      return invitation.sameMeeting(as: prior) && invitation.sequence == prior.sequence
+      return invitation.sequence == prior.sequence && sameMeeting(as: other)
     }
     guard let request = unsubscribe, let prior = other.unsubscribe,
       request.account == prior.account, request.profile == prior.profile
@@ -247,8 +258,12 @@ extension OutboxProcessor {
   ) async throws -> OutboxEntry? {
     guard let context = reader.context, entry.validPurpose else { throw DraftFailure.invalid }
     if mailbox.provider == .imap {
-      _ = try entry.envelope()
-      try await requireSent(mailbox)
+      guard let smtp = vault as? any SMTPDelivery, smtp.carries(mailbox.address),
+        try entry.envelope().recipients.allSatisfy(smtp.carries)
+      else { throw DraftFailure.invalid }
+      do { try await requireSent(mailbox) } catch MailboxFailure.unavailable {
+        try await requireKnownSent(mailbox)
+      }
     }
     if let status, try await invitationStatus(reader) != status { throw DraftFailure.stale }
     try await reader.requireCurrent()
@@ -265,12 +280,12 @@ extension OutboxProcessor {
         if let event = entry.invitation {
           for other in entries
           where other.draft.connection == mailbox.connection && other.epoch == mailbox.epoch {
-            guard let prior = other.invitation, prior.sameMeeting(as: event)
-            else { continue }
+            guard let prior = other.invitation, entry.sameMeeting(as: other) else { continue }
             if prior.sequence > event.sequence, other.state != .failed { throw DraftFailure.stale }
             if prior.sequence < event.sequence {
               if other.state == .sending { throw DraftFailure.busy }
-              if other.state == .waiting || other.state == .queued {
+              // A refused response can no longer be chosen again from its older invitation.
+              if [.waiting, .queued, .failed].contains(other.state) {
                 try document.replace(other, with: nil)
               }
             }
@@ -305,8 +320,11 @@ extension OutboxProcessor {
         return admitted
       }
     } catch {
-      // The write may have committed even if the acknowledgement was lost.
-      guard let attempted, let entries = try? await repository.read().document.entries,
+      // The write may have committed even if the acknowledgement was lost. Then it is sent on time,
+      // also when storage cannot be read now.
+      guard let attempted else { throw error }
+      schedule(at: attempted.sendAt)
+      guard let entries = try? await repository.read().document.entries,
         let saved = entries.first(where: attempted.matches)
       else { throw error }
       admitted = saved
@@ -315,17 +333,47 @@ extension OutboxProcessor {
     return admitted
   }
 
+  /// A request as the person can still act on it. Once its Undo has ended it only waits to be
+  /// sent, also while another message's delivery keeps the saved row from moving on.
+  package func shown(_ entry: OutboxEntry) -> OutboxEntry {
+    guard !entry.editable, entry.state == .waiting, now() >= entry.sendAt else { return entry }
+    return entry.moving(to: .queued)
+  }
+
+  /// An Undo that starts in time holds for a request that is still waiting, also when the saved
+  /// Outbox is read later. Another message's delivery can keep it that long.
   public func undoRequest(_ entry: OutboxEntry, profile: String) async throws {
-    guard !entry.editable, entry.state == .waiting, now() < entry.sendAt,
+    guard !entry.editable, shown(entry).state == .waiting,
       entry.unsubscribe == nil
         || (entry.unsubscribe?.account == vault.accountID && entry.unsubscribe?.profile == profile)
     else { throw DraftFailure.stale }
-    _ = try await repository.update { document in
-      guard now() < entry.sendAt, try vault.profile(entry.draft.connection) == profile,
-        try vault.sender(entry.draft.connection)?.epoch == entry.epoch
-      else { throw DraftFailure.stale }
-      try document.replace(entry, with: nil)
+    live.handled.insert(entry.id)
+    do {
+      _ = try await repository.update { document in
+        guard try vault.profile(entry.draft.connection) == profile,
+          try vault.sender(entry.draft.connection)?.epoch == entry.epoch
+        else { throw DraftFailure.stale }
+        try document.replace(entry, with: nil)
+      }
+    } catch {
+      // The write may have committed even if the acknowledgement was lost.
+      guard case .removed? = try? await standing(entry) else {
+        live.handled.remove(entry.id)
+        throw error
+      }
     }
+  }
+
+  package enum Standing { case held(OutboxEntry), sent, removed }
+
+  /// What became of a request, from one read of the saved Outbox. Throws when that fails.
+  package func standing(_ entry: OutboxEntry) async throws -> Standing {
+    let document = try await repository.read().document
+    if let held = try document.entries.first(where: { $0.id == entry.id }) { return .held(held) }
+    if try document.sent.contains(where: { $0.id == entry.id }) { return .sent }
+    guard try !document.hasDelivery(entry.id) else { throw DraftFailure.invalid }
+    // The Outbox keeps few receipts, so one that is missing does not prove that nothing was sent.
+    return live.delivering.contains(entry.id) ? .held(entry.moving(to: .unknown)) : .removed
   }
 
   // Persist the receipt before retiring the row. A retry of this step never submits mail.
@@ -372,6 +420,7 @@ extension OutboxProcessor {
                     other.unsubscribe?.predecessorSentAt ?? at, at)
                   try document.replace(other, with: retry)
                 } else if [.waiting, .queued, .failed].contains(other.state) {
+                  live.delivering.insert(other.id)
                   try document.replace(other, with: nil)
                 }
               }
@@ -391,13 +440,28 @@ extension OutboxProcessor {
       }
       let store = try smtp.imap(sender)
       let (_, history) = try await store.invitationHistory()
-      let previous = history.first {
-        $0.sequence == answer.sequence && $0.sameMeeting(as: answer)
+      let organizer = entry.draft.to.first?.address
+      if let message = answer.message, let organizer {
+        live.organizers[store.scope.connection.answered(message)] = organizer
       }
-      if previous?.choice != answer.choice || previous?.at == nil {
-        let save = { @Sendable in
+      var previous: InvitationRecord?, others = [InvitationRecord]()
+      for record in history
+      where record.sequence == answer.sequence && record.sameMeeting(as: answer) {
+        var same = record.message == answer.message
+        if !same, previous == nil, let known = try? await self.organizer(of: record, in: store) {
+          same = known.lowercased() == organizer?.lowercased()
+        }
+        // An answer to another organizer stays, as does one that cannot be told apart.
+        if same, previous == nil { previous = record } else { others.append(record) }
+      }
+      if previous?.choice != answer.choice || previous?.sent != true
+        || previous?.message != answer.message
+      {
+        let accepted = try await repository.read().document.accepted[entry.id.rawValue]
+        let save = { @Sendable [previous, others] in
           _ = try await store.saveResponse(
-            answer.confirmed(at), replacing: previous, revision: answer)
+            answer.confirmed(accepted ?? at, accepted: accepted != nil), replacing: previous,
+            revision: answer, beside: others)
         }
         if let worker = activeMailbox(store.scope) {
           try await worker.publishing(save)

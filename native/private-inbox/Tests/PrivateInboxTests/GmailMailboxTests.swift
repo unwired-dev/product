@@ -1063,6 +1063,14 @@ extension PrivateInboxTests {
         try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
           == readLong)
     }
+    // A search that ends stops its read before the next body.
+    let reading = Task {
+      _ = try await store.readMessageBodies(
+        connection: first, address: google.address, generation: generation, ids: ["b", "a"])
+    }
+    threads.onWorker = { reading.cancel() }
+    await #expect(throws: CancellationError.self) { try await reading.value }
+    threads.onWorker = nil
     // Body files are read, encrypted and written off the main thread.
     #expect(threads.ranOffMain)
     // Availability can change after preflight while a worker can still finish its read.

@@ -1,6 +1,16 @@
 import Foundation
 import MailContent
 import MailDomain
+import Observation
+
+/// What SMTP cannot carry a message from or to, so that the mail server would never get it.
+package enum UncarriedAddress: Error, Equatable {
+  case sender
+  case recipients(Set<String>)
+}
+
+/// Storage did not say whether the Outbox has the message. If it does, the message is sent on time.
+package struct UnconfirmedSend: Error {}
 
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
@@ -18,28 +28,52 @@ import MailDomain
   let now: () -> Double
   /// The requests of this app process. A replacement shares them, so that it neither repeats one
   /// whose answer is still to come nor misses that answer.
-  @MainActor final class LiveRequests {
-    var confirming = Set<[String]>()
-    var confirmedMessages = Set<[String]>() { didSet { if ended { confirmedMessages = [] } } }
-    var responding = Set<[String]>()
+  @Observable @MainActor final class LiveRequests {
+    @ObservationIgnored var confirming = Set<[String]>()
+    @ObservationIgnored var confirmedMessages = Set<[String]>() {
+      didSet { if ended { confirmedMessages = [] } }
+    }
+    /// The response that each meeting is getting, with the revision that it answers.
+    @ObservationIgnored var responding = [
+      [String]: (sequence: Int, choice: InvitationChoice, task: Task<InvitationStatus, any Error>)
+    ]()
     /// The messages being handed to their provider, each until its answer is saved or held.
-    var submitting = [UUID: OutboxEntry]()
+    @ObservationIgnored var submitting = [UUID: OutboxEntry]()
     /// Those that may not start their request any more, because a removal discarded their message.
-    var stopped = Set<UUID>()
+    @ObservationIgnored var stopped = Set<UUID>()
     /// The answers that are not saved yet.
-    var answers = [Draft.ID: Answer]() { didSet { if ended { answers = [:] } } }
+    @ObservationIgnored var answers = [Draft.ID: Answer]() {
+      didSet { if ended { answers = [:] } }
+    }
     /// The provider drafts of discarded messages that a late answer tells were not sent, until the
     /// Outbox lists them as abandoned.
-    var unsent = [DeliveryCleanup]() { didSet { if ended { unsent = [] } } }
+    @ObservationIgnored var unsent = [DeliveryCleanup]() { didSet { if ended { unsent = [] } } }
     /// The latest Outbox, the only one that can still save an answer after a mailbox change.
-    weak var latest: OutboxProcessor?
+    @ObservationIgnored weak var latest: OutboxProcessor?
     /// Opens the Drafts with the access that is left once a removal ended this Outbox's own.
-    var reopen: (() throws -> DraftRepository)?
+    @ObservationIgnored var reopen: (() throws -> DraftRepository)?
+    var undoRefused = Set<Draft.ID>()
+    var unconfirmed = Set<Draft.ID>()
+    var checking = Set<Draft.ID>()
+    @ObservationIgnored var handled = Set<Draft.ID>()
+    /// The messages whose delivery began or that were found sent. Any other that left the Outbox
+    /// was taken back, also when its receipt is no longer kept.
+    @ObservationIgnored var delivering = Set<Draft.ID>()
+    /// The messages under check whose receipt was saved, also when it cannot be read back.
+    @ObservationIgnored var receipted = Set<Draft.ID>()
+    @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]() {
+      didSet { if ended { spoken = [:] } }
+    }
+    /// Whose meeting each answered message was about, or nil for one that is gone.
+    @ObservationIgnored var organizers = [[String]: String?]() {
+      didSet { if ended { organizers = [:] } }
+    }
     /// The account is gone. A request without an answer can outlive it, and then keeps nothing here.
-    private var ended = false
+    @ObservationIgnored private var ended = false
     func accountEnded() {
       ended = true
       (confirmedMessages, answers, unsent) = ([], [:], [])
+      (spoken, organizers) = ([:], [:])
       reopen = nil
     }
   }
@@ -57,6 +91,24 @@ import MailDomain
     func matches(_ entry: OutboxEntry) -> Bool { entry.fingerprint == message }
   }
   private(set) var live = LiveRequests()
+  /// The account's refused messages, which outlive this Outbox.
+  var refusals: RefusedMail?
+  /// Whether a sign-in since then answered this message's refusal. It still waits for a retry.
+  package func signedIn(since entry: OutboxEntry) -> Bool { refusals?.answered(entry) == true }
+  /// The requests that storage refused to take back, while they still wait. Every window shows them.
+  package var undoRefused: Set<Draft.ID> {
+    get { live.undoRefused }
+    set { if newValue != live.undoRefused { live.undoRefused = newValue } }
+  }
+  /// The requests that Sent did not confirm when the person last checked.
+  package var unconfirmed: Set<Draft.ID> {
+    get { live.unconfirmed }
+    set { if newValue != live.unconfirmed { live.unconfirmed = newValue } }
+  }
+  /// The messages that Check Again looks for now.
+  package var checking: Set<Draft.ID> { live.checking }
+  /// The requests that the person took back or found in Sent. The window where they did so says it.
+  package var handled: Set<Draft.ID> { live.handled }
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -84,6 +136,8 @@ import MailDomain
   var cleanupLimit = Duration.seconds(5)
   /// Told when Try Again fails. No commit reports it to a window that waited for it.
   var retryRefused: (() -> Void)?
+  /// Told when storage did not say whether it holds a sent message, which may have to be delivered.
+  var sendUnconfirmed: (() -> Void)?
 
   init(
     _ repository: DraftRepository, delivery: any DeliveryOperations,
@@ -120,8 +174,11 @@ import MailDomain
 
   /// Drops what the current pass keeps of a mailbox's discarded messages, because another mailbox's
   /// provider can hold that pass up. A message that stays gets its turn in the next pass.
+  /// Also drops what it knows of the mailbox's meetings.
   func forgetDiscarded(of connection: MailboxScope.Connection.ID) {
     upcoming.removeAll { $0.draft.connection == connection }
+    live.spoken = live.spoken.filter { $0.key.first != connection.rawValue }
+    live.organizers = live.organizers.filter { $0.key.first != connection.rawValue }
     needsPass = true
   }
 
@@ -181,27 +238,40 @@ import MailDomain
       && aliases.contains { $0.lowercased() == address.lowercased() }
   }
 
+  /// The addresses that keep an IMAP mailbox from sending this Draft, or nil if SMTP carries them.
+  private func uncarried(_ draft: Draft, from address: String) -> UncarriedAddress? {
+    guard let smtp = vault as? any SMTPDelivery else { return nil }
+    guard smtp.carries(address) else { return .sender }
+    let refused = (draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) }
+    return refused.isEmpty ? nil : .recipients(Set(refused))
+  }
+
+  package func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
+    // Once the mailbox is removed, the missing Message-ID still tells a Gmail message apart.
+    guard provider(entry).map({ $0 == .imap }) ?? (entry.messageId != nil) else { return nil }
+    return uncarried(entry.draft, from: entry.mailboxAddress ?? entry.draft.from)
+  }
+
   // The composer supplies its acknowledged Save. A competing edit must
   // refuse Send even when storage retries this transaction on a newer file.
   public func admit(_ revision: DraftRevision, profile: String) async throws -> OutboxEntry {
+    try await admit(revision, profile: profile, retrying: nil)
+  }
+
+  private func admit(_ revision: DraftRevision, profile: String, retrying key: UUID?) async throws
+    -> OutboxEntry
+  {
     let draft = revision.draft
     guard revision.source == repository.source, revision.matchesEdit,
       try vault.profile(draft.connection) == profile,
       let mailbox = try vault.sender(draft.connection)
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
-    guard try await allows(draft.from, on: mailbox) else { throw DraftFailure.stale }
-    // Admission can run offline. A missing listing waits for the live handoff check.
-    if mailbox.provider == .imap, mailbox.access == .verified, let smtp = vault as? any SMTPDelivery
-    {
-      do {
-        let cached = try await smtp.imap(mailbox).read()
-        let folders = try IMAPState.decode(cached.document).folders
-        if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
-      } catch MailboxFailure.unavailable {
-        // Recheck the live listing before submission.
-      }
+    if mailbox.provider == .imap, let uncarried = uncarried(draft, from: mailbox.address) {
+      throw uncarried
     }
+    guard try await allows(draft.from, on: mailbox) else { throw DraftFailure.stale }
+    try await requireKnownSent(mailbox)
     for asset in draft.assets {
       guard asset.state == .complete, let digest = asset.digest,
         try await vault.bytes(id: asset.id, digest: digest).count == asset.size
@@ -214,24 +284,43 @@ import MailDomain
       id: draft.id, draft: draft, message: message, sendAt: at + 10_000,
       epoch: mailbox.epoch, mailboxAddress: mailbox.address, state: .waiting)
     if mailbox.provider == .imap { _ = try entry.envelope() }
+    var attempted = false
     do {
       _ = try await repository.update { document in
+        attempted = false
         guard try vault.sender(draft.connection) == mailbox,
           try vault.profile(draft.connection) == profile,
           let index = document.drafts.firstIndex(of: draft), try !document.hasDelivery(draft.id)
         else { throw DraftFailure.stale }
         document.drafts.remove(at: index)
         try document.admit(entry, from: mailbox)
+        attempted = true
       }
     } catch {
-      // A replacement may be durable even if its acknowledgement was lost.
-      guard let entries = try? await repository.read().document.entries,
-        entries.contains(where: { entry.matches($0) })
-      else { throw error }
+      // The write may have committed even if the acknowledgement was lost. Then it is sent on time,
+      // also when storage cannot be read now.
+      guard attempted else { throw error }
+      admitted(entry, retrying: key)
+      // The app can close during this read. The next read that succeeds settles the background time.
+      repository.unacknowledged = true
+      sendUnconfirmed?()
+      guard let entries = try? await repository.read().document.entries else {
+        throw UnconfirmedSend()
+      }
+      guard entries.contains(where: { entry.matches($0) }) else { throw error }
+      return entry
     }
+    admitted(entry, retrying: key)
+    return entry
+  }
+
+  private func admitted(_ entry: OutboxEntry, retrying key: UUID?) {
     retryAt[entry.id] = nil
     schedule(at: entry.sendAt)
-    return entry
+    guard let key else { return }
+    replaced[key]?.attempt = entry.fingerprint
+    if replaced[key]?.sent != nil { schedule(at: now()) }
+    if running == nil { releaseUnconfirmed() }
   }
 
   public func undo(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false)
@@ -304,13 +393,10 @@ import MailDomain
       // An edit made since the message returned no longer matches, so it is not sent.
       let saved = try await repository.list(profile: profile).first { $0.draft == draft }
       guard let saved else { throw DraftFailure.stale }
-      let next = try await admit(saved, profile: profile)
-      replaced[key]?.attempt = next.fingerprint
-      if replaced[key]?.sent != nil { schedule(at: now()) }
-      if running == nil { releaseUnconfirmed() }
-      return (draft, .success(next))
+      return (draft, .success(try await admit(saved, profile: profile, retrying: key)))
     } catch {
-      replaced[key] = nil
+      // An attempt that storage may hold stays, so that finding the original withdraws it.
+      if replaced[key]?.attempt == nil { replaced[key] = nil }
       retryRefused?()
       return (draft, .failure(error))
     }
@@ -336,6 +422,35 @@ import MailDomain
   // An activation, mailbox-ready signal or explicit check joins the same pass.
   // Expiry fences even a pause/resume during a claim, disk write or token refresh.
   public func resume() async { await resume(coalescing: false) }
+
+  /// `deferred` says nothing about the message: Sent could not be read, or the answer not saved.
+  package enum SentCheck { case confirmed, inconclusive, deferred }
+
+  /// Check Again. Looks in Sent for one message whose delivery is unknown. A paused Outbox stays
+  /// paused, and others keep their deadlines.
+  package func check(_ entry: OutboxEntry) async -> SentCheck {
+    // This check answers for itself, whatever the last one found.
+    unconfirmed.remove(entry.id)
+    guard active, entry.state == .unknown else { return .deferred }
+    live.checking.insert(entry.id)
+    live.handled.insert(entry.id)
+    defer {
+      live.checking.remove(entry.id)
+      live.receipted.remove(entry.id)
+    }
+    retryAt[entry.id] = nil
+    needsPass = true
+    await processDue()
+    if live.receipted.contains(entry.id) { return .confirmed }
+    if (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true {
+      return .confirmed
+    }
+    live.handled.remove(entry.id)
+    guard retryAt[entry.id] == .infinity else { return .deferred }
+    // Another window can check again as soon as this one ends, so the answer is saved first.
+    unconfirmed.insert(entry.id)
+    return .inconclusive
+  }
 
   func resume(coalescing: Bool) async {
     if coalescing, active, let running { return await running.value }
@@ -486,6 +601,7 @@ import MailDomain
     do {
       if let original, let sent, entry.state == .waiting {
         // The message that this attempt repeats was sent after all.
+        live.delivering.insert(entry.id)
         _ = try await repository.update {
           try $0.replace(
             entry, with: nil,
@@ -624,11 +740,16 @@ import MailDomain
     guard !knownSent(initial) else { throw DraftFailure.busy }
     var entry = initial
     if entry.state == .waiting {
+      live.delivering.insert(entry.id)
       entry = initial.moving(to: .queued)
       try await transition(initial, to: entry)
       repository.scheduleSync()
     }
     guard permitted() else { return }
+    // Before the mailbox is verified, because being offline must not make this message wait.
+    guard provider(entry) != .imap || uncarried(entry) == nil else {
+      return try await transition(entry, to: entry.moving(to: .failed, .refused))
+    }
     let mailbox: DeliveryMailbox
     do { mailbox = try await verified(entry) } catch let failure as DeliveryFailure
       where failure == .authorization || failure == .mailbox
@@ -747,13 +868,31 @@ import MailDomain
     }
   }
 
+  /// Admission can run offline. A missing listing waits for the live check before the handoff.
+  func requireKnownSent(_ mailbox: DeliveryMailbox) async throws {
+    guard mailbox.provider == .imap, mailbox.access == .verified,
+      let smtp = vault as? any SMTPDelivery
+    else { return }
+    do {
+      let cached = try await smtp.imap(mailbox).read()
+      let folders = try IMAPState.decode(cached.document).folders
+      if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
+    } catch MailboxFailure.unavailable {
+      // Recheck the live listing before submission.
+    }
+  }
+
   func requireSent(_ mailbox: DeliveryMailbox) async throws {
     guard let smtp = vault as? any SMTPDelivery else { throw DeliveryFailure.mailbox }
     let imap = IMAPReader(transport: try smtp.imap(mailbox))
-    try await imap.session { session in
-      guard try await session.listing().folders.unique("sent") != nil else {
-        throw DeliveryFailure.sentFolder
+    do {
+      try await imap.session { session in
+        guard try await session.listing().folders.unique("sent") != nil else {
+          throw DeliveryFailure.sentFolder
+        }
       }
+    } catch MailboxFailure.authorizationRequired {
+      throw DeliveryFailure.authorization
     }
   }
 
@@ -765,10 +904,10 @@ import MailDomain
       throw DraftFailure.stale
     }
     if mailbox.provider == .imap {
-      do { try await requireSent(mailbox) } catch DeliveryFailure.sentFolder {
-        return try await transition(entry, to: entry.moving(to: .failed, .sentFolder))
-      } catch MailboxFailure.authorizationRequired {
-        return try await transition(entry, to: entry.moving(to: .failed, .authorization))
+      do {
+        try await requireSent(mailbox)
+      } catch let reason as DeliveryFailure where [.sentFolder, .authorization].contains(reason) {
+        return try await transition(entry, to: entry.moving(to: .failed, reason))
       }
       guard permitted(), try vault.sender(mailbox.connection) == mailbox else {
         throw DraftFailure.stale
@@ -992,7 +1131,9 @@ import MailDomain
   private func record(
     _ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool
   ) async throws {
-    let at = confirmedAt(entry) ?? now().rounded(.down)
+    // An acceptance that could not be stored keeps its time when it is recorded again.
+    let known = isAccepted(entry) ? live.answers[entry.id]?.at : nil
+    let at = confirmedAt(entry) ?? known ?? now().rounded(.down)
     live.answers[entry.id] = Answer(answer, to: entry.fingerprint, in: entry.state, at: at)
     if case .sent(let message) = answer {
       confirmReplaced(entry.fingerprint, sent: message, at: at)
@@ -1000,6 +1141,7 @@ import MailDomain
     if case .sent = answer, !entry.editable {
       try await completeRequest(entry, at: at)
       live.answers[entry.id] = nil
+      if checking.contains(entry.id) { live.receipted.insert(entry.id) }
       return
     }
     let (_, recorded) = try await repository.update { document -> OutboxEntry? in
@@ -1016,7 +1158,11 @@ import MailDomain
         }
       }
       switch answer {
-      case .accepted: try document.replace(current, with: current.moving(to: .filing))
+      case .accepted:
+        let filing = current.moving(to: .filing)
+        try document.replace(current, with: filing)
+        if filing.invitation != nil { try document.accept(filing.id, at: at) }
+        return filing
       case .sent(let message):
         try document.replace(
           current, with: nil, receipt: SentReceipt(id: entry.id, message: message, sentAt: now()))
@@ -1031,7 +1177,7 @@ import MailDomain
     live.answers[entry.id] = nil
     guard let recorded else { return }
     if case .accepted = answer, permitted() {
-      try await file(recorded.moving(to: .filing), permitted: permitted)
+      try await file(recorded, permitted: permitted)
     }
     if case .queued = answer, permitted() { retry(entry.id) }
     // The pass looks for it in Sent next.

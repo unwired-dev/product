@@ -4,6 +4,7 @@ import MailContent
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+@testable import MessageEditor
 @testable import PrivateInbox
 import Testing
 #if os(macOS)
@@ -27,7 +28,7 @@ import Testing
   }
   func receivingAddress(_ scope: MailboxScope) throws -> String {
     guard current(scope) else { throw DeliveryFailure.mailbox }
-    return "from@example.org"
+    return primaryAddress
   }
   func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
   var beforeSaveRequests: (() -> Void)?
@@ -52,6 +53,8 @@ import Testing
   let server = IMAPFixture(account: "account")
   var recipients = [String]()
   var appended = [FrozenMessage]()
+  var uncarried = Set<String>()
+  func carries(_ address: String) -> Bool { !uncarried.contains(address) }
 
   func smtp(
     _ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
@@ -139,7 +142,9 @@ import Testing
   }
 
   var primaryAddress = "from@example.org"
+  var onSender: (() throws -> Void)?
   func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
+    try onSender?()
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
       connection: connection, address: primaryAddress, epoch: epoch, firstEpoch: firstEpoch,
@@ -645,6 +650,126 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   vault.time = next.sendAt + 1
   await processor.processDue()
   #expect(vault.submissions == [unknown.message])
+}
+
+// The device can lock between the write and the read that looks for it.
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+func aSendWithoutAnAnswerFromStorageIsSentOnlyIfItWasSaved(saved: Bool) async throws {
+  let vault = DeliveryFixture()
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let revision = try await processor.repository.create(vault.draft(), profile: "personal")
+  vault.lostWrite = saved
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    // The Undo Send Window passes, so the timer needs no wait.
+    vault.time += 10_000
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    return true
+  }
+  await #expect(throws: UnconfirmedSend.self) {
+    try await processor.admit(revision, profile: "personal")
+  }
+  if saved {
+    while try await !processor.list(profile: "personal").isEmpty {
+      try await Task.sleep(for: .milliseconds(1))
+    }
+    await #expect(throws: DraftFailure.stale) {
+      try await processor.admit(revision, profile: "personal")
+    }
+  } else {
+    #expect(try await processor.repository.read().document.drafts == [revision.draft])
+  }
+  await processor.processDue()
+  #expect(vault.submissions.count == (saved ? 1 : 0))
+}
+
+@Test @MainActor func tryAgainWithoutAnAnswerFromStorageIsWithdrawnWhenTheOriginalWasSent()
+  async throws
+{
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  vault.duringCheck = {
+    vault.lostWrite = true
+    vault.interrupt = { text in
+      guard text.contains("\"waiting\"") else { return false }
+      vault.interrupt = nil
+      vault.beforeRead = { throw DraftFailure.unavailable }
+      return true
+    }
+    let retried = try await processor.retry(
+      unknown, profile: "personal", acknowledgingUnknown: true)
+    #expect(throws: UnconfirmedSend.self) { try retried.entry.get() }
+    vault.evidence = [try #require(unknown.boundary)]
+  }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").isEmpty)
+  vault.time += 10_001
+  await processor.processDue()
+  #expect(vault.submissions == [unknown.message])
+}
+
+// SMTP refuses such an address before the mail server sees it, so waiting could never send it.
+@Test(
+  arguments: [
+    String(repeating: "a", count: 65) + "@example.org", "pat@example.xn--p1ai", "from@example.org",
+  ], [SessionMailbox.Access.verified, .cached]) @MainActor
+func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(
+  address: String, access: SessionMailbox.Access
+) async throws {
+  #expect(DraftAccess.carries(address) == (address == "from@example.org"))
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  var draft = try vault.draft()
+  let own = draft.from == address
+  if !own { draft.cc = [.init(address, name: "Pat")] }
+  // An earlier version let it into the Outbox.
+  let waiting = try await vault.admit(draft)
+  vault.uncarried = [address]
+  // A cached mailbox cannot be verified while the device is offline.
+  vault.access = access
+  vault.time = waiting.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let failed = try #require(try await processor.list(profile: "personal").first)
+  #expect(failed.state == .failed && failed.problem == .refused && vault.submissions.isEmpty)
+  let expected = own ? UncarriedAddress.sender : .recipients([address])
+  #expect(processor.uncarried(failed) == expected)
+  let retried = try await processor.retry(failed, profile: "personal")
+  #expect(throws: expected) { try retried.entry.get() }
+  let document = try await processor.repository.read().document
+  #expect(try document.entries.isEmpty && document.drafts == [retried.draft])
+}
+
+@Test @MainActor func aPassPausedDuringTheAliasCheckRequestsNoClaim() async throws {
+  let vault = DeliveryFixture()
+  vault.primaryAddress = "primary@example.org"
+  vault.verifiedAliases = ["from@example.org"]
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  vault.onAliases = { processor.pause() }
+  await processor.resume()
+  let entry = try #require(try await processor.list(profile: "personal").first)
+  #expect(entry.state == .queued && entry.claim == nil && vault.claims.isEmpty)
+}
+
+// An alias is checked with the provider, which must not hide an address to correct while offline.
+@Test @MainActor func anOfflineAliasStillNamesTheAddressThatSMTPCannotCarry() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.access = .cached
+  vault.primaryAddress = "primary@example.org"
+  vault.uncarried = ["to@example.org"]
+  await #expect(throws: UncarriedAddress.recipients(["to@example.org"])) {
+    try await vault.admit()
+  }
 }
 
 @Test @MainActor func completedTryAgainsLeaveNoRetainedMessages() async throws {
@@ -1193,6 +1318,33 @@ enum MalformedSent: CaseIterable { case graph, gmailList, gmailMessage }
   #expect(lookups() == 2 && vault.submissions == [entry.message])
 }
 
+@Test @MainActor func checkAgainLooksUpOnlyItsOwnMessage() async throws {
+  let vault = DeliveryFixture()
+  vault.time = try await vault.admit().sendAt
+  vault.answer = .unknown
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  processor.pause()
+  #expect(await processor.check(unknown) == .deferred)
+  #expect(vault.checks == 1)
+  await processor.resume()
+  // Another message, which the provider did not take, waits for its next attempt.
+  vault.answer = .unavailable
+  vault.time = try await vault.admit().sendAt
+  await processor.processDue()
+  #expect(vault.submissions.count == 2 && vault.checks == 2)
+  #expect(await processor.check(unknown) == .inconclusive)
+  // A Sent folder that cannot be read says nothing about the message.
+  vault.duringCheck = { throw MailboxFailure.unavailable }
+  #expect(await processor.check(unknown) == .deferred)
+  vault.evidence = [try #require(unknown.boundary)]
+  #expect(await processor.check(unknown) == .confirmed)
+  #expect(vault.submissions.count == 2 && vault.checks == 5)
+  #expect(try await processor.list(profile: "personal").map(\.state) == [.queued])
+}
+
 @Test @MainActor func graphLostReplyRequiresOneCompleteSentItemsMatch() async throws {
   let vault = DeliveryFixture()
   vault.provider = .microsoft
@@ -1487,6 +1639,53 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
+enum LostAnswer: CaseIterable { case saved, unsaved, conflict }
+
+// The device can lock, which also closes the app, before storage confirms the message.
+@Test(.hangLimit, arguments: LostAnswer.allCases) @MainActor
+func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(write: LostAnswer) async throws {
+  let vault = DeliveryFixture()
+  var held = false
+  // Saving a sync would also settle the background time.
+  let drafts = DraftRepository(vault, automaticSync: false)
+  let runtime = RefreshCoordinator(
+    outbox: OutboxProcessor(drafts, delivery: vault, now: { vault.time }), workers: [],
+    hold: { _ in
+      held = true
+      return true
+    }, release: { held = false }, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  let revision = try await runtime.drafts.create(vault.draft(), profile: "personal")
+  #expect(!held)
+  vault.lostWrite = write == .saved
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    vault.time += 9_900
+    let close = {
+      runtime.suspend()
+      #expect(held)
+      throw DraftFailure.unavailable
+    }
+    vault.beforeRead = close
+    guard write == .conflict else { return true }
+    // Another window saved first, and the retry cannot read what it saved.
+    vault.revision += 1
+    vault.beforeRead = {
+      vault.beforeRead = close
+      throw DraftFailure.unavailable
+    }
+    return false
+  }
+  await #expect(throws: UnconfirmedSend.self) {
+    try await runtime.outbox.admit(revision, profile: "personal")
+  }
+  #expect(!runtime.active)
+  vault.time += 100
+  try await waitUntil { !held }
+  #expect(vault.submissions.count == (write == .saved ? 1 : 0))
+}
+
 // Publishing Profiles can end the Outbox, which must not happen while a provider has a message.
 @Test(.hangLimit) @MainActor func deliveryWaitsForTheSettingsPass() async throws {
   let gmail = Gmail(count: 150)
@@ -1566,6 +1765,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
       .init(
         id: gmail.id, connection: gmail.draft.connection, address: "from@example.org",
         messageId: "removed@example.org"), for: gmail.id)
+    try $0.accept(gmail.id, at: 1)
     // It may be the message that a newer version is sending.
     try $0.setCleanup(
       .init(
@@ -1601,7 +1801,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let document = try await repository.read().document
   #expect(try document.entries.map(\.id) == [other.id])
   #expect((document.delivery["outbox"] as? [Any])?.count == 1)
-  #expect(document.delivery["deliveryCleanup"] == nil)
+  #expect(document.delivery["deliveryCleanup"] == nil && document.accepted.isEmpty)
   #expect(document.drafts.map(\.id) == [kept.draft.id])
   let text = try #require(vault.document)
   #expect(!text.contains(gmail.draft.connection.rawValue) && !text.contains("removed@example.org"))

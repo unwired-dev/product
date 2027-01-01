@@ -79,8 +79,8 @@ directories.
   Its tests and build keep the page offline.
 - **`packages/mail-core`**, as the comparison and rollback client. After removal, run
   `bun run fallow` to find modules with no remaining consumer.
-- **`apps/apple`, `native/mail-client` and `native/private-inbox/Sources`**, with the fixture and
-  direct-import checks in `check-archives.rb` and `check-graph.rb`.
+- **`apps/apple`, `native/mail-client`, `native/message-editor` and `native/private-inbox/Sources`**,
+  with the fixture and direct-import checks in `check-archives.rb` and `check-graph.rb`.
 - **The vault suites in `native/private-inbox/integration`**: `test.zsh`, `create-project.rb`, the
   `*Tests.swift` files it compiles and the protocol servers. RetirementTests cites them as evidence.
 - **`native-build-lock.zsh` and `with-native-build-lock.zsh`**, which serialize Swift builds too.

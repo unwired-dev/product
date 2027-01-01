@@ -38,4 +38,74 @@ final class PilotInvitationTests: XCTestCase {
       }
     }
   }
+
+  /// #1279: a response from an IMAP mailbox waits in the Outbox, on iPhone and iPad.
+  @MainActor func testAResponseWaitsInTheOutbox() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "response",
+    ]
+    app.launchEnvironment["TZ"] = "Europe/Prague"
+    app.launch()
+    defer { app.terminate() }
+    func capture(_ name: String) {
+      let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      capture.name = name
+      capture.lifetime = .keepAlways
+      add(capture)
+    }
+
+    let message = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review")
+    ).firstMatch
+    XCTAssertTrue(message.waitForExistence(timeout: 20))
+    message.tap()
+    let accept = app.buttons["Accept"], undo = app.buttons["Undo"]
+    XCTAssertTrue(accept.waitForExistence(timeout: 10))
+    capture("Not answered")
+    accept.tap()
+    XCTAssertTrue(undo.waitForExistence(timeout: 5))
+    capture("Waiting")
+    undo.tap()
+    XCTAssertTrue(app.staticTexts["Not answered yet"].waitForExistence(timeout: 5))
+
+    let view = app.buttons["View in Outbox"], open = app.buttons["Open Invitation"]
+    func status(_ words: String) -> XCUIElement {
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+    accept.tap()
+    XCTAssertTrue(view.waitForExistence(timeout: 5))
+    view.tap()
+    XCTAssertTrue(open.waitForExistence(timeout: 5))
+    capture("Outbox")
+    // Only the time tells two responses to meetings with one title apart.
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label CONTAINS %@ AND value CONTAINS %@", "Q4 roadmap review", ":")
+      ).firstMatch.exists)
+    undo.tap()
+    XCTAssertTrue(open.waitForNonExistence(timeout: 5))
+    // The emptied Outbox gives way to the list, beside the message on iPad.
+    if !accept.waitForExistence(timeout: 3) { message.tap() }
+
+    // The mail server takes the response once the time to undo is over.
+    accept.tap()
+    XCTAssertTrue(view.waitForExistence(timeout: 5))
+    view.tap()
+    open.tap()
+    XCTAssertTrue(status("Accepted").waitForExistence(timeout: 20))
+    capture("Accepted")
+    app.buttons["Decline"].tap()
+    XCTAssertTrue(status("Not sent").waitForExistence(timeout: 20))
+    app.buttons["Maybe"].tap()
+    XCTAssertTrue(view.waitForExistence(timeout: 5))
+    view.tap()
+    let check = app.buttons["Check Again"]
+    XCTAssertTrue(check.waitForExistence(timeout: 20))
+    check.tap()
+    XCTAssertTrue(status("did not confirm").waitForExistence(timeout: 5))
+    open.tap()
+    XCTAssertTrue(status("Delivery unknown").waitForExistence(timeout: 5))
+  }
 }

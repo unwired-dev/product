@@ -6,7 +6,9 @@ import MailDomain
 import Synchronization
 import Testing
 #if os(macOS)
+  import AppKit
   import Observation
+  import SwiftUI
   @testable import MailPresentation
 #endif
 
@@ -75,6 +77,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func offline() { cacheOnly = true }
   private var writes = Int.max
   func allowWrites(_ count: Int) { writes = count }
+  private var lostReply: Int?
+  /// The write after `count` others is saved, but its acknowledgement is lost.
+  func loseReply(after count: Int) { lostReply = count }
   func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     Issue.record("Printing loaded a remote resource")
     return nil
@@ -142,6 +147,10 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     if lags { (lags, older) = (false, try current()) }
     text = document
     revision += 1
+    if let left = lostReply {
+      lostReply = left == 0 ? nil : left - 1
+      if left == 0 { throw .unavailable }
+    }
     return try current().revision
   }
   private var cached: String?
@@ -487,6 +496,14 @@ extension Gmail: GmailSource {
   #expect(reply.contains("mailto:pat%2Bguest@example.org"))
 }
 
+@Test(arguments: ["?subject=pat@example.org", "pat?cc=sam@example.org", "pat#sam@example.org"])
+func anOrganizerLinkWithMoreThanAnAddressIsRefused(link: String) throws {
+  let named = { invitation.replacing("mailto:pat@example.org", with: "mailto:" + $0) }
+  #expect(throws: (any Error).self) { try Invitation(named(link)) }
+  let encoded = link.replacing("?", with: "%3F").replacing("#", with: "%23")
+  #expect(try Invitation(named(encoded)).organizer == link)
+}
+
 @Test func weeklyInvitationsSkipMissingLocalTimes() throws {
   for (start, end, expected) in [
     ("Europe/Prague:20270321T023000", "UNTIL=20270328T020000Z", ["2027-03-21T01:30:00Z"]),
@@ -617,7 +634,7 @@ extension Gmail: GmailSource {
     return
   }
   let expected: [(OutboxEntry.State, DeliveryFailure?, title: String, detail: String, Bool)] = [
-    (.waiting, nil, "In the Outbox", "Waiting to send", true),
+    (.waiting, nil, "In the Outbox", "Your Accept response is queued. Undo is available.", true),
     (.queued, .offline, "In the Outbox", "Waiting to send", true),
     (.sending, nil, "In the Outbox", "Sending your Accept", true),
     (.filing, nil, "In the Outbox", "Sending your Accept", true),
@@ -625,6 +642,8 @@ extension Gmail: GmailSource {
     (.failed, .refused, "Not sent", "The mail server refused", false),
     (.failed, .authorization, "IMAP needs you to sign in again", "Nothing has been sent", false),
     (.failed, .mailbox, "Not sent", "was removed from Unwired", false),
+    (.failed, .tooLarge, "Not sent", "Nothing was sent.", false),
+    (.failed, .sentFolder, "Not sent", "one Sent folder for from@example.org", false),
   ]
   for (state, problem, title, detail, underWay) in expected {
     let response = InvitationResponse(
@@ -635,6 +654,24 @@ extension Gmail: GmailSource {
     #expect(notice?.title == title, "\(state)")
     #expect(notice?.detail.contains(detail) == true, "\(state)")
     #expect(response.underWay == underWay, "\(state)")
+  }
+
+  // A new password answers the refusal, and the response waits for another choice.
+  let outbox = vault.reopen(), refusals = RefusedMail()
+  outbox.refusals = refusals
+  let failed = entry.moving(to: .failed, .authorization)
+  refusals.update([failed])
+  let outgoing = Outgoing(profile: "personal", outbox: outbox, catalog: catalog) { _ in }
+  for (signedIn, detail, status) in [
+    (false, "until you sign in", "Enter it again in Settings."),
+    (true, "Nothing was sent. Choose a", "Nothing was sent. Choose a"),
+  ] {
+    if signedIn { refusals.answer(entry.draft.connection) }
+    let notice = InvitationResponse(status: .pending(failed), provider: .imap).notice(
+      event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+      provider: "IMAP", outbox: outbox, catalog: catalog)
+    #expect(notice?.detail.contains(detail) == true)
+    #expect(outgoing.status(failed).contains(status))
   }
 }
 
@@ -689,6 +726,27 @@ func followedInvitationReportsARefusedMailbox() async throws {
   let response = InvitationResponse { spoken.append($0) }
   await response.update(reader: reader, in: scene, choice: .accepted)
   #expect(response.underWay && spoken.count == 1)
+  // The server that sends says whose it is, whatever the address.
+  for (address, host, name) in [
+    ("a@b.org", "smtp.fastmail.com", "fastmail"), ("a@b.org", "smtp.mail.me.com", "icloud"),
+    ("a@b.org", "smtp.b.org", nil), ("a@icloud.com", "smtp.b.org", nil),
+  ] {
+    let mailbox = InboxConnection(address: address, worker: worker, smtpHost: host) {}
+    #expect(mailbox.reviewedProvider == name)
+  }
+  // An address at iCloud does not make other servers iCloud's.
+  let moved = InboxConnection(
+    address: "a@icloud.com", worker: worker, providerLabel: "iCloud Mail",
+    imapHost: "imap.b.org", smtpHost: "smtp.b.org"
+  ) {}
+  #expect(moved.signInProvider(catalog) == "IMAP" && moved.invitationProvider(catalog) == "IMAP")
+  // Either server can refuse the password, so one provider's name needs both.
+  for (host, name) in [("imap.fastmail.com", "Fastmail"), ("imap.b.org", "IMAP")] {
+    let mailbox = InboxConnection(
+      address: "a@b.org", worker: worker, imapHost: host, smtpHost: "smtp.fastmail.com"
+    ) {}
+    #expect(mailbox.signInProvider(catalog) == name)
+  }
   let following = Task { await response.follow(reader: reader, in: scene) }
   vault.access = .authorizationRequired
   vault.time += 10_000
@@ -699,6 +757,669 @@ func followedInvitationReportsARefusedMailbox() async throws {
     provider: "IMAP", catalog: catalog)
   #expect(!response.underWay && notice?.title == "IMAP needs you to sign in again")
   #expect(try spoken.last?.hasSuffix(#require(notice?.detail)) == true)
+}
+
+#if os(macOS)
+  @Test(.hangLimit) @MainActor func refusedGmailCardOffersSignIn() async throws {
+    let vault = DeliveryFixture()
+    vault.access = .authorizationRequired
+    let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+    let (scene, observing) = try await openFirst(worker, vault: vault, catalog: shippedCatalog())
+    defer { observing.cancel() }
+    var asked = [MailboxScope.Connection.ID]()
+    scene.authorize = { asked.append($0) }
+    let content = NSHostingView(
+      rootView: InvitationCard(
+        reader: try #require(scene.inbox.presentation), host: scene,
+        mailbox: try #require(scene.readerMailbox), compact: false
+      ).frame(width: 600))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = content
+    window.orderFront(nil)
+    // Only buttons take a click, and Sign In… leads the last row.
+    try await waitUntil {
+      content.layoutSubtreeIfNeeded()
+      for y in stride(from: 4, to: content.bounds.height, by: 12) where asked.isEmpty {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          window.sendEvent(
+            try #require(
+              NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: 40, y: y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: 1)))
+        }
+      }
+      return !asked.isEmpty
+    }
+    #expect(asked == [worker.scope.connection.id])
+  }
+#endif
+
+@Test(.hangLimit) @MainActor
+func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outgoing = try #require(scene.outgoing)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  // Another window's card follows the answer without a commit to the mailbox. VoiceOver hears each
+  // change from only one of them.
+  let elsewhere = InvitationResponse { spoken.append($0) }
+  let watching = Task { await elsewhere.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  try await waitUntil { elsewhere.status == .unanswered }
+
+  // A server that refuses the password leaves nothing in the Outbox, and the card offers sign-in.
+  await vault.server.beforeRequest {
+    if case .list = $0 { throw MailboxFailure.authorizationRequired }
+  }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  #expect(response.failure == .authorization && outgoing.entries.isEmpty)
+  await vault.server.beforeRequest {
+    if case .list = $0 { throw DeliveryFailure.sentFolder }
+  }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  let refused = response.notice(reader: reader, in: scene)
+  #expect(refused?.detail.contains("one Sent folder for from@example.org") == true)
+  await vault.server.beforeRequest { _ in }
+
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  try await waitUntil { elsewhere.underWay }
+  let entry = try #require(outgoing.entries.first)
+  #expect(outgoing.title(entry) == "Project review")
+  #expect(outgoing.status(entry) == "Undo available. Waiting to send.")
+  #expect(outgoing.actions(entry) == [.undo, .open])
+
+  // Storage that refuses leaves the response waiting, in the card and in the Outbox.
+  vault.beforeCommit = { throw DraftFailure.unavailable }
+  await response.undo(entry, reader: reader, in: scene)
+  #expect(outgoing.undoRefused == [entry.id])
+  #expect(outgoing.status(entry) == "Couldn’t undo. Still waiting to send.")
+  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
+  #expect(spoken.last?.hasPrefix("Couldn’t undo your response.") == true)
+  let other = Outgoing(profile: "personal", outbox: outgoing.outbox, catalog: catalog) { _ in }
+  await other.reload()
+  #expect(other.status(entry) == "Couldn’t undo. Still waiting to send.")
+  // A card opened from the Outbox says so too.
+  let reopened = InvitationResponse()
+  await reopened.update(reader: reader, in: scene)
+  #expect(reopened.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
+
+  vault.beforeCommit = nil
+  await response.undo(entry, reader: reader, in: scene)
+  #expect(outgoing.entries.isEmpty && outgoing.undoRefused.isEmpty)
+  #expect(response.status == .unanswered && vault.submissions.isEmpty)
+  try await waitUntil { elsewhere.status == .unanswered }
+  #expect(zip(spoken, spoken.dropFirst()).allSatisfy { $0 != $1 })
+
+  // The card offers Undo before this window's list has the response, and a newer read of the list
+  // replaces any other.
+  await response.update(reader: reader, in: scene, choice: .declined)
+  guard case .pending(let next) = response.status else { Issue.record("Not queued"); return }
+  #expect(outgoing.entries.isEmpty)
+  // Storage that cannot even be read does not say whether it still waits.
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  }
+  refuseReads()
+  await response.undo(next, reader: reader, in: scene)
+  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t check your response")
+  let gate = AsyncStream.makeStream(of: Void.self)
+  var newer: Task<Void, Never>?
+  vault.beforeRead = {
+    var reading = false
+    vault.beforeRead = {
+      reading = true
+      for await _ in gate.stream {}
+    }
+    newer = Task { await outgoing.reload() }
+    try await waitUntil { reading }
+  }
+  await response.undo(next, reader: reader, in: scene)
+  gate.continuation.finish()
+  await newer?.value
+  #expect(response.status == .unanswered && outgoing.entries.isEmpty)
+}
+
+// Undo removes the response, and then its status cannot be read.
+@Test(.hangLimit) @MainActor func undoneResponseLeavesTheCardWhenItsStatusCannotBeRead()
+  async throws
+{
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  guard case .pending(let entry) = response.status else { Issue.record("Not queued"); return }
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  }
+  vault.beforeCommit = { refuseReads() }
+  await response.undo(entry, reader: reader, in: scene)
+  #expect(response.status == nil)
+  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t check your response")
+  #expect(
+    spoken.last
+      == "Project review was taken out of the Outbox and won’t be sent. "
+      + "Couldn’t check your response. Choose Try Again.")
+  vault.beforeRead = nil
+  await response.update(reader: reader, in: scene)
+  #expect(response.status == .unanswered && response.failure == nil)
+}
+
+enum UnseenUndo: CaseIterable {
+  case saved, undoneElsewhere, sentMeanwhile, sentWithoutReceipt, refusedElsewhereToo
+}
+
+// The window's list still has the response, and only storage knows what became of it.
+@Test(.hangLimit, arguments: UnseenUndo.allCases, [false, true]) @MainActor
+func aFailedUndoReportsOnlyWhatStorageSays(_ cause: UnseenUndo, inOutbox: Bool) async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outgoing = try #require(scene.outgoing)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  let watching = Task { await response.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  let entry = try #require(outgoing.entries.first)
+  // An earlier refusal must not speak for this attempt.
+  outgoing.outbox.undoRefused.insert(entry.id)
+
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  }
+  let gate = AsyncStream.makeStream(of: Void.self)
+  var second: Task<Void, any Error>?
+  switch cause {
+  case .saved:
+    vault.lostWrite = true
+    vault.interrupt = { _ in
+      refuseReads()
+      return true
+    }
+  case .undoneElsewhere:
+    vault.beforeRead = {
+      try await outgoing.outbox.undoRequest(entry, profile: "personal")
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  case .refusedElsewhereToo:
+    // Another window's Undo begins while this one reads how its own ended.
+    vault.beforeCommit = {
+      vault.beforeRead = {
+        vault.beforeRead = {
+          var saving = false
+          vault.beforeCommit = {
+            saving = true
+            for await _ in gate.stream {}
+            throw DraftFailure.unavailable
+          }
+          second = Task { try await outgoing.outbox.undoRequest(entry, profile: "personal") }
+          try await waitUntil { saving }
+          refuseReads()
+        }
+      }
+      throw DraftFailure.unavailable
+    }
+  case .sentMeanwhile, .sentWithoutReceipt:
+    if cause == .sentWithoutReceipt {
+      // The clock was corrected, so the Outbox keeps these in place of the new receipt.
+      _ = try await outgoing.outbox.repository.update { document in
+        for _ in 0..<20 {
+          try document.replace(
+            nil, with: nil,
+            receipt: .init(
+              id: .init(stringLiteral: UUID().uuidString.lowercased()), message: nil,
+              sentAt: 1e13))
+        }
+      }
+    }
+    vault.answer = .response(.init(status: 200, body: ""))
+    vault.beforeCommit = {
+      vault.beforeRead = {
+        vault.time = entry.sendAt
+        await outgoing.outbox.resume()
+        vault.time += 3_600_000
+        await outgoing.outbox.resume()
+        throw DraftFailure.unavailable
+      }
+      throw DraftFailure.unavailable
+    }
+  }
+  if inOutbox {
+    outgoing.folder = .outbox
+    outgoing.announce = { spoken.append($0) }
+    await outgoing.perform(.undo, on: entry)
+  } else {
+    await response.undo(entry, reader: reader, in: scene)
+  }
+  if cause == .refusedElsewhereToo {
+    #expect(outgoing.undoRefused == [entry.id] && outgoing.outbox.handled == [entry.id])
+    #expect(spoken.last?.hasPrefix("Couldn’t undo") == true)
+    gate.continuation.finish()
+    await #expect(throws: DraftFailure.unavailable) { try await second?.value }
+    return
+  }
+  #expect(outgoing.undoRefused.isEmpty)
+  guard cause == .saved || cause == .undoneElsewhere else {
+    #expect(vault.submissions.count == 1 && !outgoing.failed)
+    if inOutbox {
+      #expect(
+        spoken.last
+          == (cause == .sentMeanwhile
+            ? "Project review is in Sent." : catalog.text("outbox.invitation.unknown")))
+    } else {
+      guard case .sent = response.status else { Issue.record("Not sent"); return }
+    }
+    return
+  }
+  #expect(outgoing.failed)
+  if inOutbox {
+    #expect(spoken.last == catalog.text("outbox.listFailed"))
+  } else {
+    #expect(response.status == nil)
+    #expect(spoken.last == "Couldn’t check your response. Choose Try Again.")
+  }
+  // The next read of the Outbox that succeeds settles the card. A window leaves the response for
+  // its Outbox, which closes once empty.
+  vault.interrupt = nil
+  vault.beforeRead = nil
+  await outgoing.reload()
+  if !inOutbox {
+    try await waitUntil { response.status == .unanswered && response.failure == nil }
+  }
+  #expect(outgoing.entries.isEmpty && vault.submissions.isEmpty)
+}
+
+// The time at which a response was found in Sent is not the time at which the server accepted it.
+@Test(.hangLimit) @MainActor func aFailedReadAddsNoTimeToASentResponse() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let event = try #require(reader.invitation)
+  let found = event.answer(.accepted, in: "7.3.INBOX").confirmed(1_000, accepted: false)
+  let response = InvitationResponse(status: .sent(found), provider: .imap)
+  let shown = response.notice(reader: reader, in: scene)
+  var refused = 0
+  vault.onSender = {
+    refused += 1
+    throw DraftFailure.unavailable
+  }
+  let watching = Task { await response.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  try await waitUntil { refused > 1 }
+  #expect(response.status == .sent(found))
+  #expect(shown != nil && response.notice(reader: reader, in: scene) == shown)
+  // A card that could not read the provider yet names no time either.
+  let opened = InvitationResponse(status: .sent(found))
+  #expect(opened.notice(reader: reader, in: scene) == shown)
+}
+
+// The window where the person acts says how that ends. A card in another window follows in silence.
+@Test(.hangLimit) @MainActor
+func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outgoing = try #require(scene.outgoing)
+  var spoken = [String](), card = [String]()
+  let window = Outgoing(profile: "personal", outbox: outgoing.outbox, catalog: catalog) { _ in }
+  window.announce = { spoken.append($0) }
+  window.folder = .outbox
+  let response = InvitationResponse { card.append($0) }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  await window.reload()
+  card = []
+  let watching = Task { await response.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  let following = Task { await response.follow(reader: reader, in: scene) }
+  defer { following.cancel() }
+
+  let entry = try #require(window.entries.first)
+  vault.beforeCommit = { throw DraftFailure.unavailable }
+  await window.perform(.undo, on: entry)
+  #expect(spoken == ["Couldn’t undo. Still waiting to send."])
+  // The card reads the response again each second.
+  try await Task.sleep(for: .milliseconds(1_200))
+  vault.beforeCommit = nil
+  await window.perform(.undo, on: entry)
+  #expect(spoken.last == "Project review was taken out of the Outbox and won’t be sent.")
+  await outgoing.reload()
+  try await waitUntil { response.status == .unanswered }
+  #expect(spoken.count == 2 && card.isEmpty)
+
+  // An earlier delivery can hold the pass beyond the deadline, and the saved row still waits.
+  await response.update(reader: reader, in: scene, choice: .declined)
+  await window.reload()
+  // The window left its Outbox when that emptied.
+  window.folder = .outbox
+  let late = try #require(window.entries.first)
+  vault.beforeCommit = { throw DraftFailure.unavailable }
+  await window.perform(.undo, on: late)
+  #expect(window.refusedUndo(late) && window.actions(late) == [.undo, .open])
+  vault.beforeCommit = {
+    vault.time += 10_000
+    throw DraftFailure.unavailable
+  }
+  await window.perform(.undo, on: late)
+  vault.beforeCommit = nil
+  #expect(window.entries == [late] && late.state == .waiting)
+  #expect(!window.refusedUndo(late) && window.actions(late) == [.open])
+  #expect(spoken.last == "Waiting to send your response.")
+  // The card says so before it reads the Outbox again.
+  let read = InvitationResponse(status: .pending(late), provider: .imap)
+  #expect(
+    read.notice(reader: reader, in: scene)?.detail
+      == "Waiting to send your Decline response from from@example.org.")
+  await response.update(reader: reader, in: scene)
+  guard case .pending(let shown) = response.status else { Issue.record("Not queued"); return }
+  #expect(shown.state == .queued)
+  #expect(
+    response.notice(reader: reader, in: scene)?.detail
+      == "Waiting to send your Decline response from from@example.org.")
+}
+
+// An invitation found only on the mail server opens again from the Outbox.
+@Test(.hangLimit) @MainActor func outboxOpensAnInvitationThatWasNeverSaved() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let inbox = scene.inbox
+  func reveal(_ id: String, online: Bool = true) async -> Bool {
+    await inbox.reveal(
+      id, thread: false, in: worker.scope, since: inbox.selections, online: online)
+  }
+  // A link or a notification opens saved mail only.
+  #expect(await !reveal("7.3.Filed", online: false))
+  // The same UID of another generation, or in a folder that is gone, is another message.
+  #expect(await !reveal("8.3.Filed"))
+  #expect(await !reveal("7.3.Gone"))
+  #expect(await reveal("7.3.Filed"))
+  #expect(inbox.selection?.message == "7.3.Filed")
+  try await waitUntil { inbox.presentation?.invitation != nil }
+
+  // It stays open through a later commit, and follows the saved copy once there is one.
+  let session = try await worker.open(profile: "personal")
+  let before = inbox.selected?.readerRevision
+  _ = try await worker.folder("Saved", in: session)
+  try await waitUntil { inbox.selected?.readerRevision != before }
+  #expect(inbox.selection?.message == "7.3.Filed" && inbox.selected?.found == true)
+  _ = try await worker.folder("Filed", in: session)
+  try await waitUntil { inbox.selected?.found != true }
+  #expect(inbox.selection?.message == "7.3.Filed" && inbox.selected != nil)
+  await worker.close(session)
+}
+
+// Only Open Invitation asks the mail server. Search beside the list then gives the message back.
+@Test(.hangLimit) @MainActor func onlyOpenInvitationLooksOnTheMailServer() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog(),
+    transfer: { Letters() })
+  scene.compact = false
+  scene.navigate(.list(.mailbox(worker.scope, folder: nil)))
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot != nil }
+
+  let connection = worker.scope.connection.id
+  let link = "unwired-mail://message/7.3.Filed?mailbox=\(connection.rawValue)"
+  let profile = "&profileId=\(scene.connection.profile)"
+  scene.receive(.link(try #require(URL(string: link + profile))))
+  #expect(!scene.failure)
+  scene.loaded()
+  try await #require(scene.revealTask).value
+  #expect(scene.inbox === inbox && inbox.selection == nil && scene.failure)
+
+  let draft = Draft(connection: connection, from: "", updatedAt: 0)
+  let response = OutboxEntry(
+    id: draft.id, draft: draft, message: .init(segments: [], size: 0, threadId: nil),
+    sendAt: 0, epoch: "original", state: .failed)
+  try #require(scene.outgoing).openInvitation(response, "7.3.Filed")
+  scene.loaded()
+  await scene.revealTask?.value
+  #expect(inbox.selection?.message == "7.3.Filed" && !scene.failure)
+
+  scene.searching = true
+  #expect(inbox.selection == nil)
+  scene.searching = false
+  await scene.revealTask?.value
+  #expect(inbox.selection?.message == "7.3.Filed")
+}
+
+// Each window's own check is heard, also when both leave delivery unknown.
+@Test(.hangLimit) @MainActor func overlappingChecksAreEachHeard() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  var spoken = [String]()
+  let windows = [0, 1].map { _ in InvitationResponse { spoken.append($0) } }
+  await windows[0].update(reader: reader, in: scene, choice: .accepted)
+  #expect(spoken.count == 1)
+  async let first: Void = windows[0].update(reader: reader, in: scene, check: true)
+  async let second: Void = windows[1].update(reader: reader, in: scene, check: true)
+  _ = await (first, second)
+  #expect(spoken.count == 3 && Set(spoken).count == 1)
+}
+
+@Test(.hangLimit) @MainActor
+func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let outgoing = try #require(scene.outgoing)
+  let reader = try #require(scene.inbox.presentation)
+  await InvitationResponse { _ in }.update(reader: reader, in: scene, choice: .accepted)
+  vault.time += 10_000
+  await outgoing.outbox.resume()
+  defer { outgoing.outbox.pause() }
+  await outgoing.reload()
+  let entry = try #require(outgoing.entries.first)
+  let unknown = outgoing.status(entry)
+  await outgoing.perform(.check, on: entry)
+  #expect(entry.state == .unknown && outgoing.status(entry) != unknown)
+
+  // Sent cannot be read, so the last answer no longer stands.
+  let gate = AsyncStream.makeStream(of: Void.self)
+  await vault.server.beforeRequest { _ in
+    for await _ in gate.stream {}
+    throw MailboxFailure.unavailable
+  }
+  let other = Outgoing(profile: "personal", outbox: outgoing.outbox, catalog: catalog) { _ in }
+  await other.reload()
+  let checking = Task { await outgoing.perform(.check, on: entry) }
+  try await waitUntil { other.busy(entry) }
+  await other.perform(.check, on: entry)
+  #expect(other.busy(entry))
+  gate.continuation.finish()
+  _ = await checking.value
+  #expect(!other.busy(entry) && outgoing.status(entry) == unknown)
+  #expect(vault.submissions.count == 1)
+
+  // This window is still reading the list after its check when the other one's check starts.
+  await vault.server.beforeRequest { _ in }
+  let list = AsyncStream.makeStream(of: Void.self)
+  var held = false, reading = false
+  let slow = Outgoing(
+    profile: "personal", outbox: outgoing.outbox,
+    notificationsAllowed: {
+      if held {
+        reading = true
+        for await _ in list.stream {}
+      }
+      return true
+    }, catalog: catalog
+  ) { _ in }
+  var spoken = [String]()
+  slow.announce = { spoken.append("slow: " + $0) }
+  other.announce = { spoken.append("other: " + $0) }
+  await slow.reload()
+  held = true
+  let first = Task { await slow.perform(.check, on: entry) }
+  try await waitUntil { reading }
+  #expect(!outgoing.busy(entry) && outgoing.status(entry) != unknown)
+  await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  await other.perform(.check, on: entry)
+  #expect(outgoing.status(entry) == unknown)
+  held = false
+  list.continuation.finish()
+  _ = await first.value
+  // Each window says what its own check found.
+  #expect(
+    spoken == [
+      "other: " + unknown,
+      "slow: Your Sent folder did not confirm this message. Check it on the mail server.",
+    ])
+  #expect(outgoing.status(entry) == unknown)
+
+  // The list can't be read after the check, which still answers.
+  await vault.server.beforeRequest { _ in
+    await MainActor.run { vault.profileFailure = .unavailable }
+    throw MailboxFailure.unavailable
+  }
+  await other.perform(.check, on: entry)
+  #expect(other.failed && spoken.count == 3 && spoken.last == "other: " + unknown)
+
+  // Sent has the message, and its saved receipt cannot be read back.
+  vault.profileFailure = nil
+  await vault.server.beforeRequest { _ in }
+  await vault.server.copies(1)
+  await other.reload()
+  vault.beforeCommit = { vault.beforeRead = { throw DraftFailure.unavailable } }
+  await other.perform(.check, on: entry)
+  #expect(vault.beforeRead == nil && other.entries.isEmpty)
+  #expect(spoken.last == "other: Project review is in Sent.")
+
+  // A card whose read failed when the response left keeps reading until it has the answer.
+  let card = InvitationResponse(status: .pending(entry), provider: .imap) { _ in }
+  #expect(!card.follows(outgoing))
+  await outgoing.reload()
+  #expect(outgoing.entries.isEmpty && card.follows(outgoing))
+  await card.follow(reader: reader, in: scene)
+  guard case .sent = card.status else { Issue.record("Still \(card.status as Any)"); return }
+  #expect(card.failure == nil && !card.follows(outgoing))
+}
+
+// A mailbox change during Check Again leaves only the replacement able to save what it found.
+@Test(.hangLimit) @MainActor func aCheckHearsWhatTheReplacementFound() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  await InvitationResponse { _ in }.update(reader: reader, in: scene, choice: .accepted)
+  vault.time += 10_000
+  let first = try #require(scene.outbox)
+  await first.resume()
+  let unknown = try #require(try await first.list(profile: "personal").first)
+  let (looked, look) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  defer { answer.finish() }
+  await vault.server.beforeRequest { _ in
+    look.finish()
+    for await _ in answered {}
+  }
+  let check = Task { await first.check(unknown) }
+  for await _ in looked {}
+
+  let next = vault.changeMailboxes()
+  next.time = vault.time
+  let server = MailboxWorker(mailbox: next.server, profile: "personal")
+  try await server.refresh(allowBackfill: { false })
+  await next.server.copies(1)
+  first.pause()
+  let outbox = next.reopen()
+  outbox.keepAnswers(of: first)
+  defer { outbox.pause() }
+  await outbox.resume()
+  #expect(try await outbox.list(profile: "personal").isEmpty)
+  answer.finish()
+  #expect(await check.value == .confirmed)
+  #expect(outbox.handled.contains(unknown.id) && outbox.live.receipted.isEmpty)
 }
 
 @Test(.hangLimit) @MainActor
@@ -1438,6 +2159,37 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
     #expect(reader.invitation != nil)
     #expect(try await outbox.respond(.accepted, to: reader) == .unavailable)
   }
+  // The copy in Sent of a response is no invitation, but Unwired can read it.
+  let reply = try Invitation(invitation).reply(
+    .accepted, from: "from@example.org", at: Date(timeIntervalSince1970: 0))
+  let sent = try await Letters(calendar: reply).open()
+  #expect(sent.invitation == nil && !sent.unreadableInvitation)
+  for damaged in [
+    "METHOD:REQUEST\r\nMETHOD:REPLY", "METHOD:REP\r\n LY\r\nMETHOD:REPLY", "VERSION:2.0",
+  ] {
+    #expect(
+      !Invitation.isReply(
+        "BEGIN:VCALENDAR\r\n\(damaged)\r\nBEGIN:VEVENT\r\nMETHOD:REPLY\r\nEND:VEVENT\r\nEND:VCALENDAR"
+      ))
+  }
+  #expect(!Invitation.isReply("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\nMETHOD:REPLY"))
+  for event in ["BEGIN:VEVENT", "BEGIN;X-VENDOR=1:VEVENT"] {
+    let calendar = "BEGIN:VCALENDAR\n\(event)\nMETHOD:REPLY\nEND:VEVENT\nEND:VCALENDAR"
+    #expect(!Invitation.isReply(calendar))
+    #expect(try await Letters(calendar: calendar).open().unreadableInvitation)
+  }
+  #expect(
+    !Invitation.isReply(reply.replacing("METHOD:REPLY", with: "METHOD:REPLY\r\nMETHOD;X:REQUEST")))
+  // Damaged mail can nest components without end, so only so many levels are read.
+  for (depth, understood) in [(15, true), (16, false)] {
+    let parts =
+      String(repeating: "BEGIN:X\n", count: depth) + String(repeating: "END:X\n", count: depth)
+    let calendars = [reply, invitation].map {
+      $0.replacing("END:VEVENT", with: parts + "END:VEVENT")
+    }
+    #expect(Invitation.isReply(calendars[0]) == understood)
+    #expect((Invitation.organizer(calendars[1]) != nil) == understood)
+  }
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
 }
 
@@ -1637,9 +2389,10 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   let letters = Letters(calendar: invitation)
   let reader = try await letters.open()
   vault.duringSubmit = {
-    await #expect(throws: DraftFailure.busy) {
+    await #expect(throws: Never.self) {
       let record = try #require(try await letters.invitationHistory().1.first)
-      _ = try await next.respond(.accepted, to: letters.open(), again: record)
+      let status = try await next.respond(.accepted, to: letters.open(), again: record)
+      #expect(status == .unknown(record))
     }
   }
   _ = try await outbox.respond(.accepted, to: reader)
@@ -1663,7 +2416,7 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   guard case .waiting(let entry) = result else { Issue.record("Lost email admission"); return }
   #expect(result == queued && vault.clicks.isEmpty)
   vault.interrupt = nil
-  vault.beforeRead = { vault.time = entry.sendAt }
+  vault.time = entry.sendAt
   await #expect(throws: DraftFailure.stale) {
     try await outbox.undoRequest(entry, profile: "personal")
   }
@@ -1951,13 +2704,25 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
 
 extension IMAPFixture: CachedBodyStore {
   func body(id: String, readOnly: Bool) throws -> String? {
-    let event = invitation.replacing("SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
+    guard id != "gone message" else { return nil }
+    var event = invitation.replacing("SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
+    if let invitationOrganizer {
+      event.replace("mailto:pat@example.org", with: "mailto:" + invitationOrganizer)
+    }
+    // A task or an alarm can have an organizer of its own.
+    if id == "another message" {
+      event.replace(
+        "BEGIN:VEVENT",
+        with: "BEGIN:VTODO\nORGANIZER:mailto:task@example.org\nEND:VTODO\nBEGIN:VEVENT\n"
+          + "BEGIN;X-VENDOR=1:VALARM\nORGANIZER:mailto:alarm@example.org\nEND:VALARM")
+    }
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
   }
 }
 
-@Test @MainActor func newerIMAPReplySupersedesAnOlderQueuedRevision() async throws {
+@Test(arguments: [false, true]) @MainActor
+func newerIMAPReplySupersedesAnOlderUnsentRevision(refused: Bool) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
@@ -1967,9 +2732,9 @@ extension IMAPFixture: CachedBodyStore {
   let row = try #require(await snapshots.next()?.rows.first)
   let reader = try await worker.presentation(row, in: inbox) { Letters() }
   _ = try await vault.reopen().respond(.declined, to: reader)
-  vault.answer = .unavailable
+  vault.answer = refused ? .response(.init(status: 400, body: "")) : .unavailable
   vault.time += 10_000
-  #expect(try await vault.run()?.state == .queued)
+  #expect(try await vault.run()?.state == (refused ? .failed : .queued))
   await vault.server.reviseInvitation()
   let updated = try await worker.presentation(row, in: inbox) { Letters() }
   _ = try await vault.reopen().respond(.accepted, to: updated)
@@ -1980,6 +2745,292 @@ extension IMAPFixture: CachedBodyStore {
   _ = try await vault.run()
   #expect(try await vault.run() == nil)
   #expect(vault.submissions.count == 2 && vault.appended.count == 1)
+}
+
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anotherOrganizersMeetingLeavesAResponseInTheOutbox(newerAfterRefusal: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: reader)
+  if newerAfterRefusal {
+    vault.answer = .response(.init(status: 400, body: ""))
+    vault.time += 10_000
+    #expect(try await vault.run()?.state == .failed)
+    await vault.server.reviseInvitation()
+  }
+  let first = try #require(try await outbox.list(profile: "personal").first)
+  // The same UID from another organizer.
+  await vault.server.reviseInvitation(organizer: "sam@example.org")
+  let other = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(try await outbox.invitationStatus(other) == .unanswered)
+  guard case .pending(let second) = try await outbox.respond(.declined, to: other) else {
+    Issue.record("No response to the other organizer"); return
+  }
+  #expect(second.draft.to.first?.address == "sam@example.org")
+  #expect(try await outbox.list(profile: "personal") == [first, second])
+  // VoiceOver hears of each meeting, also when both changes read alike.
+  #expect(outbox.claim(announcement: ["Waiting"], about: reader, acted: false))
+  #expect(outbox.claim(announcement: ["Waiting"], about: other, acted: false))
+  #expect(!outbox.claim(announcement: ["Waiting"], about: other, acted: false))
+  await worker.close(inbox)
+}
+
+// A saved record names no organizer, so only the message that it answered proves whose it is.
+enum AnsweredMessage: CaseIterable { case own, copy, otherOrganizer }
+
+@Test(.hangLimit, arguments: AnsweredMessage.allCases) @MainActor
+func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(_ answered: AnsweredMessage)
+  async throws
+{
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: reader)
+  vault.answer = .response(.init(status: 400, body: ""))
+  vault.time += 10_000
+  let refused = try #require(try await vault.run())
+  #expect(refused.state == .failed)
+  let event = try #require(reader.invitation)
+  let sent = event.answer(.accepted, in: answered == .own ? row.message.id : "another message")
+    .confirmed(1_000, accepted: true)
+  _ = try await vault.server.saveResponse(sent, replacing: nil, revision: sent)
+  // The other message has the same UID from another organizer.
+  if answered == .otherOrganizer {
+    await vault.server.reviseInvitation(organizer: "sam@example.org")
+  }
+  let status = try await outbox.respond(.accepted, to: reader)
+  let held = try await outbox.list(profile: "personal")
+  if answered != .otherOrganizer {
+    #expect(status == .sent(sent) && held.isEmpty)
+  } else {
+    #expect(held.map(\.state) == [.waiting] && status == held.first.map { .pending($0) })
+    // After Undo, the card does not show the answer to the other organizer as this one's.
+    try await outbox.undoRequest(try #require(held.first), profile: "personal")
+    #expect(try await outbox.invitationStatus(reader) == .unanswered)
+    _ = try await outbox.respond(.accepted, to: reader)
+    // Both answers are kept, so a refused change sends neither organizer theirs again.
+    vault.answer = .response(.init(status: 200, body: ""))
+    vault.time += 10_000
+    let accepted = vault.time
+    await outbox.resume()
+    #expect(try await outbox.list(profile: "personal").map(\.state) == [.filing])
+    vault.time += 3_600_000
+    await outbox.resume()
+    outbox.pause()
+    #expect(try await outbox.list(profile: "personal").isEmpty)
+    let records = try await vault.server.invitationHistory().1
+    let record = try #require(records.first)
+    #expect(record.message == row.message.id && record.acceptedAt == accepted + 0.5)
+    #expect(records == [record, sent])
+    // The delivery tells whose answer it is, also once its message is gone.
+    #expect(try await outbox.organizer(of: record, in: vault.server) == "pat@example.org")
+    _ = try await outbox.respond(.declined, to: reader)
+    vault.answer = .response(.init(status: 400, body: ""))
+    vault.time += 10_000
+    #expect(try await vault.run()?.state == .failed)
+    #expect(try await outbox.respond(.accepted, to: reader) == .sent(record))
+    #expect(try await outbox.list(profile: "personal").isEmpty)
+  }
+  await worker.close(inbox)
+}
+
+// Another organizer's newer answer, whose message is gone, does not hide this meeting's own.
+@Test(.hangLimit) @MainActor func anAnswerOfUnknownOrganizerCountsOnlyAlone() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen(), event = try #require(reader.invitation)
+  let gone = event.answer(.declined, in: "gone message").confirmed(2_000, accepted: true)
+  try await vault.server.saveResponse(gone, replacing: nil, revision: gone)
+  #expect(try await outbox.invitationStatus(reader) == .sent(gone))
+  for message in ["another message", row.message.id] {
+    let own = event.answer(.accepted, in: message).confirmed(1_000, accepted: true)
+    try await vault.server.saveResponse(own, replacing: nil, revision: own, beside: [gone])
+    try await vault.server.saveResponse(gone, replacing: gone, revision: gone, beside: [own])
+    #expect(try await vault.server.invitationHistory().1 == [gone, own])
+    #expect(try await outbox.invitationStatus(reader) == .sent(own))
+    try await vault.server.saveResponse(nil, replacing: own, revision: own, beside: [gone])
+  }
+  await worker.close(inbox)
+}
+
+// IMAP keeps no message bodies, so the message that an answer names is read from the server.
+@Test(
+  .hangLimit, arguments: [nil, MailboxFailure.unavailable, .invalidated], ["Saved", "Renamed"])
+@MainActor
+func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?, folder: String)
+  async throws
+{
+  // Swift cannot read this invitation, which another app may have answered.
+  let long =
+    "DESCRIPTION:" + String(repeating: "\r\n " + String(repeating: "a", count: 70), count: 120)
+  let event = invitation.replacing("\n", with: "\r\n").replacing("SEQUENCE:1", with: long)
+  #expect(throws: (any Error).self) { try Invitation(event) }
+  let mime = "From: pat@example.org\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n"
+  let source = ICloudSource(
+    IMAPFixture(), bytes: Data((mime + event).utf8), firstFailure: failure)
+  let outbox = DeliveryFixture().reopen()
+  let answer = try Invitation(invitation).answer(.accepted, in: "7.3." + folder)
+  let gone = failure == .invalidated || failure == .unavailable && folder == "Renamed"
+  if failure == .unavailable, !gone {
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await outbox.organizer(of: answer, in: source)
+    }
+  }
+  for _ in 0..<2 {
+    #expect(try await outbox.organizer(of: answer, in: source) == (gone ? nil : "pat@example.org"))
+  }
+  let reads = await source.reads
+  #expect(reads.count == (failure == .unavailable && !gone ? 2 : 1))
+  #expect(reads.first?.folder == folder && reads.first?.uid == 3)
+}
+
+// Each window lists the Outbox again only when it hears of a write.
+@Test(.hangLimit) @MainActor func windowsHearOfAResponseWriteWithALostReply() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  var listed: [Draft.ID]?
+  outbox.repository.committed = { _, document, _ in listed = try? document.entries.map(\.id) }
+  vault.lostWrite = true
+  vault.interrupt = { _ in true }
+  guard case .pending(let entry) = try await outbox.respond(.accepted, to: reader) else {
+    Issue.record("No IMAP response"); return
+  }
+  #expect(listed == [entry.id])
+  try await outbox.undoRequest(entry, profile: "personal")
+  #expect(listed == [])
+
+  // Check Again finds the copy, and only the reply to removing the row is lost.
+  vault.interrupt = nil
+  vault.answer = .unknown
+  _ = try await outbox.respond(.accepted, to: reader)
+  vault.time += 10_000
+  await outbox.resume()
+  let unknown = try #require(try await outbox.list(profile: "personal").first)
+  #expect(unknown.state == .unknown && listed == [unknown.id])
+  await vault.server.copies(1)
+  vault.interrupt = { !$0.contains("\"unknown\"") }
+  #expect(await outbox.check(unknown) == .confirmed)
+  #expect(listed == [])
+  outbox.pause()
+  await worker.close(inbox)
+}
+
+// Nothing else wakes an idle Outbox while the app stays open.
+@Test(.hangLimit) @MainActor func aResponseSavedUnseenIsSentOnce() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  await outbox.resume()
+  // The reply to the write is lost, and storage cannot be read right after it.
+  vault.lostWrite = true
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    vault.time += 10_000
+    return true
+  }
+  await #expect(throws: DraftFailure.unavailable) {
+    try await outbox.respond(.accepted, to: reader)
+  }
+  #expect(vault.submissions.isEmpty)
+  try await waitUntil { vault.submissions.count == 1 }
+  await outbox.finishPass()
+  await outbox.resume()
+  #expect(vault.submissions.count == 1)
+  outbox.pause()
+  await worker.close(inbox)
+}
+
+/// How the mail server's acceptance reaches the saved answer.
+enum AcceptedAnswer: CaseIterable { case filedLater, storedLater, foundInSent }
+
+@Test(.hangLimit, arguments: AcceptedAnswer.allCases) @MainActor
+func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let catalog = InterfaceCatalog(directory: directory)
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: reader)
+  vault.answer = path == .foundInSent ? .unknown : .response(.init(status: 200, body: ""))
+  vault.time += 10_000
+  let accepted = vault.time
+  if path == .storedLater { vault.interrupt = { $0.contains(#""filing""#) } }
+  await outbox.resume()
+  outbox.pause()
+  vault.interrupt = nil
+  let state = try await outbox.list(profile: "personal").first?.state
+  #expect(state == [.filedLater: .filing, .storedLater: .sending, .foundInSent: .unknown][path])
+  if path == .filedLater {
+    // Older Swift builds skip a filing row that has the time, and could send the answer again.
+    let stored = try DraftDocument(vault.document)
+    #expect(try stored.entries.first?.invitation?.at == nil && stored.accepted.count == 1)
+  }
+  if path == .foundInSent { await vault.server.copies(1) }
+  // Two hours later, in the same process only where nothing else could know the time.
+  let later = path == .storedLater ? outbox : vault.reopen()
+  for _ in 0..<2 {
+    vault.time += 3_600_000
+    await later.resume()
+    later.pause()
+  }
+  #expect(vault.submissions.count == 1)
+  let answer = try #require(try await vault.server.invitationHistory().1.first)
+  // The Expo and React Native apps refuse a mailbox with a sent record that has no time.
+  #expect(
+    answer.sent && answer.at == (path == .foundInSent ? vault.time - 3_600_000 : accepted + 0.5))
+  #expect(try DraftDocument(vault.document).accepted.isEmpty)
+  #expect(answer.acceptedAt == (path == .foundInSent ? nil : accepted + 0.5))
+  let status = try await later.invitationStatus(reader)
+  #expect(status == .sent(answer))
+  let event = try #require(reader.invitation)
+  let notice = InvitationResponse(status: status, provider: .imap).notice(
+    event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+    provider: "IMAP", catalog: catalog)
+  let time = catalog.clock(Date(timeIntervalSince1970: accepted / 1000))
+  #expect(
+    notice?.detail == "The mail server accepted your response"
+      + (path == .foundInSent ? "" : " at \(time)") + ". Choose another response to change it.")
+  await worker.close(inbox)
 }
 
 // The windows follow the saved answer without a refresh, so links in the Thread keep working.
@@ -2047,6 +3098,10 @@ extension IMAPFixture: CachedBodyStore {
   vault.removed = false
   vault.receiveOnly = true
   #expect(try await vault.reopen().respond(.accepted, to: reader) == .receiveOnly)
+  // Sending would not help an address that was not invited.
+  vault.primaryAddress = "forwarded@example.org"
+  #expect(try await vault.reopen().respond(.accepted, to: reader) == .unavailable)
+  vault.primaryAddress = "from@example.org"
   vault.receiveOnly = false
   vault.preflightDelay = 15_000
   let result = try await vault.reopen().respond(.accepted, to: reader)
@@ -2087,6 +3142,210 @@ extension IMAPFixture: CachedBodyStore {
     _ = try await vault.reopen().respond(.declined, to: reader)
   }
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
+}
+
+/// How the response of the first of two windows ends.
+enum FirstResponse: CaseIterable { case done, undone, unseen, failed }
+
+// Two windows can choose before the Outbox has either response.
+@Test(.hangLimit, arguments: [FirstResponse.done, .undone, .failed]) @MainActor
+func aChoiceDuringAnotherWindowsFollowsIt(_ end: FirstResponse) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: shippedCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outbox = try #require(scene.outbox)
+  let (held, release) = AsyncStream<Void>.makeStream()
+  let (asked, ask) = AsyncStream<Void>.makeStream()
+  await vault.server.beforeRequest { request in
+    guard case .list = request else { return }
+    ask.yield()
+    for await _ in held {}
+    if end == .failed { throw MailboxFailure.invalidated }
+  }
+  let first = Task { try await outbox.respond(.accepted, to: reader) }
+  for await _ in asked { break }
+  var spoken = [String]()
+  let window = InvitationResponse { spoken.append($0) }
+  let second = Task { await window.update(reader: reader, in: scene, choice: .accepted) }
+  try await waitUntil { window.choice != nil }
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(window.busy && window.failure == nil && spoken.isEmpty)
+  await vault.server.beforeRequest { _ in }
+  release.finish()
+  let status = try? await first.value
+  if end == .undone, case .pending(let entry) = status {
+    try await outbox.undoRequest(entry, profile: "personal")
+  }
+  await second.value
+  let entries = try await outbox.list(profile: "personal")
+  #expect(entries.count == (end == .done ? 1 : 0) && spoken.count == 1)
+  #expect((window.failure != nil) == (end == .failed))
+  if end == .done {
+    #expect(status == entries.first.map { .pending($0) } && window.status == status)
+  }
+}
+
+@Test(.hangLimit, arguments: [FirstResponse.done, .unseen, .failed]) @MainActor
+func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(_ end: FirstResponse) async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen()
+  let letters = Letters(calendar: invitation)
+  let reader = try await letters.open()
+  if end == .unseen { await letters.loseReply(after: 1) }
+  if end == .failed { vault.answer = .response(GmailReply(status: 400, body: "")) }
+  // The first choice is saved as unknown by now.
+  var second: Task<InvitationStatus, any Error>?
+  vault.duringSubmit = {
+    second = Task { try await outbox.respond(.declined, to: reader) }
+    await Task.yield()
+  }
+  let first = try? await outbox.respond(.accepted, to: reader)
+  let other = try #require(await second?.result)
+  #expect(vault.submissions.count == 1)
+  guard end != .failed else {
+    #expect(throws: DraftFailure.busy) { try other.get() }
+    return
+  }
+  guard case .sent(let answer) = try other.get() else { Issue.record("Nothing sent"); return }
+  #expect(answer.choice == .accepted && first == (end == .unseen ? nil : .sent(answer)))
+}
+
+// The provider refused the other window's choice, and never got this one.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aRefusalNamesOnlyTheChoiceThatWasSent(declinedBefore: Bool) async throws {
+  let vault = DeliveryFixture()
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: shippedCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let first = InvitationResponse { _ in }, second = InvitationResponse { _ in }
+  if declinedBefore {
+    await first.update(reader: reader, in: scene, choice: .declined)
+  }
+  vault.answer = .response(GmailReply(status: 400, body: ""))
+  var waiting: Task<Void, Never>?
+  vault.duringSubmit = {
+    waiting = Task { await second.update(reader: reader, in: scene, choice: .declined) }
+    await Task.yield()
+  }
+  await first.update(reader: reader, in: scene, choice: .accepted)
+  await waiting?.value
+  let refused = try #require(first.notice(reader: reader, in: scene))
+  #expect(first.failure == .refused && refused.detail.contains("Accept"))
+  let notice = try #require(second.notice(reader: reader, in: scene))
+  #expect(notice.title == (declinedBefore ? "Declined" : "Not sent"))
+  #expect(declinedBefore || notice.detail.hasPrefix("Nothing was sent."))
+  #expect(vault.submissions.count == (declinedBefore ? 2 : 1))
+}
+
+// Another message's delivery can hold the saved Outbox until the time to undo is over.
+@Test @MainActor func anUndoThatStartsInTimeKeepsTheResponseBack() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let outbox = vault.reopen()
+  let reader = try await imapReader(vault)
+  guard case .pending(let entry) = try await outbox.respond(.accepted, to: reader) else {
+    Issue.record("No IMAP response"); return
+  }
+  vault.time = entry.sendAt - 1
+  vault.beforeRead = { vault.time = entry.sendAt }
+  try await outbox.undoRequest(entry, profile: "personal")
+  #expect(vault.time == entry.sendAt)
+  #expect(try await vault.run() == nil && vault.submissions.isEmpty)
+}
+
+// SMTP refuses such a name before the mail server sees it, so the Outbox could never send it.
+@Test(arguments: [false, true]) @MainActor
+func aResponseWithAnAddressThatSMTPCannotCarryIsNotQueued(own: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let long = String(repeating: "a", count: 65) + "@example.org"
+  vault.uncarried = [own ? "from@example.org" : long]
+  if !own {
+    await vault.server.reviseInvitation(organizer: long)
+  }
+  let reader = try await imapReader(vault)
+  #expect(reader.invitation?.organizer == (own ? "pat@example.org" : long))
+  await #expect(throws: DraftFailure.invalid) {
+    try await vault.reopen().respond(.accepted, to: reader)
+  }
+  #expect(try await vault.reopen().list(profile: "personal").isEmpty)
+}
+
+@MainActor private func imapReader(_ vault: DeliveryFixture) async throws -> MessageReader {
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  return try await worker.presentation(row, in: inbox) { Letters() }
+}
+
+// The connection can drop between opening the invitation and choosing.
+@Test(arguments: [false, true]) @MainActor
+func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  if !hasSent { await vault.server.duplicateRole() }
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  guard hasSent else {
+    await #expect(throws: DeliveryFailure.sentFolder) {
+      try await vault.reopen().respond(.accepted, to: reader)
+    }
+    return
+  }
+  guard case .pending = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("No response in the Outbox"); return
+  }
+  vault.time += 10_000
+  #expect(try await vault.run() != nil && vault.submissions.isEmpty)
+  await vault.server.beforeRequest { _ in }
+  vault.time += 3_600_000
+  _ = try await vault.run()
+  #expect(vault.submissions.count == 1)
+  await worker.close(inbox)
+}
+
+// #1279: the response goes out once, from the invited mailbox, or not at all.
+@Test(arguments: [false, true]) @MainActor
+func removingTheMailboxNeverSendsItsResponseAgain(handedOver: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  guard case .pending(let entry) = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("No IMAP response"); return
+  }
+  vault.answer = .unknown
+  vault.duringSubmit = { vault.removed = true }
+  vault.removed = !handedOver
+  vault.time = entry.sendAt
+  let left = try #require(try await vault.run())
+  #expect(left.state == (handedOver ? .unknown : .failed))
+  #expect(left.problem == (handedOver ? nil : .mailbox))
+  // The same address connected again is another mailbox.
+  vault.removed = false
+  vault.epoch = "replacement"
+  let processor = vault.reopen()
+  await processor.resume()
+  defer { processor.pause() }
+  #expect(await processor.check(left) == .deferred)
+  #expect(try await processor.list(profile: "personal").map(\.state) == [left.state])
+  #expect(vault.submissions.count == (handedOver ? 1 : 0) && vault.appended.isEmpty)
 }
 
 @Test @MainActor func messageOutputTracksFallbackAndExcludesOtherWindows() async throws {
@@ -2258,7 +3517,7 @@ func aNotifiedMessageLeavesTrashAndSpam(
     catalog: InterfaceCatalog(), transfer: { Letters() })
   await store.beforeRequest { _ in throw MailboxFailure.authorizationRequired }
   scene.signIn(to: connection)
-  #expect(scene.showSendingIdentities && scene.account)
+  #expect(scene.showSendingIdentities && scene.account && scene.settingsMailbox == mailbox.id)
   try await waitUntil { runtime.access(mailbox) == .authorizationRequired }
 
   // A check without a connection would hide a refusal that is already known.

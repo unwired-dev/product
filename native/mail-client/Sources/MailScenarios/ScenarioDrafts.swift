@@ -12,7 +12,7 @@ import MailDomain
   private var journals = [Draft.ID: DraftJournal]()
 
   /// The mailboxes that can send. None can until a fixture has an Outbox.
-  public var senders = [MailboxScope]()
+  public var senders = [any MailboxStore]()
   private var files = [String: (digest: String, data: Data)]()
 
   /// A one-page synthetic PDF. Keep the fixture size without committing a binary or accessing Files.

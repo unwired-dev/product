@@ -29,6 +29,8 @@ struct Recovery: Codable {
   let vault: any DraftOperations
   private weak var processor: OutboxProcessor?
   var committed: ((Int, DraftDocument, Bool) -> Void)?
+  /// A commit failed, but storage may have it. The next read tells every window what it holds.
+  var unacknowledged = false
   var syncWarningsChanged: (() -> Void)?
   var syncWarnings = Set<Draft.ID>() {
     didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
@@ -165,7 +167,12 @@ struct Recovery: Codable {
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
     let opened = try await vault.read()
-    return (opened.revision, try DraftDocument(opened.document))
+    let document = try DraftDocument(opened.document)
+    if unacknowledged {
+      unacknowledged = false
+      committed?(opened.revision, document, true)
+    }
+    return (opened.revision, document)
   }
 
   /// The confirmed mailbox removals, whether or not the Drafts can be read. `DraftFailure.invalid`
@@ -220,7 +227,12 @@ struct Recovery: Codable {
         for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
         committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
-      } catch DraftFailure.stale where attempt == 0 { continue }
+      } catch DraftFailure.stale where attempt == 0 {
+        continue
+      } catch {
+        unacknowledged = true
+        throw error
+      }
     }
     throw DraftFailure.stale
   }

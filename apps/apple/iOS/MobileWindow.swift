@@ -305,7 +305,7 @@
           ] : [:])
       static let calendars = Calendars(ScenarioCalendars(profile: "personal"))
       private static let scenes = MobileScenes()
-      /// Sends the messages of the `outbox`, `removal` and `unsubscribe` fixtures. The others cannot
+      /// Sends for the `outbox`, `removal`, `unsubscribe` and `response` fixtures. The others cannot
       /// send.
       private static var runtime: RefreshCoordinator?
 
@@ -321,8 +321,11 @@
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let sample = MobileMailbox.Sample(rawValue: mode) ?? .inbox
         let mailboxes: [MobileMailbox] =
-          mode == "offer" || (tablet && sample == .search) ? [.gmail] : [.gmail, .icloud]
+          sample == .response
+          ? [.icloud]
+          : mode == "offer" || (tablet && sample == .search) ? [.gmail] : [.gmail, .icloud]
         var result = [InboxConnection]()
+        var stores = [any MailboxStore]()
         for (index, fixture) in mailboxes.enumerated() {
           let seed = try fixture.seed(tablet: tablet, sample: sample)
           let provider = try fixture.provider(
@@ -330,6 +333,7 @@
           let mailbox = PilotMailbox(
             provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
+          stores.append(mailbox)
           let worker = MailboxWorker(
             mailbox: mailbox, profile: "personal", readsOpenedViews: false)
           result.append(
@@ -342,8 +346,8 @@
               try? await worker.reconnect()
             })
         }
-        if ["outbox", "removal", "unsubscribe"].contains(mode) {
-          store.senders = result.flatMap(\.workers).map(\.scope)
+        if ["outbox", "removal", "unsubscribe", "response"].contains(mode) {
+          store.senders = stores
           let messages: [Draft] =
             switch mode {
             case "removal":
@@ -388,7 +392,7 @@
           } render: { rich, fallback in
             IsolatedDocument(rich: rich, fallback: fallback)
           } focus: {
-            _ = $0.becomeFirstResponder()
+            $0.focus()
           } sheetGuard: {
             ComposerSheetGuard(close: $0)
           }
@@ -603,7 +607,8 @@
             return InboxConnection(
               address: identity.address, worker: worker, canSend: identity.canSend,
               providerLabel: session.providerName(mailbox, address: identity.address),
-              previousAliases: identity.previousAliases,
+              previousAliases: identity.previousAliases, imapHost: identity.imapHost,
+              smtpHost: identity.smtpHost,
               assistance: session.assistance,
               readOnOpen: reading.readOnOpen
             ) { await session.retry(worker.scope.connection.id) }

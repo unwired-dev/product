@@ -92,6 +92,7 @@ import Synchronization
     all = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.workers = all.filter { !$0.quarantined }
     self.refusals = refusals
+    outbox.refusals = refusals
     self.hold = hold
     self.release = release
     self.retryDelay = retryDelay
@@ -111,6 +112,12 @@ import Synchronization
     outbox.activeMailbox = { [weak self] scope in self?.all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.retryRefused = { [weak self] in self?.outgoingChanged?() }
+    outbox.sendUnconfirmed = { [weak self] in
+      guard let self, !retired else { return }
+      // The next read says whether there is a message to send.
+      queued = true
+      settleHold()
+    }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
       self?.outgoingChanged?()
@@ -152,6 +159,7 @@ import Synchronization
 
   private func cancelPasses(keeping kept: [MailboxWorker]) {
     for worker in all where !kept.contains(where: { $0 === worker }) {
+      worker.forgetTexts()
       running[worker.scope.connection.id]?.cancel()
     }
     // A send without an answer can keep this runtime, which must not keep a removed mailbox's mail.
@@ -189,6 +197,13 @@ import Synchronization
     guard !retired else { return }
     spent = true
     finishHold()
+  }
+
+  /// The device locked, so nothing keeps the text of saved bodies in memory. Called synchronously
+  /// before the app can be suspended.
+  public func lock() {
+    expire()
+    for worker in all { worker.forgetTexts() }
   }
 
   private func finishHold() {
@@ -534,6 +549,8 @@ import Synchronization
           await Task.yield()
         }
       }
+      // Not awaited: new mail could then miss this pass.
+      Task { await worker.announceSavesAhead() }
       stepped()
       // Not awaited: Try Again resumes only a pass that has ended.
       if !Task.isCancelled { self?.notifications() }
