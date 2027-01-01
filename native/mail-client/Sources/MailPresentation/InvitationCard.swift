@@ -234,12 +234,13 @@ extension MobileScene: InvitationHost {
 #endif
 
 extension InboxConnection {
-  /// The reviewed provider whose mail server the card names.
+  /// The reviewed provider whose mail server sends the response. Incoming mail can use another.
   var reviewedProvider: String? {
-    switch imapHost {
-    case "imap.mail.me.com": "icloud"
-    case "imap.fastmail.com": "fastmail"
-    default: isICloud ? "icloud" : nil
+    switch smtpHost {
+    case "smtp.mail.me.com": "icloud"
+    case "smtp.fastmail.com": "fastmail"
+    case nil: isICloud ? "icloud" : nil
+    default: nil
     }
   }
   /// The provider as the invitation card names it.

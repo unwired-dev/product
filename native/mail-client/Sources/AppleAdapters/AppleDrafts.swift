@@ -48,7 +48,7 @@ extension AppleSession {
   }
 
   public func identity(in scope: MailboxScope) throws -> (
-    address: String, canSend: Bool, previousAliases: [String], imapHost: String?
+    address: String, canSend: Bool, previousAliases: [String], smtpHost: String?
   ) {
     try read {
       let access = try vault.drafts(account: scope.account.id)
@@ -58,7 +58,7 @@ extension AppleSession {
       return (
         address, try access.sender(scope.connection.id.rawValue) != nil,
         try access.previousAliases(scope.connection.id.rawValue),
-        try access.imapHost(scope.connection.id.rawValue)
+        try access.smtpHost(scope.connection.id.rawValue)
       )
     }
   }

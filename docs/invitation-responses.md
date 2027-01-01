@@ -254,8 +254,8 @@ iPad.
   and title, which the Outbox row needs.
 
 On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, **Maybe** and
-**Decline** and names the mail server: **iCloud’s mail server** or **Fastmail’s
-mail server** for a reviewed provider, **The mail server** for any other.
+**Decline** and names the mail server that sends the response: **iCloud’s mail server** or
+**Fastmail’s mail server** for a reviewed provider, **The mail server** for any other.
 
 - While the response waits out the Undo Send Window the card reads **In the
   Outbox** · _Your {choice} response is queued. Undo is available._, with

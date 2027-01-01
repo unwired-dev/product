@@ -443,9 +443,9 @@ extension DraftAccess {
     }.sorted()
   }
 
-  public func imapHost(_ connection: String) throws -> String? {
+  public func smtpHost(_ connection: String) throws -> String? {
     try validate()
-    return try store.saved().connection(connection)?.imap?.host
+    return try store.saved().connection(connection)?.smtp?.host
   }
 
   public func previousAliases(_ connection: String) throws -> [String] {

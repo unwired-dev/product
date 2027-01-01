@@ -690,11 +690,12 @@ func followedInvitationReportsARefusedMailbox() async throws {
   let response = InvitationResponse { spoken.append($0) }
   await response.update(reader: reader, in: scene, choice: .accepted)
   #expect(response.underWay && spoken.count == 1)
-  // The mail server says whose it is, also for an address at the person's own domain.
-  for (host, name) in [
-    ("imap.fastmail.com", "fastmail"), ("imap.mail.me.com", "icloud"), ("imap.b.org", nil),
+  // The server that sends says whose it is, whatever the address.
+  for (address, host, name) in [
+    ("a@b.org", "smtp.fastmail.com", "fastmail"), ("a@b.org", "smtp.mail.me.com", "icloud"),
+    ("a@b.org", "smtp.b.org", nil), ("a@icloud.com", "smtp.b.org", nil),
   ] {
-    let mailbox = InboxConnection(address: "a@b.org", worker: worker, imapHost: host) {}
+    let mailbox = InboxConnection(address: address, worker: worker, smtpHost: host) {}
     #expect(mailbox.reviewedProvider == name)
   }
   let following = Task { await response.follow(reader: reader, in: scene) }
