@@ -386,17 +386,11 @@ public typealias CalendarSignIn =
     return (0..<6).map { days(inWeekOf: self.day($0 * 7, from: first)) }
   }
 
-  /// The place and the short name of the time zone that the days are in, such as Prague · CET.
+  /// The time zone that the days are in.
   var zoneTitle: String {
     // At noon, after any clock change of the day.
     let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date(day)) ?? date(day)
-    let style = Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone)
-    return catalog.text(
-      "calendar.timeZone",
-      values: [
-        "place": noon.formatted(style.timeZone(.exemplarLocation)),
-        "zone": catalog.zoneName(zone, at: noon),
-      ])
+    return catalog.zoneTitle(zone, at: noon)
   }
 
   func format(_ day: CalendarDate, _ style: (Date.FormatStyle) -> Date.FormatStyle) -> String {
@@ -678,9 +672,11 @@ public typealias CalendarSignIn =
         guard refused || failures.contains(connection.id) else { return nil }
         let updated = (updated(connection, on: days)?.date).map(time)
         let missing = incomplete(on: days).contains { $0.id == connection.id }
-        let gap = days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } }
+        let gap =
+          layout == .week
+          ? days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } } : []
         let detail =
-          if let updated, layout == .week, gap.count < days.count, let first = gap.first,
+          if let updated, gap.count < days.count, let first = gap.first,
             self.day(gap.count - 1, from: first) == gap.last
           {
             naming(gap, "calendar.showing", ["time": updated])
@@ -892,6 +888,14 @@ extension InterfaceCatalog {
       date.formatted(Date.FormatStyle(locale: $0, timeZone: zone).timeZone(.specificName(.short)))
     }
     return names.first { !$0.hasPrefix("GMT") } ?? names[0]
+  }
+
+  /// A zone's place and short name, such as Prague · CET. Zones such as GMT have no place.
+  func zoneTitle(_ zone: TimeZone, at date: Date) -> String {
+    let name = zoneName(zone, at: date)
+    guard zone.identifier.contains("/"), !zone.identifier.hasPrefix("Etc/") else { return name }
+    let style = Date.FormatStyle(locale: locale, timeZone: zone).timeZone(.exemplarLocation)
+    return text("calendar.timeZone", values: ["place": date.formatted(style), "zone": name])
   }
 
   /// A time, with its zone's name in an hour that clocks repeat: 2:15 CEST, and then 2:15 CET.

@@ -788,6 +788,8 @@ extension CalendarConnection {
     let plain = times.map { catalog.clock($0, zone: calendar.timeZone) }
     #expect(plain[1...2] == plain[3...4] && Set(distinct).count == 6)
     #expect(zip(distinct, plain).map(==) == [true, false, false, false, false, true])
+    #expect(catalog.zoneTitle(calendar.timeZone, at: times[0]).contains(" · "))
+    #expect(!catalog.zoneTitle(.gmt, at: times[0]).contains(" · "))
     // One that ends as the clocks go back takes up the first pass, which a call at 2:30 is in.
     let first = DayBlock.blocks(
       [event("Deploy", 1.5, 3), event("Call", 2.5, 2.75)], in: day, clock: calendar)
