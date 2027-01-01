@@ -1735,6 +1735,48 @@ func aRemovedDeviceEndsWhileItFinishesARemoval(retries: Bool) async throws {
   #expect(try store.load() == nil)
 }
 
+/// The mailbox is gone here and for the other devices, but the server still holds its registration.
+@Test @MainActor func aRemovalIsNotFinishedWhileTheServerKeepsTheMailbox() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }))
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.gmail)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  fixture.unanswered = "pushRelay:removeGmailConnection"
+  let reviewed = try await session.unsent(connection, for: account)
+  guard
+    case .account(let removed) = try await session.removeMailbox(
+      connection, discarding: reviewed, for: account)
+  else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(removed.mailboxes.isEmpty && removed.mailboxRemovalPending)
+  #expect(try !store.saved().mailboxRemovalPending)
+
+  fixture.unanswered = nil
+  guard case .account(let finished) = try await session.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!finished.mailboxRemovalPending)
+}
+
 /// Trying a removal again can first need a new Product Sign-In, which the server then refuses for good.
 @Test(arguments: [RegistrationError.revoked, .deleted]) @MainActor
 func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async throws {

@@ -165,10 +165,12 @@ This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
 another command waits for it to finish. A mailbox's removal waits for an activation
 too, but [ends its provider requests](../outbox.md) as if offline. A command that
-changes the mailboxes during an activation [starts it again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
+changes the mailboxes during an activation [starts it
+again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
 once the messages being sent have their answers, or after five seconds without them,
-when its [Outbox](../outbox.md) takes over those still to come. The [mobile host](#iphone-and-ipad-interactions)
-and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
+when its [Outbox](../outbox.md) takes over those still to come. The [mobile
+host](#iphone-and-ipad-interactions) and [Mac host](../../apps/apple/macOS/MacSetup.swift) present
+registration.
 
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
 uses the saved registration independently of Inbox workers. Only an empty
@@ -1332,8 +1334,8 @@ Add This Device replaces Sign In. It launches with `-MobileFixture signin`, whic
 opens the `signin` fixture below without another project. With `-MobileFixture password`
 it also enters a new password for a refused IMAP mailbox. The fixture contacts no server and
 always shows a refusal. With `-MobileFixture removal` it checks what **Remove…** asks for a mailbox
-with and without unsent messages, and that **Review Work** opens the Outbox. The fixture removes nothing.
-The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
+with and without unsent messages, and that **Review Work** opens the Outbox. The fixture removes
+nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
 It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
 and the largest text size.
@@ -2187,17 +2189,19 @@ consent actions. **Remove…** [removes a mailbox](../gmail-inbox.md#gmail-mailb
 [SessionCoordinator](../../native/mail-client/Sources/MailEngine/Session/SessionCoordinator.swift)
 discards its Outbox messages, removes it from the vault, then synchronizes when it can. It changes
 nothing when those messages are not the ones that the person was told of, and the app asks again.
-When another device removed the mailbox meanwhile, it discards only the messages the person was told of.
-The write that discards them also saves a `ConfirmedRemoval`, which names the connection and its epoch.
-While it is there, that connection admits no message, and restoration finishes the removal.
-A removal that fails while the app runs deletes it again, because the person is told that the mailbox stays.
-When it cannot be deleted, or restoration cannot finish the removal, `AccountSession.mailboxRemovalPending` is true,
-and **Try Again** or a sign-out finishes it. **Try Again** also renews an expired Product Sign-In.
-While the saved removals cannot be read, `mailboxRemovalsUnread` is true: Settings says that it could
-not check, and sign-out waits, unless the record is damaged, because that never reads again.
-An unsupported Draft beside them does not hide them.
-Before the vault removes the mailbox, it deletes their Outlook drafts, as [Outbox](../outbox.md) says. `mailboxRemovalPending`
-also stays true until the saved mail is deleted and the other devices can learn of the removal.
+When another device removed the mailbox meanwhile, it discards only the messages the person was told
+of. The write that discards them also saves a `ConfirmedRemoval`, which names the connection and its
+epoch. While it is there, that connection admits no message, and restoration finishes the removal.
+A removal that fails while the app runs deletes it again, because the person is told that the
+mailbox stays. When it cannot be deleted, or restoration cannot finish the removal,
+`AccountSession.mailboxRemovalPending` is true, and **Try Again** or a sign-out finishes it. **Try
+Again** also renews an expired Product Sign-In. While the saved removals cannot be read,
+`mailboxRemovalsUnread` is true: Settings says that it could not check, and sign-out waits, unless
+the record is damaged, because that never reads again. An unsupported Draft beside them does not
+hide them. Before the vault removes the mailbox, it deletes their Outlook drafts, as
+[Outbox](../outbox.md) says. `mailboxRemovalPending` also stays true until the saved mail is
+deleted, the other devices can learn of the removal and the server has dropped the mailbox's push
+registration.
 [MailboxRemoval](../../native/mail-client/Sources/MailPresentation/MailboxRemoval.swift)
 holds the question that every device asks. The native picker checks the active Profile, mailbox
 incarnation, primary address, access and prior choice before committing

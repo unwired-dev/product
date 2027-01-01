@@ -156,7 +156,10 @@ import Foundation
           },
         // The first grant creates the list. Removing its last connection persists an empty list.
         lastMailboxRemoved: saved.mailboxes?.isEmpty == true,
-        mailboxRemovalPending: saved.mailboxRemovalPending, setupReason: saved.mailboxSetupReason)
+        // The server can still hold the push registration of a removed mailbox.
+        mailboxRemovalPending: saved.mailboxRemovalPending
+          || saved.pushRouteRemovals?.isEmpty == false,
+        setupReason: saved.mailboxSetupReason)
     )
   }
 

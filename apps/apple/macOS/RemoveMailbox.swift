@@ -142,7 +142,9 @@ extension DesktopWindow {
 
   private func showOutbox(in profile: String, of mail: MacMail) {
     let app = UnwiredMac.shared
-    let target = app.inboxes.first { $0.profile == profile } ?? app.showInbox()
+    // A window with an open question or sheet can show nothing else.
+    let free = app.inboxes.filter { !$0.blocked }
+    let target = free.first { $0.profile == profile } ?? free.first ?? app.make(.inbox)
     target.show()
     Task {
       let covered = target.composer.map { $0.placement(compact: false) != .dock } ?? false

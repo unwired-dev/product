@@ -37,6 +37,8 @@ import Testing
   var onRequest: ((String) -> Void)?
   // The server answers this request that the device was removed, and then none.
   var revokesDuring: String?
+  // This request gets no answer.
+  var unanswered: String?
   // How the server refuses the next Product Sign-In.
   var refusesSignIn: RegistrationError?
   var items = DeviceKeychain.Items.system
@@ -119,6 +121,7 @@ import Testing
       backend.offline = true
       throw RegistrationError.revoked
     }
+    if request.path == unanswered { throw URLError(.timedOut) }
     if product.pending != true { try backend.trusted(product) }
     onRequest?(request.path)
     switch request.path {
@@ -288,6 +291,7 @@ import Testing
           #require(request.identity), product,
           record.payloadIdentifier, record.encryptedPayload, args["expectedUpdatedAt"] as? Double))
     case "productSync:declareMailProfileCapability": value = ["fenced": fenced]
+    case "pushRelay:removeGmailConnection": value = ["hasRemainingGmailConnections": true]
     case "productSync:putEncryptedPayloadsAtomically":
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)
