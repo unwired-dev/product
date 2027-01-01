@@ -16,7 +16,7 @@ import SwiftUI
 public protocol DocumentEditorHost: AnyObject {
   var document: [MessageBlock] { get }
   /// Stores a change. The document stays as it is when it is closed or `change` throws.
-  func edit(_ change: (inout [MessageBlock]) throws -> Void)
+  func edit(_ change: @MainActor (inout [MessageBlock]) throws -> Void)
   /// Whether Undo may put back a document that was replaced as a whole.
   var allowsUndo: Bool { get }
   /// The text view changed. The document does not have the change yet, and can still refuse it.

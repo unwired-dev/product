@@ -23,7 +23,7 @@ final class ComposerDocument: DocumentEditorHost {
 
   var document: [MessageBlock] { model?.draft.body ?? [] }
 
-  func edit(_ change: (inout [MessageBlock]) throws -> Void) {
+  func edit(_ change: @MainActor (inout [MessageBlock]) throws -> Void) {
     model?.edit { try change(&$0.body) }
   }
 

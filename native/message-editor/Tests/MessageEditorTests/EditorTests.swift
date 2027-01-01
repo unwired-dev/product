@@ -21,7 +21,7 @@ import Testing
     editor.mount()
   }
 
-  func edit(_ change: (inout [MessageBlock]) throws -> Void) {
+  func edit(_ change: @MainActor (inout [MessageBlock]) throws -> Void) {
     var next = document
     do {
       try change(&next)
