@@ -114,31 +114,37 @@ extension IMAPState {
         ids.formUnion((try? await old.read(index, from: store))?.map(\.id) ?? [])
       }
     }
-    return ids.subtracting(await listed(ids, files: files, store: store))
+    let listed = await listed(ids, files: files, store: store)
+    return ids.subtracting(listed.named).subtracting(listed.unknown)
   }
 
   /// Those of `ids` that a folder's list or its history names. While a part of a history cannot be
-  /// read, it can name any that did not leave.
+  /// read, `unknown` are the others of its folder that did not leave.
   func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
-    -> Set<String>
+    -> (named: Set<String>, unknown: Set<String>)
   {
-    var found = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
+    var named = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
+    var unknown = Set<String>()
     for pass in history ?? [] {
-      var sought = ids.subtracting(found).filter {
+      var sought = ids.subtracting(named).subtracting(pass.departedIDs).filter {
         $0.hasPrefix("\(pass.uidValidity).") && $0.hasSuffix(".\(pass.folder)")
       }
       var damaged = false
-      for index in pass.segments.indices where !sought.isEmpty {
+      // First the parts in memory: the rows of a part that changed are most likely there.
+      let (new, saved) = pass.segments.indices.reduce(into: ([Int](), [Int]())) {
+        if files[pass.segments[$1].name] != nil { $0.0.append($1) } else { $0.1.append($1) }
+      }
+      for index in new + saved where !sought.isEmpty {
         do {
-          let rows = pass.corrected(try await pass.read(index, from: store, files: files))
-          let named = sought.intersection(rows.filter { $0.left != true }.map(\.id))
-          found.formUnion(named)
-          sought.subtract(named)
+          let rows = try await pass.read(index, from: store, files: files)
+          let found = sought.intersection(rows.filter { $0.left != true }.map(\.id))
+          named.formUnion(found)
+          sought.subtract(found)
         } catch { damaged = true }
       }
-      if damaged { found.formUnion(sought.subtracting(pass.departedIDs)) }
+      if damaged { unknown.formUnion(sought) }
     }
-    return found
+    return (named, unknown)
   }
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }

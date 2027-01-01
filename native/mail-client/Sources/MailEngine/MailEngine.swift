@@ -364,12 +364,13 @@ extension MailboxWorker {
     guard let store = mailbox as? any WritableBodyStore else { return }
     var admission = admission
     do {
-      // An IMAP message never changes, so its copy is saved once. This read already has one of the
-      // connection's slots: waiting for another could hold up two opens forever.
+      // An IMAP message never changes, so its copy is saved once, unless another app read its
+      // headers differently. This read already has one of the connection's slots: waiting for
+      // another could hold up two opens forever.
       if imap != nil, admission != nil,
         let saved = try await CachedBody.read(
           mailbox, id: body.id, readOnly: false),
-        saved.headers != nil, saved.html == body.html, saved.text == body.text,
+        saved.headers == body.headers, saved.html == body.html, saved.text == body.text,
         saved.calendar == body.calendar, saved.attachments == body.attachments
       {
         return

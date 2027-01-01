@@ -907,7 +907,7 @@ public actor MailboxWorker {
     guard row.searchRevision != nil, row.imap != nil, let state = published?.imap,
       let store = mailbox as? any GmailHistoryStore
     else { return true }
-    return await !state.listed([row.message.id], store: store).isEmpty
+    return await !state.listed([row.message.id], store: store).named.isEmpty
   }
 
   /// The saved bodies of the IMAP messages that `left` names go with this commit.

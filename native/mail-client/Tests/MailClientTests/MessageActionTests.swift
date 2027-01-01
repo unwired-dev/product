@@ -3331,7 +3331,7 @@ private let invitationMail = Data(
   \(invitation)
   --b
   Content-Type: application/pdf
-  Content-Disposition: attachment; filename=plan.pdf
+  Content-Disposition: attachment; filename="\(String(repeating: "a", count: 119)) plan"
 
   plan
   --b--
@@ -3444,7 +3444,10 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
     await state([8], [fresh]).left(since: earlier, files: next, store: store)
       == ["7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
   // A part that cannot be read can name any of them.
-  #expect(await state([], [fresh]).left(since: earlier, files: [:], store: store).isEmpty)
+  let unread = state([], [fresh])
+  #expect(await unread.left(since: earlier, files: [:], store: store).isEmpty)
+  // But it is no proof that it does.
+  #expect(await unread.listed(["7.9.INBOX"], store: store).named.isEmpty)
 }
 
 // #4936: nothing would remove the body of a message that only the server's search names.
@@ -3532,6 +3535,14 @@ func aSavedIMAPBodyLeavesWithItsMessage(_ departure: IMAPDeparture) async throws
   try await worker.refresh(allowBackfill: { false })
   let (row, inbox) = try await inboxRow(worker)
   let online = try await worker.presentation(row, in: inbox) { Letters() }
+  // The React Native app can have read the repeated header differently.
+  var copy = try #require(
+    await CachedBody.decode(source.saved[row.message.id], id: row.message.id))
+  copy.headers?.from = "a@example.org"
+  _ = try await source.cache(
+    String(decoding: JSONEncoder().encode(copy), as: UTF8.self), id: row.message.id,
+    preflight: true, protectedIDs: [], revision: source.read().revision)
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
   await source.disconnect()
   let saved = try await worker.presentation(row, in: inbox) { Letters() }
   #expect(!row.message.address.isEmpty)
