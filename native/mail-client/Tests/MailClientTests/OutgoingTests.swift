@@ -98,6 +98,18 @@
     #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
   }
 
+  @Test @MainActor func editingAMessageThatSMTPCannotCarryMarksItsAddress() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: "")))
+    window.vault.uncarried = ["to@example.org"]
+    await outgoing.perform(.edit, on: entry)
+    #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
+    #expect(window.refused == outgoing.drafts && window.opened.isEmpty)
+  }
+
   @Test @MainActor func quarantinedMailboxHidesOnlyItsOwnDraftsAndOutboxEntries() async throws {
     let window = Window()
     defer { window.close() }

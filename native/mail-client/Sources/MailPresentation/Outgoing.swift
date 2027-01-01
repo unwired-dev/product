@@ -214,9 +214,10 @@ import SwiftUI
     do {
       switch action {
       case .edit:
-        open(
-          try await outbox.undo(
-            entry, profile: profile, acknowledgingUnknown: uncertain))
+        let draft = try await outbox.undo(
+          entry, profile: profile, acknowledgingUnknown: uncertain)
+        // The composer marks the address to correct.
+        if let reason = uncarried(entry) { openRefused(draft, reason) } else { open(draft) }
       case .retry:
         let (draft, next) = try await outbox.retry(
           entry, profile: profile, acknowledgingUnknown: uncertain)
@@ -321,13 +322,15 @@ import SwiftUI
     catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
   }
 
+  /// The address that stopped a message before the mail server got it, so the server refused nothing.
+  private func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
+    entry.state == .failed && entry.problem == .refused ? outbox.uncarried(entry.draft) : nil
+  }
+
   /// What its saved state says, whatever the last Undo or check found.
   private func standing(_ entry: OutboxEntry) -> String {
     let entry = outbox.shown(entry)
-    // The mail server never got it, so it refused nothing.
-    if entry.state == .failed, entry.problem == .refused,
-      let uncarried = outbox.uncarried(entry.draft)
-    {
+    if let uncarried = uncarried(entry) {
       return catalog.text(
         "drafts.sendRefused." + (uncarried == .sender ? "sender" : "addresses"))
     }
