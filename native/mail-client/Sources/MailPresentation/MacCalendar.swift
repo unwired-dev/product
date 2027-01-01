@@ -82,17 +82,22 @@
   /// Names the account that is missing from some days, where its height leaves it readable.
   private struct Gap: View {
     let text: String
-    let top: (CGFloat) -> CGFloat
+    let colors: MailColors
+    /// The free place for a height, if there is one.
+    let place: (CGFloat) -> CGFloat?
+    let fallback: CGFloat
     @State private var height: CGFloat = 0
 
     var body: some View {
+      let top = place(height)
       Text(text).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
           height = $0
         }
-        .padding(.horizontal, MailSpacing.l).padding(.top, top(height))
+        .background { if top == nil { colors.content.overlay(colors.quiet).padding(-4) } }
+        .padding(.horizontal, MailSpacing.l).padding(.top, top ?? fallback)
     }
   }
 
@@ -123,7 +128,12 @@
         ScrollView {
           hours(week, opening: opening)
             .padding(.top, 7).padding(.bottom, MailSpacing.s)
-            .background(alignment: .topLeading) { gaps(week, opening: opening) }
+            .background(alignment: .topLeading) {
+              gaps(week) { _ in colors.quiet }
+            }
+            .overlay(alignment: .topLeading) {
+              gaps(week) { missing($0, in: week, opening: opening) }.allowsHitTesting(false)
+            }
         }
         .scrollPosition($position).refreshable { await page.refresh() }
         .onChange(of: week.days, initial: true) { position.scrollTo(y: opening) }
@@ -291,25 +301,39 @@
       .frame(height: 24 * hour, alignment: .top)
     }
 
-    /// The days that are not fully read, each run of them with the account that is missing.
-    private func gaps(_ week: CalendarWeek, opening: CGFloat) -> some View {
+    /// Draws over each run of days that are not fully read.
+    private func gaps(_ week: CalendarWeek, _ content: @escaping ([CalendarDate]) -> some View)
+      -> some View
+    {
       ZStack(alignment: .topLeading) {
         ForEach(page.gaps, id: \.first) { run in
           let first = run.first.flatMap(week.days.firstIndex(of:)) ?? 0
-          colors.quiet
-            .overlay(alignment: .top) {
-              if let missing = page.missing(on: run) {
-                Gap(text: missing) { height in
-                  // Below the events that would cover it, with 4pt around it. The hours begin at 7pt.
-                  let time = week.free(
-                    on: run, from: (opening + 13) / hour * 3_600, for: (height + 8) / hour * 3_600)
-                  return time / 3_600 * hour + 11
-                }
-                .font(small).foregroundStyle(colors.secondary)
-              }
-            }
-            .frame(width: max(0, CGFloat(run.count) * column - 1)).padding(.leading, x(first) + 1)
+          content(run).frame(width: max(0, CGFloat(run.count) * column - 1))
+            .padding(.leading, x(first) + 1)
         }
+      }
+    }
+
+    /// The account that is missing from a run of days, below the events that would cover it, or over
+    /// events that leave no place.
+    @ViewBuilder private func missing(
+      _ run: [CalendarDate], in week: CalendarWeek, opening: CGFloat
+    )
+      -> some View
+    {
+      if let missing = page.missing(on: run) {
+        Gap(
+          text: missing, colors: colors,
+          place: { height in
+            // With 4pt around it. The hours begin at 7pt.
+            week.free(
+              on: run, from: (opening + 13) / hour * 3_600, for: (height + 8) / hour * 3_600
+            ).map { $0 / 3_600 * hour + 11 }
+          },
+          // Clear of the title and time of an event that begins at the opening.
+          fallback: opening + 42
+        )
+        .font(small).foregroundStyle(colors.secondary)
       }
     }
 

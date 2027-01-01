@@ -623,15 +623,15 @@ public typealias CalendarSignIn =
 
   /// Names an account whose events are missing from a run of the week's days, and those days.
   func missing(on run: [CalendarDate]) -> String? {
-    guard
-      let waiting = incomplete(on: run).first(where: {
-        isReading || $0.needsSignIn || failures.contains($0.id)
-      })
-    else { return nil }
+    let accounts = incomplete(on: run)
+    let failed = accounts.filter { $0.needsSignIn || failures.contains($0.id) }
+    // A notice already names the one that failed.
+    let loading =
+      isReading ? accounts.first { account in !failed.contains { $0.id == account.id } } : nil
+    guard let waiting = loading ?? failed.first else { return nil }
     let days = run.filter { day in incomplete(on: [day]).contains { $0.id == waiting.id } }
-    let stopped = waiting.needsSignIn || failures.contains(waiting.id)
     let message = naming(
-      days, stopped ? "calendar.missing" : "calendar.loading",
+      days, loading == nil ? "calendar.missing" : "calendar.loading",
       ["address": catalog.source(waiting.address)])
     let unread = incomplete(on: days).map(\.id)
     let others = sources.contains {
@@ -1064,13 +1064,15 @@ nonisolated struct CalendarWeek {
     return min(8, ((starts.min() ?? .infinity) / 3_600).rounded(.down))
   }
 
-  /// The first time from another that no event on these days takes up for a while, or else that one.
-  func free(on days: [CalendarDate], from: TimeInterval, for length: TimeInterval) -> TimeInterval {
+  /// The first time from another that no event on these days takes up for a while.
+  func free(on days: [CalendarDate], from: TimeInterval, for length: TimeInterval)
+    -> TimeInterval?
+  {
     var time = from
     let blocks = zip(self.days, blocks).filter { days.contains($0.0) }.flatMap(\.1)
     for block in blocks.sorted(by: { $0.start < $1.start })
     where block.start < time + length && block.end > time { time = block.end }
-    return time + length <= 86_400 ? time : from
+    return time + length <= 86_400 ? time : nil
   }
 
   func start(of slot: Slot) -> TimeInterval? {

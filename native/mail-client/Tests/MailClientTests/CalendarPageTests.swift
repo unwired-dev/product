@@ -729,9 +729,9 @@ extension CalendarConnection {
 
   @Test(arguments: [
     // Clocks skip 2:00 to 3:00, and then repeat it.
-    ("2027-03-28", "2027-03-27T23:00:00Z", 23.0), ("2027-10-31", "2027-10-30T22:00:00Z", 25.0),
+    ("2027-03-27T23:00:00Z", 23.0), ("2027-10-30T22:00:00Z", 25.0),
   ])
-  func aWeekKeepsItsHoursWhenClocksChange(day: String, midnight: String, hours: Double) throws {
+  func aWeekKeepsItsHoursWhenClocksChange(midnight: String, hours: Double) throws {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
     let start = try Date(midnight, strategy: .iso8601)
@@ -804,12 +804,44 @@ extension CalendarConnection {
     let week = CalendarWeek(days, calendar: calendar) { day in
       days.firstIndex(of: day).flatMap { events[$0] } ?? []
     }
-    func free(_ run: ClosedRange<Int>) -> Double {
-      week.free(on: Array(days[run]), from: 8.25 * 3_600, for: 3_600) / 3_600
+    func free(_ run: ClosedRange<Int>) -> Double? {
+      week.free(on: Array(days[run]), from: 8.25 * 3_600, for: 3_600).map { $0 / 3_600 }
     }
     #expect(free(0...0) == 12 && free(0...1) == 13 && free(1...2) == 8.25)
-    // A full day has no better place.
-    #expect(free(3...3) == 8.25)
+    #expect(free(3...3) == nil)
+  }
+
+  @Test func aLoadingAccountIsNamedBeforeOneThatFailed() async throws {
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let page = await page(catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    google.state.withLock {
+      $0.connections = [
+        CalendarConnection(
+          id: "grant", profile: "personal", address: "mara@example.invalid",
+          selected: ["mara@example.invalid"], needsSignIn: true),
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: false),
+      ]
+      $0.lists["other"] = [#"{"id":"work","summary":"Work"}"#]
+    }
+    page.layout = .week
+    page.day = page.day(70, from: today)
+    let window = show(page), release = hold()
+    defer {
+      release.finish()
+      window.cancel()
+    }
+    let read = Task { await page.refresh() }
+    try await until { requested == 1 && page.sources.count == 2 && page.isReading }
+    let loading = try #require(page.missing(on: page.shownDays))
+    #expect(loading.hasPrefix("Google · work@example.invalid is still loading for "))
+    release.finish()
+    await read.value
+    try await until { !page.isReading }
+    let missing = try #require(page.missing(on: page.shownDays))
+    #expect(missing.hasPrefix("Google · mara@example.invalid hasn’t loaded for "))
   }
 
   @Test func arrowsReachEveryEventOfTheWeek() throws {

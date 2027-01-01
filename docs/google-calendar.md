@@ -104,8 +104,9 @@ as the window's Profile.
   it. The two passes of a repeated hour share one place, all of which an event from one pass
   into the other takes up. The one-day view counts the hours that really pass instead.
 - **Incomplete weeks:** the days that an account has not read are shaded and name that
-  account, below any event that would cover the name. The events of other calendars stay
-  visible on them. The line below the calendars that says how old the events are leaves out
+  account, below any event that would cover the name, or over events that leave it no place.
+  An account that is loading is named before one that failed, which has a notice. The events of
+  other calendars stay visible on them. The line below the calendars that says how old the events are leaves out
   accounts that could not refresh: they have their own, with the time of what they show.
 - **Keyboard:** Tab reaches the events. Up and Down move through a day, and Left and
   Right to the nearest time on the next day that has an event. Return or Space opens
