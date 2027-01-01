@@ -1802,9 +1802,8 @@ func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) asyn
   #expect(try await outbox.repository.read().document.entries.isEmpty)
 }
 
-// The app ends after the refusal, before any Outbox took over from the one that the removal ended.
-@Test(arguments: [true, false]) @MainActor
-func aLateRefusalOutlivesTheApp(replaced: Bool) async throws {
+// The app ends after the refusal, before the Outbox that took over did anything.
+@Test @MainActor func aLateRefusalOutlivesTheApp() async throws {
   let vault = DeliveryFixture()
   let entry = try await vault.admit(vault.largeGraphDraft())
   let connection = entry.draft.connection
@@ -1823,15 +1822,11 @@ func aLateRefusalOutlivesTheApp(replaced: Bool) async throws {
 
   let remaining = vault.changeMailboxes()
   remaining.time = entry.sendAt
-  let next = replaced ? remaining.reopen() : nil
-  if let next {
-    next.keepAnswers(of: outbox)
-  } else {
-    outbox.live.reopen = { DraftRepository(remaining) }
-  }
+  let next = remaining.reopen()
+  next.keepAnswers(of: outbox)
   answer.finish()
   await sending.value
-  next?.pause()
+  next.pause()
 
   let relaunched = remaining.reopen()
   #expect(

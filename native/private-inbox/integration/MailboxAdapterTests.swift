@@ -1964,6 +1964,78 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   #expect(after.mailboxes.isEmpty && !requests.contains("POST"))
 }
 
+/// Outlook refuses a message after the removal that discarded it. No Outbox took over, so only the
+/// answer can record the draft that Outlook keeps, and never in the account's next registration.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func aLateRefusalIsSavedOnlyForItsOwnDevice(signsInAgain: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    microsoft: microsoft)
+  store.deliveryAllowed = { true }
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.microsoft)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+
+  // Outlook keeps a message of this size as a draft before it sends it.
+  let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  var draft = Draft(connection: connection, from: microsoft.address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  _ = try await outbox.repository.create(draft, profile: "default")
+  let editor = try await outbox.repository.open(id: draft.id, profile: "default")
+  let file = DraftAsset(name: "plan.pdf", type: "application/pdf")
+  draft.attachments = [file]
+  try editor.edit(draft)
+  try await editor.complete(file, bytes: Data(repeating: 42, count: 2_900_000))
+  try await editor.save()
+  let revision = try #require(try await outbox.repository.list(profile: "default").first)
+  let entry = try await outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account), keeping: [file.id])
+  var held: CheckedContinuation<Void, Never>?
+  microsoft.graphReply = { [unowned microsoft] method, url, _ in
+    switch (method, url.lastPathComponent) {
+    case ("GET", _): return (200, Data(#"{"value":[]}"#.utf8))
+    case (_, "attachments"):
+      microsoft.duringGraph = { await withCheckedContinuation { held = $0 } }
+      return (201, Data("{}".utf8))
+    case (_, "send"): return (400, Data())
+    default: return (201, Data(#"{"id":"AAMk-draft="}"#.utf8))
+    }
+  }
+  let sending = Task { await outbox.resume() }
+  while held == nil { await Task.yield() }
+  microsoft.duringGraph = nil
+
+  let reviewed = try await session.unsent(connection, for: account)
+  _ = try await session.removeMailbox(connection, discarding: reviewed, for: account)
+  if signsInAgain {
+    #expect(try await session.signOut() == .signedOut(.signOut))
+    _ = try await session.signIn(.google)
+    _ = try await session.synchronize(.recover(recovery), for: account)
+  }
+  held?.resume()
+  await sending.value
+  let kept = try await DraftRepository(adapter.drafts(account: account)).read().document.abandoned
+  #expect(kept.map(\.messageId) == (signsInAgain ? [] : [entry.messageId]))
+}
+
 /// Another device moved the mailbox to a Profile that this device cannot read, or a known move
 /// starts to count as the mailbox `adopts` the connection it was for. A question that names its
 /// messages must go at once, though restoration still waits for the mail server.
@@ -2299,7 +2371,9 @@ private final class InterruptedKeychain: DeviceKeychain.Store {
   #expect(imap.sessions().flatMap(\.commands).filter { $0.hasPrefix("move ") }.count == 1)
 }
 
-@MainActor private func expireUndoDelay(_ access: any DraftOperations) async throws {
+@MainActor private func expireUndoDelay(
+  _ access: any DraftOperations, keeping files: [String] = []
+) async throws {
   let saved = try await access.read()
   let text = try #require(saved.document)
   var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
@@ -2308,7 +2382,7 @@ private final class InterruptedKeychain: DeviceKeychain.Store {
   fields["outbox"] = rows
   _ = try await access.commit(
     String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
+    expected: saved.revision, keep: files, consuming: nil, closingEmpty: nil)
 }
 
 @Test(arguments: [false, true])

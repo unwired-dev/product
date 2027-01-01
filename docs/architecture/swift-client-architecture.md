@@ -1333,10 +1333,10 @@ iPhone and iPad. It returns from Sign In to Welcome, then signs in and checks th
 Add This Device replaces Sign In. It launches with `-MobileFixture signin`, which
 opens the `signin` fixture below without another project. With `-MobileFixture password`
 it also enters a new password for a refused IMAP mailbox. The fixture contacts no server and
-always shows a refusal. With `-MobileFixture removal` it checks what **Remove…** asks for a mailbox
-with and without unsent messages, and that **Review Work** opens the Outbox. The fixture removes
-nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
-150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
+always shows a refusal. With `-MobileFixture removal` it checks what **Remove…** asks for a
+mailbox with and without unsent messages, and that **Review Work** opens the Outbox. The
+fixture removes nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the
+CPU busy with 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
 It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
 and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
