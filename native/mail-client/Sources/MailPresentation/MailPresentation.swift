@@ -357,7 +357,7 @@ import Observation
   }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
-    canChange && !row.found && row.message.draft != true
+    canChange && !row.found && snapshot?.mayBeDraft(row) == false
       && snapshot?.coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       } == true
@@ -1140,7 +1140,7 @@ import Observation
       endOpening()
       return
     }
-    guard opening.due, !opening.marking, !saving, !row.found, row.message.draft != true,
+    guard opening.due, !opening.marking, !saving, !row.found, snapshot?.mayBeDraft(row) == false,
       snapshot?.coverage.contains(where: {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       }) == true

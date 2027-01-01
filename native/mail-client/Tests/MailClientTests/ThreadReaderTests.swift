@@ -156,23 +156,28 @@
     }
 
     // Years of Microsoft history can take long to read (#4927).
-    @Test func noMailboxWaitsForMicrosoftsHistory() async throws {
+    @MainActor @Test func noMailboxWaitsForMicrosoftsHistory() async throws {
       let account = UUID().uuidString
       let gmail = Gmail(count: 1, account: account)
       let outlook = try Outlook(account: account)
       defer { Task { await outlook.close() } }
+      // The Inbox window is from before the app asked for drafts. Its history knows this one.
+      let unmarked = message("1", at: 1, ["INBOX", "UNREAD"])
+      var draft = unmarked
+      draft.draft = true
       let old = message("2", at: 2, ["INBOX"])
       let state = InboxState(
-        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        messages: [unmarked, message("3", at: 3, ["INBOX", "UNREAD"])],
+        checkpoint: .init(kind: "graph-listing"),
         graphHistory: .init(folders: [
           .init(
             folder: "INBOX",
             history: GmailHistory(
-              current: .init(segments: [.init(name: "inbox", count: 1)], complete: true)))
+              current: .init(segments: [.init(name: "inbox", count: 2)], complete: true)))
         ]))
       _ = try await outlook.commit(
         document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
-        segments: ["inbox": String(decoding: JSONEncoder().encode([old]), as: UTF8.self)],
+        segments: ["inbox": String(decoding: JSONEncoder().encode([draft, old]), as: UTF8.self)],
         keep: ["inbox"])
       let worker = await gmail.worker()
       try await worker.refresh()
@@ -192,9 +197,24 @@
       defer { observing.cancel() }
       await history.entered()
       try await waitUntil { !shown.isEmpty }
-      #expect(Set(shown[0].rows.map(\.id.message)) == ["1", "11"])
+      #expect(Set(shown[0].rows.map(\.id.message)) == ["1", "3", "11"])
+      // Until the history is read, each of its messages could be a draft.
+      for id in ["1", "3"] {
+        let row = try #require(shown[0].rows.first { $0.id.message == id })
+        try await window.select([row.id])
+        for action in [SearchCoordinator.Action.archive, .toggleRead, .trash] {
+          #expect(await !window.offers(action))
+        }
+        #expect(await window.moveTargets().isEmpty)
+        await #expect(throws: MailboxFailure.invalidated) { try await window.readOpened(row.id) }
+      }
       history.open()
-      try await waitUntil { shown.last?.rows.count == 3 }
+      try await waitUntil { shown.last?.rows.count == 4 }
+      for id in ["1", "3"] {
+        let row = try #require(shown.last?.rows.first { $0.id.message == id })
+        try await window.select([row.id])
+        #expect(await window.offers(.toggleRead) == (id == "3"))
+      }
       await window.close()
     }
 

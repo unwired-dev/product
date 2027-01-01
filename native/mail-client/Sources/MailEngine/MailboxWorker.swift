@@ -400,10 +400,11 @@ public actor MailboxWorker {
     try await open(profile: profile, undo: nil)
   }
 
-  func open(profile: String, undo: WindowUndo?) async throws -> Inbox {
+  /// A search opens it `locally`: its first list waits for no server, and its next read asks.
+  func open(profile: String, undo: WindowUndo?, locally: Bool = false) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
     await loadCategories()
-    let (document, state) = try await read(displayOnly: true)
+    let (document, state) = try await read(displayOnly: true, locally: locally)
     try Task.checkCancellation()
     let id = UUID()
     let (stream, continuation) = AsyncStream.makeStream(
@@ -620,18 +621,18 @@ public actor MailboxWorker {
     }
   }
 
-  func validateScan(_ base: MailboxDocument) async throws {
+  func validateScan(_ base: MailboxDocument, locally: Bool = false) async throws {
     // Display-only reads suppress a previous Profile's pending operations.
-    let fresh = try await read(displayOnly: true).0
+    let fresh = try await read(displayOnly: true, locally: locally).0
     guard fresh.revision == base.revision, fresh.cacheOnly == base.cacheOnly else {
       throw MailboxFailure.conflict
     }
   }
 
-  func savedState(_ view: MailboxSelection, in inbox: Inbox) async throws -> (
-    MailboxDocument, InboxState, MailboxProjection.Coverage
-  ) {
-    let (base, state) = try await read(displayOnly: true)
+  func savedState(
+    _ view: MailboxSelection, in inbox: Inbox, locally: Bool = false
+  ) async throws -> (MailboxDocument, InboxState, MailboxProjection.Coverage) {
+    let (base, state) = try await read(displayOnly: true, locally: locally)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
@@ -712,8 +713,8 @@ public actor MailboxWorker {
   }
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
-  func readable() async throws -> (MailboxDocument, InboxState)? {
-    do { return try await readAgain() } catch {
+  func readable(locally: Bool = false) async throws -> (MailboxDocument, InboxState)? {
+    do { return try await readAgain(locally: locally) } catch {
       if error as? MailboxFailure == .deviceRevoked { throw error }
       return nil
     }
@@ -721,11 +722,11 @@ public actor MailboxWorker {
 
   /// Reads the mailbox again whenever a commit overtakes the read, so that another change saved
   /// meanwhile does not fail the caller.
-  func readAgain() async throws -> (MailboxDocument, InboxState) {
+  func readAgain(locally: Bool = false) async throws -> (MailboxDocument, InboxState) {
     var conflicts = 0
     while true {
       let started = latest.revision
-      do { return try await read() } catch MailboxFailure.conflict
+      do { return try await read(locally: locally) } catch MailboxFailure.conflict
         where conflicts < 2 || latest.revision > started
       {
         // Commits such as a provider's replies can overtake the read many times.
@@ -1234,7 +1235,7 @@ public actor MailboxWorker {
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
-    guard let (base, state) = try await readable(), !base.cacheOnly,
+    guard let (base, state) = try await readable(locally: true), !base.cacheOnly,
       let current = undoable[inbox.undo], current.id == undo.id,
       !undoInFlight.contains(undo.id)
     else { return false }
@@ -2548,8 +2549,8 @@ extension MailboxWorker {
 
   /// The found mail that is still in the place where the search found it, at one revision, which
   /// of it has a saved body, and whether the last look was too long ago to follow every change
-  /// since.
-  func list(_ found: Found, in inbox: Inbox) async throws -> (
+  /// since. Without `readingBodies`, `bodies` leaves out what is not known yet.
+  func list(_ found: Found, in inbox: Inbox, readingBodies: Bool = true) async throws -> (
     found: Found, rows: [Row], bodies: [String: Bool], revision: Int, missed: Bool
   ) {
     var found = found
@@ -2564,7 +2565,7 @@ extension MailboxWorker {
     let ids = rows.map(\.message.id)
     if let saved = try await savedBodies(ids) {
       keepTexts(of: saved, among: ids)
-      try await readTexts(ids.filter(saved.contains))
+      if readingBodies { try await readTexts(ids.filter(saved.contains)) }
       for id in ids { bodies[id] = hasBody(id, in: saved) }
     }
     return (

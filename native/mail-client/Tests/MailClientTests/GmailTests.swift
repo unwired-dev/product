@@ -258,10 +258,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func beforeRead(_ action: (@Sendable () async throws(MailboxFailure) -> Void)?) {
     onRead = action
   }
+  /// Runs while Unwired's server says whether this device was removed.
+  private var onDeviceCheck: (@Sendable () async -> Void)?
+  func beforeDeviceCheck(_ action: (@Sendable () async -> Void)?) { onDeviceCheck = action }
   private var unreadable = false
   func failReads(_ value: Bool) { unreadable = value }
   func read() async throws(MailboxFailure) -> MailboxDocument {
     deviceChecks += 1
+    await onDeviceCheck?()
     try await onRead?()
     if unreadable { throw .unavailable }
     return try await saved()

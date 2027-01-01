@@ -193,14 +193,16 @@ public actor SearchCoordinator {
     guard request == token, !closed else { throw MailboxFailure.cancelled }
   }
 
-  private func open(_ worker: MailboxWorker, token: UUID) async throws -> Source {
+  private func open(_ worker: MailboxWorker, locally: Bool = false, token: UUID) async throws
+    -> Source
+  {
     if let source = sources[worker.scope] { return source }
     if sources.isEmpty {
       await Windows.shared.add(self)
       try check(token)
     }
     await latest.follow(worker)
-    let inbox = try await worker.open(profile: profile, undo: latest)
+    let inbox = try await worker.open(profile: profile, undo: latest, locally: locally)
     do { try check(token) } catch { await worker.close(inbox); throw error }
     if let existing = sources[worker.scope] {
       await worker.close(inbox)
@@ -286,15 +288,17 @@ public actor SearchCoordinator {
   }
 
   /// Follows the mailbox's commits, so that a found message opens and shows its latest state.
-  /// Returns false when the mailbox could not be read.
-  private func refreshAnswer(_ scope: MailboxScope, revision: Int?, token: UUID) async throws
-    -> Bool
-  {
+  /// Returns false when the mailbox could not be read. While this search reads the saved bodies, the
+  /// answer does not wait for those of its own matches.
+  private func refreshAnswer(
+    _ scope: MailboxScope, revision: Int?, readingBodies: Bool, token: UUID
+  ) async throws -> Bool {
     guard let answer = answers[scope], let found = answer.found, let source = sources[scope],
       answer.revision < revision ?? 0 || answer.bodiesChanged
     else { return true }
     do {
-      let latest = try await source.worker.list(found, in: source.inbox)
+      let latest = try await source.worker.list(
+        found, in: source.inbox, readingBodies: readingBodies)
       try check(token)
       answers[scope]?.found = latest.found
       answers[scope]?.rows = latest.rows
@@ -660,7 +664,7 @@ public actor SearchCoordinator {
     }
     for row in selected {
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
-        !status.cacheOnly, status.failure == nil, row.message.draft != true
+        !status.cacheOnly, status.failure == nil, !current.mayBeDraft(row)
       else { return nil }
       if action == .archive && !current.canArchive(row) { return nil }
     }
@@ -792,7 +796,7 @@ public actor SearchCoordinator {
   private func moving() -> (MailboxProjection.Row, Source)? {
     guard !changing, !closed, selection.count == 1,
       let row = current.savedRows.first(where: { selection.contains($0.id) }),
-      !row.found, row.message.draft != true,
+      !row.found, !current.mayBeDraft(row),
       row.message.inView("INBOX"),
       let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil, let source = sources[row.id.thread.scope]
@@ -900,7 +904,7 @@ public actor SearchCoordinator {
   /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
   package func readOpened(_ id: MailboxProjection.ID) async throws -> Outcome {
     guard !closed, let row = current.row(id), !row.found, row.message.unread,
-      row.message.draft != true,
+      !current.mayBeDraft(row),
       let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
       !status.cacheOnly, status.failure == nil, let source = sources[id.thread.scope]
     else { throw MailboxFailure.invalidated }
@@ -1000,13 +1004,13 @@ extension SearchCoordinator {
   }
 
   /// Returns false when the mailbox turned out to be locked.
-  private func locate(token: UUID) async throws -> Bool {
+  private func locate(locally: Bool, token: UUID) async throws -> Bool {
     guard let request = holding, let source = sources[request.scope] else { return true }
     for _ in 0...1 {
       try check(token)
       do {
         let row = try await source.worker.located(
-          request.id, thread: request.thread, in: source.inbox)
+          request.id, thread: request.thread, in: source.inbox, locally: locally)
         try check(token)
         guard holding == request else { return true }
         held = row.map { [$0] } ?? []
@@ -1048,9 +1052,9 @@ extension SearchCoordinator {
     var locked = [MailboxScope]()
     for scope in await latest.scopes {
       guard let source = sources[scope] else { continue }
-      do { _ = try await source.worker.savedState(view, in: source.inbox) } catch MailboxFailure
-        .deviceRevoked
-      {
+      do {
+        _ = try await source.worker.savedState(view, in: source.inbox, locally: true)
+      } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch MailboxFailure.locked { locked.append(scope) } catch {}
     }
@@ -1107,9 +1111,9 @@ extension SearchCoordinator {
     let shown = workers.filter { includes($0, in: view) }
     var parts = [MailboxScope: MailboxProjection]()
     for worker in shown {
-      do { sink.yield(.subscribe(try await open(worker, token: token))) } catch MailboxFailure
-        .deviceRevoked
-      {
+      do {
+        sink.yield(.subscribe(try await open(worker, locally: filter != nil, token: token)))
+      } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch {
         parts[worker.scope] = .init(unreadable: await worker.unreadable(error))
@@ -1124,7 +1128,9 @@ extension SearchCoordinator {
         // Reading the saved bodies can take longer than the pause.
         for source in sources.values {
           do {
-            let status = try await source.worker.savedState(view, in: source.inbox).2
+            let status = try await source.worker.savedState(
+              view, in: source.inbox, locally: true
+            ).2
             try check(token)
             ask(query, in: status, due: due, pausing: &group)
           } catch MailboxFailure.deviceRevoked {
@@ -1181,7 +1187,8 @@ extension SearchCoordinator {
             }
             group.addTask { [profile] in
               do {
-                let inbox = try await worker.open(profile: profile)
+                let inbox = try await worker.open(
+                  profile: profile, undo: nil, locally: filter != nil)
                 for await snapshot in inbox.snapshots {
                   if snapshot.coverage.failure == .deviceRevoked {
                     _ = await self.revoke()
@@ -1232,12 +1239,20 @@ extension SearchCoordinator {
           }
           continue
         case .bodies(let scope, let more):
-          if !more { readingBodies.remove(scope) }
+          if !more {
+            readingBodies.remove(scope)
+            if let answer = answers[scope],
+              answer.rows.contains(where: { answer.bodies[$0.message.id] == nil })
+            {
+              answers[scope]?.bodiesChanged = true
+            }
+          }
           reload = [scope]
         case .listed: reload = []
         case .rescan(let scope):
           changed = scope
           answers[scope]?.bodiesChanged = true
+          parts[scope]?.scan?.bodies = nil
           guard !usesSnapshot || holding?.scope == scope else { continue }
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
@@ -1372,11 +1387,15 @@ extension SearchCoordinator {
           // Listing an answer reads the bodies of its matches.
           guard listed else { break }
           for status in parts.values.compactMap(\.coverage.first)
-          where try await !refreshAnswer(status.scope, revision: status.revision, token: token) {
+          where try await !refreshAnswer(
+            status.scope, revision: status.revision,
+            readingBodies: !readingBodies.contains(status.scope), token: token)
+          {
             reload.append(status.scope)
           }
         } while !reload.isEmpty
-        if let changed, holding?.scope == changed, try await !locate(token: token) {
+        if let changed, holding?.scope == changed, try await !locate(locally: !listed, token: token)
+        {
           locked.append(changed)
         }
         let ready = await canUndo()

@@ -420,13 +420,15 @@ extension MailboxWorker {
         target.receives(done.transfer.destination)
       else { return false }
       if imap != nil, !done.restored,
-        try await readable()?.1.imap?.permits(done.trash, original: done.transfer.message) != true
+        try await readable(locally: true)?.1.imap?
+          .permits(done.trash, original: done.transfer.message) != true
       {
         return false
       }
       return await target.trashes(done.transfer.destination.folder)
     }
-    return try await readable()?.1.transfers?.contains { $0.id == id && $0.mark == nil } == true
+    return try await readable(locally: true)?.1.transfers?
+      .contains { $0.id == id && $0.mark == nil } == true
   }
 
   /// Returns the mailboxes that now have a change to send. `report` hears which of them permanently

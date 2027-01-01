@@ -108,7 +108,7 @@ public struct MailboxProjection: Sendable {
     public internal(set) var bodyFailure = false
     /// Whether a search has still to read downloaded history or saved bodies.
     package internal(set) var searchPending = false
-    /// Whether any message can still prove to be a Microsoft draft, which offers fewer commands.
+    /// Whether any message can still prove to be a Microsoft draft, as `mayBeDraft` says.
     var draftsUnknown = false
     public internal(set) var server: Server = .offline
     /// Whether the server can be asked for the matches after those it sent, also when it was asked
@@ -272,6 +272,12 @@ extension MailboxProjection.Coverage {
 }
 
 extension MailboxProjection {
+  /// Whether the message is a draft, or can still prove to be one. Drafts offer fewer commands.
+  package func mayBeDraft(_ row: Row) -> Bool {
+    row.message.draft == true
+      || coverage.contains { $0.scope == row.id.thread.scope && $0.draftsUnknown }
+  }
+
   package func canTrash(_ row: Row) -> Bool { removalSource(row)?.canTrash == true }
   package func canSpam(_ row: Row) -> Bool { removalSource(row)?.canSpam == true }
 
@@ -284,17 +290,16 @@ extension MailboxProjection {
   }
 
   package func canRestore(_ row: Row) -> Bool {
-    guard removed(row) != nil, !row.found, !row.message.isDraft,
+    guard removed(row) != nil, !row.found, !row.message.isDraft, !mayBeDraft(row),
       let status = coverage.first(where: { $0.scope == row.id.thread.scope })
     else { return false }
-    return !status.cacheOnly && status.failure == nil && !status.draftsUnknown && status.canRestore
+    return !status.cacheOnly && status.failure == nil && status.canRestore
   }
 
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, !status.draftsUnknown, !row.found,
-      !row.message.isDraft,
-      !row.message.inView("TRASH"), !row.message.inView("SPAM")
+      !status.cacheOnly, status.failure == nil, !row.found, !row.message.isDraft,
+      !mayBeDraft(row), !row.message.inView("TRASH"), !row.message.inView("SPAM")
     else { return nil }
     if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
     if status.graph && row.message.isLegacySentDraft { return nil }
@@ -498,7 +503,7 @@ extension MailboxProjection {
   }
 
   package func canArchive(_ row: Row) -> Bool {
-    !row.found && row.message.draft != true && row.message.inView("INBOX")
+    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
@@ -506,10 +511,10 @@ extension MailboxProjection {
   /// because Move to Inbox takes it out. Gmail and Microsoft offer only their own labels and
   /// folders, never the Inbox.
   package func destinations(for row: Row) -> [GmailLabel] {
-    guard !row.found, row.message.draft != true,
+    guard !row.found, !mayBeDraft(row),
       row.message.inView("INBOX") || removalSource(row) != nil,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, !status.draftsUnknown
+      !status.cacheOnly, status.failure == nil
     else { return [] }
     if let folder = row.source.imap?.folder {
       return status.destinations.filter { !$0.id.utf8.elementsEqual(folder.utf8) }
@@ -520,10 +525,9 @@ extension MailboxProjection {
   /// Whether the message's own mailbox lets it go to another connection: once copied, it must be
   /// able to go to Trash.
   package func canTransfer(_ row: Row) -> Bool {
-    !row.found && row.message.draft != true && row.message.inView("INBOX")
+    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
       && coverage.contains {
-        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && !$0.draftsUnknown
-          && $0.canTrash
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && $0.canTrash
       }
   }
 

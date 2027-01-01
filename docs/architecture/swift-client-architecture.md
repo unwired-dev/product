@@ -726,30 +726,35 @@ because an entry can also say that the message has no saved body. Never read one
 each separate read asks the server ([#4927](https://github.com/unwired-dev/product/issues/4927)).
 The worker keeps the readable text in memory for the next search until the mailbox locks, the iPhone
 or iPad locks, this device is removed or its runtime retires, as when the person signs out or removes
-the mailbox. A locked Mac screen does not drop it. `RefreshCoordinator.lock` drops it synchronously,
-because iOS can suspend the app right after. The text of a body that the cache no longer holds goes
-with the next search. That of a Microsoft draft is read again after a body was saved, and that of any
-body after the reader saved it again, for example with an alternative that Gmail had not sent before.
+the mailbox. A locked Mac screen does not drop it. An open search of a mailbox that stays can read
+it again. `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app right
+after. The text of a body that the cache no longer holds goes with the next search. That of a
+Microsoft draft is read again after a body was saved, and that of any body after the reader saved it
+again, for example with an alternative that Gmail had not sent before.
 Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
 once half a second passes after the last edit
 ([#4504](https://github.com/unwired-dev/product/issues/4504)). Every mailbox first lists what
 matches by sender, address and subject in its cached views, with the changes that its history has
-recorded. Only a Microsoft mailbox's history knows all its drafts, which offer fewer commands. Until
-it is read, its messages offer no Delete, Spam, Not Spam or move (`Coverage.draftsUnknown`), and a
-search of Pins, which leave drafts out, waits for it. Only then does each search its downloaded
-history, whose matches join newest first, and read its saved bodies, newest first and beside the
-window's updates, so that a server's answer does not wait for them. The lists that follow use the
-same history and the same list of saved bodies again (`SavedScan`), until the mailbox commits a
-change or saves another body. When the saved bodies cannot be listed, the search reads the body of
-every message instead. An answer that comes before the first list waits for it, because `list` reads
-the bodies of the server's matches, unless a search has already read them. A body that could not be
-read is tried again by the next search, or once it is saved again. Two searches of one mailbox read
-bodies in turn, so that neither decrypts what the other has read. A mailbox that locks while its
-bodies are read withdraws, and is searched again once it can be read. What the bodies add waits until
-every mailbox has read its history, and moves no listed match: it joins below the other saved ones,
-in place of the same match from a server, or, once servers' matches show, below them under **Saved on
+recorded. For this list nothing asks Unwired's server whether this device was removed: opening the
+mailboxes, their saved state, the held message and the check of Undo use `readLocally`, which keeps
+the local ownership, protected-data and known-removal checks. The next read of the same search asks.
+Only a Microsoft mailbox's history knows all its drafts, which offer fewer commands. Until it is
+read, each of its messages could be a draft (`MailboxProjection.mayBeDraft`), and a search of Pins,
+which leave drafts out, waits for it. Only then does each search its downloaded history, whose
+matches join newest first, and read its saved bodies, newest first and beside the window's updates,
+so that a server's answer does not wait for them. The lists that follow use the same history and the
+same list of saved bodies again (`SavedScan`), until the mailbox commits a change or its bodies are
+checked again. When the saved bodies cannot be listed, the search reads the body of every message
+instead. An answer that comes before the first list waits for it. `list` reads the bodies of the
+server's matches too, but while the search still reads the saved ones it leaves out those that are
+not known yet, and lists the answer again once they are. A body that could not be read is tried
+again by the next search, or once it is saved again. Two searches of one mailbox read bodies in
+turn, so that neither decrypts what the other has read. A mailbox that locks while its bodies are
+read withdraws, and is searched again once it can be read. What the bodies add waits until every
+mailbox has read its history, and moves no listed match: it joins below the other saved ones, in
+place of the same match from a server, or, once servers' matches show, below them under **Saved on
 this device** (`Row.belowServers`). Once all are read, a server match whose body gets saved, as when
 it is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search
 reading as Searching. Before the first matches, `InboxModel.displayed` stands in for the list, which
