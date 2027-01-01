@@ -231,9 +231,7 @@ struct Recovery: Codable {
       if editors.contains(where: { $0.value?.closed == false && $0.value?.value.id == draft.id }) {
         retryAutosaves()
       }
-      let ended = { [holders] (unsaved: Unsaved) in
-        unsaved.edit.id == draft.id && (unsaved.wasSaved || holders.hasText(unsaved.edit))
-      }
+      let ended = { (unsaved: Unsaved) in unsaved.edit.id == draft.id && self.isKnown(unsaved) }
       refused.removeAll(where: ended)
       unstored.removeAll(where: ended)
       for unsaved in storing where unsaved.edit.id == draft.id {
@@ -470,7 +468,8 @@ struct Recovery: Codable {
       storing += unstored
       unstored = []
       if !holders.unanswered.isEmpty { _ = try? await records() }
-      while let id = storing.first?.edit.id {
+      // Text that its Draft never had goes first, because other text leaves the record that it needs.
+      while let id = (storing.first { !isKnown($0) } ?? storing.first)?.edit.id {
         let texts = storing.filter { $0.edit.id == id }
         if await !store(texts) { refused += texts }
         storing.removeAll { $0.edit.id == id }
@@ -515,7 +514,6 @@ struct Recovery: Codable {
     do { opened = .success(try await read().document) } catch { opened = .failure(error) }
     let saved = (try? opened.get())?.drafts.first { $0.id == texts.first?.edit.id }
     if let saved { holders.learn(saved) }
-    let isKnown = { [holders] (text: Unsaved) in text.wasSaved || holders.hasText(text.edit) }
     let ranked = texts.sorted {
       isKnown($0) == isKnown($1) ? $0.edit.updatedAt < $1.edit.updatedAt : isKnown($0)
     }
@@ -572,6 +570,7 @@ struct Recovery: Codable {
     where !pending.contains(where: { $0.needs(version, token: token) }) {
       holders.claims[token] = nil
       holders.obsolete[token] = version.id
+      resumeAutosaves()
     }
     for (token, id) in holders.obsolete {
       if previous?[id]?.token == token {
@@ -586,17 +585,30 @@ struct Recovery: Codable {
   /// A Draft has one record. Text that the Draft has or had leaves it to text of another window that
   /// the Draft never had.
   private func givesWay(_ unsaved: Unsaved, to record: Recovery?) -> Bool {
-    guard unsaved.wasSaved || holders.hasText(unsaved.edit), let record, let token = record.token
-    else { return false }
-    return !holders.hasText(record.version) && holders.claims[token] == nil
+    guard isKnown(unsaved), let record, let token = record.token else { return false }
+    return !holders.hasText(record.version)
+      && (holders.claims[token] == nil || backsNewText(record.version, token: token))
   }
 
-  /// The same while both windows are open.
+  /// Its Draft has or had this text.
+  private func isKnown(_ unsaved: Unsaved) -> Bool {
+    unsaved.wasSaved || holders.hasText(unsaved.edit)
+  }
+
+  /// A relaunch needs this record of a closed window for text that is not stored yet and that its
+  /// Draft never had.
+  private func backsNewText(_ version: Draft, token: String) -> Bool {
+    (refused + unstored + storing).contains {
+      !isKnown($0) && $0.needs(version, token: token)
+    }
+  }
+
+  /// The same for an open window.
   func givesWay(_ edit: Draft, of editor: DraftSession) -> Bool {
-    holders.hasText(edit)
-      && editors.compactMap(\.value).contains {
-        $0 !== editor && $0.unsaved(in: edit.id).map { !holders.hasText($0) } ?? false
-      }
+    guard holders.hasText(edit) else { return false }
+    return editors.compactMap(\.value).contains {
+      $0 !== editor && $0.unsaved(in: edit.id).map { !holders.hasText($0) } ?? false
+    } || holders.claims.contains { $1.id == edit.id && backsNewText($1, token: $0) }
   }
 
   // Its token is that of the older checkpoint on disk, if any, which the edit replaces.
@@ -781,6 +793,7 @@ struct Recovery: Codable {
         let needs = { (text: Unsaved) in text.needs(version, token: token) }
         if texts.contains(where: needs), !unstored.contains(where: needs) {
           earlier.append((version, token))
+          if previous?[version.id]?.token == token { previous?[version.id] = nil }
         }
       }
     } else {

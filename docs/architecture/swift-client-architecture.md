@@ -2237,7 +2237,8 @@ another window with new text, and writes its own once that window saves, closes,
 or has stored it under its conflict copy. Text that a window undid before it closed is not
 offered, unless its editor held input that it could not report. The older recovery records of
 the closed windows, also those of a Draft that a window moved from, are removed only once the
-last text of these windows is stored. If storing that text fails for another reason than a
+last text of these windows is stored. Until then, text that the original Draft has or had leaves
+such a record alone too. If storing that text fails for another reason than a
 lock or a registration change, it is offered from memory. If the app then ends before a later
 write succeeds, that text is lost and the next launch offers the older record. Signing out drops the text, and text that its Draft already had goes when
 that Draft does.

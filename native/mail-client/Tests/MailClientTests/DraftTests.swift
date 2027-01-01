@@ -1524,8 +1524,55 @@ func aMovedWindowLeavesNoEarlierTextAfterARemoval(_ later: LaterText, unconfirme
   }
   #expect(vault.recovery.keys.map(\.self) == (later == .discarded ? [] : [copy.id]))
   #expect(
+    try await offered(by: replacement)
+      == ([.restored, .discarded].contains(later) ? [] : ["Latest"]))
+  #expect(
     try await offered(by: DraftRepository(vault, automaticSync: false))
       == (later == .discarded ? [] : ["Latest"]))
+}
+
+// The first window moved to its conflict copy, and storage may refuse its text there. A window on the
+// original only shows Bcc, so it leaves the record of the first one until that is not needed. It closes
+// with the first one or opens after the removal.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aMovedWindowKeepsItsRecordDuringARemoval(refused: Bool, closes: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  var new = draft
+  new.subject = "First"
+  try first.edit(new)
+  try await first.checkpoint()
+  repository.follow(draft, to: copy)
+  var bcc = draft
+  bcc.copies = true
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  try second.edit(bcc)
+  if refused { vault.journalFailures = [DraftFailure.unavailable, DraftFailure.unavailable] }
+  let replacement = DraftRepository(vault, automaticSync: false)
+  replacement.autosaveDelay = .seconds(600)
+  let closed = closes ? [second, first] : [first]
+  replacement.adopt(try closed.map { try #require($0.retire()) }, replacing: repository)
+  #expect(await replacement.finishAdopting() == !refused)
+  let opened =
+    closes ? nil : try await replacement.open(id: draft.id, profile: "personal")
+  try opened?.edit(bcc)
+  try await opened?.checkpoint()
+  func recorded(_ draft: Draft) async throws -> [Draft] {
+    try await replacement.recorded([draft.id]).map(\.version)
+  }
+  #expect(try await recorded(draft).map(\.subject) == [refused ? "First" : bcc.subject])
+  #expect(await replacement.finishAdopting())
+  #expect(try await recorded(copy).map(\.subject) == ["First"])
+  // A removal keeps only the new text of two windows that close with it.
+  if opened != nil || !refused { try await waitUntil { try await recorded(draft) == [bcc] } }
+  #expect(opened?.closed != true)
 }
 
 // An input method can hold text that a closing editor cannot report, so the record stays.
@@ -1653,6 +1700,38 @@ func newTextIsRecordedOnceAnotherWindowUndoesItsText(copies: Bool) async throws 
   #expect(retries > 0 && retries < 20)
   #expect(try await repository.vault.recoveries().count == 1)
   #expect(!second.closed)
+}
+
+// Storage keeps refusing the first window's text, for which the second one leaves the record.
+@Test @MainActor func aRefusedWriteIsNotRepeatedWhileAnotherWindowWaits() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  var (new, bcc) = (draft, draft)
+  new.subject = "New"
+  bcc.copies = true
+  try first.edit(new)
+  vault.refuseJournal = true
+  await #expect(throws: DraftFailure.stale) { try await first.checkpoint() }
+  try second.edit(bcc)
+  try await second.checkpoint()
+  #expect(second.gaveWay)
+  var attempts = 0
+  func count() {
+    vault.beforeJournal = {
+      attempts += 1
+      count()
+    }
+  }
+  count()
+  repository.retryAutosaves()
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(attempts == 1)
+  #expect(!first.closed && !second.closed)
 }
 
 // Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the

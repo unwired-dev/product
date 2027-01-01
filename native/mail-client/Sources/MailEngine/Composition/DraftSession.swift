@@ -171,6 +171,9 @@ public struct UnsavedDraft {
   }
 
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
+    let before = needed
+    // Only now, because a write that fails again still needs the record.
+    defer { resumeOthers(after: before) }
     await confirmWrites()
     let differs = !edit.sameContent(as: base)
     gaveWay = differs && repository.givesWay(edit, of: self)
@@ -240,8 +243,6 @@ public struct UnsavedDraft {
   /// Finds out whether storage kept the record of a failed write, so this window can remove it.
   /// While storage cannot be read, the next change asks again.
   private func confirmWrites() async {
-    let before = needed
-    defer { resumeOthers(after: before) }
     guard !unconfirmed.isEmpty,
       let records = try? await repository.recorded(Set(unconfirmed.map(\.id)))
     else { return }
@@ -308,8 +309,6 @@ public struct UnsavedDraft {
   private func clearCheckpoints(keeping current: Draft.ID? = nil, retrying edit: Draft? = nil)
     async throws
   {
-    let before = needed
-    defer { resumeOthers(after: before) }
     // A retry has no new typing. It leaves a record from before a move to the next write when
     // another window shares it or this window has other text by now.
     func isDue(_ version: Draft) -> Bool {
@@ -405,6 +404,8 @@ public struct UnsavedDraft {
   public func save() async throws -> DraftRevision { try await save(.allowAdoption) }
 
   package func save(_ policy: SavePolicy) async throws -> DraftRevision {
+    let before = needed
+    defer { resumeOthers(after: before) }
     try await freeze()
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
@@ -443,6 +444,8 @@ public struct UnsavedDraft {
 
   package func close(_ action: Close) async throws {
     let discarding = action == .discard || action == .empty
+    let before = needed
+    defer { resumeOthers(after: before) }
     try await freeze(discarding: discarding)
     defer { unfreeze() }
     if discarding {
