@@ -302,8 +302,11 @@ extension IMAPReader {
       if let destination = item.action.destination {
         let listing = try await session.listing()
         let resolved = listing.folders.resolving(transport.imapChoices)
+        let listed = listing.folders.contains {
+          $0.selectable && $0.name.utf8.elementsEqual(destination.utf8)
+        }
         destinationValid =
-          listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+          listed
           && !(protectDrafts
             && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {
@@ -316,7 +319,8 @@ extension IMAPReader {
             }
           } ?? true)
         if let copy = item.copied {
-          live = try await holds(copy, in: destination, session)
+          // EXAMINE of a folder that is gone fails like a lost connection, which would be retried.
+          if listed { live = try await holds(copy, in: destination, session) }
           if live != true || !capabilities.contains("UIDPLUS") { destinationValid = false }
         } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) {
           return .refused

@@ -1398,6 +1398,32 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(await store.changes == ["copy", "delete 3"])
 }
 
+// The connection drops once the source is gone, and another client then removes the folder that has
+// the copy. The changes after this one must still be sent.
+@Test func imapGoesOnWhenTheFolderOfACopyIsGone() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let other = try #require(try await worker.folder("Filed", in: inbox).first)
+  _ = try await worker.archive(row, in: inbox)
+  try await worker.organize(.read, other, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.expunge(3, in: "INBOX")
+  await store.removeArchive()
+  await store.beforeRequest { request in
+    // What the Apple adapter reports for a folder that the server does not have.
+    if case .examine("Saved") = request { throw MailboxFailure.unavailable }
+  }
+  try await worker.reconnect()
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.pending?.isEmpty != false && state.relocations?.isEmpty != false)
+  #expect(await store.changes == ["copy", "delete 3", "flag"])
+}
+
 @Test func imapExpungeCanSucceedWithoutRemovingTheSource() async throws {
   let store = IMAPFixture()
   await store.useCopy()
