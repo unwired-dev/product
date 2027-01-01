@@ -23,6 +23,8 @@ package actor WindowUndo {
   private var moved: Move?
   private var change = UUID()
   private var undoing = false
+  /// Whether the person discarded part of the latest change, which then did less than it said.
+  package private(set) var reduced = false
   private var workers = [MailboxScope: MailboxWorker]()
 
   package init() {}
@@ -45,6 +47,7 @@ package actor WindowUndo {
   func begin() -> UUID {
     receipts = [:]
     moved = nil
+    reduced = false
     change = UUID()
     return change
   }
@@ -82,22 +85,23 @@ package actor WindowUndo {
       return try await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
     let asked = receipts
-    for (scope, receipt) in asked
-    where try await !receipt.worker.permits(receipt.undo, in: receipt.inbox) {
-      guard await dropIfEmpty(receipt, of: scope) else { return false }
+    for (scope, receipt) in asked {
+      let permitted = try await receipt.worker.permits(receipt.undo, in: receipt.inbox)
+      if await !dropIfEmpty(receipt, of: scope), !permitted { return false }
     }
     // Another check can drop an empty one meanwhile, but a newer change was not asked about.
     return !receipts.isEmpty && receipts.allSatisfy { asked[$0]?.undo.id == $1.undo.id }
   }
 
   /// A mailbox can find at any time that all its messages were already gone. Undo then belongs to
-  /// the other mailboxes.
+  /// the other mailboxes. One that the person emptied by discarding still reduced the change.
   private func dropIfEmpty(_ receipt: Receipt, of scope: MailboxScope) async -> Bool {
-    guard await receipt.worker.excludesAll(of: receipt.undo, in: receipt.inbox) else {
-      return false
+    let excluded = await receipt.worker.exclusions(of: receipt.undo, in: receipt.inbox)
+    if receipts[scope]?.undo.id == receipt.undo.id {
+      if excluded.discarded { reduced = true }
+      if excluded.all { receipts[scope] = nil }
     }
-    if receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
-    return true
+    return excluded.all
   }
 
   /// `report` hears which mailbox permanently refused it, also once every list has closed.

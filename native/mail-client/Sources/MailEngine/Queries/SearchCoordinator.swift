@@ -1061,8 +1061,12 @@ public actor SearchCoordinator {
     }
     // The automatic read has settled, and this list can be older than its refusal.
     if settling {
+      // A search can close this list meanwhile. What is left then follows on a new one.
+      guard !closed else { return false }
       if observer == nil {
-        try await showAll(pins: Set(batch.left.map(\.pin)))
+        do { try await showAll(pins: Set(batch.left.map(\.pin))) } catch MailboxFailure.cancelled
+          where closed
+        { return false }
       } else {
         await settleActions(in: nil)
       }

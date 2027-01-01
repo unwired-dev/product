@@ -111,6 +111,8 @@ import Observation
     /// How many messages a change of a selection changed, and whether any had been unread.
     fileprivate(set) var selection: (count: Int, unread: Bool)?
     fileprivate(set) var undoable = false
+    /// Whether the person discarded part of it.
+    fileprivate private(set) var reduced = false
     fileprivate var command: Command?
     fileprivate var confirmation: Command?
     @ObservationIgnored private var expiry: Task<Void, Never>?
@@ -152,8 +154,8 @@ import Observation
     func check() async {
       checks += 1
       let check = checks
-      let ready = await undo.offered()
-      if !changing && check == checks && !Task.isCancelled { undoable = ready }
+      let ready = await undo.offered(), less = await undo.reduced
+      if !changing && check == checks && !Task.isCancelled { (undoable, reduced) = (ready, less) }
     }
   }
   private var last = LastChange()
@@ -236,8 +238,9 @@ import Observation
   /// Whether to say that mail moved or left Trash or Spam, or that its star changed. Without an
   /// Undo, the toast leaves on its own.
   var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
-  /// Whether a provider refused part of the last change, which then did less than its toast says.
-  var changeRefused: Bool { last.command?.refused == true }
+  /// Whether a provider refused part of the last change or the person discarded it. The change then
+  /// did less than its toast says.
+  var changeReduced: Bool { last.command?.refused == true || last.reduced }
   func actionRefused() {
     failures.insert(nil)
     notices.refusals += 1

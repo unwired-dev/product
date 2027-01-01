@@ -170,7 +170,16 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
 
   private var cacheOnly = false
   func useCache(_ value: Bool) { cacheOnly = value }
-  func read() -> MailboxDocument {
+  // Runs once, when a read already holds its document.
+  private var onceRead: (@Sendable () async -> Void)?
+  func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
+  func read() async -> MailboxDocument {
+    let document = saved(), action = onceRead
+    onceRead = nil
+    await action?()
+    return document
+  }
+  private func saved() -> MailboxDocument {
     defer { interruptRead = false }
     return MailboxDocument(
       revision: .init(scope: scope, number: revision), document: interruptRead ? nil : document,
@@ -184,7 +193,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       conflictsLeft -= 1
       throw .conflict
     }
-    guard expectedRevision == read().revision else { throw .conflict }
+    guard expectedRevision == saved().revision else { throw .conflict }
     revision += 1
     self.document = document
     // Fail the next read after the rejection is persisted, before the tail drains.

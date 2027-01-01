@@ -69,8 +69,8 @@ private struct Manifest: Decodable {
   }
 
   extension IMAPFixture: MailExportSource {
-    func exportSnapshot() -> (address: String, snapshot: MailboxDocument) {
-      ("me@example.test", read())
+    func exportSnapshot() async -> (address: String, snapshot: MailboxDocument) {
+      ("me@example.test", await read())
     }
     func exportBody(id: String) -> String? { nil }
   }

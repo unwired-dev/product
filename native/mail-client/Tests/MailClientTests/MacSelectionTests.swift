@@ -512,10 +512,19 @@
       await list.close()
     }
 
+    private enum ReadRefusal: CaseIterable {
+      case beforeClaim, duringClaim
+      /// Another window has opened the message again meanwhile, and that read was refused too.
+      case twice
+      /// A search has closed the list, before or while it is read again.
+      case closing, closingLater
+    }
+
     // The list showed the message as read. Its automatic read is then refused before the command
     // asks for it, or while the command claims it.
-    @Test(arguments: [false, true])
-    func markAsReadIncludesAReadRefusedAfterItWasShown(claiming: Bool) async throws {
+    @Test(arguments: ReadRefusal.allCases)
+    private func markAsReadIncludesAReadRefusedAfterItWasShown(_ refusal: ReadRefusal) async throws
+    {
       let gmail = Gmail(count: 2), worker = await gmail.worker()
       try await worker.refresh()
       let list = try SearchCoordinator(
@@ -525,16 +534,31 @@
       let shown = try await list.project(.inboxes), rows = shown.rows
       #expect(rows.map(\.message.unread) == [false, true])
       await gmail.failWrite(GmailReply(status: 400, body: ""))
-      if claiming {
-        await gmail.duringRead { _ = await list.send(opened) }
-      } else {
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      if refusal == .beforeClaim {
         _ = await list.send(opened)
+      } else {
+        await gmail.duringRead {
+          _ = await list.send(opened)
+          if refusal == .twice {
+            await #expect(throws: Never.self) {
+              _ = try await other.project(.inboxes)
+              let again = try await other.readOpened(id)
+              await gmail.failWrite(GmailReply(status: 400, body: ""))
+              _ = await other.send(again)
+            }
+          }
+          if refusal == .closing { await list.close() }
+          if refusal == .closingLater { await gmail.overtakeRead(after: 1) { await list.close() } }
+        }
       }
       let outcome = try await list.apply(.toggleRead, to: rows, reads: shown.reads) { _ in }
       #expect(outcome.changed == 2 && outcome.failures.isEmpty)
       _ = await list.send(outcome)
       for id in ["1", "2"] { #expect(await !gmail.state(id).contains("UNREAD")) }
       await list.close()
+      await other.close()
     }
 
     // The list shows that another device has read the message, which that device marks unread before
@@ -1044,21 +1068,39 @@
       let imap = MailboxWorker(mailbox: store, profile: "personal")
       let workers = [await gmail.worker(), imap]
       for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let model = InboxModel(workers: workers)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { Set(model.selectable.map(\.thread.scope)).count == 2 }
+      model.runSelecting(.selectAll)
+      model.changeSelection(.archive)
+      try await waitUntil { !model.saving && model.blockedChanges.count == 1 }
+      #expect(!model.changeReduced)
+      model.recover(try #require(model.blockedChanges.first), .discard)
+      try await waitUntil { model.canUndo && model.changeReduced }
+      model.restore()
+      try await waitUntil {
+        await gmail.state("1").contains("INBOX") && !model.saving && model.snapshot?.pending == 0
+      }
+      #expect(await store.changes == ["move"])
+    }
+
+    @Test func aMoveDiscardedDuringTheUndoCheckStillReducesTheChange() async throws {
+      let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
+      let imap = MailboxWorker(mailbox: store, profile: "personal")
+      let workers = [await gmail.worker(), imap], undo = WindowUndo()
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
       let list = try SearchCoordinator(
-        account: gmail.scope.account, profile: "personal", workers: workers)
-      let rows = try await list.project(.inboxes).rows
-      #expect(Set(rows.map(\.id.thread.scope)).count == 2)
-      let outcome = try await list.apply(.archive, to: rows) { _ in }
-      #expect(outcome.changed == rows.count)
+        account: gmail.scope.account, profile: "personal", workers: workers, peers: [], undo: undo)
+      let outcome = try await list.apply(.archive, to: try await list.project(.inboxes).rows) { _ in
+      }
       #expect(await list.send(outcome) == [store.scope: .unavailable])
       let change = try #require(await imap.savedCoverage().changes.first)
-      try await imap.recover(change.token, .discard)
-      #expect(await list.canUndo())
-      let undone = try await list.undo()
-      #expect(undone.changed == 1 && undone.failures.isEmpty)
-      _ = await list.send(undone)
-      #expect(await gmail.state("1").contains("INBOX"))
-      #expect(await store.changes == ["move"])
+      await store.duringRead {
+        await #expect(throws: Never.self) { try await imap.recover(change.token, .discard) }
+      }
+      #expect(await undo.offered())
+      #expect(await undo.reduced)
       await list.close()
     }
 
