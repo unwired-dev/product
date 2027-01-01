@@ -4521,10 +4521,13 @@ func aForwardedInvitationIsOfferedUntilANewerOneIsAnswered() async throws {
   let calendar = InvitationCalendar(
     ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
   let response = InvitationResponse { _ in }, addition = InvitationAddition { _ in }
-  let reading = Task { await response.refresh(reader: reader, in: scene) }
   let following = Task {
     await addition.follow(reader, in: calendar, for: scene, after: response)
   }
+  // Reading the answers beside the status would load the same message from the mail server twice.
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(addition.state == nil)
+  let reading = Task { await response.refresh(reader: reader, in: scene) }
   defer { for task in [observing, reading, following] { task.cancel() } }
   try await waitUntil { addition.state == .place(.nowhere) }
   let answer = """

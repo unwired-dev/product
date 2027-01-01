@@ -58,13 +58,13 @@ extension EnvironmentValues {
   }
 
   /// Reads after each read of the card's status: what was answered decides whether this version
-  /// can be added.
+  /// can be added. Both can ask the mail server for the same message, and the first read keeps it.
   func follow(
     _ reader: MessageReader, in calendar: InvitationCalendar?, for host: any InvitationHost,
     after response: InvitationResponse
   ) async {
     guard let calendar else { return }
-    for await _ in Observations({ response.reads }) {
+    for await reads in Observations({ response.reads }) where reads > 0 {
       await refresh(reader, in: calendar, for: host)
     }
   }
