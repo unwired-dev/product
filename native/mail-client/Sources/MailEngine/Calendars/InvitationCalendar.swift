@@ -86,7 +86,8 @@ public actor InvitationCalendar {
   }
 
   /// Adds the invitation once, also when another window, mailbox or copy has added it since the
-  /// person was asked. Adds nothing when `check` throws, which runs just before the event is saved.
+  /// person was asked. Adds nothing when `check` throws, which runs again just before the event is
+  /// saved.
   public func add(
     _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID,
     check: @escaping @Sendable () async throws -> Void = {}
@@ -167,6 +168,8 @@ public actor InvitationCalendar {
         guard found == told, earlier == Self.shared(records, by: invitation) else {
           throw Changed(found: found)
         }
+        // Again, for an answer that was given meanwhile. The first check did the slow reads.
+        try await check()
         try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
         return revision

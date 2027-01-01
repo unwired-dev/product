@@ -4405,16 +4405,19 @@ func aSeriesThatKeptAMeetingIsNotSaidToLackIt() async throws {
   #expect(await device.events.count == 1)
 }
 
-/// Waits before one of its writes. Before the second one, an addition cannot tell this from the end
-/// of the app.
+/// Waits before one of its writes, or before the read that follows it. Before the second write, an
+/// addition cannot tell this from the end of the app.
 private actor EndingInvitationEvents: InvitationEventStore {
   let saved = ScenarioInvitationEvents()
   private let last: Int
+  private let reading: Bool
   private(set) var writes = 0
   private var ended = false
   private var ending: CheckedContinuation<Void, Never>?
 
-  init(at last: Int = 2) { self.last = last }
+  init(at last: Int = 2, reading: Bool = false) { (self.last, self.reading) = (last, reading) }
+
+  var waits: Bool { ending != nil }
 
   func end() {
     ended = true
@@ -4423,14 +4426,15 @@ private actor EndingInvitationEvents: InvitationEventStore {
   }
 
   func invitationEvents(beside mailbox: MailboxScope) async -> [String: StoredPreferences] {
-    await saved.invitationEvents(beside: mailbox)
+    if reading, writes == last, !ended { await withCheckedContinuation { ending = $0 } }
+    return await saved.invitationEvents(beside: mailbox)
   }
 
   func saveInvitationEvents(
     _ document: String, of id: String, beside mailbox: MailboxScope, expected: Int
   ) async throws -> Int {
     writes += 1
-    if writes == last, !ended { await withCheckedContinuation { ending = $0 } }
+    if !reading, writes == last, !ended { await withCheckedContinuation { ending = $0 } }
     return try await saved.saveInvitationEvents(
       document, of: id, beside: mailbox, expected: expected)
   }
@@ -4686,18 +4690,19 @@ func anOlderInvitationIsNotAdded(answer: String) async throws {
   #expect(addition.state == (readable ? .older : .failed(.unfinished)))
 }
 
-/// The addition can wait for the calendar or the mailbox after it was checked.
-@Test(.hangLimit) @MainActor
-func anAnswerDuringTheAdditionStopsIt() async throws {
+/// The addition can wait for the calendar or the mailbox after it was checked, also for the last
+/// read of what was added.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anAnswerDuringTheAdditionStopsIt(reading: Bool) async throws {
   let (reader, scene, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let device = ScenarioDeviceCalendars(.allowed)
-  let store = EndingInvitationEvents(at: 1)
+  let store = EndingInvitationEvents(at: 1, reading: reading)
   let calendar = InvitationCalendar(device, store: store)
   let addition = InvitationAddition { _ in }
   await addition.begin(reader, in: calendar, for: scene)
   let adding = Task { await addition.add(reader, in: calendar, for: scene) }
-  try await waitUntil { await store.writes == 1 }
+  try await waitUntil { await store.waits }
   await letters.answered(
     """
     {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
