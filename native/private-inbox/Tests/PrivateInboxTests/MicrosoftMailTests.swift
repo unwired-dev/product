@@ -671,6 +671,15 @@ extension PrivateInboxTests {
     #expect(range.value(forHTTPHeaderField: "Authorization") == nil)
     #expect(range.value(forHTTPHeaderField: "Content-Range") == "bytes 0-2/3")
     #expect(range.value(forHTTPHeaderField: "Content-Type") == "application/octet-stream")
+    // A range whose mailbox lost its access meanwhile never starts.
+    let started = ControlledMicrosoftHTTP.probe.requests().count
+    await #expect(throws: RegistrationError.unavailable) {
+      try await GmailTransport.$submissionAllowed.withValue({ false }) {
+        _ = try await provider.upload(
+          url: #require(URL(string: uploadURL)), body: Data([1, 2, 3]), range: "bytes 0-2/3")
+      }
+    }
+    #expect(ControlledMicrosoftHTTP.probe.requests().count == started)
     let graph = ControlledMicrosoftHTTP.probe.requests().filter {
       $0.url?.host == "graph.microsoft.com" && $0.httpMethod == "GET"
     }

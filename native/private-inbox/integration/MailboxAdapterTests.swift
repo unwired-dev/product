@@ -2137,7 +2137,7 @@ func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async t
   var held: CheckedContinuation<Void, Never>?
   fixture.apple.duringState = { await withCheckedContinuation { held = $0 } }
   let restoration = Task { try await session.restore() }
-  while held == nil { await Task.yield() }
+  try await waitUntil { held != nil }
   await session.interruptingProviders { _ = await restoration.result }
   held?.resume()
   guard case .account = try await restoration.value else {
@@ -2170,7 +2170,7 @@ func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async t
     }
   }
   var others = [occupy()]
-  while held.isEmpty { await Task.yield() }
+  try await waitUntil { !held.isEmpty }
   fixture.onRequest = { _ in if others.count == 1 { others.append(occupy()) } }
 
   let session = SessionCoordinator(adapter)
@@ -2343,7 +2343,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
       await delivery.prepare(
         message, messageId: "m1.b1@example.invalid", files: [], from: sender)
     } : nil
-  while preparing, held == nil { await Task.yield() }
+  try await waitUntil { !preparing || held != nil }
 
   let reviewed = try await session.unsent(connection, for: account)
   guard
@@ -2363,7 +2363,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   held?.resume()
   microsoft.duringGraph = nil
   _ = await upload?.value
-  while requests.isEmpty { await Task.yield() }
+  try await waitUntil { !requests.isEmpty }
   // The late answer starts no other request and brings nothing back.
   try await Task.sleep(for: .milliseconds(50))
   #expect(requests == ["GET"])
@@ -2409,7 +2409,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   var renewal: CheckedContinuation<Void, Never>?
   microsoft.beforeRefresh = { await withCheckedContinuation { renewal = $0 } }
   let pass = Task { await outbox.resume() }
-  while renewal == nil { await Task.yield() }
+  try await waitUntil { renewal != nil }
   #expect(try await repository.read().document.entries.map(\.state) == [.sending])
 
   // Outlook does not answer about the draft of another message.
@@ -2434,7 +2434,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   let removal = Task {
     try await session.removeMailbox(connection, discarding: reviewed, for: account)
   }
-  while held == nil { await Task.yield() }
+  try await waitUntil { held != nil }
   microsoft.duringGraph = nil
   // The mailbox is still connected, so only the discard can stop the message.
   #expect(try adapter.localMailboxes().connections.map(\.id) == [connection])
@@ -2510,7 +2510,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
     }
   }
   let sending = Task { await outbox.resume() }
-  while held == nil { await Task.yield() }
+  try await waitUntil { held != nil }
   microsoft.duringGraph = nil
 
   let reviewed = try await session.unsent(connection, for: account)
@@ -2590,7 +2590,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
     if (try? adapter.assignedProfile(local.id)) == nil { hidden = true }
   }
   let restoration = Task { try await session.restore() }
-  while held == nil { await Task.yield() }
+  try await waitUntil { held != nil }
   #expect(hidden)
   held?.resume()
   _ = try await restoration.value
@@ -2621,7 +2621,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   }
   if outgoing { smtp.duringVerify = hold } else { imap.duringVerify = hold }
   let adding = Task { try await session.connectIMAP(syntheticLogin("sam"), for: account) }
-  while held == nil { await Task.yield() }
+  try await waitUntil { held != nil }
 
   let reviewed = try await session.unsent(connections[0], for: account)
   await #expect(throws: SessionFailure.offline) { try await adding.value }
@@ -2656,7 +2656,7 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
     await withCheckedContinuation { held.append($0) }
   }
   let launch = Task { try await session.restore() }
-  while held.isEmpty { await Task.yield() }
+  try await waitUntil { !held.isEmpty }
   func named(_ name: String) throws -> MailboxScope.Connection.ID {
     try #require(
       try connections.first { try adapter.mailboxAddress($0) == name + "@example.invalid" })
@@ -2677,7 +2677,7 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
   #expect(try Set(opens()) == others)
   let asked = held.count
   let next = Task { try await session.restore(resuming: true) }
-  while held.count == asked { await Task.yield() }
+  try await waitUntil { held.count != asked }
   #expect(try Set(opens()) == others)
   let mailbox = try adapter.mailbox(account: account, connection: healthy, profile: "default")
   _ = try await mailbox.read()
@@ -2699,7 +2699,7 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
   _ = try await runtime.outbox.admit(revision, profile: "default")
   try await expireUndoDelay(adapter.drafts(account: account))
   let sending = Task { await runtime.resumeDelivery(foreground: true) }
-  while held.count == asked + 1 { await Task.yield() }
+  try await waitUntil { held.count != asked + 1 }
   _ = try await mailbox.read()
   #expect(held.count == asked + 2)
   for answer in held { answer.resume() }
@@ -2784,7 +2784,7 @@ enum ServerWait: CaseIterable { case verifying, connecting, submitting, filing }
   case .filing: imap.duringAppend = hold
   }
   let pass = Task { await outbox.resume() }
-  while held == nil { await Task.yield() }
+  try await waitUntil { held != nil }
 
   let reviewed = try await session.unsent(connection, for: account)
   let outcome: UnsentMail.Outcome =

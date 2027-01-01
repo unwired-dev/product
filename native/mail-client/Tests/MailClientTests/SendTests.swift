@@ -1721,6 +1721,9 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(here.reviewable && here.messages.count == 1)
   let moved = try await request(from: "work")
   #expect(!moved.reviewable && moved.messages == here.messages)
+  // Its subject belongs to the other Profile.
+  #expect(here.messages.allSatisfy { $0.subject != nil })
+  #expect(moved.messages.allSatisfy { $0.subject == nil })
   #expect(try await repository.outbox().list(profile: "personal").isEmpty)
 }
 
@@ -1807,6 +1810,45 @@ func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) asyn
   #expect(vault.discards == (refused ? [try #require(entry.messageId)] : []))
   #expect(try await outbox.repository.read().document.abandoned.isEmpty)
   #expect(try await outbox.repository.read().document.entries.isEmpty)
+}
+
+// What the answer reads is from before the removal, whose write waits or starts over meanwhile.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aRefusalDuringTheRemovalsWriteStillDeletesTheOutlookDraft(startsOver: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = .unavailable
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  let outbox = vault.reopen()
+  let sending = Task { await outbox.resume() }
+  try await waitUntil { !vault.sentDrafts.isEmpty }
+
+  let (removals, removed) = AsyncStream.makeStream(of: Void.self)
+  let refuse = {
+    vault.beforeRead = { for await _ in removals {} }
+    answer.finish()
+    try await waitUntil { vault.beforeRead == nil }
+  }
+  vault.beforeCommit = {
+    guard startsOver else { return try await refuse() }
+    vault.revision += 1
+    vault.beforeRead = refuse
+  }
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+    outbox.stopSubmitting(from: connection)
+  }
+  removed.finish()
+  await sending.value
+  await outbox.resume()
+  outbox.pause()
+  #expect(vault.discards == [try #require(entry.messageId)])
+  let document = try await outbox.repository.read().document
+  #expect(try document.abandoned.isEmpty && document.entries.isEmpty)
 }
 
 // The app ends after the refusal, before the Outbox that took over did anything.
@@ -1902,6 +1944,9 @@ func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) asyn
     reviewable: false)
   #expect(counted.message.contains("1 send with an unknown outcome. It may have been sent."))
   #expect(counted.message.contains("1 message that was sent but may be missing from Sent.\n"))
+  let withheld = removal([sent, .init(id: "3", subject: nil, outcome: .uncertain)])
+  #expect(withheld.message.contains("missing from Sent: “Plan”"))
+  #expect(withheld.message.contains("1 send with an unknown outcome. It may have been sent."))
 
   #expect(plain.failure(DraftFailure.stale) == nil)
   // Only this device's own connection is known.

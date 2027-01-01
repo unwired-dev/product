@@ -762,28 +762,37 @@ import MailDomain
         .init(
           id: entry.id, connection: mailbox.connection, address: mailbox.address,
           messageId: messageId))
-      try? await keepUnsent()
     }
-    try await record(answer, for: sending, permitted: permitted)
+    // First, as a removal whose write is not finished reads the answer from it.
+    do { try await record(answer, for: sending, permitted: permitted) } catch {
+      try? await keepUnsent()
+      throw error
+    }
+    try? await keepUnsent()
   }
 
   private func keepUnsent() async throws {
     let unsent = live.unsent
     guard !unsent.isEmpty else { return }
-    func keep(in document: inout DraftDocument) throws {
+    // Returns those whose message still looks sent. The removal's write can yet discard it.
+    func keep(in document: inout DraftDocument) throws -> [DeliveryCleanup] {
       let entries = try document.entries
       for intent in unsent where !entries.contains(where: { $0.id == intent.id }) {
         try document.setCleanup(intent, for: intent.id)
       }
+      return unsent.filter { intent in
+        entries.contains { $0.id == intent.id && [.sending, .unknown].contains($0.state) }
+      }
     }
-    do { _ = try await repository.update(keep) } catch {
+    let open: [DeliveryCleanup]
+    do { (_, open) = try await repository.update(keep) } catch {
       // The app can end before the next Outbox starts, and nothing else knows of these drafts.
       guard !isCurrent else { throw error }
       let latest = live.latest.flatMap { $0.isCurrent ? $0.repository : nil }
       guard let current = try latest ?? live.reopen?() else { throw error }
-      _ = try await current.update(keep)
+      (_, open) = try await current.update(keep)
     }
-    live.unsent.removeAll(where: unsent.contains)
+    live.unsent.removeAll { unsent.contains($0) && !open.contains($0) }
   }
 
   private func file(_ entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {

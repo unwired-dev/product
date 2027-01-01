@@ -1991,7 +1991,7 @@ private let sender = Draft.Sender(
       try await repository.recovered(profile: "personal").map(\.subject) == ["Checkpointed"])
   }
 
-  @Test @MainActor func retiredEditorsOfferTheNewestEditOrTheLastCheckpoint() async throws {
+  @Test @MainActor func retiredEditorsOfferTheNewestEdit() async throws {
     let vault = DraftFixture()
     let model = try await openComposer(vault)
     let repository = model.session.repository
@@ -2008,10 +2008,10 @@ private let sender = Draft.Sender(
     let restored = try await repository.open(
       id: model.draft.id, profile: "personal", restoring: true)
     var next = restored.value
-    next.subject = "Too late"
+    next.subject = "Not stored"
     vault.refuseJournal = true
     repository.adopt([try #require(restored.retire(next))])
-    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Newest"])
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Not stored"])
   }
 
   @Test @MainActor func undoRetiresCheckpointWhileUnchangedPeerStaysOpen() async throws {

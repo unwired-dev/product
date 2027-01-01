@@ -49,7 +49,11 @@ struct Recovery: Codable {
   private var adopting: Task<Void, Never>?
   // Edits that a changed or locked registration kept out of the journal.
   // Their sessions still hold the attachments.
-  private var refused = [(edit: Draft, base: Draft, session: DraftSession)]()
+  private var refused = [Unsaved]()
+  // Edits that storage did not take, for example because it is full. They are offered like the
+  // journaled ones, from memory, until a later write stores them.
+  private var unstored = [Unsaved]()
+  private typealias Unsaved = (edit: Draft, base: Draft, session: DraftSession)
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
   private var isReplaced = false
   private var editors = [WeakEditor]()
@@ -183,7 +187,14 @@ struct Recovery: Codable {
     let messages = try document.unsent(of: connection)
     do {
       let listed = try self.listed(entries, in: vault.profile(connection))
-      return UnsentMail(messages, reviewable: !listed.isEmpty)
+      var unsent = UnsentMail(messages, reviewable: !listed.isEmpty)
+      // An unsubscribe request made before the mailbox changed Profile is the other Profile's.
+      for entry in entries where !listed.contains(entry) {
+        for index in unsent.messages.indices where unsent.messages[index] == .init(entry) {
+          unsent.messages[index].subject = nil
+        }
+      }
+      return unsent
     } catch DraftFailure.stale {
       // No Profile lists the messages of a quarantined mailbox, so the question only counts them.
       var unsent = UnsentMail(messages)
@@ -206,10 +217,11 @@ struct Recovery: Codable {
     adopting = Task {
       await prior?.value
       await earlier?.value
-      var edits = refused
+      var edits = refused + unstored
       if let replaced {
-        edits += replaced.refused
+        edits += replaced.refused + replaced.unstored
         replaced.refused = []
+        replaced.unstored = []
       }
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
@@ -225,20 +237,34 @@ struct Recovery: Codable {
       let newest = Dictionary(edits.map { ($0.edit.id, $0) }) {
         $1.edit.updatedAt < $0.edit.updatedAt ? $0 : $1
       }.values
-      var ids = Set<Draft.ID>()
-      for (edit, base, _) in newest where await !adopt(edit, base: base) { ids.insert(edit.id) }
-      refused = newest.filter { ids.contains($0.edit.id) }
+      var refused = [Unsaved]()
+      unstored = []
+      for edit in newest where await !adopt(edit) { refused.append(edit) }
+      self.refused = refused
     }
   }
 
-  /// Waits until the adopted edits are saved. False when the registration refused any of them.
+  /// Waits until the adopted edits are saved. False when any of them is only in memory.
   public func finishAdopting() async -> Bool {
-    await adopting?.value
-    return refused.isEmpty
+    await latestAdoption()
+    if !unstored.isEmpty, !isReplaced {
+      adopt([])
+      await latestAdoption()
+    }
+    return refused.isEmpty && unstored.isEmpty
+  }
+
+  // Another mailbox change can adopt more edits while this waits.
+  private func latestAdoption() async {
+    while let task = adopting {
+      await task.value
+      if adopting == task { adopting = nil }
+    }
   }
 
   // False when the registration refused the edit.
-  private func adopt(_ edit: Draft, base: Draft) async -> Bool {
+  private func adopt(_ unsaved: Unsaved) async -> Bool {
+    let (edit, base, _) = unsaved
     do {
       try await readRecovery()
       let token = try await record(edit, base: base)
@@ -251,11 +277,20 @@ struct Recovery: Codable {
         return false
       }
       await offerCheckpoint(of: base.id)
+      unstored.append(unsaved)
+      offer(unsaved)
     }
     return true
   }
 
-  // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.
+  // Its token is that of the older checkpoint on disk, if any, which the edit replaces.
+  private func offer(_ unsaved: Unsaved) {
+    let id = unsaved.edit.id
+    let token = previous?[id]?.token ?? UUID().uuidString
+    previous?[id] = Recovery(version: unsaved.edit, base: unsaved.base, token: token)
+  }
+
+  // A Discard that did not finish leaves the editor's last checkpoint on disk. Offer that.
   private func offerCheckpoint(of id: Draft.ID) async {
     if let records = try? await records() { previous?[id] = records[id] }
   }
@@ -269,10 +304,7 @@ struct Recovery: Codable {
   private func loadRecovery() async throws {
     var retried = false
     repeat {
-      while let task = adopting {
-        await task.value
-        if adopting == task { adopting = nil }
-      }
+      await latestAdoption()
       // Unlocking the device keeps this repository. Journal the edits before anyone answers for
       // their older checkpoints.
       if !refused.isEmpty {
@@ -288,7 +320,9 @@ struct Recovery: Codable {
   private func readRecovery() async throws {
     guard previous == nil else { return }
     let records = try await records()
-    if previous == nil { previous = records }
+    guard previous == nil else { return }
+    previous = records
+    unstored.forEach(offer)
   }
 
   private func records() async throws -> [Draft.ID: Recovery] {
@@ -315,10 +349,10 @@ struct Recovery: Codable {
   // A peer tombstone can commit before an editor checkpoints under its new
   // identity. Keep the acknowledged edit recoverable against its original
   // base. Saving it preserves a conflict instead of resurrecting the deletion.
-  private func recoveryBase(_ record: Recovery, in document: DraftDocument, profile: String)
-    -> Draft?
+  private func recoverable(_ record: Recovery, in document: DraftDocument, profile: String)
+    -> (version: Draft, base: Draft)?
   {
-    guard (try? vault.profile(record.version.connection)) == profile else { return nil }
+    guard let owner = try? vault.profile(record.version.connection) else { return nil }
     let id = record.version.id
     let stored = document.drafts.first { $0.id == id }
     if let stored {
@@ -335,17 +369,20 @@ struct Recovery: Codable {
     guard let base = record.base ?? stored, (try? vault.profile(base.connection)) == profile else {
       return nil
     }
-    return base
+    var version = record.version
+    // The unsaved sender was removed or moved to another Profile. The edit stays with its Draft.
+    if owner != profile {
+      version.connection = base.connection
+      version.from = base.from
+    }
+    return (version, base)
   }
 
   public func recovered(profile: String) async throws -> [Draft] {
     try await loadRecovery()
     let document = try await read().document
     return previous?.keys.compactMap { id in
-      guard let record = recovery(of: id),
-        recoveryBase(record, in: document, profile: profile) != nil
-      else { return nil }
-      return record.version
+      recovery(of: id).flatMap { recoverable($0, in: document, profile: profile)?.version }
     } ?? []
   }
 
@@ -367,12 +404,12 @@ struct Recovery: Codable {
     var token: String?
     if restoring {
       guard let recovery = recovery(of: id),
-        let original = recoveryBase(recovery, in: document, profile: profile)
+        let found = recoverable(recovery, in: document, profile: profile)
       else { throw DraftFailure.stale }
-      base = original
-      value = recovery.version
+      (value, base) = found
       token = recovery.token
       previous?[id] = nil
+      unstored.removeAll { $0.edit.id == id }
     } else {
       guard let stored = document.drafts.first(where: { $0.id == id }),
         try vault.profile(stored.connection) == profile
@@ -538,7 +575,7 @@ struct Recovery: Codable {
     guard let record = recovery(of: id), let token = record.token else { throw DraftFailure.stale }
     Self.discarded.insert(token)
     do {
-      guard recoveryBase(record, in: try await read().document, profile: profile) != nil else {
+      guard recoverable(record, in: try await read().document, profile: profile) != nil else {
         throw DraftFailure.stale
       }
       // New Message stores an empty Draft before its first edit, so the recovery held
@@ -553,6 +590,7 @@ struct Recovery: Codable {
         scheduleSync()
       }
       try await vault.forget(id: id, token: token)
+      unstored.removeAll { $0.edit.id == id }
     } catch {
       Self.discarded.remove(token)
       throw error

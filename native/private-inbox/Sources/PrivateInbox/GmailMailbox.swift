@@ -90,20 +90,32 @@ import Foundation
   by deadline: @escaping @MainActor () async -> Void,
   _ work: @escaping @MainActor () async throws -> Value
 ) async throws -> Value {
-  let (results, result) = AsyncStream.makeStream(of: Result<Value, any Error>.self)
+  let (ended, end) = AsyncStream.makeStream(of: Void.self)
+  var result: Result<Value, any Error>?
   let task = Task {
-    do { result.yield(.success(try await work())) } catch { result.yield(.failure(error)) }
+    let answer: Result<Value, any Error>
+    do { answer = .success(try await work()) } catch { answer = .failure(error) }
+    result = result ?? answer
+    end.finish()
   }
   let timer = Task {
     await deadline()
-    result.yield(.failure(URLError(.timedOut)))
+    result = result ?? .failure(URLError(.timedOut))
+    end.finish()
   }
   defer {
     task.cancel()
     timer.cancel()
   }
-  for await ended in results { return try ended.get() }
-  throw CancellationError()
+  // A cancelled caller passes that on to `work` and still gets its answer.
+  let first = Task { for await _ in ended {} }
+  await withTaskCancellationHandler {
+    await first.value
+  } onCancel: {
+    task.cancel()
+  }
+  guard let result else { throw CancellationError() }
+  return try result.get()
 }
 
 // Gmail requests and the mailbox cache for TypeScript's Inbox synchronization. TypeScript chooses the

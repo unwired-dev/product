@@ -373,7 +373,7 @@ import Observation
     @ObservationIgnored private var drafts: DraftRepository?
 
     /// Saves that text before the app quits. Waits for a removal's synchronization, whose requests
-    /// have a time limit. False while the Drafts refuse the text.
+    /// have a time limit. False when some of it is still only in memory.
     func saveUnsaved() async -> Bool {
       // The synchronization that a save waits for can end the access of its repository.
       for _ in 1...3 {
@@ -382,11 +382,14 @@ import Observation
         // The next runtime can have taken the text over meanwhile.
         guard held === drafts else { continue }
         if saved, unsaved.isEmpty { return true }
-        guard mail == nil else { return false }
-        guard let adapter = ApplicationSession.shared.adapter,
-          case .account(let session) = try? adapter.state(),
-          let next = try? DraftRepository(adapter.drafts(account: session.account))
-        else { return true }
+        guard mail == nil, let adapter = ApplicationSession.shared.adapter,
+          let state = try? adapter.state()
+        else { return false }
+        // Signing out ended the account that the text belongs to.
+        guard case .account(let session) = state, !session.pendingDevice else { return true }
+        guard let next = try? DraftRepository(adapter.drafts(account: session.account)) else {
+          return false
+        }
         next.adopt(unsaved, replacing: held)
         unsaved = []
         drafts = next

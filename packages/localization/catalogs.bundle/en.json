@@ -1723,6 +1723,11 @@
       "restore": "Restore",
       "discard": "Discard"
     },
+    "quit": {
+      "title": "Quit without saving your message?",
+      "detail": "This Mac couldn’t save your latest changes. If you quit now, they are lost.",
+      "action": "Quit Without Saving"
+    },
     "return": {
       "title": "Save this Draft?",
       "detail": "“{{title}}” goes back to your Inbox window either way.",

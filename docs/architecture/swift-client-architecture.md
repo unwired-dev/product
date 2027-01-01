@@ -1943,6 +1943,8 @@ while delivery continues. Dock reopen focuses the first Inbox or creates one.
 Quit checks each editor’s final native text before it retires the runtime. It also
 saves the text of composers that a mailbox removal closed. That save waits for the
 removal’s synchronization, whose requests give up after 30 seconds without an answer.
+If the text still cannot be saved, for example because the Outgoing Content Store is
+full, Quit asks before it drops the text.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command
@@ -2206,10 +2208,10 @@ mailbox stays. When it cannot be deleted, or restoration cannot finish the remov
 Again** also renews an expired Product Sign-In. While the saved removals cannot be read,
 `mailboxRemovalsUnread` is true: Settings says that it could not check, and sign-out waits, unless
 the record is damaged, because that never reads again. An unsupported Draft beside them does not
-hide them. Before the vault removes the mailbox, it deletes their Outlook drafts, as
-[Outbox](../outbox.md) says. `mailboxRemovalPending` also stays true until the saved mail is
-deleted, the other devices can learn of the removal and the server has dropped the mailbox's push
-registration.
+hide them. Before the vault removes a verified mailbox, it tries to delete their Outlook
+drafts. A failure does not stop the removal, as [Outbox](../outbox.md) says.
+`mailboxRemovalPending` also stays true until the saved mail is deleted, the other devices can learn
+of the removal and the server has dropped the mailbox's push registration.
 [MailboxRemoval](../../native/mail-client/Sources/MailPresentation/MailboxRemoval.swift)
 holds the question that every device asks. The native picker checks the active Profile, mailbox
 incarnation, primary address, access and prior choice before committing

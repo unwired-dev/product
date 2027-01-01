@@ -103,7 +103,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
         if host.kind == .composer { host.window.close() }
       }
       #if REGISTRATION
-        if ready { ready = await MacRuntime.shared.saveUnsaved() }
+        if ready, !(await MacRuntime.shared.saveUnsaved()) { ready = await quitsWithoutSaving() }
       #endif
       quitting = false
       sender.reply(
@@ -112,6 +112,27 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     }
     return .terminateLater
   }
+
+  #if REGISTRATION
+    /// No window shows the text that could not be saved, so the app asks.
+    private func quitsWithoutSaving() async -> Bool {
+      let alert = NSAlert()
+      alert.messageText = catalog.text("drafts.quit.title")
+      alert.informativeText = catalog.text("drafts.quit.detail")
+      alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
+      let quit = alert.addButton(withTitle: catalog.text("drafts.quit.action"))
+      quit.keyEquivalent = ""
+      quit.hasDestructiveAction = true
+      // Outside the main queue, which a modal alert would hold.
+      return await withCheckedContinuation { answer in
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) {
+          MainActor.assumeIsolated {
+            answer.resume(returning: alert.runModal() == .alertSecondButtonReturn)
+          }
+        }
+      }
+    }
+  #endif
 
   func applicationWillTerminate(_ notification: Notification) { MacRuntime.shared.stop() }
 

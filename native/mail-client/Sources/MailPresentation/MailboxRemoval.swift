@@ -31,7 +31,7 @@ public struct MailboxRemoval: Identifiable {
 
     var paragraphs = [String]()
     if discards {
-      func line(_ outcome: UnsentMail.Outcome, _ key: String) -> String? {
+      func line(_ outcome: UnsentMail.Outcome, _ key: String, unnamed: String? = nil) -> String? {
         let messages = unsent.messages.filter { $0.outcome == outcome }
         guard !messages.isEmpty else { return nil }
         let subjects = messages.compactMap(\.subject).map {
@@ -39,14 +39,13 @@ public struct MailboxRemoval: Identifiable {
             "removal.subject", ["subject": $0.isEmpty ? catalog.text("drafts.noSubject") : $0])
         }
         return text(
-          key, count: messages.count,
+          subjects.count == messages.count ? key : unnamed ?? key, count: messages.count,
           ["subjects": subjects.formatted(.list(type: .and).locale(catalog.locale))])
       }
-      let named = unsent.messages.allSatisfy { $0.subject != nil }
       let work = [
         line(.waiting, "removal.waiting"),
-        line(.uncertain, named ? "removal.uncertain" : "removal.uncertainUnnamed"),
-        line(.unfiled, named ? "removal.unfiled" : "removal.unfiledUnnamed"),
+        line(.uncertain, "removal.uncertain", unnamed: "removal.uncertainUnnamed"),
+        line(.unfiled, "removal.unfiled", unnamed: "removal.unfiledUnnamed"),
         line(.unreadable, "removal.unreadable"),
       ]
       let uncertain = unsent.messages.contains {

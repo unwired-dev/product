@@ -16,7 +16,8 @@ public struct UnsentMail: Sendable, Equatable {
   public struct Message: Sendable, Equatable {
     /// One attempt to send. A Draft keeps its identifier when it is edited and sent again.
     let id: String
-    /// Nil for a quarantined mailbox, whose content no Profile may show.
+    /// Nil when the mailbox's Profile may not show it: another Profile asked to unsubscribe, or the
+    /// mailbox is quarantined.
     public internal(set) var subject: String?
     public let outcome: Outcome
 

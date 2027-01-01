@@ -38,11 +38,12 @@ import Testing
   var invalidated = false
   var profileFailure: SessionFailure?
   var quarantined = Set<MailboxScope.Connection.ID>()
+  var profiles = [MailboxScope.Connection.ID: String]()
 
   func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
     if let profileFailure { throw profileFailure }
     if invalidated || quarantined.contains(connection) { throw DraftFailure.stale }
-    return "personal"
+    return profiles[connection] ?? "personal"
   }
   func read() async throws -> (revision: Int, document: String?) {
     let snapshot = (revision, document)
@@ -638,6 +639,74 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   try await repository.discardRecovery(id: blank.id, profile: "personal")
   #expect(try await repository.list(profile: "personal").map(\.draft) == [blank])
   #expect(window?.closed == false)
+}
+
+// A full store refuses the text of a composer that a mailbox change closed. An older checkpoint can
+// be on disk.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func textThatStorageRefusedIsOfferedFromMemory(checkpointed: Bool, discards: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await repository.create(saved, profile: "personal")
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  if checkpointed {
+    edit.subject = "Older"
+    try editor.edit(edit)
+    try await editor.checkpoint()
+  }
+  edit.subject = "Newest"
+  vault.journalFailures = Array(repeating: DraftFailure.unavailable, count: 3)
+  let replaced = DraftRepository(vault, automaticSync: false)
+  replaced.adopt([try #require(editor.retire(edit))], replacing: repository)
+  #expect(await !replaced.finishAdopting())
+  #expect(try await replaced.recovered(profile: "personal") == [edit])
+  let next = DraftRepository(vault, automaticSync: false)
+  next.adopt([], replacing: replaced)
+  #expect(try await next.recovered(profile: "personal") == [edit])
+  if discards {
+    try await next.discardRecovery(id: saved.id, profile: "personal")
+  }
+  vault.journalFailures = []
+  #expect(await next.finishAdopting())
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == (discards ? [] : [edit]))
+}
+
+// Unsaved edits changed From to a mailbox that was then removed, or from one. The Default Profile
+// owns what is left of a removed mailbox.
+@Test(arguments: ["one", "two"]) @MainActor
+func textStaysWithItsDraftWhenASenderIsRemoved(removed: MailboxScope.Connection.ID) async throws {
+  let vault = DraftFixture()
+  vault.profiles = ["one": "work", "two": "work"]
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = Draft(connection: "one", from: "one@example.org", updatedAt: 1)
+  _ = try await repository.create(saved, profile: "work")
+  let editor = try await repository.open(id: saved.id, profile: "work")
+  var edit = saved
+  edit.connection = "two"
+  edit.from = "two@example.org"
+  edit.subject = "Unsaved"
+  try editor.edit(edit)
+  let retired = try #require(editor.retire(edit))
+  vault.profiles[removed] = nil
+  let next = DraftRepository(vault, automaticSync: false)
+  next.adopt([retired], replacing: repository)
+  #expect(await next.finishAdopting())
+  let (owner, other) = removed == "one" ? ("personal", "work") : ("work", "personal")
+  var kept = saved
+  kept.subject = "Unsaved"
+  for repository in [next, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await repository.recovered(profile: owner) == [kept])
+    #expect(try await repository.recovered(profile: other).isEmpty)
+  }
+  let restored = try await next.open(id: saved.id, profile: owner, restoring: true)
+  #expect(restored.value == kept)
+  _ = try await restored.save()
+  #expect(try await next.list(profile: owner).map(\.draft.subject) == ["Unsaved"])
+  #expect(vault.recovery.isEmpty)
 }
 
 // A mailbox change can replace the repository while its recovery is being discarded, after the

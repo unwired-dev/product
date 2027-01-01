@@ -500,7 +500,7 @@ extension PrivateInboxTests {
         try await store.routeMailboxes(device: device, topic: topic, now: 0)
       }
     }
-    while renewal == nil { await Task.yield() }
+    try await waitUntil { renewal != nil }
 
     await vault.interruptingProviders { await vault.beginRestoration() }
     vault.endCommand()
