@@ -986,8 +986,8 @@ struct InboxFilter: Equatable {
     reopening = Task {
       guard let data = try? await places.place(window: window),
         let saved = try? JSONDecoder().decode(SavedPlace.self, from: data),
-        // The person can already have gone elsewhere.
-        place == start, !searching
+        // The person can already have gone elsewhere, or chosen the list that is open.
+        !Task.isCancelled, place == start, !searching
       else { return }
       let peers = connections(in: saved.profile)
       let named = peers.first { $0.worker.scope.connection.id.rawValue == saved.view.mailbox }
@@ -1334,6 +1334,7 @@ struct InboxFilter: Equatable {
     case .drafts, .draft, .account, .sendingIdentities: break
     case .search, .outbox: showsCalendar = false
     case .list, .calendar, .profile, .incoming, .inbox, .allInboxes:
+      reopening?.cancel()
       outgoing?.folder = nil
       showsCalendar = false
     }
