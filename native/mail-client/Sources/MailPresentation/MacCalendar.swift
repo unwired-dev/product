@@ -185,8 +185,11 @@
     private func reveal(_ week: CalendarWeek, from old: CGRect? = nil) {
       guard let start = focus.flatMap(week.start(of:)) else { return }
       let top = start / 3_600 * hour
-      func shows(_ hours: CGRect) -> Bool { top >= hours.minY && top + hour / 2 <= hours.maxY }
-      if old.map(shows) ?? true, !shows(visible) { position.scrollTo(y: max(0, top - hour)) }
+      // The hours begin at 7pt.
+      if let old, top + 7 < old.minY || top + 7 >= old.maxY { return }
+      if top < visible.minY || top + hour / 2 > visible.maxY {
+        position.scrollTo(y: max(0, top - hour))
+      }
     }
 
     private func lane(_ week: CalendarWeek) -> Int? {
