@@ -4110,7 +4110,7 @@ func anEventWhoseReturnIsNotRecordedIsNotDoubled(adding: Bool) async throws {
   #expect(try await calendar.place(of: reader) == .nowhere)
   await #expect(throws: MailboxFailure.self) {
     if adding {
-      await store.refuse(after: 2)
+      await store.refuse(after: 1)
       _ = try await calendar.add(reader, titled: "Project review", to: "home") {
         await device.restore(event, as: saved)
       }
@@ -4138,10 +4138,23 @@ func anEventWhoseReturnIsNotRecordedIsNotDoubled(adding: Bool) async throws {
 private actor ProfileInvitationEvents: InvitationEventStore {
   let saved = ScenarioInvitationEvents()
   private var moved: String?
+  private var moving: (mailbox: String, left: Int)?
+  private var failing: Int?
 
-  func move(_ mailbox: String) { moved = mailbox }
+  /// The mailbox moves before the read that follows `reads` others.
+  func move(_ mailbox: String, after reads: Int = 0) { moving = (mailbox, reads) }
+  /// The read that follows `reads` others fails.
+  func fail(after reads: Int) { failing = reads }
 
-  func invitationEvents(beside mailbox: MailboxScope) async -> [String: StoredPreferences] {
+  func invitationEvents(
+    beside mailbox: MailboxScope
+  ) async throws -> [String: StoredPreferences] {
+    let fails = failing == 0
+    failing = failing.flatMap { $0 == 0 ? nil : $0 - 1 }
+    guard !fails else { throw MailboxFailure.invalidated }
+    if let (next, left) = moving {
+      if left == 0 { (moved, moving) = (next, nil) } else { moving?.left = left - 1 }
+    }
     let apart = mailbox.connection.id.rawValue == moved
     return await saved.invitationEvents(beside: mailbox).filter { ($0.key == moved) == apart }
   }
@@ -4185,6 +4198,100 @@ func eachMailboxKeepsWhatItCouldNotRecord(moving: Bool) async throws {
     try await calendar.add(copy, titled: "Project review", to: "home")
   }
   #expect(await device.events.count == 1)
+}
+
+/// The mailbox leaves the Mail Profile after the calendars brought its event back.
+@Test(.hangLimit) @MainActor
+func aMailboxThatLeavesTheProfileKnowsThatItsEventIsBack() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(copy, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  try await device.remove(event)
+  #expect(try await calendar.place(of: copy) == .nowhere)
+  // One read finds the record, and one follows each check.
+  await store.move(try #require(copy.context).scope.connection.id.rawValue, after: 3)
+  await #expect(throws: DeviceCalendarFailure.notSaved) {
+    try await calendar.add(reader, titled: "Project review", to: "home") {
+      await device.restore(event, as: saved)
+    }
+  }
+  await device.lose(event)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(copy, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
+}
+
+@Test(.hangLimit) @MainActor
+func aMailboxKeepsACopyThatItCouldNotRecord() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  await store.saved.refuse(after: 0)
+  await #expect(throws: MailboxFailure.self) { try await calendar.place(of: copy) }
+  await store.move(try #require(reader.context).scope.connection.id.rawValue)
+  _ = try await calendar.add(copy, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar) == ["work"])
+}
+
+/// The calendar account is turned off before the app can record that it does not have the event.
+@Test(.hangLimit) @MainActor
+func aDeletionThatIsNotRecordedBlocksNoSeries() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+  let (first, _, _, watching) = try await openInvitation(
+    invitation.replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261103T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(first, titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  await store.fail(after: 3)
+  let checks = Mutex(0)
+  await #expect(throws: MailboxFailure.self) {
+    try await calendar.add(whole, titled: "Project review", to: "home") {
+      if checks.withLock({
+        $0 += 1; return $0 == 1
+      }) {
+        try await device.remove(event)
+      }
+    }
+  }
+  await device.lose(event)
+  _ = try await calendar.add(whole, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar) == ["home"])
+}
+
+@Test(.hangLimit) @MainActor
+func anAdditionThatWasStoppedBlocksNoOther() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  // The mailbox moves to another Mail Profile, so that the record cannot be taken back either.
+  await store.fail(after: 1)
+  await #expect(throws: MailboxFailure.self) {
+    try await calendar.add(reader, titled: "Project review", to: "work") {
+      throw MailboxFailure.invalidated
+    }
+  }
+  #expect(await device.events.isEmpty)
+  await device.lose(.init(local: "event-1", calendar: "work", account: "", shared: nil))
+  _ = try await calendar.add(reader, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar) == ["home"])
 }
 
 /// The record keeps the old name, which tells nothing once the event's new account is turned off.
