@@ -126,7 +126,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
   private var lags = false
   private var older: MailboxDocument?
   func lag() { lags = true }
-  private(set) var remoteReads = 0
+  /// Set while the same task may read only what this device keeps. The open message reads in tasks
+  /// of its own.
+  @TaskLocal static var onlyLocally = false
   /// Runs while a local read of the same task is under way.
   @TaskLocal static var duringLocalRead: (@MainActor @Sendable () async -> Void)?
   func readLocally() async throws(MailboxFailure) -> MailboxDocument {
@@ -137,7 +139,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
     return document
   }
   func read() async throws(MailboxFailure) -> MailboxDocument {
-    remoteReads += 1
+    if Self.onlyLocally { Issue.record("The mailbox was read remotely") }
     if let older {
       self.older = nil
       return older
@@ -274,7 +276,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
     ("from@example.org", try current())
   }
   func body(id: String, readOnly: Bool) throws -> String? {
-    remoteReads += 1
+    if Self.onlyLocally { Issue.record("The message was read remotely") }
     return try exportBody(id: id)
   }
   func exportBody(id: String) throws -> String? {
@@ -4814,9 +4816,9 @@ func anAnswerToAnotherOrganizerKeepsTheOffer(another: Bool) async throws {
     ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
   let addition = InvitationAddition { _ in }
   // The calendars can change often, also without a connection.
-  let reads = await letters.remoteReads
-  await addition.refresh(reader, in: calendar, for: scene)
-  #expect(await letters.remoteReads == reads)
+  await Letters.$onlyLocally.withValue(true) {
+    await addition.refresh(reader, in: calendar, for: scene)
+  }
   #expect(addition.state == (another ? .place(.nowhere) : .older))
 }
 
