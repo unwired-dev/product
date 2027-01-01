@@ -113,11 +113,27 @@ extension InterfaceCatalog {
   /// iPhone's way to the messages above and below without returning to the list.
   struct ReaderSteps: View {
     let scene: MobileScene
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       let neighbors = scene.readerNeighbors
-      step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
-      step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
+      let colors = MailColors(scheme: scheme)
+      // Tinted buttons of a system group part, so this draws the pair's one capsule.
+      // Two 44pt targets with 8pt between them are wider than the frames' 88pt capsule, so the
+      // first starts before it. The bar ignores touches outside its item.
+      HStack(spacing: 0) {
+        step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
+          .buttonStyle(StepStyle(color: colors.primary, outer: .leading, inset: 20))
+        // Without a view here, the nearest button takes the touch.
+        Color.clear.frame(width: MailSpacing.s, height: 44).contentShape(.rect).onTapGesture {}
+          .accessibilityHidden(true)
+        step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
+          .buttonStyle(StepStyle(color: colors.primary, outer: .trailing, inset: 4))
+      }
+      .glassEffect(.regular.tint(colors.glassTint).interactive(), in: StepCapsule())
+      // The glass casts a shadow of its own, so this adds less than the frames' whole shadow.
+      .shadow(
+        color: colors.smallGlassShadow.opacity(scheme == .light ? 0.7 : 1), radius: 3, y: 1)
     }
 
     private func step(
@@ -130,6 +146,32 @@ extension InterfaceCatalog {
         scene.step(to: neighbor)
       }
       .disabled(neighbors[keyPath: neighbor] == nil)
+    }
+
+    private nonisolated struct StepCapsule: Shape {
+      func path(in rect: CGRect) -> Path {
+        Capsule().path(
+          in: CGRect(
+            x: rect.minX + MailSpacing.s, y: rect.minY, width: rect.width - MailSpacing.s,
+            height: rect.height))
+      }
+    }
+
+    private struct StepStyle: ButtonStyle {
+      let color: Color
+      /// The target's outer edge. The inset puts the chevron 24pt from the capsule's end.
+      let outer: Edge.Set
+      let inset: CGFloat
+      @Environment(\.isEnabled) private var enabled
+
+      func makeBody(configuration: Configuration) -> some View {
+        configuration.label.labelStyle(.iconOnly).font(.footnote).foregroundStyle(
+          color
+        )
+        .padding(outer, inset).frame(width: 44, height: 44).contentShape(.rect)
+        .opacity(enabled ? configuration.isPressed ? 0.5 : 1 : 0.35)
+        .dynamicTypeSize(.large)
+      }
     }
   }
 

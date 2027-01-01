@@ -48,7 +48,7 @@ for (const map of maps) {
 const inventory = [
   ['React 19.3.0', /react@19\.3\.0[/+]/u],
   ['React Native 0.88.2', /react-native@0\.88\.2[/+]/u],
-  ['Effect v4', /effect@4\.2\.1[/+]/u],
+  ['Effect v4', /effect@4\.2\.3[/+]/u],
   ['Shared mail core', /mail-core.*[/\\]src[/\\]index\.ts$/u],
   [
     'Native split view',

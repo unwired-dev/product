@@ -181,7 +181,8 @@ extension InterfaceCatalog {
 #endif
 
 /// iPhone and iPad show no toast for a change without Undo: Move to Inbox from Trash, whose reader
-/// closes with VoiceOver's focus, and the star, which nothing on screen shows.
+/// closes with VoiceOver's focus, the star, which nothing on screen shows, and a move of mail that
+/// has left the Inbox.
 @MainActor func announceChange(_ change: String, _ catalog: InterfaceCatalog) {
   var text = AttributedString(catalog.text("inbox.changed." + change))
   text.accessibilitySpeechAnnouncementPriority = .high
@@ -843,7 +844,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
               Task { await refresh() }
             }
-            .labelStyle(.iconOnly).buttonStyle(.glass).dynamicTypeSize(.large)
+            .labelStyle(.iconOnly).topBarGlass().buttonStyle(.glass).dynamicTypeSize(.large)
             .touchTarget(width: 42, height: 35)
             // The Move picker's wider field covers it, and the open palette takes every tap.
             .opacity(mobile.movePicker ? 0 : 1)
@@ -885,14 +886,14 @@ struct MailWindow<Document: View, Settings: View>: View {
         Button {
           hint = "seen"
         } label: {
-          Image(systemName: "xmark").font(.footnote).foregroundStyle(colors.secondary)
+          Image(systemName: "xmark").font(.caption2).foregroundStyle(colors.secondary)
             .frame(width: 44, height: 44).background(colors.quiet, in: Circle()).contentShape(
               Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(catalog.text("commands.dismissHint"))
         .frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
       }
-      .padding(.leading, MailSpacing.l).padding(.trailing, stacked ? MailSpacing.s : -MailSpacing.s)
+      .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.s)
       .padding(.vertical, MailSpacing.m)
       .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
       .padding(.bottom, MailSpacing.s)
@@ -1209,6 +1210,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
               Task { await refresh() }
             }
+            .topBarGlass()
           }
         #endif
       }
@@ -1451,6 +1453,17 @@ struct MailWindow<Document: View, Settings: View>: View {
               model.change(.toggleRead, row.id, unread: message.unread)
             }
           }
+          if model.canArchive(row) {
+            Button(catalog.text("native.archive"), systemImage: "archivebox") {
+              model.change(.archive, row.id)
+            }
+          }
+          // Only the open message's row offers it, as the reader does.
+          if let mobile, model.selected?.id == row.id, mobile.offersMove {
+            Button(mobile.catalog.text("commands.move"), systemImage: "folder") {
+              if model.selected?.id == row.id { mobile.openMovePicker() }
+            }
+          }
           if model.canTrash(row) {
             Button(catalog.text("native.delete"), systemImage: "trash", role: .destructive) {
               model.change(.trash, row.id)
@@ -1462,11 +1475,6 @@ struct MailWindow<Document: View, Settings: View>: View {
                 removed == .spam ? "contextMenu.notSpam" : "contextMenu.restore"),
               systemImage: "tray.and.arrow.down"
             ) { mobile.moveToInbox(row.id, from: removed) }
-          }
-          if model.canArchive(row) {
-            Button(catalog.text("native.archive"), systemImage: "archivebox") {
-              model.change(.archive, row.id)
-            }
           }
         }
       }

@@ -304,7 +304,6 @@ struct IMAPReader: Sendable {
       state.mailboxes.insert(
         .init(name: folder, cache: cache),
         at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)
-      if state.mailboxes.count > 9 { state.mailboxes.removeLast() }
       guard folder == "INBOX", let previous, previous.uidValidity == cache.uidValidity,
         previous.uidNext > 0, let since = previous.synchronizedAt
       else { return (state, [], changes) }

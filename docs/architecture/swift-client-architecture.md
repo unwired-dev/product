@@ -634,9 +634,19 @@ Folder refresh and queue settlement update affected history segments in
 the same commit as the cache. A refresh carries read, star and `\Draft` changes
 into history and retires confirmed departures. When a segment is unavailable,
 the folder checkpoint keeps the departed UIDs hidden until the worker can
-rewrite that segment. After a move the worker
-rereads cached destinations so Undo shows the new UID. A failed read can
-retry on reconnect without repeating the move.
+rewrite that segment. A synchronization reads the Inbox and the folders that
+windows list, which history alone would not keep current. The worker also reads
+another folder each time a person opens it, also when they choose the open
+folder again. After a move it reads the destination, whether or not that folder
+was opened before, so the message shows there and Undo has the new UID. These
+reads take turns with synchronization and history, and windows that open the
+same folder share one. The read after a move starts once the queue stops, also
+when a later change failed, so a batch of moves reads its destination once. No
+new change waits for it. Mail that kept an old UID can be below the folder's
+newest messages, so history then reads that UID at once. A failed read keeps the
+saved mail listed, marks the folder until the next synchronization, and is not
+reported as a failed move. After a move it retries on reconnect without repeating
+the move. Storage that locks during a read withdraws the mail as usual.
 Swift and the maintained client preserve each action’s Profile and connection
 binding. Swift permits cached display only for a queue with missing or
 mismatched ownership. The maintained worker reopens on Profile changes
@@ -1321,6 +1331,8 @@ it also enters a new password for a refused IMAP mailbox. The fixture contacts n
 always shows a refusal.
 The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
+It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
+and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks
@@ -1917,7 +1929,11 @@ requires a complete attachment list and is unavailable for messages with
 resolved inline images. The reader checks again after loading response
 metadata so a newly resolved image cannot disappear from the forwarded copy.
 Move checks the destination against the receiving mailbox again before
-enqueueing. Draft commands use the window’s active editor.
+enqueueing. A message outside the Inbox can move too, except from Drafts, Spam
+and Trash. An IMAP message is offered every other selectable folder, including the
+Inbox, and leaves its own. Gmail and Microsoft offer their own labels and folders, not
+the Inbox ([#4926](https://github.com/unwired-dev/product/issues/4926)). A move to
+another connection is still offered only in the Inbox. Draft commands use the window’s active editor.
 
 A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
@@ -2355,7 +2371,8 @@ Pin edits and share a sync pass. An edit during that pass requests another
 pass, and foreground polling retries offline edits across all Profiles.
 The synthetic pilot keeps
 Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the same
-Move picker, as V does on iPad. The button is disabled while a Draft is open, or when
+Move picker, as V does on iPad. Where the list shows beside the reader, the open
+message's row menu offers it too, while the button is enabled. The button is disabled while a Draft is open, or when
 the message has no folder or Archive and its mailbox cannot give it to another
 connection. Snooze remains unavailable.
 The pilot has no delivery service or access to personal files.

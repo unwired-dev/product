@@ -487,7 +487,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           if failed { Text(scene.catalog.text("drafts.loadFailed")) }
         }
         .navigationTitle(scene.catalog.text("drafts.heading"))
-        .toolbar { Button(scene.catalog.text("common.done")) { dismiss() } }
+        .toolbar { Button(scene.catalog.text("common.done")) { dismiss() }.topBarGlass() }
         // Drafts from other devices can arrive while the list is open.
         .task(id: scene.outgoing?.drafts) {
           let profile = scene.connection.profile
@@ -764,7 +764,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       else { return [] }
       var rows = [Command]()
       let inboxTitle = scene.catalog.text("commands.inbox")
-      if mailbox.worker.provider == "gmail" {
+      if mailbox.worker.provider == "gmail",
+        inbox.selected?.message.labels.contains("INBOX") == true
+      {
         rows.append(
           Command(
             group: own, title: inboxTitle, symbol: "tray", shortcut: nil, action: nil,
@@ -772,10 +774,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               scene.compact ? "commands.currentMailbox" : "commands.currentFolder")))
       }
       for label in inbox.destinations {
+        let isInbox = label.id == "INBOX"
         rows.append(
           Command(
-            group: own, title: label.name, symbol: "folder", shortcut: nil,
-            action: { inbox.change(.move(label.id), target) }, id: "folder:" + label.id))
+            group: own, title: isInbox ? inboxTitle : label.name,
+            symbol: isInbox ? "tray" : "folder", shortcut: nil,
+            action: {
+              inbox.change(.move(label.id), target) { [catalog = scene.catalog] in
+                announceChange("move", catalog)
+              }
+            }, id: "folder:" + label.id))
       }
       if inbox.canArchive {
         rows.append(
@@ -786,7 +794,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
       // Like the message's own folders, other connections' folders need an Inbox that can change.
       for destination in targets
-      where !inbox.readOnly && !inbox.saving && inbox.selected?.found == false {
+      where !inbox.readOnly && !inbox.saving
+        && inbox.selected.map({ inbox.snapshot?.canTransfer($0) == true }) == true
+      {
         guard
           let heading = scene.profileMailboxes.first(where: {
             $0.worker.scope == destination.scope
