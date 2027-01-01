@@ -17,6 +17,8 @@ struct InvitationEvent: Codable, Equatable {
   /// cannot tell. The record stays, because an account that was just turned on gets its events back
   /// later.
   var gone: Bool?
+  /// The meetings that a series did not have, for the same reason.
+  var missing: Set<Double>?
 
   /// Whether both are versions of one meeting or one series. Another organizer can use the same UID.
   func shares(_ invitation: Invitation) -> Bool {
@@ -102,7 +104,7 @@ public actor InvitationCalendar {
     check: @Sendable () async throws -> Void
   ) async throws -> Place {
     try await reader.requireCurrent()
-    guard let invitation = reader.invitation, !invitation.cancelled, !invitation.ambiguous,
+    guard let invitation = reader.invitation, invitation.fitsCalendar,
       let context = reader.context
     else { throw DeviceCalendarFailure.notSaved }
     guard await device.access() == .on else { throw DeviceCalendarFailure.accessOff }
@@ -122,22 +124,18 @@ public actor InvitationCalendar {
     }
     let mailbox = context.scope.connection.id.rawValue
     let own = records[mailbox] ?? (revision: 0, records: [])
-    // The calendar no longer has an earlier event of this meeting, or `held` had found it.
-    let others = own.records.filter {
-      !$0.shares(invitation) || $0.recurrence != invitation.recurrence
-    }
     let names = Self.names(reader, at: context)
     @Sendable func record(_ event: DeviceEvent.ID, expected: Int) async throws -> Int {
       let record = InvitationEvent(
         uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
         recurrence: invitation.recurrence, message: names, event: event)
-      return try await write(others + [record], of: mailbox, at: context, expected: expected)
+      return try await write(own.records + [record], of: mailbox, at: context, expected: expected)
     }
     // No calendar has the event, so its record must not say later that one may have it.
     func forget() async {
       let revision = try? await read(context)[mailbox]?.revision
       if let revision, revision != own.revision {
-        _ = try? await write(others, of: mailbox, at: context, expected: revision)
+        _ = try? await write(own.records, of: mailbox, at: context, expected: revision)
       }
     }
     let event: DeviceEvent.ID, revision: Int
@@ -218,18 +216,16 @@ public actor InvitationCalendar {
     var found: [InvitationEvent] = []
     for (mailbox, records) in saved.mapValues(\.records) {
       for (index, record) in records.enumerated() where record.shares(invitation) {
-        let event: DeviceEvent.ID?
-        do { event = try await device.current(record.event) } catch { continue }
-        var copy = record
-        copy.event = event ?? record.event
-        copy.gone = event == nil ? true : nil
-        if copy != record {
-          saved[mailbox]?.records[index] = copy
+        guard let (now, has) = try? await checked(record, for: invitation) else { continue }
+        if now != record {
+          saved[mailbox]?.records[index] = now
           changed.insert(mailbox)
         }
+        guard has, mailbox != open else { continue }
         // The message is not in the open mailbox.
+        var copy = now
         copy.message = []
-        if event != nil, mailbox != open, await concerns(copy, invitation) { found.append(copy) }
+        found.append(copy)
       }
     }
     var own = saved[open] ?? (revision: 0, records: [])
@@ -246,15 +242,28 @@ public actor InvitationCalendar {
     return saved
   }
 
-  /// Whether the event has the invitation's meeting, or one meeting of its series. The mailbox of
-  /// another meeting learns nothing of the event.
-  private func concerns(_ record: InvitationEvent, _ invitation: Invitation) async -> Bool {
-    if record.recurrence == invitation.recurrence { return true }
-    guard let meeting = record.recurrence else {
-      let calendar = try? await device.calendar(of: record.event, meeting: invitation.recurrence)
-      return calendar != nil
+  /// The record as the calendar has the event now, and whether the event has the invitation's
+  /// meeting or one meeting of its series. The mailbox of another meeting learns nothing of it.
+  private func checked(_ record: InvitationEvent, for invitation: Invitation)
+    async throws(DeviceCalendarFailure) -> (record: InvitationEvent, has: Bool)
+  {
+    var record = record
+    guard let event = try await device.current(record.event) else {
+      record.gone = true
+      return (record, false)
     }
-    return invitation.weeklyStarts?.contains(meeting) == true
+    (record.event, record.gone) = (event, nil)
+    if let own = record.recurrence {
+      return (
+        record, own == invitation.recurrence || invitation.weeklyStarts?.contains(own) == true
+      )
+    }
+    guard let meeting = invitation.recurrence else { return (record, true) }
+    let has = try await device.calendar(of: event, meeting: meeting) != nil
+    var missing = record.missing ?? []
+    if has { missing.remove(meeting) } else { missing.insert(meeting) }
+    record.missing = missing.isEmpty ? nil : missing
+    return (record, has)
   }
 
   private func held(
@@ -270,6 +279,7 @@ public actor InvitationCalendar {
         let whole = record.recurrence == nil && invitation.recurrence != nil
         let meeting = whole ? invitation.recurrence : nil
         guard whole || record.recurrence == invitation.recurrence else { continue }
+        if let meeting, record.missing?.contains(meeting) == true { continue }
         let found: DeviceCalendar?
         do { found = try await device.calendar(of: record.event, meeting: meeting) } catch {
           unknown = error

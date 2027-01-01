@@ -362,7 +362,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - In the Swift apps the card of a Gmail, Microsoft or IMAP invitation ends with a calendar section.
   It reads **Not in your calendars** · _Adding doesn’t send a response._ and offers
   **Add to Calendar…**, whoever was invited and whatever was answered. A cancelled, older or
-  ambiguous invitation, one that cannot be read, and one from a removed mailbox have no section.
+  ambiguous invitation, one that cannot be read, and one from a removed mailbox have no section. Nor
+  has a weekly series with a meeting in an hour that a clock change skips, because a calendar would
+  add other meetings than those.
   A Gmail or Microsoft mailbox keeps one answer for all organizers that use one UID, so its card can
   call another organizer's invitation older. The calendar section tells the organizers apart, and
   still offers that meeting.
@@ -394,8 +396,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   identifier, the calendar it was added to no longer has it, and several others have a copy. A
   message that stayed open while its mailbox was removed, connected again or moved to another Mail
   Profile adds nothing.
-- An event that is deleted in the Calendar app, alone or with its calendar, can be added again. Once
-  a card of its invitation found it gone, that stays so after its calendar account is turned off.
+- An event that is deleted in the Calendar app, alone or with its calendar, can be added again, and so
+  can one meeting that is deleted from a series. Once a card of its invitation found it gone, that
+  stays so after its calendar account is turned off.
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
   removing the mailbox removes the record but keeps the event. A copy of the invitation in another
   mailbox that finds the event records it for its own mailbox too, so removing the first one does not

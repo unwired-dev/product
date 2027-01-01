@@ -516,7 +516,7 @@ func anOrganizerLinkWithMoreThanAnAddressIsRefused(link: String) throws {
   #expect(try Invitation(named(encoded)).organizer == link)
 }
 
-@Test func weeklyInvitationsSkipMissingLocalTimes() throws {
+@Test(.hangLimit) @MainActor func weeklyInvitationsSkipMissingLocalTimes() async throws {
   for (start, end, expected) in [
     ("Europe/Prague:20270321T023000", "UNTIL=20270328T020000Z", ["2027-03-21T01:30:00Z"]),
     ("Europe/Prague:20270321T023000", "COUNT=2", ["2027-03-21T01:30:00Z", "2027-04-04T00:30:00Z"]),
@@ -531,6 +531,14 @@ func anOrganizerLinkWithMoreThanAnAddressIsRefused(link: String) throws {
       try Date.ISO8601FormatStyle().parse($0).timeIntervalSince1970 * 1000
     }
     #expect(try Invitation(source).weeklyStarts == times)
+
+    // A weekly rule of a calendar would have other meetings than those.
+    let (reader, _, _, observing) = try await openInvitation(source)
+    defer { observing.cancel() }
+    let device = ScenarioDeviceCalendars(.allowed)
+    let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+    _ = try? await calendar.add(reader, titled: "Project review", to: "work")
+    #expect(await device.events.count == (times.count == 1 ? 1 : 0))
   }
 }
 
@@ -3954,6 +3962,27 @@ func aMailboxRecordsOnlyTheEventsOfItsMeetings() async throws {
   }
 }
 
+/// A calendar account that was just turned on gets its events back later.
+@Test(.hangLimit) @MainActor
+func aFailedAdditionForgetsNoEarlierEvent() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  let added = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  await store.refuse(after: 1)
+  await #expect(throws: MailboxFailure.self) {
+    try await calendar.add(reader, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.isEmpty)
+  await device.restore(event, as: saved)
+  #expect(try await calendar.place(of: reader) == added)
+}
+
 /// A calendar account tells nothing of its events once it is turned off.
 @Test(.hangLimit) @MainActor
 func aDeletedEventCanBeAddedAgainAfterItsAccountIsOff() async throws {
@@ -4021,6 +4050,9 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   #expect(await device.events.count == 2)
   let own = try #require(await device.events.first { $0.value.event.lastStart == nil }?.key)
   await device.remove(own)
+  #expect(try await calendar.place(of: second) == .nowhere)
+  // The account of the series is turned off, but the series did not have this meeting.
+  await device.lose(try #require(await device.events.first?.key))
   #expect(try await calendar.place(of: second) == .nowhere)
   _ = try await calendar.add(second, titled: "Project review", to: "home")
   #expect(await device.events.values.map(\.calendar).sorted() == ["home", "work"])
