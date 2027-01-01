@@ -285,8 +285,11 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     try await pin([thread], pinned: pinned)
   }
 
-  /// Pins or unpins every Thread in one save, or none.
-  package func pin(_ threads: Set<MailboxProjection.PinID>, pinned: Bool) async throws {
+  /// Pins or unpins every Thread in one save, or none. Returns the ones that were not already so.
+  @discardableResult
+  package func pin(
+    _ threads: Set<MailboxProjection.PinID>, pinned: Bool
+  ) async throws -> Set<MailboxProjection.PinID> {
     guard
       threads.allSatisfy({
         scopes.contains($0.scope) && $0.profile == profile && !$0.key.isEmpty
@@ -297,17 +300,18 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     try Task.checkCancellation()
     let stored = try await vault.open(.pins)
     var doc = try stored.document.map { try decode(Pins.self, $0) } ?? Pins()
-    var changed = false
+    var changed = Set<MailboxProjection.PinID>()
     for thread in threads {
       let connection = thread.scope.connection.id
       let prior = doc.changes(connection).first { $0.thread == thread.key }
       if (prior?.pinned ?? false) == pinned { continue }
       let at = max((Date().timeIntervalSince1970 * 1000).rounded(.down), (prior?.at ?? 0) + 1)
       doc.merge(connection, [.init(thread: thread.key, pinned: pinned, at: at)])
-      changed = true
+      changed.insert(thread)
     }
-    guard changed else { return }
+    guard !changed.isEmpty else { return [] }
     _ = try await vault.save(.pins, document: encoded(doc), expected: stored.revision)
+    return changed
   }
 }
 

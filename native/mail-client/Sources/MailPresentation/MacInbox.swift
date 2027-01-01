@@ -392,20 +392,21 @@
 
     private func togglePin() {
       guard let collections else { return }
-      let threads = Set(targets.map(\.pin)), add = !pinned
-      // Some can be pinned already.
-      let count = targets.count { isPinned($0) != add }
+      let rows = targets, add = !pinned
       let current = model, selected = current.selecting != nil, picked = current.picks
       pinning = true
       Task {
         defer { pinning = false }
         do {
-          try await collections.pin(threads, pinned: add)
+          // Some can be pinned already, also by another window.
+          let changed = try await collections.pin(Set(rows.map(\.pin)), pinned: add)
           // A selection made meanwhile stays.
           if selected {
             if current.picks == picked { current.pick(nil) }
             announce(
-              catalog.text(add ? "selection.changed_pin" : "selection.changed_unpin", count: count))
+              catalog.text(
+                add ? "selection.changed_pin" : "selection.changed_unpin",
+                count: rows.count { changed.contains($0.pin) }))
           }
           pinsChanged()
         } catch { model.actionRefused() }

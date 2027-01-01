@@ -326,33 +326,37 @@ public actor MailboxWorker {
     var rejection: UUID?
     var absent = false
     var excluded: (id: UUID, discarded: Bool)?
-    // Who hears of the refusal. Another read can publish the save first, which forgets them.
-    var origin: RefusalOrigin?
+    var change: UUID? { rejection ?? excluded?.id }
   }
-  // The endings whose commit got no reply, each with the revision that it would have replaced.
-  private var unanswered = [(base: Int, ending: Ending)]()
+  // The endings whose commit has no reply yet, by the change that each ends. `base` is the revision
+  // that the commit replaces with `document`.
+  private var unanswered = [UUID: (base: Int, document: String, ending: Ending)]()
 
   private func end(_ ending: Ending) {
     if let rejection = ending.rejection {
       // The rest of its Thread keeps its Undo.
       if ending.absent { excludeFromUndo(rejection) }
-      if let origin = ending.origin { changeOrigins[rejection] = origin }
       rejected = rejection
     }
     // Windows check their Undo as soon as they hear of this commit.
     if let (id, discarded) = ending.excluded { excludeFromUndo(id, discarded: discarded) }
   }
 
-  /// A later document tells whether a commit without a reply was saved: its change is then gone.
-  private func settleUnanswered(_ state: InboxState, at revision: Int) {
-    let settled = unanswered.filter { $0.base < revision }
+  /// A later document tells whether a commit without a reply was saved. Once others have followed
+  /// it, its change is gone. Each ending counts once, whether a read or the reply comes first.
+  private func settleUnanswered(_ document: MailboxDocument, _ state: InboxState) {
+    let revision = document.revision.number
+    let settled = unanswered.filter { $0.value.base < revision }
     guard !settled.isEmpty else { return }
-    unanswered.removeAll { $0.base < revision }
     let queued = Set(
       (state.pending ?? []).map(\.id) + (state.transfers ?? []).map(\.id)
         + (state.imap?.pending ?? []).compactMap { UUID(uuidString: $0.id) })
-    for (_, ending) in settled {
-      if let id = ending.rejection ?? ending.excluded?.id, !queued.contains(id) { end(ending) }
+    for (change, commit) in settled {
+      unanswered[change] = nil
+      let saved =
+        revision == commit.base + 1
+        ? document.document == commit.document : !queued.contains(change)
+      if saved { end(commit.ending) }
     }
   }
 
@@ -772,7 +776,7 @@ public actor MailboxWorker {
           )
         }
         let saved = state.snapshot()
-        settleUnanswered(saved, at: document.revision.number)
+        settleUnanswered(document, saved)
         return (document, saved)
       }
       var state = try InboxState.decode(document.document, owner: owner, graph: graph != nil)
@@ -786,7 +790,7 @@ public actor MailboxWorker {
         state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
-      settleUnanswered(state, at: document.revision.number)
+      settleUnanswered(document, state)
       return (document, state)
     }
     throw MailboxFailure.conflict
@@ -878,10 +882,11 @@ public actor MailboxWorker {
     var folderState = state.imap
     folderState?.transfers = state.transfers
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
-    let ending = Ending(
-      rejection: rejection, absent: absent, excluded: excluded,
-      origin: rejection.flatMap { changeOrigins[$0] })
+    let ending = Ending(rejection: rejection, absent: absent, excluded: excluded)
+    // Another read can find the save before its reply arrives.
+    if let change = ending.change { unanswered[change] = (base.revision.number, text, ending) }
     let revision: MailboxRevision
+    var cacheOnly = false
     do {
       if let files {
         guard let store = mailbox as? any GmailHistoryStore,
@@ -895,30 +900,29 @@ public actor MailboxWorker {
         revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
       }
     } catch {
-      guard error as? MailboxFailure != .conflict else { throw error }
+      guard error as? MailboxFailure != .conflict else {
+        if let change = ending.change { unanswered[change] = nil }
+        throw error
+      }
       // The save can have gone through without its reply.
-      let read = try? await readable()
+      let read = try await readable()
       if let saved = read?.0, saved.revision.number > base.revision.number, saved.document == text {
-        revision = saved.revision
+        (revision, cacheOnly) = (saved.revision, saved.cacheOnly)
       } else {
-        if rejection != nil || excluded != nil {
-          unanswered.append((base.revision.number, ending))
-          // Windows show the change as queued until they hear that it was saved after all.
-          if let (saved, state) = read {
-            settleUnanswered(state, at: saved.revision.number)
-            publish(state, revision: saved.revision, cacheOnly: saved.cacheOnly)
-          }
+        // Windows show the change as queued until they hear that it was saved after all.
+        if ending.change != nil, let (saved, state) = read {
+          publish(state, revision: saved.revision, cacheOnly: saved.cacheOnly)
         }
         throw error
       }
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    // This commit replaced the same revision, so none of those was saved.
-    unanswered.removeAll { $0.base == base.revision.number }
     previews = previews.filter { adopted[$0.key] != $0.value }
-    end(ending)
+    if let change = ending.change, unanswered.removeValue(forKey: change) != nil { end(ending) }
+    // This commit replaced the same revision, so none of those was saved.
+    unanswered = unanswered.filter { $0.value.base != base.revision.number }
     // What was saved: an IMAP state shows its moves to other connections from its own document.
-    publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
+    publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: cacheOnly)
     // A later commit under way can have taken the message of later text out of the cached views.
     unsavedPreviews.merge(previews) { $1 }
   }
@@ -1301,7 +1305,9 @@ public actor MailboxWorker {
     }
     defer { undoInFlight.remove(undo.id) }
     let undoID = undo.id
-    let (inverses, count) = try await update { state in
+    var inverses = [UUID]()
+    defer { unconfirmed.subtract(inverses) }
+    let count = try await update { state in
       guard let undo = undoable[inbox.undo], undo.id == undoID, !undo.items.isEmpty else {
         throw MailboxFailure.invalidated
       }
@@ -1338,7 +1344,9 @@ public actor MailboxWorker {
         }
         state.pending = pending
       }
-      return (ids, undo.items.count)
+      inverses += ids
+      unconfirmed.formUnion(ids)
+      return undo.items.count
     }
     for id in inverses { changeOrigins[id] = .init(subscription: inbox.id, report: report) }
     if undoable[inbox.undo]?.id == undo.id { undoable[inbox.undo] = nil }

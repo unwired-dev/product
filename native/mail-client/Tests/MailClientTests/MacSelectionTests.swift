@@ -1144,6 +1144,112 @@
       #expect(!inbox.allows(.undo) && !inbox.model.actionFailed)
     }
 
+    /// The saved list of one Gmail mailbox with two messages.
+    private func list(_ gmail: Gmail) async throws -> (
+      SearchCoordinator, MailboxWorker, [MailboxProjection.Row]
+    ) {
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      return (list, worker, try await list.project(.inboxes).rows)
+    }
+
+    @Test func aDeviceRemovedDuringTheUndoIsReported() async throws {
+      // Every window of the account closes, so this one is its own.
+      let gmail = Gmail(count: 2, account: UUID().uuidString)
+      let (list, _, rows) = try await list(gmail)
+      #expect(try await list.apply(.trash, to: rows) { _ in }.hasUndo)
+      await gmail.failCommit(adding: "undoes") { await gmail.removeDevice() }
+      await #expect(throws: MailboxFailure.deviceRevoked) { try await list.undo() }
+      await list.close()
+    }
+
+    // Gmail no longer has one of them. Undo comes before the reply to the save that says so.
+    @Test func undoLeavesAMessageWhoseRefusalIsSavedWithoutItsReply() async throws {
+      let gmail = Gmail(count: 2), reply = Gate(), (list, worker, rows) = try await list(gmail)
+      defer { reply.open() }
+      let (gone, kept) = (rows[0].message.id, rows[1].message.id)
+      await gmail.change([gone], to: nil, event: "messagesDeleted")
+      #expect(try await list.apply(.trash, to: rows) { _ in }.hasUndo)
+      // The first save only marks the change as refused.
+      await gmail.beforeCommitReply {
+        await gmail.beforeCommitReply { try? await reply.hold() }
+      }
+      let sending = Task { try await worker.reconnect() }
+      await reply.entered()
+      let outcome = try await list.undo()
+      #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+      reply.open()
+      try await sending.value
+      _ = await list.send(outcome)
+      #expect(await gmail.state(kept).contains("INBOX"))
+      #expect(await gmail.state(gone).isEmpty)
+      await list.close()
+    }
+
+    // Another window sends the Undo while the reply to its save is on its way.
+    @Test func aRefusedUndoThatWasSentBeforeItsReplyIsReported() async throws {
+      let gmail = Gmail(count: 2), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex(0)
+      _ = await list.send(try await list.apply(.archive, to: Array(rows.prefix(1))) { _ in })
+      await gmail.beforeCommitReply {
+        await gmail.failWrite(GmailReply(status: 400, body: ""))
+        try? await worker.reconnect()
+      }
+      let outcome = try await list.undo { _ in reports.withLock { $0 += 1 } }
+      _ = await list.send(outcome)
+      #expect(reports.withLock { $0 } == 1)
+      await list.close()
+    }
+
+    // Storage first fails to save the refusal, and then saves it without a reply.
+    @Test func aRefusalThatIsSavedAgainIsReportedOnce() async throws {
+      let gmail = Gmail(count: 2), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex(0)
+      let outcome = try await list.apply(.archive, to: Array(rows.prefix(1))) { _ in
+        reports.withLock { $0 += 1 }
+      }
+      await gmail.duringWrite {
+        await gmail.failWrite(GmailReply(status: 400, body: ""))
+        await gmail.duringCommit {
+          await gmail.duringCommit {
+            await gmail.failCommit()
+            await gmail.failReads(true)
+          }
+        }
+      }
+      #expect(await list.send(outcome) == [gmail.scope: .unavailable])
+      await gmail.failReads(false)
+      await gmail.duringCommit {
+        await gmail.loseCommitReply()
+        await gmail.failReads(true)
+      }
+      await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+      #expect(reports.withLock { $0 } == 0)
+      await gmail.failReads(false)
+      for _ in 0..<2 { _ = await worker.savedInbox() }
+      #expect(reports.withLock { $0 } == 1)
+      await list.close()
+    }
+
+    // The device goes offline while the reply to a save is on its way.
+    @Test func aSaveFoundOfflineLeavesTheMailboxOffline() async throws {
+      let gmail = Gmail(count: 1), worker = await gmail.worker()
+      try await worker.refresh()
+      let inbox = try await worker.open(profile: "personal")
+      var snapshots = inbox.snapshots.makeAsyncIterator()
+      let row = try #require(await snapshots.next()?.rows.first)
+      await gmail.duringCommit {
+        await gmail.loseCommitReply()
+        await gmail.useCache(true)
+      }
+      try await worker.organize(.star, row, in: inbox)
+      let snapshot = try #require(await snapshots.next())
+      #expect(snapshot.cacheOnly && snapshot.pending == 1)
+      await worker.close(inbox)
+    }
+
     // The other stopped move forbids Undo, whichever of the two is asked first.
     @Test(arguments: [0, 1])
     func aDiscardedMoveEndsTheConfirmationWhileAnotherIsStopped(discarded: Int) async throws {
@@ -1234,6 +1340,9 @@
       let first = try #require(inbox.model.snapshot?.rows.first).pin
       try await inbox.collections?.pin(first, pinned: true)
       await inbox.refreshCollections()
+      // Another window pins one that this window still shows as not pinned.
+      let second = try #require(inbox.model.snapshot?.rows.last).pin
+      try await inbox.collections?.pin(second, pinned: true)
       for pinned in [true, false] {
         inbox.run(.selectAll)
         #expect(inbox.pinned != pinned)
@@ -1242,9 +1351,9 @@
           inbox.selectionCount == nil && inbox.allows(.selectAll)
             && inbox.model.snapshot?.rows.allSatisfy { inbox.isPinned($0) == pinned } == true
         }
-        #expect(vault.saves == (pinned ? 2 : 3))
+        #expect(vault.saves == (pinned ? 3 : 4))
       }
-      #expect(window.announced == ["Pinned 4 Messages", "Unpinned 5 Messages"])
+      #expect(window.announced == ["Pinned 3 Messages", "Unpinned 5 Messages"])
     }
 
     @Test func everyPinThatFailsIsANewFailure() async throws {
