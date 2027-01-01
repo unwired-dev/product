@@ -110,6 +110,8 @@
     @State private var width: CGFloat = 0
     /// The hours on screen. Nothing draws them, so scrolling does not update the week.
     @State private var visible = CGRect.zero
+    @State private var lanePosition = ScrollPosition()
+    @State private var visibleLanes = CGRect.zero
     @FocusState private var focus: Slot?
     @Environment(\.colorScheme) private var scheme
 
@@ -182,6 +184,19 @@
       }
     }
 
+    private func lane(_ week: CalendarWeek) -> Int? {
+      week.bars.first { $0.id == focus?.event }?.lane
+    }
+
+    /// The same among the all-day events.
+    private func revealLane(_ week: CalendarWeek) {
+      guard let lane = lane(week) else { return }
+      let top = CGFloat(lane) * 24
+      if top < visibleLanes.minY || top + 26 > visibleLanes.maxY {
+        lanePosition.scrollTo(y: max(0, top - 24))
+      }
+    }
+
     private func header(_ week: CalendarWeek) -> some View {
       VStack(spacing: 9) {
         HStack(spacing: 0) {
@@ -219,28 +234,29 @@
         ForEach(week.bars) { bar in
           let slot = Slot(event: bar.id, day: week.days[bar.days.lowerBound])
           chip(bar.event, at: slot, in: week)
-            .frame(width: max(0, CGFloat(bar.days.count) * column - 4)).id(slot)
+            .frame(width: max(0, CGFloat(bar.days.count) * column - 4))
             .padding(.leading, x(bar.days.lowerBound) + 2).padding(.top, CGFloat(bar.lane) * 24)
         }
       }
       .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
-      return Group {
-        if lanes > 4 {
-          // Half a chip shows that more follow. A selected event's outline needs 2pt around it.
-          ScrollViewReader { reader in
-            ScrollView { bars.padding(.vertical, 2) }
-              .onChange(of: focus) { if let focus { reader.scrollTo(focus) } }
-          }
-          .frame(height: 109).padding(.top, -2)
-        } else {
-          bars
+      // Half a chip shows that more than four follow. A selected event's outline needs 2pt around it.
+      return ScrollView { bars.padding(.vertical, 2) }
+        .scrollPosition($lanePosition)
+        .onScrollGeometryChange(for: CGRect.self) {
+          $0.visibleRect
+        } action: {
+          visibleLanes = $1
         }
-      }
-      .overlay(alignment: .topLeading) {
-        Text(page.catalog.text("calendar.allDay")).font(small).foregroundStyle(colors.secondary)
-          .frame(width: gutter - 6, height: 22, alignment: .trailing)
-          .accessibilityHidden(true)
-      }
+        .onChange(of: focus) { revealLane(week) }
+        .onChange(of: lane(week)) { revealLane(week) }
+        .scrollDisabled(lanes <= 4)
+        .fixedSize(horizontal: false, vertical: lanes <= 4).frame(height: lanes > 4 ? 109 : nil)
+        .padding(.top, -2).padding(.bottom, lanes > 4 ? 0 : -2)
+        .overlay(alignment: .topLeading) {
+          Text(page.catalog.text("calendar.allDay")).font(small).foregroundStyle(colors.secondary)
+            .frame(width: gutter - 6, height: 22, alignment: .trailing)
+            .accessibilityHidden(true)
+        }
     }
 
     private func hours(_ week: CalendarWeek, opening: CGFloat) -> some View {
@@ -271,7 +287,7 @@
                   // The frames draw a quarter of an hour a little longer, to hold its title.
                   height: max(16, (block.end - block.start) / 3_600 * hour - 2)
                 )
-                .frame(width: max(0, part - 1)).id(slot)
+                .frame(width: max(0, part - 1))
                 .padding(.leading, 2 + part * CGFloat(block.column))
                 .padding(.top, block.start / 3_600 * hour + 1)
                 .accessibilitySortPriority(-block.start)
