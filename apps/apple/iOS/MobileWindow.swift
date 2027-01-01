@@ -270,7 +270,7 @@
           ] : [:])
       static let calendars = Calendars(ScenarioCalendars(profile: "personal"))
       /// Only where a test asks for it, so that the others start in the Inbox.
-      private static let places =
+      private static let places: (any PlaceOperations)? =
         UserDefaults.standard.bool(forKey: "MobilePlaces")
         ? try? pilotPlaces(account: store.accountID) : nil
       private static let scenes = MobileScenes()

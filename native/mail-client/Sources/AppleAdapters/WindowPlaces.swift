@@ -41,16 +41,16 @@ enum PlaceDocument {
   extension AppleSession {
     public func windowPlaces(account: MailboxScope.Account) throws -> some PlaceOperations {
       let access = try read { try vault.drafts(account: account.id) }
-      return WindowPlaces(open: access.windowPlaces, edit: access.editWindowPlaces)
+      return WindowPlaces(read: access.readWindowPlaces, edit: access.editWindowPlaces)
     }
   }
 
   private struct WindowPlaces: PlaceOperations {
-    let open: () throws -> (revision: Int, document: String?)
+    let read: () async throws -> String?
     let edit: (@escaping @Sendable (String?) throws -> String?) async throws -> Void
 
-    func place(window: String) throws -> Data? {
-      try PlaceDocument.place(window: window, in: open().document)
+    func place(window: String) async throws -> Data? {
+      try PlaceDocument.place(window: window, in: await read())
     }
 
     func save(_ place: Data, window: String) async throws {
@@ -62,7 +62,7 @@ enum PlaceDocument {
     /// The synthetic Inbox has no registration. Its places use the real vault.
     @MainActor public func pilotPlaces(account: String) throws -> some PlaceOperations {
       let store = try PilotDraftStore(owner: account)
-      return WindowPlaces(open: store.windowPlaces, edit: store.editWindowPlaces)
+      return WindowPlaces(read: store.readWindowPlaces, edit: store.editWindowPlaces)
     }
   #endif
 #endif

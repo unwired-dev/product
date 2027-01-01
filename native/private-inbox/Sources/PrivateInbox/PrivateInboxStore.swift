@@ -2010,6 +2010,10 @@ final class ImportedAssets: @unchecked Sendable {
         owner: owner, expectedRevision: expected, document: document)
     }
 
+    public func readWindowPlaces() async throws -> String? {
+      try await store.perform { try $0.openWindowPlaceDocument(owner: owner).document }
+    }
+
     public func editWindowPlaces(_ edit: @escaping @Sendable (String?) throws -> String?)
       async throws
     {

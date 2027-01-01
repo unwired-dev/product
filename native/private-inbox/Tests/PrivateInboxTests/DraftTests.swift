@@ -844,7 +844,7 @@ struct DraftTests {
     defer { session.remove() }
     let cache = session.cache
     let owner = try await session.owner()
-    let (gone, kept) = (UUID().uuidString, UUID().uuidString)
+    let (gone, kept) = (String(repeating: "a", count: 32), String(repeating: "b", count: 32))
     func row(_ window: String, _ mailbox: String) -> String {
       #"{"window":"\#(window)","place":{"profile":"work","view":{"mailbox":"\#(mailbox)","folder":"Receipts","unified":"PINS"},"selected":{"mailbox":"\#(mailbox)","id":"m1"}}}"#
     }

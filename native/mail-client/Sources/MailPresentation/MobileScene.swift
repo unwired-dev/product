@@ -727,6 +727,7 @@ struct InboxFilter: Equatable {
   /// The window's last place, also from the account's last runtime. It may not be saved yet, and
   /// it outlives the open message, which closes when the window hides its mail.
   @ObservationIgnored private var kept: Place?
+  @ObservationIgnored private(set) var reopening: Task<Void, Never>?
   @ObservationIgnored private var unsaved: Data?
   @ObservationIgnored private(set) var saving: Task<Void, Never>?
 
@@ -972,15 +973,22 @@ struct InboxFilter: Equatable {
     }
   }
 
-  /// Opens this window where it last was.
+  /// Opens this window where it last was. A place that cannot open now, as while its mailbox is
+  /// unavailable, stays saved until the person goes elsewhere.
   func reopen() {
-    defer { kept = place }
     if let kept {
       restore(kept)
       if reopened { keepPlace() }
-    } else if let data = try? places?.place(window: window),
-      let saved = try? JSONDecoder().decode(SavedPlace.self, from: data)
-    {
+      return
+    }
+    guard let places else { return }
+    let start = place
+    reopening = Task {
+      guard let data = try? await places.place(window: window),
+        let saved = try? JSONDecoder().decode(SavedPlace.self, from: data),
+        // The person can already have gone elsewhere.
+        place == start, !searching
+      else { return }
       let peers = connections(in: saved.profile)
       let named = peers.first { $0.worker.scope.connection.id.rawValue == saved.view.mailbox }
       let unified = saved.view.unified != nil || saved.view.mailbox == nil
@@ -989,6 +997,7 @@ struct InboxFilter: Equatable {
           mailbox: named?.bookmark(), unifiedProfile: unified ? peers.first?.profileBookmark : nil,
           view: unified ? saved.view.unified : saved.view.folder, reader: saved.selected?.id,
           pages: saved.selected?.pages ?? 0))
+      if reopened { kept = place }
     }
   }
 
@@ -1040,6 +1049,8 @@ struct InboxFilter: Equatable {
   }
 
   func observe() async {
+    await reopening?.value
+    guard !Task.isCancelled else { return }
     let current = inbox
     if let saved = restoredFolder {
       // Only the folder's digest is saved, so its mailbox's own folders name it before the first list.

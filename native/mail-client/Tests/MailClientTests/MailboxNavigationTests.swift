@@ -101,11 +101,20 @@
       file.saved["one"] = Data(#"{"profile":"personal","view":{"unified":"PINS"}}"#.utf8)
       let pins = scene(workers, window: "one", places: file)
       pins.reopen()
+      await pins.reopening?.value
       #expect(pins.destination == .pins)
       file.saved["one"] = Data(#"{"profile":"work","view":{"unified":"PINS"}}"#.utf8)
       let other = scene(workers, window: "one", places: file)
       other.reopen()
+      await other.reopening?.value
       #expect(other.destination == inbox)
+      // The Profile's place waits for it, also in the account's next runtime.
+      other.retire()
+      let work = MailboxWorker(mailbox: Gmail(count: 1, profile: "work"), profile: "work")
+      let back = scene(workers + [work], window: "one", places: file, replacing: other)
+      back.reopen()
+      await back.reopening?.value
+      #expect(back.destination == .pins && back.activeProfile == "work")
     }
 
     @Test func inboxHeadingNamesItsOldestUpdate() async throws {

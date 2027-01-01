@@ -23,6 +23,6 @@ public typealias CollectionRecord = (id: String, version: Int, updatedAt: Double
 
 /// The last place of each window in one encrypted document, which stays on this device.
 @MainActor public protocol PlaceOperations {
-  func place(window: String) throws -> Data?
+  func place(window: String) async throws -> Data?
   func save(_ place: Data, window: String) async throws
 }
