@@ -1642,13 +1642,14 @@ private final class TypingPause: Sendable {
   // both can have evicted a body of any mailbox.
   @Test(arguments: [false, true], [0, 2])
   func theNextListForgetsABodyThatAQuietSaveEvicted(fails: Bool, failures: Int) async throws {
-    let gmail = Gmail(count: 2, account: UUID().uuidString)
-    await gmail.find([])
-    let worker = await gmail.worker()
-    try await worker.refresh()
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account), other = Gmail(count: 1, account: account)
+    for mailbox in [gmail, other] { await mailbox.find([]) }
+    let worker = await gmail.worker(), saving = await other.worker()
+    for worker in [worker, saving] { try await worker.refresh() }
     await gmail.saveBody("1", text: "The timetable is attached")
     let window = try SearchCoordinator(
-      account: worker.scope.account, profile: "personal", workers: [worker])
+      account: worker.scope.account, profile: "personal", workers: [worker, saving])
     var shown = [MailboxProjection]()
     let observing = Task {
       try await window.observe(
@@ -1656,18 +1657,20 @@ private final class TypingPause: Sendable {
       ) { snapshot, _ in shown.append(snapshot) }
     }
     defer { observing.cancel() }
-    try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
-    let other = Gmail(count: 1, account: worker.scope.account.id)
+    try await waitUntil {
+      shown.last?.rows.map(\.id.message) == ["1"]
+        && shown.last?.coverage.allSatisfy { !$0.searchPending } == true
+    }
     await other.fillCache(fails)
     let admission = BodyAdmission(
       revision: try await other.read().revision, inbox: [], selected: 0, now: 0, changed: { _ in })
     let body = CachedBody(version: 2, id: "1", text: "Lisbon", html: nil, excluded: nil)
-    let saved = try? await admission.save(body, ahead: true, in: other)
-    #expect((saved == nil) == fails)
     await gmail.evictBody("1")
     await gmail.failBodyLists(failures)
-    // The same revision again, as when previews are published.
-    await worker.publishPreviews()
+    let saved = try? await admission.save(body, ahead: true, in: other)
+    #expect((saved == nil) == fails)
+    // Only the mailbox that saved it publishes anything.
+    await saving.publishPreviews()
     try await waitUntil { shown.last?.rows.isEmpty == true }
     #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
     await window.close()

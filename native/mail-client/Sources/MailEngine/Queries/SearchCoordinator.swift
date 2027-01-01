@@ -1348,6 +1348,13 @@ extension SearchCoordinator {
           }
           reload = []
         }
+        // A save in one mailbox can have evicted a body of any other, which then publishes nothing.
+        for (scope, part) in parts {
+          guard let writes = part.bodyWrites, writes != BodyWrites.count(in: scope.account)
+          else { continue }
+          answers[scope]?.bodiesChanged = true
+          if !reload.contains(scope) { reload.append(scope) }
+        }
         // An answer that fails can mean the mailbox has locked, so read it again before showing.
         repeat {
           for scope in reload {
