@@ -1944,7 +1944,8 @@ Quit checks each editor’s final native text before it retires the runtime. It 
 saves the text of composers that a mailbox removal closed. That save waits for the
 removal’s synchronization, whose requests give up after 30 seconds without an answer.
 If the text still cannot be saved, for example because the Outgoing Content Store is
-full, Quit asks before it drops the text.
+full or the Mac became a Pending Device, Quit asks before it drops the text. Saved text
+whose unsaved sender was removed goes back to its Draft’s saved sender and signature.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command

@@ -352,13 +352,10 @@ struct Recovery: Codable {
   private func recoverable(_ record: Recovery, in document: DraftDocument, profile: String)
     -> (version: Draft, base: Draft)?
   {
-    guard let owner = try? vault.profile(record.version.connection) else { return nil }
     let id = record.version.id
     let stored = document.drafts.first { $0.id == id }
     if let stored {
-      guard (try? vault.profile(stored.connection)) == profile,
-        !record.version.sameContent(as: stored)
-      else { return nil }
+      guard !record.version.sameContent(as: stored) else { return nil }
     } else {
       guard
         document.synced.contains(where: {
@@ -366,15 +363,16 @@ struct Recovery: Codable {
         })
       else { return nil }
     }
-    guard let base = record.base ?? stored, (try? vault.profile(base.connection)) == profile else {
-      return nil
-    }
+    // Another window can have saved a sender that the edit and its base do not have.
+    guard let home = stored ?? record.base, (try? vault.profile(home.connection)) == profile,
+      let owner = try? vault.profile(record.version.connection),
+      let baseOwner = try? vault.profile((record.base ?? home).connection)
+    else { return nil }
     var version = record.version
-    // The unsaved sender was removed or moved to another Profile. The edit stays with its Draft.
-    if owner != profile {
-      version.connection = base.connection
-      version.from = base.from
-    }
+    var base = record.base ?? home
+    // That sender was removed or moved to another Profile. The edit stays with its Draft.
+    if owner != profile { version.returnSender(to: home) }
+    if baseOwner != profile { base.returnSender(to: home) }
     return (version, base)
   }
 

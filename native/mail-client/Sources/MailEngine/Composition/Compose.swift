@@ -33,6 +33,16 @@ extension Draft {
     if signatureEdit == .unedited { signature = sender.signature }
   }
 
+  mutating func returnSender(to saved: Draft) {
+    connection = saved.connection
+    from = saved.from
+    // A signature that nobody edited is the other sender's.
+    guard signatureEdit == .unedited else { return }
+    signature = saved.signature
+    signatureEdit = saved.signatureEdit
+    signaturePending = saved.signaturePending
+  }
+
   /// A Mail Template, identified by its stored ID because names can repeat.
   public struct Template: Identifiable, Sendable, Equatable {
     public typealias ID = Identifier<Template>

@@ -385,11 +385,12 @@ import Observation
         guard mail == nil, let adapter = ApplicationSession.shared.adapter,
           let state = try? adapter.state()
         else { return false }
-        // Signing out ended the account that the text belongs to.
-        guard case .account(let session) = state, !session.pendingDevice else { return true }
-        guard let next = try? DraftRepository(adapter.drafts(account: session.account)) else {
-          return false
-        }
+        // The account that the text belongs to ended.
+        guard case .account(let session) = state else { return true }
+        // A pending device keeps the account but cannot save.
+        guard !session.pendingDevice,
+          let next = try? DraftRepository(adapter.drafts(account: session.account))
+        else { return false }
         next.adopt(unsaved, replacing: held)
         unsaved = []
         drafts = next

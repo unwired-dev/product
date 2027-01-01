@@ -90,7 +90,8 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       if let leave = host.leaveTemplate {
         // Resume Quit only after Save succeeds or the user explicitly discards the edit.
         host.show()
-        leave { Task { @MainActor in sender.terminate(nil) } }
+        // Outside the main queue, whose tasks could not run while `terminate` waits for the save.
+        leave { RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } } }
         return .terminateCancel
       }
     }
