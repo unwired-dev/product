@@ -539,7 +539,8 @@ the folder whose history revealed it
 names those bodies, so pruning keeps them and they reopen offline. The Swift apps also keep
 each opened IMAP body until neither its folder's list nor its downloaded history names the
 message, which includes a new UIDVALIDITY, and save none that only a server search names;
-the commit that forgets the message removes its body first
+the commit that forgets the message removes its body first. They do not record the body of a
+message that only the history lists in the mailbox document, so the React Native app can prune it
 ([#4936](https://github.com/unwired-dev/product/issues/4936)). Bodies are bound to
 their mail account, mailbox and message, so a saved body moved to another
 message or mailbox fails to open. A damaged or mismatched body reads as absent and is removed only when writes

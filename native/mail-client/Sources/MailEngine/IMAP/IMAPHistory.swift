@@ -57,6 +57,12 @@ extension IMAPState {
         && (message.uid < above || (below..<top).contains(message.uid))
     }
 
+    /// Names a folder under one UIDVALIDITY, by the exact bytes of its name.
+    static func place(_ folder: String, _ validity: UInt32) -> Data {
+      Data("\(validity).\(folder)".utf8)
+    }
+    var place: Data { Self.place(folder, uidValidity) }
+
     var saved: Int { segments.reduce(0) { $0 + $1.count } }
 
     func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [Message] {
@@ -106,8 +112,9 @@ extension IMAPState {
   ) async -> Set<String> {
     var ids = Set(earlier.mailboxes.flatMap { $0.cache.messages.map(\.id) })
     let kept = names
+    let passes = Dictionary((history ?? []).map { ($0.place, $0) }, uniquingKeysWith: { $1 })
     for old in earlier.history ?? [] {
-      let pass = pass(old.folder).flatMap { $0.uidValidity == old.uidValidity ? $0 : nil }
+      let pass = passes[old.place]
       if let pass { ids.formUnion(pass.departedIDs.subtracting(old.departedIDs)) }
       // The React Native app names the bodies of messages that only the history lists.
       ids.formUnion(Set(old.bodies ?? []).subtracting(pass?.bodies ?? []))
@@ -130,12 +137,12 @@ extension IMAPState {
   {
     var named = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
     var unknown = Set<String>()
+    let places = Dictionary(grouping: ids.subtracting(named)) { id in
+      Self.place(of: id).map { History.place($0.folder, $0.validity) }
+    }
     for pass in history ?? [] {
-      var sought = ids.subtracting(named).subtracting(pass.departedIDs).filter {
-        guard let place = Self.place(of: $0) else { return false }
-        return place.validity == pass.uidValidity
-          && place.folder.utf8.elementsEqual(pass.folder.utf8)
-      }
+      guard let ids = places[pass.place] else { continue }
+      var sought = Set(ids).subtracting(pass.departedIDs)
       var damaged = false
       // First the parts in memory: the rows of a part that changed are most likely there.
       let (new, saved) = pass.segments.indices.reduce(into: ([Int](), [Int]())) {
@@ -154,12 +161,12 @@ extension IMAPState {
     return (named, unknown)
   }
 
-  /// Whether the folder's list or its history was read under a newer UIDVALIDITY than this message.
-  func renumbered(_ message: Message) -> Bool {
+  /// Whether the folder's list or its history was read under a newer UIDVALIDITY than this one.
+  func renumbered(_ folder: String, since validity: UInt32) -> Bool {
     // `pass` leaves out a history that does not agree with the list.
-    (cache(message.folder)?.uidValidity ?? 0) > message.uidValidity
+    (cache(folder)?.uidValidity ?? 0) > validity
       || history?.contains {
-        $0.folder.utf8.elementsEqual(message.folder.utf8) && $0.uidValidity > message.uidValidity
+        $0.folder.utf8.elementsEqual(folder.utf8) && $0.uidValidity > validity
       } == true
   }
 

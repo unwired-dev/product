@@ -3495,6 +3495,16 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
   let (row, inbox) = try await inboxRow(worker)
   _ = try await worker.presentation(row, in: inbox) { Letters() }
   await worker.close(inbox)
+  // What a search and an export of this device read.
+  func saved(_ worker: MailboxWorker) async throws -> [Int] {
+    let window = try SearchCoordinator(
+      account: source.scope.account, profile: "personal", workers: [worker])
+    return [
+      try await window.savedMail(.inboxes).rows.count,
+      try await CachedMailExport.mailboxes(in: [worker]).count,
+    ]
+  }
+  #expect(try await saved(worker) == [1, 1])
   let base = await source.read()
   var state = try IMAPState.decode(base.document)
   state.history = [
@@ -3510,6 +3520,7 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
     try await reopened.presentation(old, in: window) { Letters() }
   }
   await reopened.close(window)
+  #expect(try await saved(reopened) == [0, 0])
 }
 
 // #4936: a list of downloaded mail names its messages, so an open does not look for them again.

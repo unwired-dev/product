@@ -641,10 +641,14 @@ func anotherConnectionAloneDoesNotOfferMove() async throws {
 // An iCloud connection that also serves its messages' original bytes, as the vault's IMAP source
 // does, and keeps the bodies saved on this device. The bytes of every message are `original`.
 actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource,
-  IMAPBodyCache
+  IMAPBodyCache, MailExportSource
 {
   private(set) var saved = [String: String]()
   func body(id: String, readOnly: Bool) -> String? { saved[id] }
+  func exportSnapshot() async -> (address: String, snapshot: MailboxDocument) {
+    ("sam@example.org", await server.read())
+  }
+  func exportBody(id: String) -> String? { saved[id] }
   func cache(
     _ document: String, id: String, preflight: Bool, protectedIDs: [String],
     revision: MailboxRevision
