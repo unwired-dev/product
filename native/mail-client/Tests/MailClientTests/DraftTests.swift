@@ -1019,6 +1019,29 @@ func textOutlivesADiscardInAnotherWindow(synced: Bool, refused: Bool) async thro
   #expect(vault.recovery.isEmpty)
 }
 
+// The text of a closed composer is already stored for Restore when another window discards the Draft.
+@Test @MainActor func storedTextOutlivesALaterDiscardInAnotherWindow() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Unsaved"
+  try first.edit(edit)
+  repository.adopt([try #require(first.retire(edit))])
+  #expect(await repository.finishAdopting())
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  try await second.close(discard: true)
+  #expect(try await repository.list(profile: "personal").isEmpty)
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  #expect(await repository.finishAdopting())
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == [edit])
+}
+
 // Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the
 // saved sender while the question is open, or the window is gone when the editor opens.
 @Test(arguments: [false, true]) @MainActor

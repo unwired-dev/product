@@ -150,10 +150,15 @@ struct Recovery: Codable {
       }
       refused.removeAll(where: ended)
       unstored.removeAll(where: ended)
-      if previous?[draft.id]?.orphaned != true,
+      guard let record = previous?[draft.id], record.orphaned != true,
         !(refused + unstored).contains(where: { $0.edit.id == draft.id })
-      {
+      else { continue }
+      if isReplaced || recovery(of: draft.id) == nil || record.version.sameContent(as: draft) {
         previous?[draft.id] = nil
+      } else {
+        // Stored again, because a relaunch must know that its Draft is gone.
+        unstored.append(Unsaved(record.version, base: record.base ?? draft))
+        adopt([])
       }
     }
   }
