@@ -661,7 +661,8 @@ struct DayGrid: View {
     #if os(macOS)
       .overlay {
         if page.open == event.id {
-          RoundedRectangle(cornerRadius: 4).strokeBorder(colors.ink, lineWidth: 2)
+          // Around the event, so that its bar stays visible.
+          RoundedRectangle(cornerRadius: 5).strokeBorder(colors.accent, lineWidth: 2).padding(-2)
         }
       }
     #endif

@@ -119,7 +119,13 @@
           Spacer(minLength: 0)
         }
       }
-      .toggleStyle(.switch).tint(colors.accent)
+      .toggleStyle(.switch)
+      #if os(iOS)
+        .tint(colors.accent)
+      #else
+        // The switch brightens its tint against the card.
+        .tint(colors.accent.mix(with: .black, by: scheme == .light ? 0.125 : 0.02))
+      #endif
       .padding(.vertical, MailSpacing.s).frame(minHeight: rowHeight)
     }
 
