@@ -197,15 +197,17 @@ import SwiftUI
     }
   }
 
-  func perform(_ action: Action, on entry: OutboxEntry) async {
+  /// Returns whether storage confirmed that Undo took the request back.
+  @discardableResult func perform(_ action: Action, on entry: OutboxEntry) async -> Bool {
     guard actions(entry).contains(action), entries.contains(entry), !busy(entry),
       working.insert(entry.id).inserted
-    else { return }
+    else { return false }
     refusal = nil
     if let question = question(action, entry), await !confirm(question) {
       working.remove(entry.id)
-      return
+      return false
     }
+    var undone = false
     let uncertain = entry.state == .unknown
     // The card says how its own Undo ends in its own words.
     let inOutbox = folder == .outbox
@@ -229,6 +231,7 @@ import SwiftUI
           entry, profile: profile, acknowledgingUnknown: uncertain)
       case .undo:
         try await outbox.undoRequest(entry, profile: profile)
+        undone = true
         outbox.undoRefused.remove(entry.id)
         if inOutbox { say(catalog.text("outbox.undone", values: ["subject": title(entry)])) }
       case .check:
@@ -252,13 +255,15 @@ import SwiftUI
         outbox.undoRefused.remove(entry.id)
         // Only storage can say that the response still waits. This window's list can be older.
         let result: String
-        switch try? await outbox.standing(entry.id) {
+        switch try? await outbox.standing(entry) {
         case .held(let left):
           // One whose Undo has ended cannot repeat it.
           if outbox.shown(left).state == .waiting { outbox.undoRefused.insert(entry.id) }
           result = status(left)
         case .sent: result = catalog.text("outbox.inSent", values: ["subject": title(entry)])
-        case .removed: result = catalog.text("outbox.undone", values: ["subject": title(entry)])
+        case .removed:
+          undone = true
+          result = catalog.text("outbox.undone", values: ["subject": title(entry)])
         case nil: result = catalog.text("outbox.listFailed")
         }
         if inOutbox { say(result) }
@@ -268,6 +273,7 @@ import SwiftUI
     }
     working.remove(entry.id)
     await reload()
+    return undone
   }
 
   private func say(_ text: String) {

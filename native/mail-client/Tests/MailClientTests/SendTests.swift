@@ -137,7 +137,9 @@ import Testing
   }
 
   var primaryAddress = "from@example.org"
+  var onSender: (() throws -> Void)?
   func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
+    try onSender?()
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
       connection: connection, address: primaryAddress, epoch: epoch,

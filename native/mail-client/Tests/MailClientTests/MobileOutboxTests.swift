@@ -86,7 +86,7 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
     try await waitUntil { scene.question != nil }
     #expect(scene.question?.destructive == (action == .delete))
     scene.answerQuestion(answer)
-    await performing.value
+    _ = await performing.value
     #expect(scene.question == nil)
   }
 
@@ -111,7 +111,7 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   let performing = Task { await outgoing.perform(.retry, on: entry) }
   try await waitUntil { scene?.question != nil }
   scene = nil
-  await performing.value
+  _ = await performing.value
   #expect(try await windows.vault.reopen().list(profile: "personal") == [entry])
 }
 
@@ -156,7 +156,7 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   let performing = Task { await outgoing.perform(.delete, on: entry) }
   try await waitUntil { scene.question != nil }
   scene.answerQuestion(true)
-  await performing.value
+  _ = await performing.value
   #expect(scene.searching && !outgoing.offersOutbox && scene.destination == mailbox)
   #expect(scene.place?.view == nil && scene.place?.unifiedProfile != nil)
 
@@ -178,7 +178,7 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   let performing = Task { await outgoing.perform(.delete, on: entry) }
   try await waitUntil { scene.question != nil }
   scene.answerQuestion(true)
-  await performing.value
+  _ = await performing.value
   #expect(!outgoing.offersOutbox && scene.destination != .allInboxes)
   // An open composer can hold the choice until its message is gone.
   scene.navigate(.outbox)
@@ -257,7 +257,7 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   let performing = Task { await changed.perform(.delete, on: entry) }
   try await waitUntil { first.question != nil }
   first.answerQuestion(true)
-  await performing.value
+  _ = await performing.value
   windows.scenes.outgoingChanged()
   try await waitUntil { !other.offersOutbox }
   withExtendedLifetime(second) {}

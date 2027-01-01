@@ -35,6 +35,9 @@ import Observation
     var unconfirmed = Set<Draft.ID>()
     var checking = Set<Draft.ID>()
     @ObservationIgnored var handled = Set<Draft.ID>()
+    /// The messages whose delivery began or that were found sent. Any other that left the Outbox
+    /// was taken back, also when its receipt is no longer kept.
+    @ObservationIgnored var delivering = Set<Draft.ID>()
     /// The messages under check whose receipt was saved, also when it cannot be read back.
     @ObservationIgnored var receipted = Set<Draft.ID>()
     @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
@@ -466,6 +469,7 @@ import Observation
         do {
           if let original, let sent, entry.state == .waiting {
             // The message that this attempt repeats was sent after all.
+            live.delivering.insert(entry.id)
             _ = try await repository.update {
               try $0.replace(
                 entry, with: nil,
@@ -582,6 +586,7 @@ import Observation
     guard !knownSent(initial) else { throw DraftFailure.busy }
     var entry = initial
     if entry.state == .waiting {
+      live.delivering.insert(entry.id)
       entry = initial.moving(to: .queued)
       try await transition(initial, to: entry)
       repository.scheduleSync()

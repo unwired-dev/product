@@ -348,9 +348,7 @@ extension OutboxProcessor {
       }
     } catch {
       // The write may have committed even if the acknowledgement was lost.
-      guard let document = try? await repository.read().document,
-        (try? document.hasDelivery(entry.id)) == false
-      else {
+      guard case .removed? = try? await standing(entry) else {
         live.handled.remove(entry.id)
         throw error
       }
@@ -359,13 +357,14 @@ extension OutboxProcessor {
 
   package enum Standing { case held(OutboxEntry), sent, removed }
 
-  /// Where the saved Outbox has a message, from one read. Throws when that cannot be told.
-  package func standing(_ id: Draft.ID) async throws -> Standing {
+  /// What became of a request, from one read of the saved Outbox. Throws when that fails.
+  package func standing(_ entry: OutboxEntry) async throws -> Standing {
     let document = try await repository.read().document
-    if let held = try document.entries.first(where: { $0.id == id }) { return .held(held) }
-    if try document.sent.contains(where: { $0.id == id }) { return .sent }
-    guard try !document.hasDelivery(id) else { throw DraftFailure.invalid }
-    return .removed
+    if let held = try document.entries.first(where: { $0.id == entry.id }) { return .held(held) }
+    if try document.sent.contains(where: { $0.id == entry.id }) { return .sent }
+    guard try !document.hasDelivery(entry.id) else { throw DraftFailure.invalid }
+    // The Outbox keeps few receipts, so one that is missing does not prove that nothing was sent.
+    return live.delivering.contains(entry.id) ? .held(entry.moving(to: .unknown)) : .removed
   }
 
   // Persist the receipt before retiring the row. A retry of this step never submits mail.
@@ -412,6 +411,7 @@ extension OutboxProcessor {
                     other.unsubscribe?.predecessorSentAt ?? at, at)
                   try document.replace(other, with: retry)
                 } else if [.waiting, .queued, .failed].contains(other.state) {
+                  live.delivering.insert(other.id)
                   try document.replace(other, with: nil)
                 }
               }

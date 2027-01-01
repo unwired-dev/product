@@ -917,7 +917,9 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(response.status == .unanswered && response.failure == nil)
 }
 
-enum UnseenUndo: CaseIterable { case saved, undoneElsewhere, sentMeanwhile }
+enum UnseenUndo: CaseIterable {
+  case saved, undoneElsewhere, sentMeanwhile, sentWithoutReceipt, refusedElsewhereToo
+}
 
 // The window's list still has the response, and only storage knows what became of it.
 @Test(.hangLimit, arguments: UnseenUndo.allCases, [false, true]) @MainActor
@@ -950,6 +952,8 @@ func aFailedUndoReportsOnlyWhatStorageSays(_ cause: UnseenUndo, inOutbox: Bool) 
       throw DraftFailure.unavailable
     }
   }
+  let gate = AsyncStream.makeStream(of: Void.self)
+  var second: Task<Void, any Error>?
   switch cause {
   case .saved:
     vault.lostWrite = true
@@ -963,7 +967,37 @@ func aFailedUndoReportsOnlyWhatStorageSays(_ cause: UnseenUndo, inOutbox: Bool) 
       refuseReads()
       throw DraftFailure.unavailable
     }
-  case .sentMeanwhile:
+  case .refusedElsewhereToo:
+    // Another window's Undo begins while this one reads how its own ended.
+    vault.beforeCommit = {
+      vault.beforeRead = {
+        vault.beforeRead = {
+          var saving = false
+          vault.beforeCommit = {
+            saving = true
+            for await _ in gate.stream {}
+            throw DraftFailure.unavailable
+          }
+          second = Task { try await outgoing.outbox.undoRequest(entry, profile: "personal") }
+          try await waitUntil { saving }
+          refuseReads()
+        }
+      }
+      throw DraftFailure.unavailable
+    }
+  case .sentMeanwhile, .sentWithoutReceipt:
+    if cause == .sentWithoutReceipt {
+      // The clock was corrected, so the Outbox keeps these in place of the new receipt.
+      _ = try await outgoing.outbox.repository.update { document in
+        for _ in 0..<20 {
+          try document.replace(
+            nil, with: nil,
+            receipt: .init(
+              id: .init(stringLiteral: UUID().uuidString.lowercased()), message: nil,
+              sentAt: 1e13))
+        }
+      }
+    }
     vault.answer = .response(.init(status: 200, body: ""))
     vault.beforeCommit = {
       vault.beforeRead = {
@@ -983,11 +1017,21 @@ func aFailedUndoReportsOnlyWhatStorageSays(_ cause: UnseenUndo, inOutbox: Bool) 
   } else {
     await response.undo(entry, reader: reader, in: scene)
   }
+  if cause == .refusedElsewhereToo {
+    #expect(outgoing.undoRefused == [entry.id] && outgoing.outbox.handled == [entry.id])
+    #expect(spoken.last?.hasPrefix("Couldn’t undo") == true)
+    gate.continuation.finish()
+    await #expect(throws: DraftFailure.unavailable) { try await second?.value }
+    return
+  }
   #expect(outgoing.undoRefused.isEmpty)
-  guard cause != .sentMeanwhile else {
+  guard cause == .saved || cause == .undoneElsewhere else {
     #expect(vault.submissions.count == 1 && !outgoing.failed)
     if inOutbox {
-      #expect(spoken.last == "Project review is in Sent.")
+      #expect(
+        spoken.last
+          == (cause == .sentMeanwhile
+            ? "Project review is in Sent." : catalog.text("outbox.invitation.unknown")))
     } else {
       guard case .sent = response.status else { Issue.record("Not sent"); return }
     }
@@ -1009,6 +1053,35 @@ func aFailedUndoReportsOnlyWhatStorageSays(_ cause: UnseenUndo, inOutbox: Bool) 
     try await waitUntil { response.status == .unanswered && response.failure == nil }
   }
   #expect(outgoing.entries.isEmpty && vault.submissions.isEmpty)
+}
+
+// The time at which a response was found in Sent is not the time at which the server accepted it.
+@Test(.hangLimit) @MainActor func aFailedReadAddsNoTimeToASentResponse() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let event = try #require(reader.invitation)
+  let found = event.answer(.accepted, in: "7.3.INBOX").confirmed(1_000, accepted: false)
+  let response = InvitationResponse(status: .sent(found), provider: .imap)
+  let shown = response.notice(reader: reader, in: scene)
+  var refused = 0
+  vault.onSender = {
+    refused += 1
+    throw DraftFailure.unavailable
+  }
+  let watching = Task { await response.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  try await waitUntil { refused > 1 }
+  #expect(response.status == .sent(found))
+  #expect(shown != nil && response.notice(reader: reader, in: scene) == shown)
 }
 
 // The window where the person acts says how that ends. A card in another window follows in silence.
@@ -1216,7 +1289,7 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
   await other.perform(.check, on: entry)
   #expect(other.busy(entry))
   gate.continuation.finish()
-  await checking.value
+  _ = await checking.value
   #expect(!other.busy(entry) && outgoing.status(entry) == unknown)
   #expect(vault.submissions.count == 1)
 
@@ -1247,7 +1320,7 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
   #expect(outgoing.status(entry) == unknown)
   held = false
   list.continuation.finish()
-  await first.value
+  _ = await first.value
   // Each window says what its own check found.
   #expect(
     spoken == [

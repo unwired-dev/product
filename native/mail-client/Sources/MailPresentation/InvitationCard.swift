@@ -390,7 +390,8 @@ extension InboxConnection {
     reader: MessageReader, in host: any InvitationHost
   ) async throws -> InvitationStatus {
     if let outbox = host.outbox {
-      provider = outbox.deliveryProvider(reader)
+      // A failed read keeps the provider of the status that the card still shows.
+      provider = outbox.deliveryProvider(reader) ?? provider
       return try await outbox.invitationStatus(reader)
     }
     // The local transcript can read invitations but never submit or queue a reply.
@@ -454,14 +455,14 @@ extension InboxConnection {
     busy = true
     // The card can read the response before this window's list does.
     outgoing.admitted(entry)
-    await outgoing.perform(.undo, on: entry)
+    let undone = await outgoing.perform(.undo, on: entry)
     let next = await Result { try await current(reader: reader, in: host) }
     busy = false
     guard host.inbox.presentation === reader.current else { return }
     var ended: String?
     switch next {
     case .success(let next): status = next
-    case .failure(let error) where host.outbox?.handled.contains(entry.id) == true:
+    case .failure(let error) where undone:
       // The response has left the Outbox, so the card can't keep showing it there.
       status = nil
       failure = error as? DeliveryFailure ?? .locked
@@ -502,7 +503,7 @@ extension InboxConnection {
     do {
       let next: InvitationStatus
       if let outbox = host.outbox, choice != nil || check {
-        provider = outbox.deliveryProvider(reader)
+        provider = outbox.deliveryProvider(reader) ?? provider
         if let choice {
           next = try await outbox.respond(choice, to: reader, again: again)
         } else {
