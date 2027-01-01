@@ -85,12 +85,15 @@ package actor WindowUndo {
       return try await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
     let asked = receipts
+    var permitted = true
+    // One that forbids Undo does not hide that the person discarded part of another.
     for (scope, receipt) in asked {
-      let permitted = try await receipt.worker.permits(receipt.undo, in: receipt.inbox)
-      if await !dropIfEmpty(receipt, of: scope), !permitted { return false }
+      let allowed = try await receipt.worker.permits(receipt.undo, in: receipt.inbox)
+      if await !dropIfEmpty(receipt, of: scope), !allowed { permitted = false }
     }
     // Another check can drop an empty one meanwhile, but a newer change was not asked about.
-    return !receipts.isEmpty && receipts.allSatisfy { asked[$0]?.undo.id == $1.undo.id }
+    return permitted && !receipts.isEmpty
+      && receipts.allSatisfy { asked[$0]?.undo.id == $1.undo.id }
   }
 
   /// A mailbox can find at any time that all its messages were already gone. Undo then belongs to

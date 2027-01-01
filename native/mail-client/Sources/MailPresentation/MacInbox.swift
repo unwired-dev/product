@@ -392,7 +392,9 @@
 
     private func togglePin() {
       guard let collections else { return }
-      let threads = Set(targets.map(\.pin)), count = targets.count, add = !pinned
+      let threads = Set(targets.map(\.pin)), add = !pinned
+      // Some can be pinned already.
+      let count = targets.count { isPinned($0) != add }
       let current = model, selected = current.selecting != nil, picked = current.picks
       pinning = true
       Task {

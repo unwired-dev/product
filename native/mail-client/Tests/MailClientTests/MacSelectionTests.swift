@@ -1046,10 +1046,18 @@
     }
 
     // Gmail refuses one message after both mailboxes saved their part. Undo still returns the rest.
-    @Test func aMessageTheProviderRefusesLeavesTheOthersTheirUndo() async throws {
+    // Another read can find each save before its reply arrives.
+    @Test(arguments: [false, true])
+    func aMessageTheProviderRefusesLeavesTheOthersTheirUndo(readsFirst: Bool) async throws {
       let window = try await Window(mailboxes: 2)
       defer { window.close() }
       let inbox = window.inbox, before = await window.labels()
+      let gmail = window.gmails[1], worker = window.workers[1]
+      @Sendable func read() async {
+        _ = await worker.savedInbox()
+        await gmail.beforeCommitReply(read)
+      }
+      if readsFirst { await gmail.beforeCommitReply(read) }
       await window.gmails[1].failWrite(GmailReply(status: 400, body: ""))
       window.pickAll(.archive)
       try await waitUntil { inbox.model.actionFailed && window.settled() }
@@ -1085,9 +1093,12 @@
       #expect(await store.changes == ["move"])
     }
 
-    // The discard or the refusal is saved, but the reply that says so is lost.
-    @Test(arguments: [false, true])
-    func aMoveThatEndsWithoutAReplyLeavesTheOthersTheirUndo(refused: Bool) async throws {
+    // The discard or the refusal is saved, but the reply that says so is lost. Storage can also
+    // fail the read that would show it.
+    @Test(arguments: [false, true], [false, true])
+    func aMoveThatEndsWithoutAReplyLeavesTheOthersTheirUndo(refused: Bool, unreadable: Bool)
+      async throws
+    {
       let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
       let imap = MailboxWorker(mailbox: store, profile: "personal")
       let workers = [await gmail.worker(), imap]
@@ -1099,22 +1110,65 @@
       if refused {
         await store.refuseMoves()
         await store.beforeRequest { [store] in
-          if case .move = $0 { await store.loseCommitReply() }
+          if case .move = $0 { await store.loseCommitReply(unreadable: unreadable) }
         }
       }
       model.runSelecting(.selectAll)
       model.changeSelection(.archive)
       if !refused {
         try await waitUntil { !model.saving && model.blockedChanges.count == 1 }
-        await store.loseCommitReply()
+        await store.loseCommitReply(unreadable: unreadable)
         model.recover(try #require(model.blockedChanges.first), .discard)
       }
-      try await waitUntil { model.canUndo && model.changeReduced }
+      try await waitUntil {
+        if unreadable { _ = await imap.savedInbox() }
+        return model.canUndo && model.changeReduced
+      }
+      if !refused, !unreadable { #expect(!model.otherFailure) }
       model.restore()
       try await waitUntil {
         await gmail.state("1").contains("INBOX") && !model.saving && model.snapshot?.pending == 0
       }
       #expect(await store.changes == (refused ? [] : ["move"]))
+    }
+
+    @Test func anUndoWhoseReplyWasLostIsUsedUp() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox, before = await window.labels()
+      window.pickAll(.archive)
+      try await waitUntil { inbox.allows(.undo) && window.settled() }
+      await window.gmails[1].loseCommitReply()
+      inbox.run(.undo)
+      try await waitUntil { await window.labels() == before && window.settled() }
+      #expect(!inbox.allows(.undo) && !inbox.model.actionFailed)
+    }
+
+    // The other stopped move forbids Undo, whichever of the two is asked first.
+    @Test(arguments: [0, 1])
+    func aDiscardedMoveEndsTheConfirmationWhileAnotherIsStopped(discarded: Int) async throws {
+      let gmail = Gmail(count: 1), write = Gate()
+      defer { write.open() }
+      let stopped = ["imap", "other"].map {
+        MailboxWorker(
+          mailbox: IMAPFixture(account: gmail.scope.account.id, connection: $0),
+          profile: "personal")
+      }
+      let workers = [await gmail.worker()] + stopped
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let model = InboxModel(workers: workers)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { Set(model.selectable.map(\.thread.scope)).count == 3 }
+      await gmail.duringWrite { try? await write.hold() }
+      model.runSelecting(.selectAll)
+      model.changeSelection(.archive)
+      await write.entered()
+      for worker in stopped { try? await worker.reconnect() }
+      try await waitUntil { model.confirmsChange && model.blockedChanges.count == 2 }
+      model.recover(model.blockedChanges[discarded], .discard)
+      try await waitUntil { model.changeReduced }
+      #expect(!model.confirmsChange)
     }
 
     // Gmail has not answered yet when the person discards the move that the IMAP server stopped.
@@ -1177,6 +1231,9 @@
         vault, profile: "personal", workers: inbox.connections.flatMap(\.workers))
       inbox.pinsChanged = { Task { await inbox.refreshCollections() } }
       await inbox.refreshCollections()
+      let first = try #require(inbox.model.snapshot?.rows.first).pin
+      try await inbox.collections?.pin(first, pinned: true)
+      await inbox.refreshCollections()
       for pinned in [true, false] {
         inbox.run(.selectAll)
         #expect(inbox.pinned != pinned)
@@ -1185,9 +1242,9 @@
           inbox.selectionCount == nil && inbox.allows(.selectAll)
             && inbox.model.snapshot?.rows.allSatisfy { inbox.isPinned($0) == pinned } == true
         }
-        #expect(vault.saves == (pinned ? 1 : 2))
+        #expect(vault.saves == (pinned ? 2 : 3))
       }
-      #expect(window.announced == ["Pinned 5 Messages", "Unpinned 5 Messages"])
+      #expect(window.announced == ["Pinned 4 Messages", "Unpinned 5 Messages"])
     }
 
     @Test func everyPinThatFailsIsANewFailure() async throws {

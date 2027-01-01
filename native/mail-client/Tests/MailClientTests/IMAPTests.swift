@@ -170,8 +170,11 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var threadHeaders = true
   func omitThreadHeaders() { threadHeaders = false }
 
-  private var losesCommitReply = false
-  func loseCommitReply() { losesCommitReply = true }
+  private var losesCommitReply = false, unreadable = false
+  func loseCommitReply(unreadable: Bool = false) {
+    losesCommitReply = true
+    self.unreadable = unreadable
+  }
   private var cacheOnly = false
   func useCache(_ value: Bool) { cacheOnly = value }
   // Runs once, when a read already holds its document.
@@ -202,6 +205,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     self.document = document
     if losesCommitReply {
       losesCommitReply = false
+      interruptRead = unreadable
       throw .unavailable
     }
     // Fail the next read after the rejection is persisted, before the tail drains.

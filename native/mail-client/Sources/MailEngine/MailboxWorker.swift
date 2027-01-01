@@ -326,6 +326,8 @@ public actor MailboxWorker {
     var rejection: UUID?
     var absent = false
     var excluded: (id: UUID, discarded: Bool)?
+    // Who hears of the refusal. Another read can publish the save first, which forgets them.
+    var origin: RefusalOrigin?
   }
   // The endings whose commit got no reply, each with the revision that it would have replaced.
   private var unanswered = [(base: Int, ending: Ending)]()
@@ -334,6 +336,7 @@ public actor MailboxWorker {
     if let rejection = ending.rejection {
       // The rest of its Thread keeps its Undo.
       if ending.absent { excludeFromUndo(rejection) }
+      if let origin = ending.origin { changeOrigins[rejection] = origin }
       rejected = rejection
     }
     // Windows check their Undo as soon as they hear of this commit.
@@ -875,7 +878,9 @@ public actor MailboxWorker {
     var folderState = state.imap
     folderState?.transfers = state.transfers
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
-    let ending = Ending(rejection: rejection, absent: absent, excluded: excluded)
+    let ending = Ending(
+      rejection: rejection, absent: absent, excluded: excluded,
+      origin: rejection.flatMap { changeOrigins[$0] })
     let revision: MailboxRevision
     do {
       if let files {
@@ -890,14 +895,22 @@ public actor MailboxWorker {
         revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
       }
     } catch {
-      if error as? MailboxFailure != .conflict, rejection != nil || excluded != nil {
-        unanswered.append((base.revision.number, ending))
-        // Windows show the change as queued until they hear that it was saved after all.
-        if let (saved, state) = try? await readable() {
-          publish(state, revision: saved.revision, cacheOnly: saved.cacheOnly)
+      guard error as? MailboxFailure != .conflict else { throw error }
+      // The save can have gone through without its reply.
+      let read = try? await readable()
+      if let saved = read?.0, saved.revision.number > base.revision.number, saved.document == text {
+        revision = saved.revision
+      } else {
+        if rejection != nil || excluded != nil {
+          unanswered.append((base.revision.number, ending))
+          // Windows show the change as queued until they hear that it was saved after all.
+          if let (saved, state) = read {
+            settleUnanswered(state, at: saved.revision.number)
+            publish(state, revision: saved.revision, cacheOnly: saved.cacheOnly)
+          }
         }
+        throw error
       }
-      throw error
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
     // This commit replaced the same revision, so none of those was saved.
