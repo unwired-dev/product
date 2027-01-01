@@ -864,7 +864,7 @@ public actor SearchCoordinator {
   /// together. One that refuses them on a list from before a later commit is asked again on the new
   /// list, as `onCurrentList` does for one message. Once a search has closed this list, the messages
   /// still to change follow on all saved mail of the same view, which has the ones that scrolling
-  /// revealed. A message that left the list meanwhile, or already has the read state asked for,
+  /// revealed. A message that left the view meanwhile, or already has the read state asked for,
   /// stays as it is.
   package func apply(
     _ action: Action, to rows: [MailboxProjection.Row],
@@ -903,18 +903,13 @@ public actor SearchCoordinator {
       guard !closed else { return batch.fail(.invalidated) }
       batch.fail(nil)
       if batch.action == .toggleRead, !batch.unread.isEmpty {
+        try await holdUnlisted(&batch)
         try await claimReads(&batch, report: report)
-        guard !closed else { continue }
       }
-      // A mailbox or page that could not be read says nothing about its messages.
-      for asked in batch.left where current.row(asked.id) == nil {
-        let scope = asked.id.thread.scope
-        guard let status = current.coverage.first(where: { $0.scope == scope }) else { continue }
-        batch.missed[scope] =
-          status.failure ?? (status.failedFolders.isEmpty ? batch.missed[scope] : .unavailable)
-      }
+      try await holdUnlisted(&batch)
+      guard !closed else { continue }
       batch.left = batch.left.filter {
-        guard let row = current.row($0.id) else { return false }
+        guard let row = savedRow($0.id) else { return false }
         return batch.action != .toggleRead || row.message.unread != batch.unread.isEmpty
       }
       for status in current.coverage where status.cacheOnly {
@@ -952,6 +947,40 @@ public actor SearchCoordinator {
       } catch MailboxFailure.invalidated { batch.fail(.invalidated) }
       guard !batch.left.isEmpty, attempts < 4, observer != nil, !closed else { return }
       await settleActions(in: nil)
+    }
+  }
+
+  private func savedRow(_ id: MailboxProjection.ID) -> MailboxProjection.Row? {
+    (current.rows + current.held).first { $0.id == id }
+  }
+
+  /// A search can lose a picked message that its view still has, as `is:unread` does once the
+  /// message is read. The change then follows the saved copy, as for one message.
+  private func holdUnlisted(_ batch: inout Batch) async throws {
+    let unlisted = batch.left.filter { savedRow($0.id) == nil }
+    guard !unlisted.isEmpty, !closed else { return }
+    var saved = MailboxProjection(), failure: MailboxFailure?, attempts = 0
+    repeat {
+      attempts += 1
+      do {
+        saved = try await savedMail(view, pins: Set(unlisted.map(\.pin)))
+        failure = nil
+      } catch MailboxFailure.deviceRevoked {
+        throw MailboxFailure.deviceRevoked
+      } catch { failure = error as? MailboxFailure ?? .unavailable }
+      guard !closed else { return }
+    } while failure == .conflict && attempts < 4
+    for asked in unlisted where savedRow(asked.id) == nil {
+      let scope = asked.id.thread.scope
+      if let row = saved.row(asked.id) {
+        current.held.append(row)
+      } else if let failure {
+        batch.missed[scope] = failure
+      } else if let status = saved.coverage.first(where: { $0.scope == scope }) {
+        // A mailbox or page that could not be read says nothing about its messages.
+        batch.missed[scope] =
+          status.failure ?? (status.failedFolders.isEmpty ? batch.missed[scope] : .unavailable)
+      }
     }
   }
 

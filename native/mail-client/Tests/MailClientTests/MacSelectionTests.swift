@@ -239,6 +239,37 @@
       #expect(model.lastSelection?.count == 3 && !model.actionFailed)
     }
 
+    // The automatic read takes its message out of the search before the command runs.
+    @Test(arguments: [SearchCoordinator.Action.archive, .trash])
+    func aSearchForUnreadStillChangesTheMessageThatWasOpen(action: SearchCoordinator.Action)
+      async throws
+    {
+      let gmail = Gmail(count: 3), worker = await gmail.worker()
+      try await worker.refresh()
+      let model = InboxModel(workers: [worker], readOnOpen: .immediately)
+      let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.count == 3 && model.loadedQuery == "is:unread" }
+      let save = Gate()
+      defer { save.open() }
+      await gmail.duringCommit { try? await save.hold() }
+      model.select(model.selectable[0])
+      await save.entered()
+      model.runSelecting(.selectAll)
+      model.changeSelection(action)
+      save.open()
+      try await waitUntil {
+        for id in ["1", "2", "3"] where await gmail.state(id).contains("INBOX") { return false }
+        return !model.saving && model.canUndo
+      }
+      #expect(model.lastSelection?.count == 3 && !model.actionFailed)
+      model.restore()
+      try await waitUntil {
+        for id in ["1", "2", "3"] where await !gmail.state(id).contains("INBOX") { return false }
+        return !model.saving
+      }
+    }
+
     // The edited search shows a new list, which says what the earlier one changed.
     @Test func anEditedSearchStillSaysHowManyWereMarkedAsRead() async throws {
       let window = try await Window(mailboxes: 1)
@@ -495,6 +526,34 @@
       window.pickAll(command)
       try await waitUntil { window.inbox.model.actionFailed && window.settled() }
       #expect(!window.inbox.model.confirmsChange)
+    }
+
+    // Gmail refuses one mailbox's part while the other one is still being saved.
+    @Test func aRefusalBeforeTheChangeIsSavedLeavesItUnannounced() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let saves = [Gate(), Gate()], (started, entries) = AsyncStream.makeStream(of: Int.self)
+      defer { saves.forEach { $0.open() } }
+      for (index, gmail) in window.gmails.enumerated() {
+        await gmail.duringCommit {
+          entries.yield(index)
+          try? await saves[index].hold()
+        }
+      }
+      var order = started.makeAsyncIterator()
+      window.pickAll(.archive)
+      let first = try #require(await order.next())
+      await window.gmails[first].failWrite(GmailReply(status: 400, body: ""))
+      saves[first].open()
+      let second = try #require(await order.next())
+      try await waitUntil {
+        try? await window.workers[first].reconnect()
+        return window.inbox.model.actionFailed
+      }
+      #expect(first != second && window.inbox.model.saving)
+      saves[second].open()
+      try await waitUntil { window.settled() }
+      #expect(window.announced.isEmpty && !window.inbox.model.confirmsChange)
     }
 
     // Another client deleted one of them for good, which the list does not show yet.

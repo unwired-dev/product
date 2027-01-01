@@ -1963,7 +1963,8 @@ menus and the Command Palette all ask `MacInbox.allows`, which offers a change o
 picked message takes it. A search also picks the mail servers' matches, which take only Pin.
 `SearchCoordinator` asks each mailbox once for its own messages and offers one Undo for all that
 changed. A mailbox that refuses leaves the others' changes and their Undo. If a search closes the
-list before a mailbox has saved its part, the change goes on over all saved mail of the same view. A
+list before a mailbox has saved its part, the change goes on over all saved mail of the same view.
+A picked message that only leaves the search, as `is:unread` loses one once it is read, still changes. A
 provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
 except for a message that Delete finds already gone. Mark as Read skips messages already read and,
 like Pin, has no Undo; its toast says how many messages it changed. If the automatic read of a
