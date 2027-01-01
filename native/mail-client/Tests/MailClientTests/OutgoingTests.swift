@@ -48,9 +48,12 @@
     }
 
     /// Sends one message into `answer` and shows the Outbox.
-    func outbox(_ answer: Submission) async throws -> (Outgoing, OutboxEntry) {
+    func outbox(_ answer: Submission, before delivery: () -> Void = {}) async throws -> (
+      Outgoing, OutboxEntry
+    ) {
       vault.answer = answer
       vault.time = try await vault.admit().sendAt + 1
+      delivery()
       let entry = try #require(try await vault.run())
       let outgoing = try outgoing()
       outgoing.folder = .outbox
@@ -78,6 +81,111 @@
     window.vault.profileFailure = nil
     await outgoing.reload()
     #expect(!outgoing.failed && outgoing.drafts == [draft])
+  }
+
+  // The mail server never got the message, so the row must not say that it refused it.
+  @Test @MainActor func aMessageThatSMTPCannotCarrySaysWhatToCorrect() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    let refusal = Submission.response(GmailReply(status: 400, body: ""))
+    let (outgoing, entry) = try await window.outbox(refusal)
+    #expect(outgoing.status(entry) == "Not sent. The mail server refused this message.")
+    window.vault.uncarried = ["to@example.org"]
+    #expect(outgoing.status(entry).hasPrefix("An address in this message uses characters"))
+    window.vault.removed = true
+    #expect(outgoing.status(entry).hasPrefix("An address in this message uses characters"))
+    window.vault.removed = false
+    #expect(outgoing.actions(entry) == [.edit, .retry, .delete])
+    await outgoing.perform(.retry, on: entry)
+    #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
+    #expect(window.refused == outgoing.drafts && outgoing.entries.isEmpty)
+    window.vault.uncarried = ["from@example.org"]
+    #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
+  }
+
+  @Test @MainActor func aRemovedMailboxStillSaysThatItsOwnAddressWasTheProblem() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    window.vault.primaryAddress = "primary@example.org"
+    window.vault.verifiedAliases = ["from@example.org"]
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: "")))
+    window.vault.uncarried = ["primary@example.org"]
+    window.vault.removed = true
+    #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
+    // The same account can be added again with another address.
+    window.vault.primaryAddress = "new@example.org"
+    window.vault.removed = false
+    #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
+  }
+
+  @Test @MainActor func aRemovedGmailMailboxStillSaysThatItsProviderRefusedTheMessage()
+    async throws
+  {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: "")))
+    window.vault.uncarried = ["to@example.org"]
+    window.vault.removed = true
+    #expect(outgoing.status(entry).contains("refused this message"))
+  }
+
+  @Test(arguments: [true, false]) @MainActor
+  func tryAgainWithoutAnAnswerFromStorageOpensOnlyADraftThatItStillHas(saved: Bool) async throws {
+    let window = Window()
+    defer { window.close() }
+    let vault = window.vault
+    let (outgoing, entry) = try await window.outbox(.tooLarge)
+    vault.lostWrite = saved
+    vault.interrupt = { text in
+      guard text.contains("\"waiting\"") else { return false }
+      vault.interrupt = nil
+      vault.beforeRead = { throw DraftFailure.unavailable }
+      return true
+    }
+    await outgoing.perform(.retry, on: entry)
+    #expect(window.reasons.map { $0 as? DraftFailure } == (saved ? [] : [.unavailable]))
+    #expect(outgoing.entries.map(\.state) == (saved ? [.waiting] : []))
+    #expect(outgoing.drafts.count == (saved ? 0 : 1))
+  }
+
+  // The mailbox can need a new sign-in or go before the first delivery, or go after the refusal.
+  @Test(
+    arguments: [DeliveryFailure.authorization, .mailbox, .refused], [Outgoing.Action.edit, .retry]
+  ) @MainActor
+  func anUnavailableMailboxDoesNotHideTheAddressToCorrect(
+    problem: DeliveryFailure, action: Outgoing.Action
+  ) async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: ""))
+    ) {
+      if problem == .authorization { window.vault.access = .authorizationRequired }
+      window.vault.removed = problem == .mailbox
+    }
+    #expect(entry.problem == problem)
+    window.vault.uncarried = ["to@example.org"]
+    if problem == .refused { window.vault.removed = true }
+    await outgoing.perform(action, on: entry)
+    #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
+    #expect(window.refused == outgoing.drafts && outgoing.entries.isEmpty)
+  }
+
+  @Test @MainActor func editingAMessageThatSMTPCannotCarryMarksItsAddress() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: "")))
+    window.vault.uncarried = ["to@example.org"]
+    await outgoing.perform(.edit, on: entry)
+    #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
+    #expect(window.refused == outgoing.drafts && window.opened.isEmpty)
   }
 
   @Test @MainActor func quarantinedMailboxHidesOnlyItsOwnDraftsAndOutboxEntries() async throws {

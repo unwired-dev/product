@@ -35,7 +35,8 @@ extension ScenarioDrafts: UnsubscribeOperations, SMTPDelivery {
       access: .verified)
   }
 
-  public func carries(_ address: String) -> Bool { true }
+  /// SMTP allows at most 64 characters before the `@`.
+  public func carries(_ address: String) -> Bool { address.prefix { $0 != "@" }.count <= 64 }
   public func aliases(_ mailbox: DeliveryMailbox) -> [String] { [] }
   public func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) -> [String] {
     current

@@ -214,9 +214,10 @@ import SwiftUI
     do {
       switch action {
       case .edit:
-        open(
-          try await outbox.undo(
-            entry, profile: profile, acknowledgingUnknown: uncertain))
+        let draft = try await outbox.undo(
+          entry, profile: profile, acknowledgingUnknown: uncertain)
+        // The composer marks the address to correct.
+        if let reason = uncarried(entry) { openRefused(draft, reason) } else { open(draft) }
       case .retry:
         let (draft, next) = try await outbox.retry(
           entry, profile: profile, acknowledgingUnknown: uncertain)
@@ -224,7 +225,22 @@ import SwiftUI
         case .success(let next):
           // The person may have moved on while Send checked the message.
           if folder == .outbox, selection == entry.id { selection = next.id }
-        case .failure(let reason): openRefused(draft, reason)
+        case .failure(let reason) where reason is UnconfirmedSend:
+          // The Draft opens only if storage still has it. Otherwise the Outbox lists the message.
+          guard let saved = try? await outbox.repository.list(profile: profile) else {
+            say(catalog.text("drafts.sendRefused.conflict"))
+            break
+          }
+          if saved.contains(where: { $0.draft == draft }) {
+            openRefused(draft, DraftFailure.unavailable)
+          }
+        case .failure(let reason):
+          // A missing mailbox is refused first, which must not hide the recipients to correct.
+          if !(reason is UncarriedAddress), let known = uncarried(entry), known != .sender {
+            openRefused(draft, known)
+          } else {
+            openRefused(draft, reason)
+          }
         }
       case .delete:
         try await outbox.delete(
@@ -321,9 +337,19 @@ import SwiftUI
     catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
   }
 
+  /// The address that SMTP cannot carry, also when another problem failed the message first.
+  private func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
+    entry.state == .failed ? outbox.uncarried(entry) : nil
+  }
+
   /// What its saved state says, whatever the last Undo or check found.
   private func standing(_ entry: OutboxEntry) -> String {
     let entry = outbox.shown(entry)
+    // The mail server never got the message, so it refused nothing.
+    if entry.problem == .refused, let uncarried = uncarried(entry) {
+      return catalog.text(
+        "drafts.sendRefused." + (uncarried == .sender ? "sender" : "addresses"))
+    }
     if entry.invitation != nil {
       switch (entry.state, entry.problem) {
       case (.waiting, _): return catalog.text("outbox.invitation.waiting")
