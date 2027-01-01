@@ -85,6 +85,7 @@
   /// Names the account that is missing from some days, where its height leaves it readable.
   private struct Gap: View {
     let text: String
+    let width: CGFloat
     let colors: MailColors
     /// The place for a height that no event takes up, or that hides no event's title.
     let place: (_ height: CGFloat, _ besideTitles: Bool) -> CGFloat?
@@ -93,14 +94,21 @@
     var body: some View {
       let free = place(height, false)
       let top = free ?? place(height, true)
+      // A narrow day gives its width to the text.
+      let inset = min(MailSpacing.l, max(1, (width - 64) / 2))
       Text(text).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
           height = $0
         }
-        .background { if free == nil { colors.content.overlay(colors.quiet).padding(-4) } }
-        .padding(.horizontal, MailSpacing.l).padding(.top, top ?? 0).opacity(top == nil ? 0 : 1)
+        .background {
+          if free == nil {
+            colors.content.overlay(colors.quiet)
+              .padding(.vertical, -4).padding(.horizontal, -min(4, inset))
+          }
+        }
+        .padding(.horizontal, inset).padding(.top, top ?? 0).opacity(top == nil ? 0 : 1)
     }
   }
 
@@ -134,10 +142,13 @@
           hours(week, opening: opening)
             .padding(.top, 7).padding(.bottom, MailSpacing.s)
             .background(alignment: .topLeading) {
-              gaps(week) { _ in colors.quiet }
+              gaps(week, over: { $0 }) { _ in colors.quiet }
             }
             .overlay(alignment: .topLeading) {
-              gaps(week) { missing($0, in: week, opening: opening) }.allowsHitTesting(false)
+              gaps(week, over: { named($0, in: week) }) {
+                missing($0, in: week, opening: opening)
+              }
+              .allowsHitTesting(false)
             }
         }
         .scrollPosition($position).refreshable { await page.refresh() }
@@ -338,17 +349,27 @@
       .frame(height: 24 * hour, alignment: .top)
     }
 
-    /// Draws over each run of days that are not fully read.
-    private func gaps(_ week: CalendarWeek, _ content: @escaping ([CalendarDate]) -> some View)
-      -> some View
-    {
+    /// Draws for each run of days that are not fully read, over the days that `reach` gives.
+    private func gaps(
+      _ week: CalendarWeek, over reach: @escaping ([CalendarDate]) -> [CalendarDate],
+      content: @escaping ([CalendarDate]) -> some View
+    ) -> some View {
       ZStack(alignment: .topLeading) {
         ForEach(page.gaps, id: \.first) { run in
-          let first = run.first.flatMap(week.days.firstIndex(of:)) ?? 0
-          content(run).frame(width: max(0, CGFloat(run.count) * column - 1))
-            .padding(.leading, x(first) + 1)
+          let days = reach(run)
+          let first = days.first.flatMap(week.days.firstIndex(of:)) ?? 0
+          content(run).frame(width: gapWidth(days)).padding(.leading, x(first) + 1)
         }
       }
+    }
+
+    private func gapWidth(_ days: [CalendarDate]) -> CGFloat {
+      max(0, CGFloat(days.count) * column - 1)
+    }
+
+    /// The days that a run's message stands on: the whole week where the run has no room for words.
+    private func named(_ run: [CalendarDate], in week: CalendarWeek) -> [CalendarDate] {
+      gapWidth(run) < 64 ? week.days : run
     }
 
     /// The account that is missing from a run of days, below the events that would cover it, or over
@@ -358,13 +379,14 @@
     )
       -> some View
     {
+      let days = named(run, in: week)
       if let missing = page.missing(on: run) {
         Gap(
-          text: missing, colors: colors,
+          text: missing, width: gapWidth(days), colors: colors,
           place: { height, besideTitles in
             // With 8pt around it, clear of outlines. The hours begin at 7pt.
             week.free(
-              on: run, from: (opening + 9) / hour * 3_600, for: (height + 16) / hour * 3_600,
+              on: days, from: (opening + 9) / hour * 3_600, for: (height + 16) / hour * 3_600,
               besideTitles: besideTitles
             ).map { $0 / 3_600 * hour + 15 }
           }

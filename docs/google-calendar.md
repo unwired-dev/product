@@ -100,6 +100,7 @@ as the window's Profile.
 - **All-day events** stand above the hours and run over the days they cover.
 - **Overlapping events** share the width of their day.
 - **Narrow windows:** a day too narrow for its name beside its date shows the date below it.
+  Where only such a day is not loaded, the message that names its account spans the week.
 - **Clock changes:** every event is where clocks show its time, because the seven days
   share one column of hours. No event begins in a skipped hour, though one can run through
   it. The two passes of a repeated hour share one place, all of which an event from one pass
