@@ -309,11 +309,14 @@ extension MailboxWorker {
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
-    try await forgettingTextsOnceLocked {
+    let body = try await forgettingTextsOnceLocked {
       try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
         try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
       }
     }
+    // The read removes a body that is damaged, and the search that lists it is not told.
+    if body == nil, case .read = texts[id] { bodiesChanged(replacing: id) }
+    return body
   }
 
   /// Which of these messages have a saved body. Nil when that could not be read twice.

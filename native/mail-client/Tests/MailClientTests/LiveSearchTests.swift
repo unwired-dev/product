@@ -1684,7 +1684,9 @@ private final class TypingPause: Sendable {
     let account = UUID().uuidString
     let gmail = Gmail(count: 2, account: account)
     await gmail.find([])
-    let worker = await gmail.worker()
+    // Only recent mail is read ahead.
+    let worker = MailboxWorker(
+      mailbox: gmail, profile: "personal", now: { 1_797_328_800_000 })
     try await worker.refresh()
     await gmail.saveBody("1", text: "The timetable is attached")
     let window = try SearchCoordinator(
@@ -1720,6 +1722,37 @@ private final class TypingPause: Sendable {
     try await waitUntil { shown.last?.rows.isEmpty == true }
     #expect(await gmail.prefetched == ["2"])
     if case .read = worker.texts["1"] { Issue.record("The text of the evicted body stayed") }
+    await window.close()
+  }
+
+  // The read for a reader removes a saved body that is damaged.
+  @Test func aReaderThatFindsNoSavedBodyEndsItsMatch() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 1 && shown.last?.coverage.first?.searchPending == false
+        && shown.last?.coverage.first?.server == .complete
+    }
+    let other = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.historyPage(0, in: other).first { $0.message.id == "1" })
+    await gmail.evictBody("1")
+    await gmail.failBody("1", .init(status: 503, body: ""))
+    await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: other) }
+    try await waitUntil { shown.last?.rows.isEmpty == true }
+    #expect(worker.texts["1"] == nil)
     await window.close()
   }
 
