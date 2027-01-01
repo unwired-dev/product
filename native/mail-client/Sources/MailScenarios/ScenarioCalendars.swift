@@ -119,6 +119,8 @@ public actor ScenarioCalendars: CalendarOperations {
     /// Minutes from midnight. Nil for an all-day event.
     var start: Int?
     var length = 60
+    /// How many days an all-day event covers.
+    var days = 1
     var more = ""
 
     func json(on day: Date, in local: Calendar) -> String {
@@ -132,13 +134,14 @@ public actor ScenarioCalendars: CalendarOperations {
         let style = Date.ISO8601FormatStyle(timeZone: local.timeZone).year().month().day()
         return #"{"date":"\#(date.formatted(style))"}"#
       }
-      let (from, to) = start.map { (at($0), at($0 + length)) } ?? (date(0), date(1))
+      let (from, to) = start.map { (at($0), at($0 + length)) } ?? (date(0), date(days))
       return #"{"id":"\#(id)","summary":"\#(title)","start":\#(from),"end":\#(to)\#(more)}"#
     }
   }
 
   private static let samples = [
     Sample(calendar: "family", title: "Martina’s birthday", weekdays: [3, 6]),
+    Sample(calendar: "mara", title: "Weekend in Brno", weekdays: [7], days: 2),
     Sample(calendar: "work", title: "Standup", weekdays: [2, 3, 4, 5, 6], start: 540, length: 15),
     Sample(calendar: "work", title: "Spec review", weekdays: [2, 4, 6], start: 600, length: 90),
     Sample(calendar: "mara", title: "Dentist", weekdays: [2, 4, 6], start: 630),
