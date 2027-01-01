@@ -87,6 +87,19 @@ import Foundation
     try DraftAccess(store: store, gate: gate, account: account)
   }
 
+  /// A Pending Device may not open its Drafts, but their record can hold a mailbox removal that it
+  /// must keep. Call it inside a command.
+  public func pendingDrafts() async throws -> (
+    document: String?, mailboxes: [(id: String, epoch: String)]
+  ) {
+    let saved = try store.saved()
+    guard store.mailCache != nil, saved.product?.pending == true else { return (nil, []) }
+    let (_, opened) = try await store.draftWork(pending: true) {
+      try $0.openDraftDocument(owner: $1)
+    }
+    return (opened.document, saved.connections.map { ($0.id, $0.epoch ?? "legacy") })
+  }
+
   public func downloads(account: String, clearing confirmed: PrivateInboxStore.Downloads? = nil)
     async throws -> PrivateInboxStore.Downloads
   {
@@ -267,7 +280,7 @@ import Foundation
   /// that takes too long counts as offline, so its mailbox stays open until the next attempt.
   public func verify(_ id: String, bounded: Bool = false) async throws {
     guard bounded else { return try await confirm(id) }
-    try await gate.answering(within: verificationLimit) { try await confirm(id) }
+    try await gate.answering(until: .now + verificationLimit) { try await confirm(id) }
   }
 
   private func confirm(_ id: String) async throws {

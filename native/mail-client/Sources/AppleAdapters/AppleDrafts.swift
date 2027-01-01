@@ -78,6 +78,18 @@ extension AppleSession {
         accountID: account.id, session: self, access: try vault.drafts(account: account.id))
     }
   }
+
+  public func pendingDrafts() async throws -> (document: String?, removable: [ConfirmedRemoval]) {
+    do {
+      let (document, mailboxes) = try await vault.pendingDrafts()
+      return (
+        document,
+        try mailboxes.map { .init(connection: try Self.connection($0.id), epoch: $0.epoch) }
+      )
+    } catch PrivateInboxError.invalidStore { throw DraftFailure.invalid } catch {
+      throw Self.sessionFailure(error)
+    }
+  }
 }
 
 private struct AppleDrafts: DeliveryOperations {

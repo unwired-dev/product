@@ -87,7 +87,7 @@ import Testing
           }
           guard let deletion else { throw URLError(.timedOut) }
           return (deletion.0, Data(deletion.1.utf8))
-        case "productAccount:unregisterTrustedDevice":
+        case "productAccount:unregisterTrustedDevice", "productAccount:unregisterPendingDevice":
           if loseSignOut { throw URLError(.timedOut) }
           return (200, Data(#"{"status":"success","value":{"registered":false}}"#.utf8))
         case "productSyncEnrollment:status":
@@ -629,6 +629,24 @@ extension PrivateInboxTests {
     fixture.loseSignOut = false
     #expect(try await restart.signOut() == .signedOut(.signOut))
     #expect(fixture.connections == connects)
+    #expect(try fixture.store().load() == nil)
+  }
+
+  /// Damaged Drafts can name no confirmed removal either.
+  @Test(arguments: [false, true]) @MainActor
+  func aPendingDeviceWithoutARemovalSignsOut(damaged: Bool) async throws {
+    let fixture = RegistrationFixture()
+    defer { fixture.cleanup() }
+    fixture.pending = true
+    let engine = fixture.engine()
+    _ = try await engine.signIn(.google)
+    #expect(try fixture.store().saved().product?.pending == true)
+    if damaged {
+      _ = try fixture.cache.commitDraftDocument(
+        owner: "account", expectedRevision: 0, document: "{}")
+      try Data("damaged".utf8).write(to: fixture.folder.appending(path: "drafts.enc"))
+    }
+    #expect(try await engine.signOut() == .signedOut(.signOut))
     #expect(try fixture.store().load() == nil)
   }
 

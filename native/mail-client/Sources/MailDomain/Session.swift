@@ -105,6 +105,9 @@ public enum SessionState: Sendable, Equatable {
   /// Whether the last attempt to read the confirmed removals failed.
   var removalsUnread: Bool { get set }
   func drafts(account: MailboxScope.Account) throws -> any DraftOperations
+  /// The Drafts record of a Pending Device, which may not open its Drafts, and the removals that it
+  /// could confirm of the mailboxes saved here. `DraftFailure.invalid` means that it is damaged.
+  func pendingDrafts() async throws -> (document: String?, removable: [ConfirmedRemoval])
   func checkRevocation() async throws
   func beginRestoration() async
   /// While `work` waits for other commands, none of them waits for a provider.

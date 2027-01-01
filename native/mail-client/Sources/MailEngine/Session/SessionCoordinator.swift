@@ -431,6 +431,17 @@ extension IMAPLogin {
     }
   }
 
+  /// Whether a Pending Device still has to finish a confirmed removal. Call it inside a command.
+  private func holdsConfirmedRemoval() async throws -> Bool {
+    do {
+      let (document, removable) = try await vault.pendingDrafts()
+      return try DraftDocument.removals(in: document).contains(where: removable.contains)
+    } catch DraftFailure.invalid {
+      // A damaged record never opens again.
+      return !vault.unfinishedRemovals.isEmpty
+    }
+  }
+
   private func finish(_ removals: [ConfirmedRemoval]) async throws {
     guard case .account(let account) = try vault.state() else { return }
     var failure: (any Error)?
@@ -594,11 +605,10 @@ extension IMAPLogin {
       // Only now, as a removed device ends above whether or not they can be read.
       let confirmed = try confirmed.get()
       let identity = try vault.removalIdentity()
-      // The purge deletes the only record of it, which only a Trusted Device can publish.
-      if case .account = state, identity.pending,
-        identity.unpublished || !vault.unfinishedRemovals.isEmpty
-      {
-        throw SessionFailure.removalUnpublished
+      if case .account = state, identity.pending {
+        // The purge deletes the only record of it, which only a Trusted Device can publish.
+        let unfinished = try await holdsConfirmedRemoval()
+        guard !identity.unpublished, !unfinished else { throw SessionFailure.removalUnpublished }
       }
       if identity.provider == .google {
         try await vault.renewGoogle()

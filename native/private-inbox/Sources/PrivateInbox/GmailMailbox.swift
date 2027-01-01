@@ -54,12 +54,12 @@ import Foundation
     return try await work()
   }
 
-  // Inside `perform`: gives all the providers' answers in `work` this long together.
-  func answering<Value>(within limit: Duration, _ work: () async throws -> Value) async rethrows
-    -> Value
-  {
-    deadline = .now + limit
-    defer { deadline = nil }
+  // Inside `perform`: all the providers' answers in `work` have to arrive before `deadline`.
+  func answering<Value>(
+    until deadline: ContinuousClock.Instant, _ work: () async throws -> Value
+  ) async rethrows -> Value {
+    self.deadline = deadline
+    defer { self.deadline = nil }
     return try await work()
   }
 

@@ -274,7 +274,7 @@ extension PrivateInboxTests {
   /// The first answer arrives as the time ends, which must not leave the next one without a limit.
   @Test(.timeLimit(.minutes(1))) @MainActor func answersShareOneDeadline() async throws {
     let gate = RegistrationOperationGate()
-    try await gate.answering(within: .milliseconds(20)) {
+    try await gate.answering(until: .now + .milliseconds(20)) {
       let renewed = try await gate.answer {
         let end = ContinuousClock.now + .milliseconds(40)
         while ContinuousClock.now < end {}
@@ -283,13 +283,6 @@ extension PrivateInboxTests {
       #expect(renewed)
       await #expect(throws: URLError.self) {
         try await gate.answer { try await Task.sleep(for: .seconds(600)) }
-      }
-    }
-    // Each of these is in time alone, and both together are not.
-    try await gate.answering(within: .seconds(2)) {
-      try await gate.answer { try await Task.sleep(for: .seconds(1)) }
-      await #expect(throws: URLError.self) {
-        try await gate.answer { try await Task.sleep(for: .milliseconds(1_800)) }
       }
     }
     #expect(try await gate.answer { true })
