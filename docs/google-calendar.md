@@ -75,9 +75,9 @@ do not show. Times use the device's time zone; an all-day event keeps its dates.
 ## Where it is
 
 Calendar follows Pins in the sidebar and in iPhone's Mailboxes. iPhone shows a
-week to choose a day from and the rest of that week as a list. iPad and Mac show
-one day; Mac keeps the month and the calendars in the middle column, and iPad
-opens them from the button beside the month. On iPad an event shorter than 44pt
+week to choose a day from and the rest of that week as a list. iPad shows one
+day and opens the month and the calendars from the button beside the month's name.
+Mac keeps them in the middle column and shows a [week or a day](#the-mac-week). On iPad an event shorter than 44pt
 also takes touches from the free space around it, and the small month keeps the
 37pt days of its frame. Settings › Calendar connects,
 selects and disconnects calendars for every Mail Profile. iPhone and iPad open a
@@ -85,11 +85,35 @@ Profile's calendar once it has a mailbox, and Settings says so where it has none
 After the last mailbox is removed they open Settings no more, so the page that adds
 one offers Calendar, which selects and disconnects calendars as Settings does.
 
-[#1745](https://github.com/unwired-dev/product/issues/1745) owns the Mac week view,
 [#1746](https://github.com/unwired-dev/product/issues/1746) the multi-day and month views on
 iPhone and iPad,
 [#1749](https://github.com/unwired-dev/product/issues/1749) creating events, and
 [#1754](https://github.com/unwired-dev/product/issues/1754) the display settings.
+
+## The Mac week
+
+The Mac opens the calendar on the current week. Day and Week in the toolbar change
+how much shows, beside the place and short name of the device's time zone. A day in
+the small month opens its week, whose row is marked there. Both choices last as long
+as the window's Profile.
+
+- **All-day events** stand above the hours and run over the days they cover.
+- **Overlapping events** share the width of their day.
+- **Clock changes:** every event is where clocks show its time, because the seven days
+  share one column of hours. A skipped hour stays empty, and the two passes of a repeated hour
+  share one place. The one-day view counts the hours that really pass instead.
+- **Incomplete weeks:** the days that an account has not read are shaded and name that
+  account, and the events of other calendars stay visible on them. The line below
+  the calendars that says how old the events are leaves out accounts that could not refresh:
+  they have their own, with the time of what they show.
+- **Keyboard:** Tab reaches the events. Up and Down move through a day, and Left and
+  Right to the nearest time on the next day that has an event. Return or Space opens
+  the details beside the event, and Escape closes them.
+- **VoiceOver:** each day is a heading that says when it has no events or is not loaded,
+  and an event says its date with its time.
+
+The Calendar row's context menu opens the Profile's calendar in a new window, and
+Settings › Calendar.
 
 ## Checks
 

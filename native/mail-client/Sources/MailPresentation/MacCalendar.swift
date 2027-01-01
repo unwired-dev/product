@@ -17,10 +17,12 @@
         .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.xs)
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        CalendarFreshness(page: page, days: [page.day]).font(.caption.weight(.medium))
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.m).padding(.bottom, 19)
-          .background(colors.content)
+        CalendarFreshness(page: page, days: page.shownDays, splits: true).font(
+          .caption.weight(.medium)
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.m).padding(.bottom, 19)
+        .background(colors.content)
       }
       .foregroundStyle(colors.primary).background(colors.content.ignoresSafeArea())
       .navigationSplitViewColumnWidth(220)
@@ -34,9 +36,9 @@
     }
   }
 
-  /// The day in the reader's place.
+  /// The week or the day in the reader's place.
   struct MacCalendarDay: View {
-    let page: CalendarPage
+    @Bindable var page: CalendarPage
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -52,7 +54,19 @@
           }
           .sharedBackgroundVisibility(.hidden)
           ToolbarSpacer(.flexible)
-          ToolbarItemGroup { DayStep(page: page) }
+          ToolbarItem {
+            Text(page.zoneTitle).padding(.horizontal, 19)
+              .accessibilityLabel(
+                page.catalog.text("calendar.timeZoneLabel", values: ["zone": page.zoneTitle]))
+          }
+          ToolbarSpacer(.fixed)
+          ToolbarItem {
+            Picker(page.catalog.text("calendar.layout"), selection: $page.layout) {
+              Text(page.catalog.text("calendar.day")).tag(CalendarPage.Layout.day)
+              Text(page.catalog.text("calendar.week")).tag(CalendarPage.Layout.week)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+          }
           ToolbarSpacer(.fixed)
           ToolbarItem {
             Button {
@@ -62,6 +76,269 @@
             }
           }
         }
+    }
+  }
+
+  /// A week by the hour. Its days stand beside each other, so each hour is where clocks show it.
+  struct WeekGrid: View {
+    typealias Slot = CalendarWeek.Slot
+
+    let page: CalendarPage
+    @State private var position = ScrollPosition()
+    @State private var width: CGFloat = 0
+    /// The hours on screen. Nothing draws them, so scrolling does not update the week.
+    @State private var visible = CGRect.zero
+    @FocusState private var focus: Slot?
+    @Environment(\.colorScheme) private var scheme
+
+    private var colors: MailColors { MailColors(scheme: scheme) }
+    private let hour: CGFloat = 60
+    private let gutter: CGFloat = 52
+    private let small = Font.caption.weight(.medium)
+    private var column: CGFloat { max(0, (width - gutter - 21) / 7) }
+
+    var body: some View {
+      let week = CalendarWeek(page.shownDays, calendar: page.calendar, events: page.events(on:))
+      let opening = week.opening(in: page.calendar) * hour
+      VStack(spacing: 0) {
+        header(week)
+        colors.separator.frame(height: 1)
+        ScrollView {
+          hours(week, opening: opening)
+            .padding(.top, 7).padding(.bottom, MailSpacing.s)
+            .background(alignment: .topLeading) { gaps(week.days, opening: opening) }
+        }
+        .scrollPosition($position).refreshable { await page.refresh() }
+        .onChange(of: week.days, initial: true) { position.scrollTo(y: opening) }
+        .onChange(of: opening) { reopen(opening) }
+        .onScrollGeometryChange(for: CGRect.self) {
+          $0.visibleRect
+        } action: { old, new in
+          visible = new
+          // A notice that slides in moves the hours.
+          if old.height != new.height { reopen(opening) }
+        }
+        // Moving the focus does not scroll by itself.
+        .onChange(of: focus) { reveal(week) }
+      }
+      .background(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+          ForEach(week.days.indices, id: \.self) { index in
+            colors.separator.frame(width: 1).padding(.leading, x(index))
+          }
+        }
+        .padding(.top, MailSpacing.xs)
+      }
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: {
+        width = $0
+      }
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func x(_ day: Int) -> CGFloat { gutter + CGFloat(day) * column }
+
+    /// The week's events can arrive after it opened, and leave alone what the person scrolled.
+    private func reopen(_ opening: CGFloat) {
+      if !position.isPositionedByUser, focus == nil { position.scrollTo(y: opening) }
+    }
+
+    /// Scrolls to the event that has the focus, unless its start is on screen.
+    private func reveal(_ week: CalendarWeek) {
+      guard let start = focus.flatMap(week.start(of:)) else { return }
+      let top = start / 3_600 * hour
+      if top < visible.minY || top + hour / 2 > visible.maxY {
+        position.scrollTo(y: max(0, top - hour))
+      }
+    }
+
+    private func header(_ week: CalendarWeek) -> some View {
+      VStack(spacing: 9) {
+        HStack(spacing: 0) {
+          ForEach(week.days, id: \.self) { day in
+            let today = day == page.today
+            HStack(spacing: 4) {
+              Text(page.format(day) { $0.weekday(.abbreviated) }).foregroundStyle(colors.secondary)
+                .frame(width: column / 2 + 4, alignment: .trailing)
+              Text(page.format(day) { $0.day() }).fontWeight(.semibold)
+                .foregroundStyle(today ? colors.accentOnFill : colors.primary).frame(width: 24)
+                .background {
+                  DayMark(selected: today, today: today, colors: colors).frame(height: 24)
+                }
+            }
+            .font(.subheadline).lineLimit(1)
+            .frame(width: column, alignment: .leading).frame(minHeight: 24)
+            .accessibilityElement()
+            .accessibilityLabel(
+              today
+                ? page.catalog.text("calendar.todayDate", values: ["date": page.spoken(day)])
+                : page.spoken(day)
+            )
+            .accessibilityValue(page.summary(of: day)).accessibilityAddTraits(.isHeader)
+          }
+        }
+        .padding(.leading, gutter).frame(maxWidth: .infinity, alignment: .leading)
+        allDay(week)
+      }
+      .padding(.top, 7).padding(.bottom, 10)
+    }
+
+    private func allDay(_ week: CalendarWeek) -> some View {
+      let lanes = (week.bars.map(\.lane).max() ?? 0) + 1
+      let bars = ZStack(alignment: .topLeading) {
+        ForEach(week.bars) { bar in
+          let slot = Slot(event: bar.id, day: week.days[bar.days.lowerBound])
+          chip(bar.event, at: slot, in: week)
+            .frame(width: max(0, CGFloat(bar.days.count) * column - 4)).id(slot)
+            .padding(.leading, x(bar.days.lowerBound) + 2).padding(.top, CGFloat(bar.lane) * 24)
+        }
+      }
+      .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
+      return Group {
+        if lanes > 4 {
+          // Half a chip shows that more follow. A selected event's outline needs 2pt around it.
+          ScrollViewReader { reader in
+            ScrollView { bars.padding(.vertical, 2) }
+              .onChange(of: focus) { if let focus { reader.scrollTo(focus) } }
+          }
+          .frame(height: 109).padding(.top, -2)
+        } else {
+          bars
+        }
+      }
+      .overlay(alignment: .topLeading) {
+        Text(page.catalog.text("calendar.allDay")).font(small).foregroundStyle(colors.secondary)
+          .frame(width: gutter - 6, height: 22, alignment: .trailing)
+          .accessibilityHidden(true)
+      }
+    }
+
+    private func hours(_ week: CalendarWeek, opening: CGFloat) -> some View {
+      // A day without a clock change names the hours for all seven.
+      let midnight =
+        week.days.compactMap { $0.interval(in: page.zone) }.first { $0.duration == 86_400 }?.start
+      return ZStack(alignment: .topLeading) {
+        VStack(spacing: 0) {
+          ForEach(0..<24, id: \.self) { index in
+            HStack(alignment: .top, spacing: 0) {
+              Text(midnight.map { page.hour($0 + TimeInterval(index) * 3_600) } ?? "")
+                .font(small).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(colors.secondary)
+                .frame(width: gutter - 6, height: 14, alignment: .trailing)
+                .padding(.trailing, 6).offset(y: -7).accessibilityHidden(true)
+              colors.separator.frame(height: 1)
+            }
+            .frame(height: hour, alignment: .top)
+          }
+        }
+        HStack(spacing: 0) {
+          ForEach(Array(zip(week.days, week.blocks)), id: \.0) { day, blocks in
+            ZStack(alignment: .topLeading) {
+              ForEach(blocks) { block in
+                let slot = Slot(event: block.id, day: day)
+                let part = max(0, column - 4) / CGFloat(block.columns)
+                chip(
+                  block.event, at: slot, in: week,
+                  // The frames draw a quarter of an hour a little longer, to hold its title.
+                  height: max(16, (block.end - block.start) / 3_600 * hour - 2)
+                )
+                .frame(width: max(0, part - 1)).id(slot)
+                .padding(.leading, 2 + part * CGFloat(block.column))
+                .padding(.top, block.start / 3_600 * hour + 1)
+                .accessibilitySortPriority(-block.start)
+                // The next event leaves the selected one's outline whole.
+                .zIndex(focus == slot || isOpen(slot) ? 1 : 0)
+              }
+            }
+            .frame(width: column, height: 24 * hour, alignment: .topLeading)
+            .accessibilityElement(children: .contain).accessibilityLabel(page.spoken(day))
+          }
+        }
+        .padding(.leading, gutter)
+        if let today = week.days.firstIndex(of: page.today) {
+          TimelineView(.everyMinute) { context in
+            HStack(spacing: 0) {
+              Circle().frame(width: 8, height: 8)
+              Rectangle().frame(height: 2)
+            }
+            .foregroundStyle(.red).frame(width: column + 4).padding(.leading, x(today) - 4)
+            .offset(y: page.calendar.timeOfDay(context.date) / 3_600 * hour - 3)
+          }
+          .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        if page.isLookingUp {
+          ProgressView().frame(maxWidth: .infinity).padding(.leading, gutter)
+            .offset(y: opening + 18)
+        }
+      }
+      .frame(height: 24 * hour, alignment: .top)
+    }
+
+    /// The days that are not fully read, each run of them with the account that is missing.
+    private func gaps(_ days: [CalendarDate], opening: CGFloat) -> some View {
+      ZStack(alignment: .topLeading) {
+        ForEach(page.gaps, id: \.first) { run in
+          let first = run.first.flatMap(days.firstIndex(of:)) ?? 0
+          colors.quiet
+            .overlay(alignment: .top) {
+              if let missing = page.missing(on: run) {
+                Text(missing).font(small).foregroundStyle(colors.secondary)
+                  .multilineTextAlignment(.center).padding(.horizontal, MailSpacing.l)
+                  .padding(.top, opening + 24)
+              }
+            }
+            .frame(width: max(0, CGFloat(run.count) * column - 1)).padding(.leading, x(first) + 1)
+        }
+      }
+    }
+
+    private func isOpen(_ slot: Slot) -> Bool {
+      page.open == slot.event && page.openDay == slot.day
+    }
+
+    private func open(_ slot: Slot) {
+      // SwiftUI loses track of the focus that a click gives in a window where nothing had it.
+      if focus == nil { NSApp.keyWindow?.selectNextKeyView(nil) }
+      focus = slot
+      page.openDay = slot.day
+      page.open = slot.event
+    }
+
+    private func chip(
+      _ event: CalendarEvent, at slot: Slot, in week: CalendarWeek, height: CGFloat? = nil
+    ) -> some View {
+      EventChip(
+        page: page, event: event, day: slot.day, height: height, narrow: true,
+        focused: focus == slot,
+        isOpen: Binding(
+          get: { isOpen(slot) },
+          set: { if $0 { open(slot) } else if isOpen(slot) { page.open = nil } })
+      )
+      .focusable().focusEffectDisabled().focused($focus, equals: slot)
+      .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in
+        let direction: CalendarWeek.Direction =
+          switch press.key {
+          case .upArrow: .up
+          case .downArrow: .down
+          case .leftArrow: .left
+          default: .right
+          }
+        if let next = week.neighbor(of: slot, direction) {
+          page.open = nil
+          focus = next
+        }
+        return .handled
+      }
+      // The details leave the keyboard to the week.
+      .onKeyPress(.escape) {
+        guard page.open != nil else { return .ignored }
+        page.open = nil
+        return .handled
+      }
+      .onKeyPress(keys: [.return, .space]) { _ in
+        open(slot)
+        return .handled
+      }
     }
   }
 #endif

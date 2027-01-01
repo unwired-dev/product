@@ -239,6 +239,8 @@ import SwiftUI
     next.printMessage = { [weak self] in self?.printMessage() }
     next.exportMessage = { [weak self] in self?.printMessage(exporting: true) }
     next.showOriginal = { UnwiredMac.shared.showOriginal($0) }
+    next.openCalendar = { UnwiredMac.shared.showCalendar(profile: id) }
+    next.calendarSettings = { UnwiredMac.shared.openSettings("calendar") }
     next.showZoom = { [weak self, weak next] in self?.zooming = next?.selectedID }
     next.invalidatePlace = { [weak self] in
       guard let self else { return }

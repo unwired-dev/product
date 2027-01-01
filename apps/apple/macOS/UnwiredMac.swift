@@ -167,6 +167,13 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     return host
   }
 
+  /// Opens the Profile's calendar in a window of its own.
+  func showCalendar(profile: String) {
+    let host = make(.inbox)
+    host.select(profile, place: .calendar(of: profile))
+    host.show()
+  }
+
   private var settingsWindow: DesktopWindow {
     windows.first { $0.kind == .settings } ?? make(.settings)
   }
@@ -179,9 +186,11 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     host.showSettingsSection("mailboxes", then: then)
   }
 
-  func showProfiles() {
+  func showProfiles() { openSettings("profiles") }
+
+  func openSettings(_ section: String) {
     let host = settingsWindow
-    host.showSettingsSection("profiles")
+    host.showSettingsSection(section)
     host.show()
   }
 }

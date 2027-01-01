@@ -33,7 +33,7 @@ extension CalendarConnection {
       + #""end":{"dateTime":"\#(time(hours.upperBound))"}}"#
   }
 
-  private func page() async -> CalendarPage {
+  private func page(catalog: InterfaceCatalog = InterfaceCatalog()) async -> CalendarPage {
     google.state.withLock {
       $0.connections = [
         CalendarConnection(
@@ -46,16 +46,19 @@ extension CalendarConnection {
         event("Party", 10...11, #","attendees":[{"self":true,"responseStatus":"declined"}]"#),
       ]
     }
-    let page = another(Calendars(google, now: { self.now }, instant: { self.instant }))
+    let page = another(
+      Calendars(google, now: { self.now }, instant: { self.instant }), catalog: catalog)
     await page.refresh()
     return page
   }
 
-  private func another(_ calendars: Calendars, showsEvents: Bool = true) -> CalendarPage {
+  private func another(
+    _ calendars: Calendars, showsEvents: Bool = true,
+    catalog: InterfaceCatalog = InterfaceCatalog()
+  ) -> CalendarPage {
     CalendarPage(
       calendars, profile: "personal", name: { "Personal" }, suggesting: nil,
-      catalog: InterfaceCatalog(), showsEvents: showsEvents, present: { try await $0() },
-      now: { self.now })
+      catalog: catalog, showsEvents: showsEvents, present: { try await $0() }, now: { self.now })
   }
 
   /// Observes the page as `calendarPage(_:)` does in a window, until it is cancelled.
@@ -669,5 +672,127 @@ extension CalendarConnection {
     #expect(blocks.map(\.event.title) == ["A", "B", "C", "D"])
     #expect(blocks.map(\.column) == [0, 1, 0, 0])
     #expect(blocks.map(\.columns) == [2, 2, 2, 1])
+  }
+
+  @Test func aWeekReadInPartNamesItsMissingDays() async throws {
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let page = await page(catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    page.layout = .week
+    // The next block of 28 days begins on a Thursday, in the middle of a week.
+    let length = CalendarLibrary.blockLength
+    let boundary = CalendarDate(
+      Date(timeIntervalSince1970: (now.timeIntervalSince1970 / length).rounded(.up) * length),
+      in: .current)
+    let week = page.days(inWeekOf: page.day(-1, from: boundary))
+    let missing = week.filter { $0 >= boundary }
+    try #require(!missing.isEmpty && missing.count < 7)
+    page.day = page.day(-8, from: boundary)
+    await page.refresh()
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    page.day = week[0]
+    await page.refresh()
+    #expect(page.shownDays == week && page.gaps == [missing])
+    #expect(page.summary(of: week[0]) == page.catalog.text("calendar.noEvents"))
+    #expect(page.summary(of: boundary) == page.catalog.text("calendar.notLoaded"))
+    func name(_ day: CalendarDate?) throws -> String {
+      page.format(try #require(day)) { $0.weekday(.wide) }
+    }
+    let first = try name(missing.first), last = try name(missing.last)
+    #expect(
+      page.missing(on: missing)
+        == "Google · mara@example.invalid hasn’t loaded for \(first) to \(last). Other calendars are shown."
+    )
+    #expect(
+      page.notices.first?.detail
+        == "Showing its events from \(clock(now, on: page)). \(first) to \(last) haven’t loaded yet."
+    )
+    // What couldn't refresh is not called up to date.
+    #expect(page.freshnessLines(on: week) == [nil, "Google showing \(clock(now, on: page))"])
+    google.state.withLock { $0.failures = [:] }
+    await page.refresh()
+    #expect(page.gaps.isEmpty && page.notices.isEmpty)
+  }
+
+  @Test(arguments: [
+    // Clocks skip 2:00 to 3:00, and then repeat it.
+    ("2027-03-28", "2027-03-27T23:00:00Z", 23.0), ("2027-10-31", "2027-10-30T22:00:00Z", 25.0),
+  ])
+  func aWeekKeepsItsHoursWhenClocksChange(day: String, midnight: String, hours: Double) throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
+    let start = try Date(midnight, strategy: .iso8601)
+    let date = CalendarDate(start, in: calendar.timeZone)
+    let interval = try #require(date.interval(in: calendar.timeZone))
+    #expect(interval.duration == hours * 3_600)
+    func event(_ id: String, _ from: Double, _ to: Double) -> CalendarEvent {
+      // What the clock shows, in seconds after midnight, once it has changed.
+      let change = (hours - 24) * 3_600
+      return CalendarEvent(
+        id: .init(calendar: .init(connection: "grant", calendar: "mara"), event: id), title: id,
+        location: nil,
+        time: .timed(
+          start: start + from * 3_600 + change, end: start + to * 3_600 + change))
+    }
+    // 9:00 to 10:00, and the last hour of the day.
+    let blocks = DayBlock.blocks(
+      [event("Standup", 9, 10), event("Late", 23, 24)], in: interval, clock: calendar)
+    #expect(blocks.map(\.start) == [9 * 3_600, 23 * 3_600])
+    #expect(blocks.map(\.end) == [10 * 3_600, 24 * 3_600])
+    // Across the change, the event ends where the clock says.
+    let night = CalendarEvent(
+      id: .init(calendar: .init(connection: "grant", calendar: "mara"), event: "Night"),
+      title: "Night", location: nil, time: .timed(start: start + 3_600, end: start + 4 * 3_600))
+    let block = DayBlock.blocks([night], in: interval, clock: calendar).first
+    #expect(block?.start == 3_600 && block?.end == (28 - hours) * 3_600)
+  }
+
+  @Test func arrowsReachEveryEventOfTheWeek() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let days = (9...15).map { CalendarDate(year: 2026, month: 11, day: $0) }
+    func id(_ name: String) -> CalendarEvent.ID {
+      .init(calendar: .init(connection: "grant", calendar: "mara"), event: name)
+    }
+    func timed(_ name: String, _ day: Int, _ from: Double, _ to: Double) -> CalendarEvent {
+      let midnight = days[day].interval(in: .gmt)!.start
+      return CalendarEvent(
+        id: id(name), title: name, location: nil,
+        time: .timed(start: midnight + from * 3_600, end: midnight + to * 3_600))
+    }
+    func allDay(_ name: String, _ first: Int, _ end: Int) -> CalendarEvent {
+      CalendarEvent(
+        id: id(name), title: name, location: nil,
+        time: .allDay(
+          start: CalendarDate(year: 2026, month: 11, day: first),
+          end: CalendarDate(year: 2026, month: 11, day: end)))
+    }
+    let events = [
+      timed("Review", 0, 10, 11.5), timed("Dentist", 0, 10.5, 11), timed("Night", 1, 23, 26),
+      timed("Dinner", 4, 18, 19), allDay("Trip", 7, 11), allDay("Birthday", 10, 11),
+      allDay("Brno", 14, 16),
+    ]
+    let week = CalendarWeek(days, calendar: calendar) { events.events(on: $0, in: .gmt) }
+    // The trip began last week, and the birthday takes the lane below it.
+    #expect(week.bars.map(\.id.event) == ["Trip", "Birthday", "Brno"])
+    #expect(week.bars.map(\.days) == [0...1, 1...1, 5...6] && week.bars.map(\.lane) == [0, 1, 0])
+    #expect(week.blocks[0].map(\.columns) == [2, 2])
+    #expect(week.opening(in: calendar) == 8)
+
+    func slot(_ name: String, _ day: Int) -> CalendarWeek.Slot {
+      .init(event: id(name), day: days[day])
+    }
+    #expect(week.neighbor(of: slot("Trip", 0), .down) == slot("Review", 0))
+    #expect(week.neighbor(of: slot("Review", 0), .down) == slot("Dentist", 0))
+    #expect(week.neighbor(of: slot("Dentist", 0), .down) == nil)
+    #expect(week.neighbor(of: slot("Trip", 0), .right) == slot("Birthday", 1))
+    #expect(week.neighbor(of: slot("Dentist", 0), .right) == slot("Birthday", 1))
+    // Past midnight, the event also stands on the next day.
+    #expect(week.neighbor(of: slot("Night", 1), .right) == slot("Night", 2))
+    // Days without events are passed over.
+    #expect(week.neighbor(of: slot("Night", 2), .right) == slot("Dinner", 4))
+    #expect(week.neighbor(of: slot("Dinner", 4), .right) == slot("Brno", 5))
+    #expect(week.neighbor(of: slot("Brno", 5), .right) == nil)
+    #expect(week.neighbor(of: slot("Dinner", 4), .left) == slot("Night", 2))
   }
 }

@@ -51,14 +51,18 @@ struct CalendarButton: ButtonStyle {
   let tone: Tone
   let colors: MailColors
   var wide = false
+  /// In a notice, which the Mac draws lighter.
+  var notice = false
   @Environment(\.isEnabled) private var enabled
 
   func makeBody(configuration: Configuration) -> some View {
     #if os(macOS)
       let height: CGFloat = 28
       let shape = AnyShape(.rect(cornerRadius: MailRadius.control))
-      let font = Font.body.weight(.semibold)
+      let font = Font.body.weight(notice ? .regular : .semibold)
+      let inset = notice ? MailSpacing.m : MailSpacing.l
     #else
+      let inset = MailSpacing.l
       let height: CGFloat = wide ? 50 : 44
       let shape = AnyShape(.capsule)
       let font =
@@ -68,7 +72,7 @@ struct CalendarButton: ButtonStyle {
     #endif
     configuration.label.font(font).multilineTextAlignment(.center)
       .foregroundStyle(tone == .primary ? colors.accentOnFill : colors.primary)
-      .padding(.horizontal, MailSpacing.l)
+      .padding(.horizontal, inset)
       .frame(maxWidth: wide ? .infinity : nil, minHeight: height)
       .background(tone == .primary ? colors.accent : colors.quiet, in: shape)
       .contentShape(shape)
@@ -287,17 +291,24 @@ struct CalendarNotices: View {
 
   var body: some View {
     let colors = MailColors(scheme: scheme)
+    #if os(macOS)
+      let detail = Font.caption.weight(.medium)
+      let (gap, inset): (CGFloat, CGFloat) = (3, 5)
+    #else
+      let detail = Font.subheadline
+      let (gap, inset): (CGFloat, CGFloat) = (2, 6)
+    #endif
     ForEach(page.notices(on: days)) { notice in
       let layout =
         type.isAccessibilitySize
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.s))
         : AnyLayout(HStackLayout(spacing: MailSpacing.m))
       layout {
-        Label {
-          VStack(alignment: .leading, spacing: 2) {
+        let label = Label {
+          VStack(alignment: .leading, spacing: gap) {
             Text(notice.title).fontWeight(.semibold).foregroundStyle(colors.primary)
             if !notice.detail.isEmpty {
-              Text(notice.detail).foregroundStyle(colors.secondary)
+              Text(notice.detail).font(detail).foregroundStyle(colors.secondary)
             }
           }
           .fixedSize(horizontal: false, vertical: true)
@@ -305,20 +316,35 @@ struct CalendarNotices: View {
           Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(colors.warning)
             .accessibilityHidden(true)
         }
-        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        #if os(macOS)
+          .labelStyle(CenteredLabel())
+        #endif
+        label.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityElement(children: .combine)
         Button(page.catalog.text(notice.signIn ? "calendar.signIn" : "common.retry")) {
           Task { await page.resolve(notice) }
         }
-        .buttonStyle(CalendarButton(tone: .quiet, colors: colors))
+        .buttonStyle(CalendarButton(tone: .quiet, colors: colors, notice: true))
         .disabled(page.isReading)
       }
-      .padding(.horizontal, MailSpacing.m).padding(.vertical, 6)
+      .padding(.horizontal, MailSpacing.m).padding(.vertical, inset)
       .background(colors.warning.opacity(0.14), in: .rect(cornerRadius: MailRadius.card))
       .transition(.opacity)
     }
   }
 }
+
+#if os(macOS)
+  /// The system's label puts its symbol beside the first line.
+  private struct CenteredLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: MailSpacing.s) {
+        configuration.icon
+        configuration.title
+      }
+    }
+  }
+#endif
 
 /// The accounts' calendars, each with a checkbox in Google's color, and how fresh they are.
 struct CalendarSources: View {
@@ -407,8 +433,8 @@ struct MiniMonth: View {
     VStack(alignment: .leading, spacing: touch ? 5 : MailSpacing.s) {
       Text(page.monthTitle).font(.subheadline.weight(.semibold))
         .accessibilityAddTraits(.isHeader)
-      Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-        GridRow {
+      VStack(spacing: 0) {
+        HStack(spacing: 0) {
           ForEach(page.month[0], id: \.self) { day in
             Text(page.format(day) { $0.weekday(.narrow) })
               .font(.caption.weight(.medium)).foregroundStyle(colors.secondary)
@@ -416,8 +442,13 @@ struct MiniMonth: View {
           }
         }
         ForEach(page.month, id: \.first) { week in
-          GridRow {
+          HStack(spacing: 0) {
             ForEach(week, id: \.self) { day in cell(day, touch: touch, colors: colors) }
+          }
+          .background {
+            if page.layout == .week, week.contains(page.day) {
+              colors.quiet.frame(height: 20).clipShape(.rect(cornerRadius: 5))
+            }
           }
         }
       }
@@ -426,23 +457,28 @@ struct MiniMonth: View {
   }
 
   private func cell(_ day: CalendarDate, touch: Bool, colors: MailColors) -> some View {
-    let selected = day == page.day
+    let shown = page.shownDays.contains(day)
+    // A week shows as a band, and the disc is today's.
+    let filled = day == (page.layout == .week ? page.today : page.day)
     return Button {
       page.day = day
     } label: {
       Text(page.format(day) { $0.day() })
         .font(touch ? .subheadline.weight(.medium) : .caption.weight(.medium))
         .foregroundStyle(
-          selected
+          filled
             ? colors.accentOnFill
             : day.month == page.day.month ? colors.primary : colors.secondary
         )
         .frame(maxWidth: .infinity, minHeight: touch ? 32 * scale : 21)
-        .background { DayMark(selected: selected, today: day == page.today, colors: colors) }
+        .background {
+          DayMark(selected: filled, today: day == page.today, colors: colors)
+            .padding(page.layout == .week ? 1.5 : 0)
+        }
         .contentShape(.rect)
     }
     .buttonStyle(.plain).accessibilityLabel(page.spoken(day))
-    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityAddTraits(shown ? .isSelected : [])
   }
 }
 
@@ -651,14 +687,42 @@ struct DayGrid: View {
     .allowsHitTesting(false).accessibilityHidden(true)
   }
 
-  /// An event, by its length or as an all-day chip, with the space around it that takes touches.
   private func chip(
     _ event: CalendarEvent, height: CGFloat? = nil, above: CGFloat = 0, below: CGFloat = 0
   ) -> some View {
+    EventChip(
+      page: page, event: event, day: page.day, scale: scale, height: height, above: above,
+      below: below, radius: 3 * scale,
+      isOpen: Binding(
+        get: { page.open == event.id },
+        set: { if $0 { page.open = event.id } else if page.open == event.id { page.open = nil } }))
+  }
+}
+
+/// An event, by its length or as an all-day chip, with the space around it that takes touches. It
+/// opens the event's details.
+struct EventChip: View {
+  let page: CalendarPage
+  let event: CalendarEvent
+  let day: CalendarDate
+  var scale: CGFloat = 1
+  /// Nil for an all-day event.
+  var height: CGFloat?
+  var above: CGFloat = 0
+  var below: CGFloat = 0
+  var radius: CGFloat = 4
+  /// One of the week's narrow events, whose details open beside it.
+  var narrow = false
+  var focused = false
+  @Binding var isOpen: Bool
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let colors = MailColors(scheme: scheme)
     let tint = page.calendar(of: event)?.tint ?? .gray
     let size = height ?? 22 * scale
-    return Button {
-      page.open = event.id
+    Button {
+      isOpen = true
     } label: {
       HStack(alignment: .top, spacing: MailSpacing.xs) {
         if height != nil { tint.frame(width: 3 * scale) }
@@ -667,52 +731,52 @@ struct DayGrid: View {
           if height != nil { Spacer(minLength: 0).frame(maxHeight: 3 * scale) }
           Text(page.title(event)).foregroundStyle(colors.primary)
           if size >= 34 * scale {
-            Text(page.time(event, on: page.day)).foregroundStyle(colors.eventTime(tint))
+            Text(narrow ? page.start(event, on: day) : page.time(event, on: day))
+              .foregroundStyle(colors.eventTime(tint))
           }
         }
         // The hour lines stay out of the text.
-        .font(small).lineLimit(1).background(colors.eventFill(tint))
+        .font(.caption.weight(.medium)).lineLimit(1).background(colors.eventFill(tint))
         .padding(.leading, height == nil ? 6 * scale : 0)
         .frame(maxHeight: height == nil ? .infinity : nil)
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
       .background(
-        page.isIncomplete ? colors.eventFill(tint) : tint.opacity(colors.eventTint)
+        page.isIncomplete(on: day) ? colors.eventFill(tint) : tint.opacity(colors.eventTint)
       )
-      .clipShape(.rect(cornerRadius: 3 * scale))
+      .clipShape(.rect(cornerRadius: radius))
       .padding(.top, above).padding(.bottom, below).contentShape(.rect)
       .padding(.top, -above).padding(.bottom, -below)
     }
     .buttonStyle(.plain)
     #if os(macOS)
       .overlay {
-        if page.open == event.id {
+        if isOpen || focused {
           // Around the event, so that its bar stays visible.
-          RoundedRectangle(cornerRadius: 5).strokeBorder(colors.accent, lineWidth: 2).padding(-2)
+          RoundedRectangle(cornerRadius: radius + 2).strokeBorder(colors.accent, lineWidth: 2)
+          .padding(-2)
         }
       }
     #endif
-    .accessibilityLabel(page.spoken(event, on: page.day))
-    .popover(
-      isPresented: Binding(
-        get: { page.open == event.id }, set: { if !$0, page.open == event.id { page.open = nil } })
-    ) {
+    .accessibilityLabel(page.spoken(event, on: day))
+    .popover(isPresented: $isOpen, arrowEdge: narrow ? .trailing : .top) {
       // Many attendees scroll.
       ViewThatFits(in: .vertical) {
-        details(event)
-        ScrollView { details(event) }
+        details
+        ScrollView { details }
       }
       .frame(maxHeight: 640)
       #if os(macOS)
-        .presentationBackground(colors.panel)
+        // Over the system's glass, which is too light in Dark for secondary text.
+        .presentationBackground(colors.panel.opacity(0.75))
       #else
         .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
       #endif
     }
   }
 
-  private func details(_ event: CalendarEvent) -> some View {
+  private var details: some View {
     EventDetails(page: page, event: event).padding(.horizontal, MailSpacing.l)
       .padding(.vertical, 14).frame(width: scale == 1 ? 300 : 360)
   }
@@ -797,38 +861,28 @@ struct EventDetails: View {
   }
 }
 
-/// The previous and the next day.
-struct DayStep: View {
-  let page: CalendarPage
-
-  var body: some View {
-    Button(page.catalog.text("calendar.previousDay"), systemImage: "chevron.left") {
-      page.day = page.day(-1, from: page.day)
-    }
-    Button(page.catalog.text("calendar.nextDay"), systemImage: "chevron.right") {
-      page.day = page.day(1, from: page.day)
-    }
-  }
-}
-
 /// How old the events are, which the account that waited longest decides.
 struct CalendarFreshness: View {
   let page: CalendarPage
   /// The days on screen.
   let days: [CalendarDate]
+  /// A line of its own for the accounts that couldn't refresh.
+  var splits = false
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     TimelineView(.everyMinute) { _ in
-      if let freshness = page.freshness(on: days) {
-        Text(freshness).foregroundStyle(MailColors(scheme: scheme).secondary)
+      let lines = splits ? page.freshnessLines(on: days) : [page.freshness(on: days)]
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(lines.compactMap(\.self), id: \.self) { Text($0) }
       }
+      .foregroundStyle(MailColors(scheme: scheme).secondary)
     }
   }
 }
 
-/// The hours of one day with whatever needs the person's attention above them, or the message that
-/// stands in for them.
+/// The hours of one day, or of a week on the Mac, with whatever needs the person's attention above
+/// them, or the message that stands in for them.
 struct CalendarDay: View {
   let page: CalendarPage
   var scale: CGFloat = 1
@@ -836,11 +890,15 @@ struct CalendarDay: View {
 
   var body: some View {
     CalendarPane(page: page) {
-      if page.content == .events {
+      if page.content != .events {
+        CalendarMessage(page: page, choose: choose)
+      } else if page.layout == .day {
         // The frames' iPad pane ends before the window does.
         DayGrid(page: page, scale: scale).padding(.trailing, scale == 1 ? 0 : MailSpacing.s)
       } else {
-        CalendarMessage(page: page, choose: choose)
+        #if os(macOS)
+          WeekGrid(page: page)
+        #endif
       }
     }
   }
@@ -857,8 +915,12 @@ struct CalendarPane<Content: View>: View {
   var body: some View {
     VStack(spacing: 0) {
       ScrollView {
-        VStack(spacing: MailSpacing.s) { CalendarNotices(page: page, days: [page.day]) }
+        VStack(spacing: MailSpacing.s) { CalendarNotices(page: page, days: page.shownDays) }
           .padding(.horizontal, MailSpacing.l)
+          #if os(macOS)
+            .padding(.top, page.notices.isEmpty ? 0 : 6)
+            .padding(.bottom, page.notices.isEmpty ? 0 : MailSpacing.xs)
+          #endif
           .onGeometryChange(for: CGFloat.self) {
             $0.size.height
           } action: {
