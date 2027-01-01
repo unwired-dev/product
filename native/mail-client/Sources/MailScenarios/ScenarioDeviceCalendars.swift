@@ -110,7 +110,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   }
 
   public func remove(_ event: DeviceEvent.ID) throws(DeviceCalendarFailure) {
-    guard !lost.contains(event) else { throw .unknownPlace }
+    guard !lost.contains(event), events[event] != nil else { throw .unknownPlace }
     events[event] = nil
     changed()
   }

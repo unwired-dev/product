@@ -4498,7 +4498,8 @@ func aSeriesHasAMeetingThatIsDeletedWhileItIsAdded() async throws {
   let event = try #require(await device.events.first?.key)
   await #expect(throws: DeviceCalendarFailure.notSaved) {
     try await calendar.add(whole, titled: "Project review", to: "home") {
-      try await device.remove(event)
+      // The second check finds it deleted already.
+      try? await device.remove(event)
     }
   }
   _ = try await calendar.add(whole, titled: "Project review", to: "home")
@@ -4961,6 +4962,27 @@ func aSeriesMovedBeforeItIsRecordedIsNotAddedAgain() async throws {
     try await calendar.add(whole, titled: "Project review", to: "work")
   }
   #expect(await device.events.count == 2)
+}
+
+/// The calendar that the series was added to is gone, and another one has a copy of it.
+@Test(.hangLimit) @MainActor
+func aSeriesThatIsNotRecordedKeepsItsCopyInAnotherCalendar() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3"))
+  let (second, _, _, watching) = try await openInvitation(
+    invitation.replacing("20261103T120000", with: "20261110T120000").replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(second, titled: "Project review", to: "home")
+  await device.moveNext(to: "shared")
+  await store.refuse(after: 1)
+  let place = try await calendar.add(whole, titled: "Project review", to: "work")
+  #expect(await device.events.values.map(\.calendar).sorted() == ["home", "shared"])
+  #expect(try await calendar.place(of: whole) == place)
 }
 
 /// A mailbox of another Mail Profile can join this one while an addition is checked.

@@ -226,7 +226,8 @@ public actor InvitationCalendar {
         own.records + [added], of: mailbox, replacing: written, at: context)
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
-      if (try? await device.remove(added.event)) != nil {
+      // `added` can name a copy by now, which is not this addition's to remove.
+      if (try? await device.remove(event)) != nil {
         unverified.remove(event.local)
         pending[mailbox] = (own.files, own.records)
         if var saved = try? await read(context) { try? await settle(&saved, at: context) }
