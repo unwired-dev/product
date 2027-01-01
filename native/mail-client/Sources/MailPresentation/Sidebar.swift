@@ -211,6 +211,9 @@ extension InterfaceCatalog {
 struct SidebarCalendar {
   let shown: Bool
   let open: () -> Void
+  /// The Mac row's context menu.
+  var openWindow: (() -> Void)?
+  var openSettings: (() -> Void)?
 }
 
 /// The approved Mac and iPad frames' sidebar: Profile, Favorites, each mailbox and Saved Searches.
@@ -251,7 +254,25 @@ struct SidebarList<Profile: View, Outbox: View>: View {
             if favorite.destination == .pins, let calendar {
               row(
                 "calendar", symbol: "calendar", title: catalog.text("calendar.title"),
-                active: calendar.shown, open: calendar.open)
+                active: calendar.shown, open: calendar.open
+              )
+              .contextMenu {
+                Group {
+                  if let openWindow = calendar.openWindow {
+                    Button(
+                      catalog.text("calendar.openInNewWindow"), systemImage: "square.stack",
+                      action: openWindow)
+                  }
+                  if let openSettings = calendar.openSettings {
+                    Divider()
+                    Button(
+                      catalog.text("calendar.openSettings"), systemImage: "gearshape",
+                      action: openSettings)
+                  }
+                }
+                // A tinted symbol would stay dark on the highlighted item.
+                .labelStyle(.titleAndIcon).tint(Color?.none)
+              }
             }
             if favorite.destination == .unified(.sent) { item("outbox", outbox) }
           }

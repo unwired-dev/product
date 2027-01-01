@@ -171,6 +171,10 @@
     public let profile: String
     let view: View
     let selected: Selection?
+
+    public static func calendar(of profile: String) -> MacPlace {
+      MacPlace(profile: profile, view: .init(mailbox: nil, calendar: true), selected: nil)
+    }
   }
 
   private extension ReaderBody {
@@ -484,6 +488,8 @@
     public var printMessage: () -> Void = {}
     public var exportMessage: () -> Void = {}
     public var showOriginal: (MacMessageSource) -> Void = { _ in }
+    public var openCalendar: () -> Void = {}
+    public var calendarSettings: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
 
     public init?(
@@ -504,6 +510,7 @@
       self.profile = profile
       self.outgoing = outgoing
       self.calendar = calendar
+      calendar?.layout = .week
       catalog = outgoing?.catalog ?? InterfaceCatalog()
       self.senders = senders ?? MacSenders(connections: connections)
       let items = [InboxConnection(readOnlyInboxes: connections)] + connections
@@ -608,9 +615,7 @@
           view: .init(mailbox: nil, outbox: folder == .outbox, drafts: folder == .drafts),
           selected: nil)
       }
-      if showsCalendar {
-        return MacPlace(profile: profile, view: .init(mailbox: nil, calendar: true), selected: nil)
-      }
+      if showsCalendar { return .calendar(of: profile) }
       if noMailboxes { return MacPlace(profile: profile, view: .init(mailbox: nil), selected: nil) }
       guard let snapshot = model.snapshot else { return nil }
       let folder = destination.folder

@@ -117,7 +117,11 @@ it.
 
   A Send that storage holds is never refused, even when removing the account's
   last mailbox closed the Drafts meanwhile; the message is in the Outbox when
-  they reopen.
+  they reopen. When storage does not say whether it holds the message, the Swift
+  apps keep the composer open with **This message may already have been sent.
+  Check Sent before reopening this draft to send again.** A message that storage
+  holds is sent on time, and Send again never repeats it
+  ([#4938](https://github.com/unwired-dev/product/issues/4938)).
 
   On Mac ([#2350](https://github.com/unwired-dev/product/issues/2350)), the first
   four reasons and a file still importing disable **Send**, its Command

@@ -26,7 +26,7 @@ struct Recovery: Codable {
   private weak var processor: OutboxProcessor?
   var committed: ((Int, DraftDocument, Bool) -> Void)?
   /// A commit failed, but storage may have it. The next read tells every window what it holds.
-  private var unacknowledged = false
+  var unacknowledged = false
   var syncWarningsChanged: (() -> Void)?
   var syncWarnings = Set<Draft.ID>() {
     didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }

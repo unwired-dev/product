@@ -280,9 +280,10 @@ import SwiftUI
     do {
       switch action {
       case .edit:
-        open(
-          try await outbox.undo(
-            entry, profile: profile, acknowledgingUnknown: uncertain))
+        let draft = try await outbox.undo(
+          entry, profile: profile, acknowledgingUnknown: uncertain)
+        // The composer marks the address to correct.
+        if let reason = uncarried(entry) { openRefused(draft, reason) } else { open(draft) }
       case .retry:
         let (draft, next) = try await outbox.retry(
           entry, profile: profile, acknowledgingUnknown: uncertain)
@@ -291,8 +292,10 @@ import SwiftUI
           // The person may have moved on while Send checked the message.
           if folder == .outbox, selection == entry.id { selection = next.id }
         case .failure(let reason):
-          changed = false
-          openRefused(draft, reason)
+          if let reason = await refusal(reason, of: draft) {
+            changed = false
+            explain(reason, draft)
+          }
         }
       case .delete:
         try await outbox.delete(
@@ -343,6 +346,23 @@ import SwiftUI
     working.remove(entry.id)
     await reload()
     return (changed, undone)
+  }
+
+  /// Why Try Again did not send the Draft again, or nil if it did. Only storage can tell when Send
+  /// was not confirmed, and the reason stays unconfirmed while it cannot be read.
+  private func refusal(_ reason: any Error, of draft: Draft) async -> (any Error)? {
+    guard reason is UnconfirmedSend,
+      let saved = try? await outbox.repository.list(profile: profile)
+    else { return reason }
+    return saved.contains { $0.draft == draft } ? DraftFailure.unavailable : nil
+  }
+
+  private func explain(_ reason: any Error, _ draft: Draft) {
+    if reason is UnconfirmedSend {
+      say(catalog.text("drafts.sendRefused.conflict"))
+    } else {
+      openRefused(draft, reason)
+    }
   }
 
   private func say(_ text: String) {
@@ -437,7 +457,7 @@ import SwiftUI
           case .retry:
             let (draft, next) = try await outbox.retry(
               entry, profile: profile, acknowledgingUnknown: uncertain)
-            if case .failure(let reason) = next {
+            if case .failure(let reason) = next, let reason = await refusal(reason, of: draft) {
               if refused == nil { refused = (draft, reason) }
               continue
             }
@@ -452,7 +472,7 @@ import SwiftUI
       await settle(
         action, changed: changed, of: chosen.count, left: left, in: .outbox, picked: picked)
       // The composer says why Send refused it. Any other one waits in Drafts and says so there.
-      if let refused { openRefused(refused.draft, refused.reason) }
+      if let refused { explain(refused.reason, refused.draft) }
     }
 
     /// Try Again beside the action that storage refused. While its message is the one picked, this
@@ -711,9 +731,19 @@ import SwiftUI
     catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
   }
 
+  /// The address that SMTP cannot carry, also when another problem failed the message first.
+  private func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
+    entry.state == .failed ? outbox.uncarried(entry) : nil
+  }
+
   /// What its saved state says, whatever the last Undo or check found.
   private func standing(_ entry: OutboxEntry) -> String {
     let entry = outbox.shown(entry)
+    // The mail server never got the message, so it refused nothing.
+    if entry.problem == .refused, let uncarried = uncarried(entry) {
+      return catalog.text(
+        "drafts.sendRefused." + (uncarried == .sender ? "sender" : "addresses"))
+    }
     if entry.invitation != nil {
       switch (entry.state, entry.problem) {
       case (.waiting, _): return catalog.text("outbox.invitation.waiting")
