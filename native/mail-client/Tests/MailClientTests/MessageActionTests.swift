@@ -4096,6 +4096,64 @@ func anEventThatReturnsDuringTheLastCheckIsNotDoubled() async throws {
   #expect(await device.events.count == 1)
 }
 
+/// The record still says that the event is gone, and its calendar account is turned off again.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anEventWhoseReturnIsNotRecordedIsNotDoubled(adding: Bool) async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  try await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  await #expect(throws: MailboxFailure.self) {
+    if adding {
+      await store.refuse(after: 2)
+      _ = try await calendar.add(reader, titled: "Project review", to: "home") {
+        await device.restore(event, as: saved)
+      }
+    } else {
+      await device.restore(event, as: saved)
+      await store.refuse(after: 0)
+      _ = try await calendar.place(of: reader)
+    }
+  }
+  await device.lose(event)
+  for _ in 0..<2 {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.add(reader, titled: "Project review", to: "home")
+    }
+  }
+  #expect(await device.events.count == 1)
+  // Once the person deletes it, it can be added again.
+  await device.find(event)
+  try await device.remove(event)
+  _ = try await calendar.add(reader, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar) == ["home"])
+}
+
+/// The record keeps the old name, which tells nothing once the event's new account is turned off.
+@Test(.hangLimit) @MainActor
+func anEventWhoseNewNameIsNotRecordedIsNotDoubled() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  await device.moveNext(to: "shared")
+  await store.refuse(after: 2)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  await device.lose(try #require(await device.events.keys.first))
+  for _ in 0..<2 {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.add(reader, titled: "Project review", to: "home")
+    }
+  }
+  #expect(await device.events.count == 1)
+}
+
 @Test(.hangLimit) @MainActor
 func anEventThatReturnsOnlyForTheLastCheckIsNotDoubled() async throws {
   let (reader, _, _, observing) = try await openInvitation(invitation)
