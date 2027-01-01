@@ -101,6 +101,19 @@
     #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
   }
 
+  @Test @MainActor func aRemovedMailboxStillSaysThatItsOwnAddressWasTheProblem() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    window.vault.primaryAddress = "primary@example.org"
+    window.vault.verifiedAliases = ["from@example.org"]
+    let (outgoing, entry) = try await window.outbox(
+      .response(GmailReply(status: 400, body: "")))
+    window.vault.uncarried = ["primary@example.org"]
+    window.vault.removed = true
+    #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
+  }
+
   @Test(arguments: [true, false]) @MainActor
   func tryAgainWithoutAnAnswerFromStorageOpensOnlyADraftThatItStillHas(saved: Bool) async throws {
     let window = Window()

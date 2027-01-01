@@ -732,7 +732,7 @@ func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(address: String) as
   let failed = try #require(try await processor.list(profile: "personal").first)
   #expect(failed.state == .failed && failed.problem == .refused && vault.submissions.isEmpty)
   let expected = own ? UncarriedAddress.sender : .recipients([address])
-  #expect(processor.uncarried(failed.draft) == expected)
+  #expect(processor.uncarried(failed) == expected)
   let retried = try await processor.retry(failed, profile: "personal")
   #expect(throws: expected) { try retried.entry.get() }
   let document = try await processor.repository.read().document
@@ -1589,9 +1589,11 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
+enum LostAnswer: CaseIterable { case saved, unsaved, conflict }
+
 // The device can lock, which also closes the app, before storage confirms the message.
-@Test(.hangLimit, arguments: [true, false]) @MainActor
-func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(saved: Bool) async throws {
+@Test(.hangLimit, arguments: LostAnswer.allCases) @MainActor
+func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(write: LostAnswer) async throws {
   let vault = DeliveryFixture()
   var held = false
   let runtime = RefreshCoordinator(
@@ -1604,21 +1606,31 @@ func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(saved: Bool) async th
   await runtime.resumeDelivery(foreground: true)
   let revision = try await runtime.drafts.create(vault.draft(), profile: "personal")
   #expect(!held)
-  vault.lostWrite = saved
+  vault.lostWrite = write == .saved
   vault.interrupt = { _ in
     vault.interrupt = nil
     vault.time += 9_900
-    vault.beforeRead = { throw DraftFailure.unavailable }
-    return true
+    let close = {
+      runtime.suspend()
+      throw DraftFailure.unavailable
+    }
+    vault.beforeRead = close
+    guard write == .conflict else { return true }
+    // Another window saved first, and the retry cannot read what it saved.
+    vault.revision += 1
+    vault.beforeRead = {
+      vault.beforeRead = close
+      throw DraftFailure.unavailable
+    }
+    return false
   }
   await #expect(throws: UnconfirmedSend.self) {
     try await runtime.outbox.admit(revision, profile: "personal")
   }
-  runtime.suspend()
-  #expect(held)
+  #expect(held && !runtime.active)
   vault.time += 100
   try await waitUntil { !held }
-  #expect(vault.submissions.count == (saved ? 1 : 0))
+  #expect(vault.submissions.count == (write == .saved ? 1 : 0))
 }
 
 // Publishing Profiles can end the Outbox, which must not happen while a provider has a message.

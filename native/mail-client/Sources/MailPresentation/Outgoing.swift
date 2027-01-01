@@ -333,7 +333,7 @@ import SwiftUI
 
   /// The address that stopped a message before the mail server got it, so the server refused nothing.
   private func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
-    entry.state == .failed && entry.problem == .refused ? outbox.uncarried(entry.draft) : nil
+    entry.state == .failed && entry.problem == .refused ? outbox.uncarried(entry) : nil
   }
 
   /// What its saved state says, whatever the last Undo or check found.

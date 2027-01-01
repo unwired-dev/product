@@ -180,14 +180,18 @@ package struct UnconfirmedSend: Error {}
   }
 
   /// The addresses that keep this Draft's mailbox from sending it, or nil if SMTP carries them all.
-  /// A mailbox that was removed can have been an IMAP one.
-  package func uncarried(_ draft: Draft) -> UncarriedAddress? {
+  /// A mailbox that was removed can have been an IMAP one, whose address the message `saved`.
+  private func uncarried(_ draft: Draft, saved: String? = nil) -> UncarriedAddress? {
     let mailbox = try? vault.sender(draft.connection)
     guard let smtp = vault as? any SMTPDelivery, (mailbox?.provider ?? .imap) == .imap
     else { return nil }
-    guard smtp.carries(mailbox?.address ?? draft.from) else { return .sender }
+    guard smtp.carries(mailbox?.address ?? saved ?? draft.from) else { return .sender }
     let refused = (draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) }
     return refused.isEmpty ? nil : .recipients(Set(refused))
+  }
+
+  package func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
+    uncarried(entry.draft, saved: entry.mailboxAddress)
   }
 
   // The composer supplies its acknowledged Save. A competing edit must
@@ -237,8 +241,10 @@ package struct UnconfirmedSend: Error {}
       // also when storage cannot be read now.
       guard attempted else { throw error }
       admitted(entry, retrying: key)
+      // The app can close during this read. The next read that succeeds settles the background time.
+      repository.unacknowledged = true
+      sendUnconfirmed?()
       guard let entries = try? await repository.read().document.entries else {
-        sendUnconfirmed?()
         throw UnconfirmedSend()
       }
       guard entries.contains(where: { entry.matches($0) }) else { throw error }
@@ -637,7 +643,7 @@ package struct UnconfirmedSend: Error {}
       return try await transition(entry, to: entry.moving(to: .failed, failure))
     }
     guard permitted() else { return }
-    guard uncarried(entry.draft) == nil else {
+    guard uncarried(entry) == nil else {
       return try await transition(entry, to: entry.moving(to: .failed, .refused))
     }
     if entry.claim != .held {
