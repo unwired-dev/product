@@ -681,6 +681,79 @@ func textThatStorageRefusedIsOfferedFromMemory(checkpointed: Bool, discards: Boo
   #expect(try await relaunched.recovered(profile: "personal") == (discards ? [] : [edit]))
 }
 
+// Storage refused the newest text of a closed composer and has an older checkpoint, if any. Restore
+// takes the text from memory, so the retry on return to the app must still store it.
+@Test(arguments: [false, true]) @MainActor
+func restoredTextThatStorageRefusedIsStoredByARetry(checkpointed: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await repository.create(saved, profile: "personal")
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  if checkpointed {
+    edit.subject = "Older"
+    try editor.edit(edit)
+    try await editor.checkpoint()
+  }
+  edit.subject = "Newest"
+  vault.refuseJournal = true
+  let next = DraftRepository(vault, automaticSync: false)
+  next.adopt([try #require(editor.retire(edit))], replacing: repository)
+  #expect(await !next.finishAdopting())
+  let restored = try await next.open(id: saved.id, profile: "personal", restoring: true)
+  #expect(restored.value == edit)
+  vault.refuseJournal = false
+  for editor in await next.editorsToRetry() { try await editor.checkpoint(retrying: true) }
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == [edit])
+  _ = try await restored.save()
+  #expect(vault.recovery.isEmpty)
+}
+
+// Sign-out drops the repository while storage still refuses the text of a closed composer. Until
+// then, a commit keeps the attachments of that text.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func textThatStorageRefusedDoesNotOutliveASignOut(replaced: Bool, locked: Bool) async throws {
+  weak var editor: DraftSession?
+  weak var first: DraftRepository?
+  weak var last: DraftRepository?
+  func removeAMailbox() async throws {
+    let vault = DraftFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+    _ = try await repository.create(saved, profile: "personal")
+    let session = try await repository.open(id: saved.id, profile: "personal")
+    var edit = saved
+    var file = DraftAsset(name: "file", type: "")
+    file.state = .complete
+    file.size = 1
+    file.digest = String(repeating: "a", count: 64)
+    edit.attachments = [file]
+    try session.edit(edit)
+    let failure: any Error = locked ? SessionFailure.locked : DraftFailure.unavailable
+    vault.journalFailures = Array(repeating: failure, count: 9)
+    var current = repository
+    if replaced {
+      current = DraftRepository(vault, automaticSync: false)
+      current.keepAssets(of: repository)
+      current.adopt([try #require(session.retire())], replacing: repository)
+    } else {
+      repository.takeBack(session.retire())
+    }
+    #expect(await !current.finishAdopting())
+    (editor, first, last) = (session, repository, current)
+    _ = try await current.create(
+      Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
+    #expect(vault.retained.contains(file.id))
+  }
+  try await removeAMailbox()
+  // The finished tasks release what they used.
+  for _ in 0..<100 where editor != nil || first != nil || last != nil { await Task.yield() }
+  #expect(editor == nil && first == nil && last == nil)
+}
+
 private func sender(_ name: String) throws -> Draft.Sender {
   try Draft.Sender(
     connection: .init(stringLiteral: name), address: name + "@example.org",

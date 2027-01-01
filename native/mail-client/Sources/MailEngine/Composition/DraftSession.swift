@@ -65,14 +65,17 @@ public struct UnsavedDraft {
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
 
-  init(_ repository: DraftRepository, profile: String, base: Draft, value: Draft, token: String?) {
+  init(
+    _ repository: DraftRepository, profile: String, base: Draft, value: Draft,
+    checkpoint: (version: Draft, token: String)?
+  ) {
     self.repository = repository
     self.profile = profile
     self.base = base
     self.value = value
     ids = [value.id]
     retainedAssets = Set((base.assets + value.assets).map(\.id))
-    if let token { checkpoints.append((value, token)) }
+    if let checkpoint { checkpoints.append(checkpoint) }
   }
 
   public func edit(_ draft: Draft) throws {

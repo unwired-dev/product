@@ -16,6 +16,8 @@ struct Recovery: Codable {
   /// Another window discarded or sent the Draft, and this text is still unsaved.
   var orphaned: Bool?
   var token: String?
+  /// The older text of the record on disk, when storage refused this version.
+  var stored: Draft?
   enum CodingKeys: CodingKey { case version, base, orphaned }
 }
 
@@ -50,21 +52,29 @@ struct Recovery: Codable {
   private static var discarded = Set<String>()
   private var adopting: Task<Void, Never>?
   // Edits that a changed or locked registration kept out of the journal.
-  // Their sessions still hold the attachments.
   private var refused = [Unsaved]()
   // Edits that storage did not take, for example because it is full. They are offered like the
   // journaled ones, from memory, until a later write stores them.
   private var unstored = [Unsaved]()
   /// The Drafts of `Recovery.orphaned` texts.
   private var orphans = Set<Draft.ID>()
-  private typealias Unsaved = (edit: Draft, base: Draft, session: DraftSession)
+  /// It holds the attachments of its edit, but not the editor. An editor keeps its repository, so the
+  /// text would outlive a sign-out.
+  private final class Unsaved {
+    let edit: Draft
+    let base: Draft
+    init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
+  }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
   private var replacement: DraftRepository?
   private var isReplaced: Bool { replacement != nil }
   private var editors = [WeakEditor]()
   /// Also the editors of the repositories that this one replaces, because a commit deletes each
-  /// attachment that nothing holds. A retired editor holds its own until its edit is journaled.
-  private final class Holders { var editors = [WeakEditor]() }
+  /// attachment that nothing holds. A closed editor's unsaved edit holds its own until it is journaled.
+  private final class Holders {
+    var editors = [WeakEditor]()
+    var unsaved = [WeakUnsaved]()
+  }
   private var holders = Holders()
   private var writes = [Draft.ID: (started: Int, running: Int)]()
   /// The token of the last recovery record that a window wrote for a Draft.
@@ -75,6 +85,7 @@ struct Recovery: Codable {
   var requested = false
 
   private struct WeakEditor { weak var value: DraftSession? }
+  private struct WeakUnsaved { weak var value: Unsaved? }
 
   // Open and an unchanged Save can both adopt a snapshot. A sync may
   // delete it and commit again before the reader registers its assets.
@@ -133,8 +144,10 @@ struct Recovery: Codable {
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
       let active = holders.editors.compactMap(\.value).filter(\.holdsAssets)
-      let openIDs = Set(active.map { $0.value.id }).union(readers.keys)
+      let unsaved = holders.unsaved.compactMap(\.value)
+      let openIDs = Set(active.map { $0.value.id } + unsaved.map(\.edit.id)).union(readers.keys)
       var held = Set(active.flatMap(\.retainedAssets))
+      held.formUnion(unsaved.flatMap { $0.edit.assets + $0.base.assets }.map(\.id))
       for draft in opened.document.drafts where openIDs.contains(draft.id) {
         let assets = draft.assets.map(\.id)
         held.formUnion(assets)
@@ -235,7 +248,11 @@ struct Recovery: Codable {
         // A completed Save moved the base to this edit or to its conflict copy.
         guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
         else { continue }
-        edits.append((edit, base, draft.session))
+        let kept = Unsaved(edit, base: base)
+        let holders = draft.session.repository.holders
+        holders.unsaved.removeAll { $0.value == nil }
+        holders.unsaved.append(WeakUnsaved(value: kept))
+        edits.append(kept)
       }
       // A Draft has one recovery record, so journal only the newest of its edits. An older one
       // could replace newer text, now or in a retry.
@@ -278,7 +295,7 @@ struct Recovery: Codable {
 
   // False when the registration refused the edit.
   private func adopt(_ unsaved: Unsaved) async -> Bool {
-    let (edit, base, _) = unsaved
+    let (edit, base) = (unsaved.edit, unsaved.base)
     let drafts = try? await read().document.drafts
     if drafts?.contains(where: { $0.id == edit.id }) == true {
       orphans.remove(edit.id)
@@ -306,8 +323,11 @@ struct Recovery: Codable {
   // Its token is that of the older checkpoint on disk, if any, which the edit replaces.
   private func offer(_ unsaved: Unsaved) {
     let id = unsaved.edit.id
-    let token = previous?[id]?.token ?? UUID().uuidString
-    previous?[id] = recovery(unsaved.edit, base: unsaved.base, token: token)
+    let older = previous?[id]
+    var offered = recovery(
+      unsaved.edit, base: unsaved.base, token: older?.token ?? UUID().uuidString)
+    offered.stored = older?.stored ?? older?.version
+    previous?[id] = offered
   }
 
   // A Discard that did not finish leaves the editor's last checkpoint on disk. Offer that.
@@ -433,13 +453,13 @@ struct Recovery: Codable {
     let document = try await read().document
     let base: Draft
     let value: Draft
-    var token: String?
+    var checkpoint: (version: Draft, token: String)?
     if restoring {
       guard let recovery = recovery(of: id),
         let found = recoverable(recovery, in: document, profile: profile)
       else { throw DraftFailure.stale }
       (value, base) = found
-      token = recovery.token
+      checkpoint = recovery.token.map { (recovery.stored ?? value, $0) }
       if recovery.orphaned == true { orphans.insert(id) }
       previous?[id] = nil
       unstored.removeAll { $0.edit.id == id }
@@ -450,13 +470,14 @@ struct Recovery: Codable {
       // A crash between saving and removing a checkpoint may leave a redundant record.
       if let record = recovery(of: id) {
         guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
-        token = record.token
+        checkpoint = record.token.map { (stored, $0) }
         previous?[id] = nil
       }
       base = stored
       value = stored
     }
-    let editor = DraftSession(self, profile: profile, base: base, value: value, token: token)
+    let editor = DraftSession(
+      self, profile: profile, base: base, value: value, checkpoint: checkpoint)
     editors.removeAll { $0.value == nil }
     editors.append(WeakEditor(value: editor))
     holders.editors.removeAll { $0.value == nil }
