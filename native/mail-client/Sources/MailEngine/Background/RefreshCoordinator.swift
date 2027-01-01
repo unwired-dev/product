@@ -536,8 +536,8 @@ import Synchronization
           await Task.yield()
         }
       }
-      // Any other pass has announced them, and must not wait here, or new mail could miss it.
-      if Task.isCancelled { await worker.announceSavesAhead() }
+      // Not awaited: new mail could then miss this pass.
+      Task { await worker.announceSavesAhead() }
       stepped()
       // Not awaited: Try Again resumes only a pass that has ended.
       if !Task.isCancelled { self?.notifications() }

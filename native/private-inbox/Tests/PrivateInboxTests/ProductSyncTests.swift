@@ -1121,9 +1121,11 @@ extension PrivateInboxTests {
   }
 
   // Another read learned of the removal first, and a new sign-in was interrupted before it had a
-  // device of its own.
-  @Test(.timeLimit(.minutes(1)), arguments: MailboxRead.allCases)
-  @MainActor func aLateRemovalKeepsAnInterruptedSignIn(read: MailboxRead) async throws {
+  // device of its own. The device can lock before the late answer comes.
+  @Test(.timeLimit(.minutes(1)), arguments: MailboxRead.allCases, [false, true])
+  @MainActor func aLateRemovalKeepsAnInterruptedSignIn(read: MailboxRead, locked: Bool)
+    async throws
+  {
     let device = try await RemovedDevice()
     defer { device.clear() }
     let store = device.store
@@ -1135,11 +1137,13 @@ extension PrivateInboxTests {
       #expect(try store.load() == nil)
       _ = try await store.signInIdentity(.google, hint: false)
       try store.saveIdentity(replacing: true)
+      device.keychain.lock(locked)
       return true
     }
     await #expect(throws: RegistrationError.revoked) {
       try await read(store, device.id, device.handle)
     }
+    device.keychain.lock(false)
     let saved = try #require(try store.load())
     #expect(saved.product == nil && saved.accountRemoval == nil)
     try await store.connectIdentity(.establish)

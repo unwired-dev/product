@@ -293,7 +293,7 @@ extension MailboxWorker {
     // Microsoft's history knows all drafts. Pins leave them out, and elsewhere they offer fewer
     // commands, as every message does until then.
     let first = query != nil && bodies == .none && !(state.isGraph && view == .pins)
-    if first && state.isGraph { coverage.draftsUnknown = Set(coverage.folders + ["INBOX"]) }
+    if first && state.isGraph { coverage.draftsUnknown = true }
     // Without a page limit, count both passes and the changes the list cannot scroll to yet.
     let scan = !first && (query != nil || view == .pins || pages == .max)
     coverage.revision = base.revision.number
@@ -378,7 +378,13 @@ extension MailboxWorker {
             if previous?.unreadBodies == nil || !unchanged
               || previous?.coverage.first?.revision != coverage.revision
             {
+              // What is listed for its text is read again first. A list without it would close its
+              // reader.
+              let listed = others.map(\.message.id).filter {
+                if case .read(let text, _) = texts[$0] { query.matches(text: text) } else { false }
+              }
               keepTexts(of: [], among: Array(asked))
+              try await readTexts(listed)
             }
           }
         }
@@ -507,26 +513,29 @@ extension MailboxWorker {
     let batch = ids.filter { known[$0] == nil }
     let saves = bodySaves
     readingTexts = Set(batch)
-    defer { readingTexts = [] }
-    var read = [String: BodyText]()
-    let bodies = try await readBodies(batch)
-    var stopped: (any Error)?
-    do {
-      for (index, id) in batch.enumerated() {
-        // One unreadable body does not hide the others.
-        let body: CachedBody?? =
-          if let bodies { bodies[index] } else { try await readBodies([id])?.first }
-        try Task.checkCancellation()
-        read[id] = if let body { try await text(of: body) } else { .unreadable }
-      }
-    } catch { stopped = error }
-    read = read.filter {
-      readingTexts.contains($0.key) && (saves == bodySaves || $0.value.isFinal)
+    defer {
+      readingTexts = []
+      hold([:], unlessForgottenSince: textsForgotten)
     }
-    // A search that stops keeps what it has read.
-    let kept = keep(read, unlessForgottenSince: forgotten)
-    if let stopped { throw stopped }
-    return kept
+    let whole = try await holdBodies(batch, since: forgotten)
+    // Each text is kept at once, where a lock can drop it while the next one is read.
+    for id in batch {
+      // One unreadable body does not hide the others.
+      let body: CachedBody?? = if whole { takeBody(id) } else { try await readBodies([id])?.first }
+      try Task.checkCancellation()
+      let text: BodyText = if let body { try await text(of: body) } else { .unreadable }
+      let current = readingTexts.contains(id) && (saves == bodySaves || text.isFinal)
+      guard keep(current ? [id: text] : [:], unlessForgottenSince: forgotten) else { return false }
+    }
+    return true
+  }
+
+  /// Returns false when they could not be read together.
+  private func holdBodies(_ ids: [String], since forgotten: Int) async throws -> Bool {
+    guard let bodies = try await readBodies(ids) else { return false }
+    let found = zip(ids, bodies).compactMap { id, body in body.map { (id, $0) } }
+    hold(.init(found) { $1 }, unlessForgottenSince: forgotten)
+    return true
   }
 
   /// Lets a search end without the bodies that it could not read.
@@ -702,7 +711,7 @@ extension MailboxWorker {
                 for row in try await segment.read(from: store) { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
-                if state.isGraph { coverage.draftsUnknown.insert(key) }
+                if state.isGraph { coverage.draftsUnknown = true }
               }
             }
             for change in history.changes { saved[change.id] = change.message }

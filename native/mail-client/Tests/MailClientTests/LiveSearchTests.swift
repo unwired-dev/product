@@ -1391,6 +1391,27 @@ private final class TypingPause: Sendable {
     try await running.value
     try await waiting.value
     #expect(worker.texts.isEmpty)
+    // Nor one that has read a body and waits for the next. The batch fails, so it reads them one
+    // by one.
+    let second = Gate()
+    defer { second.open() }
+    await gmail.beforeBody {
+      await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+      throw MailboxFailure.unavailable
+    }
+    let partly = Task { try await worker.readTexts(["1", "2"]) }
+    await second.entered()
+    #expect(Array(worker.texts.keys) == ["1"])
+    runtime.lock()
+    #expect(worker.texts.isEmpty)
+    second.open()
+    try await partly.value
+    #expect(worker.texts.isEmpty)
+    // Nor one whose bodies were read together, which wait for their turn in the worker.
+    let body = CachedBody(version: 2, id: "1", text: "Lisbon", html: nil, excluded: nil)
+    await worker.hold(["1": body], unlessForgottenSince: worker.textsForgotten)
+    runtime.lock()
+    #expect(await worker.takeBody("1") == nil)
     // Another read finds the lock.
     try await search()
     _ = await worker.unreadable(MailboxFailure.locked)
@@ -1669,6 +1690,37 @@ private final class TypingPause: Sendable {
     await window.close()
   }
 
+  // A list without it would close its reader.
+  @Test func aMatchStaysListedWhenTheSavedBodiesCannotBeListed() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 1 && shown.last?.coverage.first?.searchPending == false
+        && shown.last?.coverage.first?.server == .complete
+    }
+    let before = shown.count
+    await gmail.failBodyLists(2)
+    await window.recheckBodies(in: worker.scope)
+    try await waitUntil {
+      shown.count > before && shown.last?.coverage.first?.searchPending == false
+    }
+    #expect(shown[before...].allSatisfy { $0.rows.map(\.id.message) == ["1"] })
+    #expect(shown.last?.coverage.first?.bodyFailure == true)
+    await window.close()
+  }
+
   // Bodies read ahead are announced together at the end, and a failed save is not announced, but
   // both can have evicted a body of any mailbox.
   @Test(arguments: [false, true], [0, 2])
@@ -1881,15 +1933,11 @@ private final class TypingPause: Sendable {
     try await worker.refresh()
     for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable is attached") }
     let inbox = try await worker.open(profile: "personal")
-    let second = Gate()
-    defer { second.open() }
-    // The batch fails, so the bodies are read one by one.
-    await gmail.beforeBody {
-      await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
-      throw MailboxFailure.unavailable
-    }
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
     let reading = Task { try await worker.readTexts(["1", "2"]) }
-    await second.entered()
+    await batch.entered()
     await gmail.evictBody("1")
     if let query {
       _ = try await worker.saved(
@@ -1900,7 +1948,7 @@ private final class TypingPause: Sendable {
         try await worker.historyPage(0, in: inbox).first { $0.message.id == "1" })
       await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: inbox) }
     }
-    second.open()
+    batch.open()
     try await reading.value
     #expect(Array(worker.texts.keys) == ["2"])
   }

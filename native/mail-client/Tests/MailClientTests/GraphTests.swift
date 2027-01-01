@@ -368,6 +368,7 @@
     }
 
     func loseSegments() { segments = [:] }
+    func loseSegment(_ name: String) { segments[name] = nil }
     private var segmentGate: Gate?
     func holdNextSegment() -> Gate {
       let gate = Gate()

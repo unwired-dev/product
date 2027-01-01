@@ -153,6 +153,12 @@
         .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .known)
       let mail = try #require(early.rows.first { $0.id.message == "2" })
       #expect(early.mayBeDraft(mail) && !known.mayBeDraft(mail))
+      // A draft can have moved here from the folder whose history is lost.
+      await outlook.loseSegment("archive")
+      let partial = try await worker.saved(
+        .unified(.all), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .known)
+      let moved = try #require(partial.rows.first { $0.id.message == "2" })
+      #expect(!moved.message.isDraft && partial.mayBeDraft(moved))
     }
 
     // Years of Microsoft history can take long to read (#4927), and its file can be lost.

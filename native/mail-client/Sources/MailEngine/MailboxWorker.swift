@@ -150,7 +150,8 @@ public actor MailboxWorker {
   // The bodies that are read now, without those that changed or left meanwhile.
   var readingTexts = Set<String>()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
-  private let savedTexts = Mutex((texts: [String: BodyText](), forgotten: 0))
+  private let savedTexts = Mutex(
+    (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0))
   /// What searches have read of the saved bodies, until the mailbox locks or this session ends.
   nonisolated var texts: [String: BodyText] { savedTexts.withLock { $0.texts } }
   nonisolated var textsForgotten: Int { savedTexts.withLock { $0.forgotten } }
@@ -608,7 +609,7 @@ public actor MailboxWorker {
 
   /// A read of bodies that is still running then keeps none of them.
   nonisolated func forgetTexts() {
-    savedTexts.withLock { $0 = ([:], $0.forgotten + 1) }
+    savedTexts.withLock { $0 = ([:], [:], $0.forgotten + 1) }
   }
 
   /// Any read or commit can be the first to find that this device lost access to the mailbox.
@@ -633,6 +634,15 @@ public actor MailboxWorker {
 
   func keepTexts(where keeps: (BodyText) -> Bool) {
     savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
+  }
+
+  /// Holds the bodies of a batch where a lock can drop them, until each is taken.
+  func hold(_ bodies: [String: CachedBody], unlessForgottenSince forgotten: Int) {
+    savedTexts.withLock { if $0.forgotten == forgotten { $0.unread = bodies } }
+  }
+
+  func takeBody(_ id: String) -> CachedBody? {
+    savedTexts.withLock { $0.unread.removeValue(forKey: id) }
   }
 
   /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.

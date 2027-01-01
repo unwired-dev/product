@@ -96,8 +96,11 @@ extension RegistrationStore {
       guard removedDevice == product.trustedDeviceId else {
         throw PrivateInboxError.mailboxInvalidated
       }
-      // An earlier answer may have purged it, and a new sign-in saved its identity since.
-      if (try? keepsRemovedDevice()) != false { try? await purge() }
+      // An earlier answer may have purged it, and a new sign-in saved its identity since. A locked
+      // device cannot tell, so the session purges it later.
+      if let saved = try? load(), saved.product?.trustedDeviceId == product.trustedDeviceId {
+        try? await purge()
+      }
       throw RegistrationError.revoked
     }
   }

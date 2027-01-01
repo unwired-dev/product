@@ -154,8 +154,15 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     let action = onBody
     onBody = nil
     try await action?()
-    return ids.map { savedBodies[$0] }
+    let read = ids.map { savedBodies[$0] }
+    let reply = onBodies
+    onBodies = nil
+    await reply?()
+    return read
   }
+  private var onBodies: (@Sendable () async -> Void)?
+  /// Runs once a batch is read, before the caller has it.
+  func afterBodies(_ action: @Sendable @escaping () async -> Void) { onBodies = action }
   @discardableResult func cache(
     _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
     revision: MailboxRevision
