@@ -20,7 +20,7 @@ import MailDomain
   public init(sync: Sync = Sync()) { self.sync = sync }
 
   public func open(_ file: PreferenceFile, account: String) throws -> StoredPreferences {
-    guard file == .reading || file == .inbox else { throw SyncFailure.rejected }
+    guard file == .reading || file == .inbox || file == .rules else { throw SyncFailure.rejected }
     return local[file] ?? (0, nil)
   }
 

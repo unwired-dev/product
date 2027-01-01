@@ -233,7 +233,7 @@
     }
   }
 
-  private struct EditorAction: ButtonStyle {
+  struct EditorAction: ButtonStyle {
     let colors: MailColors
     var prominent = false
     var regular = true

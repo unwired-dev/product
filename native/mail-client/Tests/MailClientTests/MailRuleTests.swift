@@ -1,0 +1,486 @@
+import Foundation
+import MailDomain
+import MailScenarios
+import Synchronization
+import Testing
+
+@testable import MailEngine
+
+private func rule(
+  _ name: String, from: String = "@alza.cz", _ actions: MailRule.Action...
+) -> MailRule {
+  var rule = MailRule()
+  rule.name = name
+  rule.conditions = [.init(value: from)]
+  rule.actions = actions
+  return rule
+}
+
+/// The rules a worker reads, which a test can edit or make unreadable.
+private final class Rules: Sendable {
+  let current: Mutex<[MailRule]?>
+  let announced = Mutex([String]())
+  init(_ rules: [MailRule]?) { current = Mutex(rules) }
+
+  func worker(
+    _ mailbox: some MailboxStore, profile: String = "personal", now: Date = .now
+  ) -> MailboxWorker {
+    MailboxWorker(
+      mailbox: mailbox, profile: profile,
+      arrived: { rows in self.announced.withLock { $0 += rows.map(\.subject) } },
+      rules: {
+        guard let rules = self.current.withLock({ $0 }) else { throw SyncFailure.rejected }
+        return rules
+      }, now: { Int64(now.timeIntervalSince1970 * 1000) })
+  }
+}
+
+// The Mac can quit between any two steps, and a lost commit reply looks like a failed commit.
+@Test(arguments: [false, true]) func aRuleHandlesAnArrivalOnceAcrossARelaunch(saved: Bool)
+  async throws
+{
+  let gmail = Gmail(count: 2)
+  let rules = Rules([rule("Receipts", .move(to: "Work"), .read)])
+  let first = rules.worker(gmail)
+  try await first.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "Alza <info@alza.cz>", subject: "Receipt")
+  await gmail.deliver("11", from: "alza.cz <pat@example.org>", subject: "Lunch")
+  if saved { await gmail.loseCommitReply() } else { await gmail.failCommit() }
+  _ = try? await first.refresh(allowBackfill: { false })
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !snapshot(inbox).rows.contains { $0.message.id == "10" })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["Label_2"])
+  #expect(await gmail.state("11") == ["INBOX", "UNREAD"])
+  let effects = await gmail.effects
+  #expect(effects == 2)
+  // The person moves it back, unread. The rule does not take it again.
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.effects == effects)
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(!rules.announced.withLock { $0 }.contains("Receipt"))
+}
+
+@Test func rulesRunInOrderAndTheFirstMoveWins() async throws {
+  let gmail = Gmail(count: 1)
+  var off = rule("Off", .read)
+  off.enabled = false
+  var elsewhere = rule("Another mailbox", .read)
+  elsewhere.mailbox = .init(Gmail(count: 1).scope)
+  let rules = Rules([
+    off, elsewhere, rule("Missing folder", .move(to: "Gone"), .read),
+    rule("Label", .label("Work")), rule("Archive", .archive), rule("Move", .move(to: "Work")),
+  ])
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  // A rule that this mailbox cannot complete does none of it, so the message stays unread.
+  #expect(Set(await gmail.state("10")) == ["UNREAD", "Label_2"])
+  #expect(await gmail.effects == 2)
+}
+
+@Test func arrivalsWaitForRulesThatCannotBeRead() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  #expect(rules.announced.withLock { $0 } == ["Receipt"])
+  // A worker that has no rules, such as one that only files Sent mail, leaves it waiting.
+  try await MailboxWorker(mailbox: gmail, profile: "personal").refresh(allowBackfill: { false })
+  rules.current.withLock { $0 = [rule("Receipts", .archive)] }
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["UNREAD"])
+  #expect(rules.announced.withLock { $0 } == ["Receipt"])
+}
+
+// A rule's queued move is no automatic read, so Mark as Read must still send its own.
+@Test func markAsReadDoesNotClaimARulesMove() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules([rule("Receipts", .label("Work"))])
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.claimRead("10", in: inbox))
+}
+
+// A server gives a message that returns to the Inbox another UID, which looks like new mail.
+@Test func imapRuleLeavesAMessageThatReturns() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let rules = Rules([])
+  let worker = rules.worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let message = try #require(state.messages.first)
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  func run(_ state: inout InboxState, _ message: InboxMessage) -> [InboxMessage] {
+    state.run(
+      [rule("Status", from: "pat@example.org", .archive)], on: [message], owner: owner, roles: [],
+      choices: [:])
+  }
+  #expect(run(&state, message).isEmpty)
+  #expect(state.imap?.pending?.map(\.action.destination) == ["Saved"])
+  var box = try #require(state.imap?.mailboxes.first)
+  let old = try #require(box.cache.messages.first)
+  let returned = try JSONDecoder().decode(
+    IMAPState.Message.self,
+    from: Data(
+      String(decoding: JSONEncoder().encode(old), as: UTF8.self)
+        .replacing("\"uid\":\(old.uid)", with: "\"uid\":90")
+        .replacing("\"\(old.id)\"", with: "\"7.90.INBOX\"").utf8))
+  #expect(returned.valid && returned.id != old.id)
+  box.cache.messages = [returned]
+  state.imap?.mailboxes[0] = box
+  state.imap?.pending = nil
+  // The handled mail is part of the saved document.
+  let text = try #require(try state.imap?.encoded(over: nil))
+  var reopened = try IMAPState.decode(text).snapshot()
+  #expect(run(&reopened, returned.row).map(\.id) == ["7.90.INBOX"])
+  #expect(reopened.imap?.pending == nil)
+}
+
+// Without MOVE, each of two devices would leave its own copy.
+@Test func imapRuleMovesNothingWithoutMove() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let message = try #require(state.messages.first)
+  let rules = [rule("Status", from: "pat@example.org", .archive, .read)]
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  #expect(state.run(rules, on: [message], owner: owner, roles: [], choices: [:]).count == 1)
+  #expect(state.imap?.pending == nil)
+}
+
+// The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.
+@Test func aLateRuleLeavesMailThatWasFiled() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .label("Work"), .read, .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["UNREAD", "Label_1"], event: "labelsRemoved")
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("10") == ["UNREAD", "Label_1"])
+}
+
+@Test func aRefusedRuleLeavesTheMessageNew() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .move(to: "Work"), .read)]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  // Gmail takes Mark as Read and refuses the move after it.
+  await gmail.beforeReply { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+  try await worker.reconnect()
+  #expect(Set(await gmail.state("10")) == ["INBOX", "UNREAD"])
+  let rows = try await snapshot(inbox)
+  #expect(rows.pending == 0)
+  #expect(rows.rows.contains { $0.message.id == "10" && $0.message.unread })
+}
+
+// Moving a mailbox to another Profile keeps its saved mail.
+@Test func waitingMailNeverMeetsTheRulesOfAnotherProfile() async throws {
+  let gmail = Gmail(count: 1)
+  try await Rules(nil).worker(gmail).refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await Rules(nil).worker(gmail).refresh(allowBackfill: { false })
+  let work = Rules([rule("Receipts", .archive)]).worker(gmail, profile: "work")
+  try await work.refresh(allowBackfill: { false })
+  try await work.reconnect()
+  #expect(await gmail.effects == 0)
+}
+
+@Test func waitingMailOutlastsTheInboxWindow() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  for id in 10..<260 {
+    await gmail.deliver(String(id), from: "info@alza.cz", subject: "Receipt")
+  }
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  rules.current.withLock { $0 = [rule("Receipts", .archive)] }
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).pending == 250)
+}
+
+// Connecting the same address again keeps the connection's ID.
+@Test func aRuleForOneMailboxEndsWithItsConnection() {
+  func scope(_ epoch: String) -> MailboxScope {
+    MailboxScope(
+      account: "account", connection: "mailbox", epoch: epoch, generation: "1", profile: nil)
+  }
+  var receipts = rule("Receipts", .archive)
+  receipts.mailbox = .init(scope("1"))
+  let message = InboxMessage(
+    id: "1", thread: nil, sender: "Alza", address: "info@alza.cz", subject: "", preview: "",
+    receivedAt: "", labels: ["INBOX"], recipients: nil, attachment: nil, list: nil)
+  #expect(receipts.accepts(message, in: .init(scope("1"))))
+  #expect(!receipts.accepts(message, in: .init(scope("2"))))
+}
+
+@Test func aFromHeaderWithSeveralAddressesMatchesNoSender() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "\"@alza.cz\" <a@example.org>, <b@example.org>", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+}
+
+#if os(macOS)
+  // Microsoft's delta lists a message that comes back to the Inbox like a new one.
+  @Test(.hangLimit) func graphRuleLeavesMailMovedIntoTheInbox() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var itinerary = rule("Itinerary", .read)
+    itinerary.conditions = [.init(field: .subject, value: "Itinerary")]
+    let rules = Rules([itinerary])
+    let worker = rules.worker(store)
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("move")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("moveBack")
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.rows.contains { $0.message.subject == "Itinerary" && $0.message.unread })
+    #expect(saved.pending == 0)
+  }
+
+  @Test(.hangLimit) func graphRuleMovesAnArrival() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .move(to: "Projects"), .read)
+    arrival.conditions = [.init(field: .subject, match: .begins, value: "new ARRIVAL")]
+    let rules = Rules([arrival])
+    // Just before the fixture's mail of that day.
+    let worker = rules.worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await store.command("folder")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("refill")
+    try await worker.refresh(allowBackfill: { false })
+    let queued = try await snapshot(inbox)
+    #expect(!queued.rows.contains { $0.message.subject == "New arrival" })
+    #expect(queued.pending == 2)
+    try await worker.reconnect()
+    try await worker.refresh(allowBackfill: { false })
+    let settled = try await snapshot(inbox)
+    #expect(settled.pending == 0)
+    #expect(!settled.rows.contains { $0.message.subject == "New arrival" })
+    #expect(rules.announced.withLock { $0 }.isEmpty)
+  }
+#endif
+
+@Test func conditionsMatchWhatTheyName() {
+  let message = InboxMessage(
+    id: "1", thread: nil, sender: "Apple Support", address: "help@apple.com.example.org",
+    subject: "Accepted: Lunch", preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil,
+    attachment: nil, list: "team.example.org")
+  func matches(_ conditions: MailRule.Condition..., all: Bool = false) -> Bool {
+    var rule = rule("Receipts", .read)
+    rule.conditions = conditions
+    rule.all = all
+    return rule.accepts(message, in: .init(MacInboxFixture.personal.scope))
+  }
+  // Anyone can choose a display name.
+  #expect(!matches(.init(value: "support")))
+  #expect(matches(.init(value: "@apple.com")))
+  #expect(!matches(.init(match: .equals, value: "help@apple.com")))
+  #expect(matches(.init(field: .subject, match: .begins, value: "accepted:")))
+  #expect(!matches(.init(field: .subject, match: .begins, value: "lunch")))
+  #expect(matches(.init(field: .list, value: "team.example")))
+  #expect(matches(.init(value: "nobody"), .init(field: .list, value: "team")))
+  #expect(!matches(.init(value: "nobody"), .init(field: .list, value: "team"), all: true))
+  // An empty condition would match all mail.
+  #expect(!matches(.init(value: " ")))
+}
+
+@MainActor private func device(_ sync: ScenarioPreferences.Sync, at time: Double) -> (
+  ScenarioPreferences, PreferenceStore
+) {
+  let vault = ScenarioPreferences(sync: sync)
+  return (
+    vault, PreferenceStore(vault, account: MacInboxFixture.personal.scope.account, now: { time })
+  )
+}
+
+@Test @MainActor func rulesOfTwoDevicesConverge() async throws {
+  let sync = ScenarioPreferences.Sync()
+  let (_, mac) = device(sync, at: 100)
+  let (phoneVault, phone) = device(sync, at: 50)
+  var receipts = rule("Receipts", .move(to: "Receipts"))
+  let school = rule("School", .archive)
+  let replies = rule("Replies", .read)
+  for each in [receipts, school, replies] { try await mac.save(each, profile: "default") }
+  try await mac.synchronize(.rules, profile: "default")
+  try await phone.synchronize(.rules, profile: "default")
+  #expect(try await phone.rules(profile: "default") == [receipts, school, replies])
+  // The phone's clock is behind, and it is offline for its edits.
+  phoneVault.offline = true
+  receipts.enabled = false
+  try await phone.setRule(receipts.id, enabled: false, profile: "default")
+  try await phone.moveRule(replies.id, earlier: true, profile: "default")
+  await #expect(throws: SyncFailure.rejected) {
+    try await phone.synchronize(.rules, profile: "default")
+  }
+  try await mac.removeRule(school.id, profile: "default")
+  try await mac.synchronize(.rules, profile: "default")
+  phoneVault.offline = false
+  try await phone.synchronize(.rules, profile: "default")
+  try await mac.synchronize(.rules, profile: "default")
+  #expect(try await mac.rules(profile: "default") == [receipts, replies])
+  #expect(try await phone.rules(profile: "default") == [receipts, replies])
+  #expect(try await mac.rules(profile: "work").isEmpty)
+}
+
+@Test func aRuleOfANewerAppSurvivesAnEdit() throws {
+  let id = UUID()
+  let record = """
+    {"profile":"work","changes":[{"id":"\(id)","at":1,"enabled":true,"switched":1,"position":1,
+    "placed":1,"rule":"{\\"future\\":true}"}]}
+    """
+  var rules = try MailRules(nil, profile: "work")
+  #expect(try rules.merge(record) == nil)
+  #expect(rules.rules.isEmpty)
+  try rules.set(rule("Receipts", .read), over: nil, at: 2)
+  let published = try #require(try rules.merge(record))
+  #expect(published.contains("future") && published.contains("alza"))
+  // Another Profile's record never mixes in.
+  var other = try MailRules(rules.encoded(), profile: "home")
+  #expect(other.rules.isEmpty)
+  #expect(throws: SyncFailure.changed) { try other.merge(record) }
+}
+
+/// Two devices that hold the same rules and are offline.
+private func offline(_ rules: [MailRule]) throws -> (mac: MailRules, phone: MailRules) {
+  var mac = try MailRules(nil, profile: "work")
+  for (index, rule) in rules.enumerated() { try mac.set(rule, over: nil, at: Double(index)) }
+  var phone = try MailRules(nil, profile: "work")
+  _ = try phone.merge(mac.merge(nil))
+  return (mac, phone)
+}
+
+private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
+  let record = try mac.merge(nil)
+  let merged = try phone.merge(record)
+  _ = try mac.merge(merged ?? record)
+  #expect(mac.rules == phone.rules)
+  #expect(try phone.merge(mac.merge(nil)) == nil)
+}
+
+@Test func movingARuleNeverTurnsItBackOn() throws {
+  let rules = [rule("Receipts", .archive), rule("School", .read), rule("Replies", .read)]
+  var (mac, phone) = try offline(rules)
+  mac.turn(rules[0].id, on: false, at: 10)
+  mac.remove(rules[1].id, at: 10)
+  // The phone moves its old copies later.
+  phone.move(rules[0].id, earlier: false, at: 20)
+  phone.move(rules[1].id, earlier: false, at: 20)
+  try meet(&mac, &phone)
+  #expect(mac.rules.first { $0.id == rules[0].id }?.enabled == false)
+  #expect(!mac.rules.contains { $0.id == rules[1].id })
+}
+
+@Test func editsOfTwoDevicesKeepBothTexts() throws {
+  let receipts = rule("Receipts", .archive)
+  var (mac, phone) = try offline([receipts])
+  var onMac = receipts
+  onMac.name = "Shopping"
+  var onPhone = receipts
+  onPhone.actions = [.read]
+  mac.turn(receipts.id, on: false, at: 5)
+  try mac.set(onMac, over: receipts, at: 10)
+  try phone.set(onPhone, over: receipts, at: 20)
+  try meet(&mac, &phone)
+  // The later edit keeps the rule, which stays off. The other is a rule of its own, also off.
+  #expect(mac.rules.count == 2 && mac.rules.allSatisfy { !$0.enabled })
+  #expect(mac.rules.first { $0.id == receipts.id }?.actions == [.read])
+  let copy = try #require(mac.rules.first { $0.id != receipts.id })
+  #expect(copy.name == "Shopping")
+  // Once deleted, it stays deleted.
+  phone.remove(copy.id, at: 30)
+  try meet(&mac, &phone)
+  #expect(mac.rules.map(\.id) == [receipts.id])
+  // An edit that saw the other device's is no conflict.
+  var renamed = try #require(mac.rules.first)
+  renamed.name = "Orders"
+  try mac.set(renamed, over: mac.rules.first, at: 40)
+  try meet(&mac, &phone)
+  #expect(phone.rules.map(\.name) == ["Orders"])
+}
+
+@Test func anOpenEditorKeepsWhatSyncBrought() throws {
+  let receipts = rule("Receipts", .archive)
+  var (mac, phone) = try offline([receipts])
+  var onPhone = receipts
+  onPhone.name = "Shopping"
+  try phone.set(onPhone, over: receipts, at: 10)
+  phone.turn(receipts.id, on: false, at: 10)
+  try meet(&mac, &phone)
+  // The Mac's editor still shows the rule from before.
+  var onMac = receipts
+  onMac.actions = [.read]
+  try mac.set(onMac, over: receipts, at: 20)
+  #expect(Set(mac.rules.map(\.name)) == ["Receipts", "Shopping"])
+  #expect(mac.rules.allSatisfy { !$0.enabled })
+  mac.remove(receipts.id, at: 30)
+  #expect(throws: SyncFailure.changed) { try mac.set(onMac, over: receipts, at: 40) }
+}
+
+// Both devices add a rule at the end, which gives the two the same place.
+@Test func rulesInTheSamePlaceStillMoveOneStep() throws {
+  let first = rule("First", .read)
+  var (mac, phone) = try offline([first])
+  try mac.set(rule("Mac", .read), over: nil, at: 10)
+  try phone.set(rule("Phone", .read), over: nil, at: 10)
+  try meet(&mac, &phone)
+  let before = mac.rules.map(\.name)
+  mac.move(first.id, earlier: false, at: 20)
+  #expect(mac.rules.map(\.name) == [before[1], "First", before[2]])
+  try meet(&mac, &phone)
+  mac.move(first.id, earlier: false, at: 30)
+  #expect(mac.rules.map(\.name) == [before[1], before[2], "First"])
+  try meet(&mac, &phone)
+}
+
+// A resumed Mac can refresh its mail before its settings.
+@Test @MainActor func rulesWaitUntilAnotherDevicesChangeIsKnown() async throws {
+  let sync = ScenarioPreferences.Sync()
+  let (macVault, mac) = device(sync, at: 100)
+  let (_, phone) = device(sync, at: 200)
+  macVault.offline = true
+  #expect(try await mac.currentRules(profile: "default").isEmpty)
+  macVault.offline = false
+  let receipts = rule("Receipts", .archive)
+  try await mac.save(receipts, profile: "default")
+  try await mac.synchronize(.rules, profile: "default")
+  try await phone.synchronize(.rules, profile: "default")
+  try await phone.setRule(receipts.id, enabled: false, profile: "default")
+  try await phone.synchronize(.rules, profile: "default")
+  macVault.offline = true
+  await #expect(throws: SyncFailure.rejected) {
+    try await mac.currentRules(profile: "default")
+  }
+  macVault.offline = false
+  #expect(try await mac.currentRules(profile: "default").map(\.enabled) == [false])
+}

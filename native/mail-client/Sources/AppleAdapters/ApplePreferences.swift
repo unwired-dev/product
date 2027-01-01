@@ -44,6 +44,7 @@ private extension PreferenceFile {
     case .reading: .reading
     case .compose: .compose
     case .blocked: .blocked
+    case .rules: .rules
     }
   }
 }

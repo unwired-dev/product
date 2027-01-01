@@ -62,6 +62,8 @@ extension IMAPState {
     var folderRole: String?
     var copied: Copy?
     var owner: MailboxOwner?
+    // As for Gmail's queued changes.
+    var rule: RuleRun.Origin?
 
     var silent: Bool { quiet == true || claimed == true }
     var blocked: Bool { action.destination != nil && attempts > 0 && copied == nil }
@@ -87,7 +89,7 @@ extension IMAPState {
   mutating func enqueue(
     _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
     choices: [String: String] = [:], protectingDraft: Bool = false, folderRole: String? = nil,
-    quiet: Bool = false
+    quiet: Bool = false, rule: RuleRun.Origin? = nil
   ) throws {
     let kind = Pending.Change(action).kind
     if (kind == .spam || protectingDraft)
@@ -108,7 +110,7 @@ extension IMAPState {
       id: id.uuidString, action: .init(kind: kind, destination: destination),
       message: message, attempts: 0, quiet: quiet ? true : nil,
       spamUndo: protectingDraft ? true : nil, folderRole: folderRole,
-      owner: owner)
+      owner: owner, rule: rule)
     guard item.valid,
       pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
         != true
@@ -342,6 +344,7 @@ extension IMAPReader {
         }
         return .partial
       }
+      if item.rule != nil && !capabilities.contains("MOVE") { return .refused }
       try await prepare()
       if capabilities.contains("MOVE") {
         let reply: Receipt = try await session.read(

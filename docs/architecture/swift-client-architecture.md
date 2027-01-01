@@ -2728,7 +2728,7 @@ can call each other without exporting their storage models to UI code.
 | `Composition/`    | `DraftRepository`, `DraftSession`                         | [Draft lifecycle](../drafts.md), autosave, conflict preservation, recipients, replies, signatures, templates and assets                                                               |
 | `Delivery/`       | `OutboxProcessor`, `DeliveryReconciler`                   | [Atomic admission](outbox.md), Undo deadlines, claims, submission, reconciliation and Sent filing                                                                                     |
 | `Background/`     | `RefreshCoordinator`, `NotificationPolicy`                | Coalesced wakes, [arrival rules](new-mail-notifications.md), actions, badges and reminders                                                                                            |
-| `Preferences/`    | `PreferenceStore`, `ReportingPolicy`                      | Account, Profile and device preferences, blocked senders, [consent and reporting](telemetry.md)                                                                                       |
+| `Preferences/`    | `PreferenceStore`, `ReportingPolicy`                      | Account, Profile and device preferences, blocked senders, mail rules, [consent and reporting](telemetry.md)                                                                           |
 | `Assistance/`     | `AssistanceSession`                                       | [Bounded local input](../message-summaries.md), availability, cancellation, Draft assistance and [translation](message-translation.md)                                                |
 
 Provider readers are not interchangeable transports. Gmail advances a history

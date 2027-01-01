@@ -1240,7 +1240,8 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, reading, calendar, signatures, templates, notifications,
+      case account, mailboxes, profiles, reading, calendar, signatures, templates, rules,
+        notifications,
         appearance,
         privacy, language
       var title: String { text("settings.destinations." + rawValue) }
@@ -1253,6 +1254,7 @@
         case .calendar: "calendar"
         case .signatures: "signature"
         case .templates: "doc.on.doc"
+        case .rules: "arrow.triangle.branch"
         case .appearance: "paintbrush"
         case .notifications: "bell"
         case .privacy: "hand.raised"
@@ -1478,7 +1480,7 @@
       let sections: [(String, [Page])] = [
         ("accounts", [.mailboxes, .profiles]), ("mail", [.reading, .calendar]),
         ("composing", [.signatures, .templates]),
-        ("automation", [.notifications]),
+        ("automation", [.rules, .notifications]),
         ("application", [.appearance, .language, .privacy]),
       ]
       return ScrollView {
@@ -1563,6 +1565,16 @@
                   TemplatesPage(
                     model: model, catalog: catalog, regular: regular,
                     profiles: templateProfiles(account)
+                  ).id(ObjectIdentifier(model))
+                }
+              case .rules:
+                if let model = writing(account) {
+                  RulesPage(
+                    writing: model, catalog: catalog, regular: regular,
+                    profiles: templateProfiles(account).map {
+                      .init(
+                        id: $0.id, name: $0.name, connections: scene?.connections(in: $0.id) ?? [])
+                    }
                   ).id(ObjectIdentifier(model))
                 }
               case .calendar: calendars(account)

@@ -111,6 +111,8 @@ struct Pending: Codable, Equatable, Sendable {
   var undoes: UUID?
   // Move to Inbox from Trash, which unlike an Undo leaves mail that has since left Trash.
   var direct: Bool?
+  // Set on the change of a Mail Rule, which leaves mail that has since left the Inbox.
+  var rule: RuleRun.Origin?
   var count: Int { attempts.count - (retryFrom ?? 0) }
   /// The person's own repeat follows a claimed read and reports its refusal.
   var silent: Bool { quiet == true || claimed == true }
@@ -150,6 +152,7 @@ struct InboxState: Codable, Sendable {
   var graphHistory: GraphHistory?
   var imap: IMAPState?
   var transfers: [Transfer]?
+  var rules: RuleRun?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
@@ -187,7 +190,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews",
+            "transfers", "previews", "rules",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }

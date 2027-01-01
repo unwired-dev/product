@@ -171,6 +171,7 @@
               continue
             }
             if (command === 'move') graph.move(item,'archive')
+            if (command === 'moveBack') graph.move(item,'inbox')
             if (command === 'junk') graph.move(item,'junkemail')
             if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.

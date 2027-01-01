@@ -169,7 +169,7 @@ struct IMAPReader: Sendable {
       state.listsAll = listing.skippable.isEmpty
       state.capabilities = .init(
         moves: !capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]),
-        idle: capabilities.contains("IDLE"))
+        idle: capabilities.contains("IDLE"), atomic: capabilities.contains("MOVE"))
       var budget = 1 << 24
       state.mailboxes.removeAll { !listing.retains($0.name, budget: &budget) }
       state.arrivals?.removeAll { !listing.retains($0.folder, budget: &budget) }

@@ -168,7 +168,11 @@ struct IMAPState: Codable, Sendable {
   }
 
   struct Mailbox: Codable { let name: String; var cache: Cache }
-  struct Capabilities: Codable { let moves, idle: Bool }
+  struct Capabilities: Codable {
+    let moves, idle: Bool
+    /// Whether the server moves mail in one step. Without it, a move copies and then deletes.
+    var atomic: Bool?
+  }
   struct Relocation: Codable { let from: String; let to: String? }
   // A message this device moved or copied to a folder: as it was before, and its new ID if the
   // server said so.
@@ -197,6 +201,7 @@ struct IMAPState: Codable, Sendable {
   var history: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
+  var rules: RuleRun?
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }
