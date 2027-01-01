@@ -209,17 +209,24 @@ public actor InvitationCalendar {
       of: mailbox, beside: context.scope, expected: expected)
   }
 
-  /// What the calendars tell of each event that an invitation shares, by its recorded name: nil once
-  /// it is gone. An event of which nothing tells where it is now is not in it.
-  private typealias Found = [DeviceEvent.ID: DeviceEvent.Found?]
+  private enum Lookup: Equatable {
+    case found(DeviceEvent.Found)
+    case gone
+    /// Nothing tells where the event is now.
+    case unknown
+  }
+  /// What the calendars tell of each event that an invitation shares, by its recorded name.
+  private typealias Found = [DeviceEvent.ID: Lookup]
 
   private func look(for invitation: Invitation, in records: [InvitationEvent]) async -> Found {
     var found: Found = [:]
-    for record in records where !found.keys.contains(record.event) {
+    // Two mailboxes can have recorded one event.
+    for record in records where found[record.event] == nil {
       let meeting = record.recurrence == nil ? invitation.recurrence : nil
       do {
-        found[record.event] = .some(try await device.find(record.event, meeting: meeting))
-      } catch {}
+        let place = try await device.find(record.event, meeting: meeting)
+        found[record.event] = place.map { .found($0) } ?? .gone
+      } catch { found[record.event] = .unknown }
     }
     return found
   }
@@ -245,7 +252,12 @@ public actor InvitationCalendar {
     var calendars: [DeviceEvent.ID: DeviceCalendar] = [:]
     for (mailbox, records) in saved.mapValues(\.records) {
       for (index, record) in records.enumerated() where record.shares(invitation) {
-        guard let place = found[record.event] else { continue }
+        let place: DeviceEvent.Found?
+        switch found[record.event] {
+        case .found(let found): place = found
+        case .gone: place = nil
+        case nil, .unknown: continue
+        }
         let now = Self.updated(record, for: invitation, found: place)
         if now != record {
           saved[mailbox]?.records[index] = now

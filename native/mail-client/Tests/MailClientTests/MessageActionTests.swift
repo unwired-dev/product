@@ -127,7 +127,15 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
   private var older: MailboxDocument?
   func lag() { lags = true }
   private(set) var remoteReads = 0
-  func readLocally() throws(MailboxFailure) -> MailboxDocument { try current() }
+  /// Runs while a local read of the same task is under way.
+  @TaskLocal static var duringLocalRead: (@MainActor @Sendable () async -> Void)?
+  func readLocally() async throws(MailboxFailure) -> MailboxDocument {
+    let document = try current()
+    if let hook = Self.duringLocalRead {
+      await Self.$duringLocalRead.withValue(nil) { await hook() }
+    }
+    return document
+  }
   func read() async throws(MailboxFailure) -> MailboxDocument {
     remoteReads += 1
     if let older {
@@ -4147,12 +4155,46 @@ func aSavedEventThatALookupMissesIsNotCalledUnsaved() async throws {
   var spoken = [String]()
   let addition = InvitationAddition { spoken.append($0) }
   await addition.begin(reader, in: calendar, for: scene)
-  await device.answer([.absent])
+  await device.answer([.absent, .absent])
   await addition.add(reader, in: calendar, for: scene)
-  #expect(spoken.isEmpty)
+  #expect(spoken.isEmpty && addition.state == nil)
+  await device.answer([])
   await addition.refresh(reader, in: calendar, for: scene)
   #expect(addition.state == .place(try await calendar.place(of: reader)))
   #expect(addition.state != .place(.nowhere))
+}
+
+/// Both mailboxes have recorded the event.
+@Test(.hangLimit) @MainActor
+func anUnknownEventOfTwoMailboxesIsNotDoubled() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  _ = try await calendar.place(of: copy)
+  await device.answer([.absent, .unknown, .absent])
+  _ = try? await calendar.add(copy, titled: "Project review", to: "home")
+  #expect(await device.events.count == 1)
+}
+
+/// The answers can be read more slowly than the person acts.
+@Test(.hangLimit) @MainActor
+func anEarlierReadDoesNotReplaceWhatAnActionFound() async throws {
+  let (reader, scene, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let place = try await calendar.add(reader, titled: "Project review", to: "work")
+  let addition = InvitationAddition { _ in }
+  await device.answer([.absent])
+  var acted = false
+  await Letters.$duringLocalRead.withValue({
+    await addition.begin(reader, in: calendar, for: scene)
+    acted = true
+  }) { await addition.refresh(reader, in: calendar, for: scene) }
+  #expect(acted && addition.state == .place(place))
 }
 
 /// Recording the event can take long enough for the calendar to change.

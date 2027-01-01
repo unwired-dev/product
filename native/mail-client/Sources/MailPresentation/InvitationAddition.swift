@@ -152,9 +152,10 @@ extension EnvironmentValues {
       } catch DeviceCalendarFailure.calendarUnavailable {
         return .unavailable(calendar: chosen.title)
       } catch is InvitationCalendar.Unverified {
-        // The card can neither claim the event nor say that nothing was added.
+        // The card can neither claim the event nor say that nothing was added. Reading at once can
+        // miss the event again, so the next change or activation tells.
         self.state = nil
-        self.changed = true
+        self.changed = false
         return nil
       } catch {
         self.refused = chosen
@@ -186,6 +187,8 @@ extension EnvironmentValues {
     let ended: State?
     do { ended = try await action() } catch { ended = .failed(.unfinished) }
     busy = false
+    // A read from before the action knows less.
+    reads += 1
     guard host.inbox.presentation === reader.current, reader.keepsInvitation else { return }
     if let ended {
       state = ended
