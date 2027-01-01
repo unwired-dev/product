@@ -89,7 +89,8 @@ import Observation
                 }),
             startupProfile: "personal", places: storage.places, reading: sampleReading,
             writing: sampleWriting,
-            collections: storage, assistance: sampleAssistance)
+            collections: storage, calendars: Calendars(ScenarioCalendars(profile: "personal")),
+            assistance: sampleAssistance)
           // The populated frames show two Saved Searches in Personal.
           if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],
             (try? await saved.searches())?.isEmpty == true
@@ -280,7 +281,9 @@ import Observation
           mail.synchronizeCollections()
           return
         }
-        guard let reading = session.markReadSettings(for: account) else {
+        guard let reading = session.markReadSettings(for: account),
+          let calendars = session.calendars(for: account)
+        else {
           throw MailboxFailure.invalidated
         }
         let windows = try adapter.macWindows(account: account)
@@ -312,7 +315,8 @@ import Observation
             profiles: profiles, startupProfile: "default",
             places: windows.places, reading: reading,
             writing: session.writingSettings(for: account, adapter: adapter),
-            collections: try adapter.collections(account: account), assistance: session.assistance))
+            collections: try adapter.collections(account: account),
+            calendars: calendars, assistance: session.assistance))
         refresh.drafts.adopt(unsaved, replacing: drafts)
         unsaved = []
         drafts = refresh.drafts
@@ -371,6 +375,7 @@ import Observation
   let profiles: MacProfiles
   let writing: WritingSettings
   let reading: MarkReadSettings?
+  let calendars: Calendars
   private let fallback: String
   private var startupKey: String {
     "dev.unwired.preference.startup-profile:" + refresh.accountID
@@ -394,7 +399,7 @@ import Observation
     profiles: MacProfiles,
     startupProfile: String, places: MacWindowPlaces, reading: MarkReadSettings?,
     writing: WritingSettings,
-    collections: any CollectionOperations,
+    collections: any CollectionOperations, calendars: Calendars,
     assistance: AssistanceSettings? = nil
   ) {
     collectionOperations = collections
@@ -405,6 +410,7 @@ import Observation
     self.profiles = profiles
     profiles.access = refresh.access
     self.reading = reading
+    self.calendars = calendars
     self.writing = writing
     fallback = startupProfile
     self.places = places
@@ -437,6 +443,11 @@ import Observation
 
   func profile(_ connection: InboxConnection) -> String {
     connection.workers.first?.scope.profile ?? "personal"
+  }
+
+  /// The Google address that a Profile's calendar sign-in suggests.
+  func calendarAddress(in id: String) -> String? {
+    connections.first { profile($0) == id && $0.workers.first?.provider == "gmail" }?.address
   }
 
   func pinsChanged() {

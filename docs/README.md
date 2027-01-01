@@ -19,7 +19,7 @@ Use the [glossary](../GLOSSARY.md) for terms and product rules.
 - **Privacy:** [Profiles, local storage and credentials](private-inbox-storage.md), [Private Sync and recovery](private-product-sync.md)
 - **Providers:** [Gmail](gmail-inbox.md), [Microsoft Graph](microsoft-mail.md), [IMAP and SMTP](imap-mailboxes.md)
 - **Writing:** [Drafts and composer](drafts.md), [editor evaluation](draft-editor-evaluation.md), [Outbox](outbox.md)
-- **Inbox:** [notifications](new-mail-notifications.md), [invitation responses](invitation-responses.md), [unsubscribe](unsubscribe.md), [Command Palette](command-palette.md)
+- **Inbox:** [notifications](new-mail-notifications.md), [invitation responses](invitation-responses.md), [Google Calendar](google-calendar.md), [unsubscribe](unsubscribe.md), [Command Palette](command-palette.md)
 - **Language:** [interface localization](localization.md), [message translation](message-translation.md)
 - **On-device assistance:** [summaries](message-summaries.md), [writing and replies](draft-assistance.md), [hardware qualification](assistance-qualification.md)
 
