@@ -993,6 +993,7 @@ private final class TypingPause: Sendable {
       let worker = await gmail.worker()
       try await worker.refresh()
       await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+      await gmail.deliver("12", from: "a@example.org", subject: "Newest")
       try await worker.refresh()
       await gmail.saveBody("1", text: "The timetable is attached")
       workers.append(worker)
@@ -1006,8 +1007,8 @@ private final class TypingPause: Sendable {
     }
     let before = try window()
     let inbox = try await before.project(.inboxes)
-    try await before.select([#require(inbox.rows.first { $0.id.message == "1" }).id])
-    #expect(try await before.apply(.star).hasUndo)
+    try await before.select([#require(inbox.rows.first { $0.id.message == "12" }).id])
+    #expect(try await before.apply(.archive).hasUndo)
     await before.close()
     let answer = Gate()
     defer { answer.open() }
