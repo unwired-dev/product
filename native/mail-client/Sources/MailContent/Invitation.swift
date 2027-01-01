@@ -77,9 +77,10 @@ public struct Invitation: Hashable, Sendable {
 
     var address: String? {
       guard value.prefix(7).lowercased() == "mailto:" else { return nil }
-      guard let address = value.dropFirst(7).removingPercentEncoding, sendable(address) else {
-        return nil
-      }
+      // What follows "?" or "#" in the link is no address. One that belongs to it is encoded.
+      guard !value.contains(where: { "?#".contains($0) }),
+        let address = value.dropFirst(7).removingPercentEncoding, sendable(address)
+      else { return nil }
       return address
     }
 

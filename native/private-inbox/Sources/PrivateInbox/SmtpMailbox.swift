@@ -92,6 +92,8 @@ protocol SmtpProvider: Sendable {
         }
       case SMTPError.tlsFailed: return SmtpFailure.insecure
       case SMTPError.messageTooLarge: return PrivateInboxError.tooLarge
+      // SwiftMail refuses some addresses itself, such as one with a local part over 64 characters.
+      case SMTPError.invalidEmailAddress: return SmtpFailure.rejected
       default:
         let type = String(reflecting: Swift.type(of: error))
         return type.contains("NIOSSL") || type.contains("BoringSSL")

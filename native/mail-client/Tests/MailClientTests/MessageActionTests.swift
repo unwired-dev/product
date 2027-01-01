@@ -496,6 +496,14 @@ extension Gmail: GmailSource {
   #expect(reply.contains("mailto:pat%2Bguest@example.org"))
 }
 
+@Test(arguments: ["?subject=pat@example.org", "pat?cc=sam@example.org", "pat#sam@example.org"])
+func anOrganizerLinkWithMoreThanAnAddressIsRefused(link: String) throws {
+  let named = { invitation.replacing("mailto:pat@example.org", with: "mailto:" + $0) }
+  #expect(throws: (any Error).self) { try Invitation(named(link)) }
+  let encoded = link.replacing("?", with: "%3F").replacing("#", with: "%23")
+  #expect(try Invitation(named(encoded)).organizer == link)
+}
+
 @Test func weeklyInvitationsSkipMissingLocalTimes() throws {
   for (start, end, expected) in [
     ("Europe/Prague:20270321T023000", "UNTIL=20270328T020000Z", ["2027-03-21T01:30:00Z"]),
