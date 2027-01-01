@@ -1049,6 +1049,7 @@ nonisolated struct CalendarWeek {
   struct Slot: Hashable {
     let event: CalendarEvent.ID
     let day: CalendarDate
+    var isAllDay = false
   }
 
   enum Direction { case up, down, left, right }
@@ -1073,7 +1074,7 @@ nonisolated struct CalendarWeek {
     columns = days.indices.map { index in
       // An event of several days takes the focus on its first one.
       bars.filter { $0.days.lowerBound == index }.sorted { $0.lane < $1.lane }
-        .map { (Slot(event: $0.id, day: days[index]), -1) }
+        .map { (Slot(event: $0.id, day: days[index], isAllDay: true), -1) }
         + blocks[index].map { (Slot(event: $0.id, day: days[index]), $0.start) }
     }
   }
@@ -1105,6 +1106,12 @@ nonisolated struct CalendarWeek {
 
   func start(of slot: Slot) -> TimeInterval? {
     columns.joined().first { $0.slot == slot && $0.start >= 0 }?.start
+  }
+
+  /// The slot, or where its event stands once a refresh has moved it.
+  func current(_ slot: Slot) -> Slot? {
+    let slots = columns.joined().map(\.slot).filter { $0.event == slot.event }
+    return slots.contains(slot) ? slot : slots.first
   }
 
   /// The event before or after on the same day, or the one nearest in time on the next day with any.

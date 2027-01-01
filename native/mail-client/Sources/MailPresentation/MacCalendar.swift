@@ -144,12 +144,18 @@
           $0.visibleRect
         } action: { old, new in
           visible = new
-          // A notice that slides in moves the hours.
-          if old.height != new.height { reopen(opening) }
+          // A notice that slides in, or another all-day event, moves the hours.
+          if old.height != new.height {
+            reopen(opening)
+            reveal(week, from: old)
+          }
         }
-        // Moving the focus does not scroll by itself.
-        .onChange(of: focus) { reveal(week) }
-        // A refresh can move the event that has it.
+        .onChange(of: focus) { old, _ in
+          // When a refresh moves an event to another day, SwiftUI gives its focus to the next one.
+          if let old, let moved = week.current(old), moved != old { Task { select(moved) } }
+          // Moving the focus does not scroll by itself.
+          reveal(week)
+        }
         .onChange(of: focus.flatMap(week.start(of:))) { reveal(week) }
       }
       .background(alignment: .topLeading) {
@@ -175,13 +181,12 @@
       if !position.isPositionedByUser, focus == nil { position.scrollTo(y: opening) }
     }
 
-    /// Scrolls to the event that has the focus, unless its start is on screen.
-    private func reveal(_ week: CalendarWeek) {
+    /// Scrolls to the event that has the focus, unless its start is on screen or was off it before.
+    private func reveal(_ week: CalendarWeek, from old: CGRect? = nil) {
       guard let start = focus.flatMap(week.start(of:)) else { return }
       let top = start / 3_600 * hour
-      if top < visible.minY || top + hour / 2 > visible.maxY {
-        position.scrollTo(y: max(0, top - hour))
-      }
+      func shows(_ hours: CGRect) -> Bool { top >= hours.minY && top + hour / 2 <= hours.maxY }
+      if old.map(shows) ?? true, !shows(visible) { position.scrollTo(y: max(0, top - hour)) }
     }
 
     private func lane(_ week: CalendarWeek) -> Int? {
@@ -232,7 +237,7 @@
       let lanes = (week.bars.map(\.lane).max() ?? 0) + 1
       let bars = ZStack(alignment: .topLeading) {
         ForEach(week.bars) { bar in
-          let slot = Slot(event: bar.id, day: week.days[bar.days.lowerBound])
+          let slot = Slot(event: bar.id, day: week.days[bar.days.lowerBound], isAllDay: true)
           chip(bar.event, at: slot, in: week)
             .frame(width: max(0, CGFloat(bar.days.count) * column - 4))
             .padding(.leading, x(bar.days.lowerBound) + 2).padding(.top, CGFloat(bar.lane) * 24)
@@ -360,8 +365,8 @@
     }
 
     private func select(_ slot: Slot) {
-      // SwiftUI loses track of the focus that a click gives, and then ignores a new one.
-      if focus == nil { NSApp.keyWindow?.selectNextKeyView(nil) }
+      // SwiftUI loses track of a focus that a click or a refresh gave, and then ignores a new one.
+      NSApp.keyWindow?.selectNextKeyView(nil)
       focus = slot
     }
 

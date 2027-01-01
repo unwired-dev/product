@@ -888,7 +888,7 @@ extension CalendarConnection {
     #expect(week.opening(in: calendar) == 8)
 
     func slot(_ name: String, _ day: Int) -> CalendarWeek.Slot {
-      .init(event: id(name), day: days[day])
+      .init(event: id(name), day: days[day], isAllDay: week.bars.contains { $0.id == id(name) })
     }
     #expect(week.neighbor(of: slot("Trip", 0), .down) == slot("Review", 0))
     #expect(week.neighbor(of: slot("Review", 0), .down) == slot("Dentist", 0))
@@ -901,6 +901,12 @@ extension CalendarConnection {
     #expect(week.neighbor(of: slot("Night", 2), .right) == slot("Dinner", 4))
     #expect(week.neighbor(of: slot("Dinner", 4), .right) == slot("Brno", 5))
     #expect(week.neighbor(of: slot("Brno", 5), .right) == nil)
+
+    // A refresh can move an event to another day, make it last all day, or take it away.
+    #expect(week.current(slot("Night", 2)) == slot("Night", 2))
+    #expect(week.current(slot("Dinner", 3)) == slot("Dinner", 4))
+    #expect(week.current(.init(event: id("Birthday"), day: days[1])) == slot("Birthday", 1))
+    #expect(week.current(slot("Lunch", 1)) == nil)
     #expect(week.neighbor(of: slot("Dinner", 4), .left) == slot("Night", 2))
   }
 }
