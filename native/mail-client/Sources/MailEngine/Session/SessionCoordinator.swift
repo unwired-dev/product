@@ -85,7 +85,12 @@ extension IMAPLogin {
     } else {
       try vault.beginCommand()
     }
-    defer { vault.endCommand() }
+    defer {
+      if let outbox, case .account(let account) = try? vault.state() {
+        outbox.forgetMeetings(besides: account.mailboxes.map(\.id))
+      }
+      vault.endCommand()
+    }
     do {
       try Task.checkCancellation()
       let state = try vault.state()

@@ -177,9 +177,19 @@ package struct UnconfirmedSend: Error {}
   /// Also drops what it knows of the mailbox's meetings.
   func forgetDiscarded(of connection: MailboxScope.Connection.ID) {
     upcoming.removeAll { $0.draft.connection == connection }
-    live.spoken = live.spoken.filter { $0.key.first != connection.rawValue }
-    live.organizers = live.organizers.filter { $0.key.first != connection.rawValue }
+    forgetMeetings { $0 == connection.rawValue }
     needsPass = true
+  }
+
+  /// The same after any removal, also one that another device began or that was tried again.
+  func forgetMeetings(besides connections: [MailboxScope.Connection.ID]) {
+    let kept = Set(connections.map(\.rawValue))
+    forgetMeetings { !kept.contains($0) }
+  }
+
+  private func forgetMeetings(of isGone: (String) -> Bool) {
+    live.spoken = live.spoken.filter { !isGone($0.key[0]) }
+    live.organizers = live.organizers.filter { !isGone($0.key[0]) }
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.

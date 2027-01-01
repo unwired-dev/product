@@ -616,9 +616,12 @@ extension RegistrationStore {
     guard let connection = try saved().connection(id), let account = connection.imap else {
       throw RegistrationError.unavailable
     }
+    // `asking` here too, because a refusal that arrives after the time limit still counts.
     try await answer { [credential = connection.credential] in
-      try await self.imap.verify(
-        account, password: String(decoding: credential, as: UTF8.self))
+      try await self.asking(id) {
+        try await self.imap.verify(
+          account, password: String(decoding: credential, as: UTF8.self))
+      }
     }
     var saved = try saved()
     // A connection removed or re-added meanwhile is not verified by this login.

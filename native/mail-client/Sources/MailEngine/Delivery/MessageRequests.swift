@@ -442,7 +442,8 @@ extension OutboxProcessor {
       let (_, history) = try await store.invitationHistory()
       let organizer = entry.draft.to.first?.address
       if let message = answer.message, let organizer {
-        live.organizers[store.scope.connection.answered(message)] = organizer
+        remember(
+          organizer: organizer, as: store.scope.connection.answered(message), in: store.scope)
       }
       var previous: InvitationRecord?, others = [InvitationRecord]()
       for record in history

@@ -757,7 +757,8 @@ it. The private-inbox package tells of it where it finds it
 the operation was cancelled or its caller learns only that it failed, and the worker then drops the
 text. Each request to a provider goes through `asking` or `mailReply`, which tell of a refusal before
 the request waits for the registration gate, because a sign-in can hold that for as long as it stays
-open, and from the status alone when the answer's text is cut off. An answer that names another
+open, and from the status alone when the answer's text is cut off. A refusal that arrives after the
+operation stopped waiting for it still counts. An answer that names another
 account and a renewed grant without the mail count as refusals. Each use of the registration's
 Keychain goes through `RegistrationKeychain`, because a write can be the first to find the lock. A
 caller must not drop the text itself. A lock or a removed device concerns every mailbox, and a provider's refusal only its own. A

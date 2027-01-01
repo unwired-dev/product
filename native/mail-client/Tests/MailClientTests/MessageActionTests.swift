@@ -2901,6 +2901,13 @@ func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?, folder
   let reads = await source.reads
   #expect(reads.count == (failure == .unavailable && !gone ? 2 : 1))
   #expect(reads.first?.folder == folder && reads.first?.uid == 3)
+
+  // The mailbox was removed before its server answered.
+  let removed = DeliveryFixture()
+  removed.removed = true
+  let late = removed.reopen()
+  #expect(try await late.organizer(of: answer, in: source) == "pat@example.org")
+  #expect(late.live.organizers.isEmpty)
 }
 
 // Each window lists the Outbox again only when it hears of a write.

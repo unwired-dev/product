@@ -546,6 +546,32 @@ extension PrivateInboxTests {
       try store.saved().connection(id)?.receipt.account == "imap:imap.example.invalid:993:alex")
   }
 
+  // The server refuses the password, but its answer arrives after the launch stopped waiting for it.
+  @Test(.timeLimit(.minutes(1))) @MainActor func aLateRefusalStillEndsAccess() async throws {
+    let imap = ControlledImap()
+    let (store, cleanup) = try await imapStore(imap, google: SyntheticGoogleRegistrationProvider())
+    defer { cleanup() }
+    let vault = SessionVault(store)
+    let connected = try await store.connectImap(
+      address: "alex@example.invalid",
+      account: ImapAccount(host: "imap.example.invalid", port: 993, username: "alex"),
+      password: "synthetic",
+      smtp: SmtpAccount(host: "smtp.example.invalid", port: 465, startTLS: false, username: "alex"),
+      smtpPassword: nil)
+    let id = try #require(connected["connection"] as? String)
+    let access = store.accessLosses(of: id), losses = LossCount(access)
+    vault.verificationLimit = .milliseconds(50)
+    imap.refusedUsername = "alex"
+    var held: CheckedContinuation<Void, Never>?
+    imap.duringVerify = { await withCheckedContinuation { held = $0 } }
+    await #expect(throws: URLError.self) { try await vault.verify(id, bounded: true) }
+    #expect(losses.count == 0)
+    try #require(held).resume()
+    let end = ContinuousClock.now + .seconds(5)
+    while losses.count == 0, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(losses.count == 1)
+  }
+
   // A session answers one command at a time, only for the connection generation that opened it, and
   // closes when that generation changes, when it stays unused, or when TypeScript closes it.
   @Test @MainActor func imapSessionsStayWithTheirConnectionGeneration() async throws {

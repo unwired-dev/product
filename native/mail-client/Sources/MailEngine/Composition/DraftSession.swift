@@ -32,9 +32,11 @@ public struct UnsavedDraft {
   }
 
   public private(set) var closed = false
-  /// Closed by `retire`, so its edit may still have to be journaled.
-  private var retired = false
-  var holdsAssets: Bool { !closed || retired }
+  /// The edit that `retire` closed it with, which may still have to be journaled.
+  private var retired: Draft?
+  var holdsAssets: Bool { !closed || retired != nil }
+  /// This window's text, once the Draft had the same and was then discarded or sent elsewhere.
+  private var ended: Draft?
 
   // A restored Draft keeps its ID, so compare the saved version too.
   public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
@@ -151,10 +153,17 @@ public struct UnsavedDraft {
   package func retire(_ edit: Draft) -> UnsavedDraft? {
     guard !closed else { return nil }
     closed = true
-    retired = true
+    retired = edit
     timer?.cancel()
     return UnsavedDraft(session: self, edit: discarding ? nil : edit)
   }
+
+  func draftEnded(_ draft: Draft) {
+    if draft.sameContent(as: retired ?? value) { ended = draft }
+  }
+
+  /// Whether this text ended with its Draft.
+  func lost(_ edit: Draft) -> Bool { edit.sameContent(as: ended) }
 
   /// For an editor that no window shows yet.
   public func retire() -> UnsavedDraft? { retire(value) }

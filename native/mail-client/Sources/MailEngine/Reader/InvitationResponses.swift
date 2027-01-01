@@ -268,15 +268,21 @@ extension OutboxProcessor {
           else { throw failure }
         default: throw failure
         }
-        live.organizers[key] = .some(nil)
+        remember(organizer: nil, as: key, in: mailbox.scope)
         return nil
       }
     }
     guard let organizer = calendar.flatMap(Invitation.organizer) else {
       throw MailboxFailure.unavailable
     }
-    live.organizers[key] = organizer
+    remember(organizer: organizer, as: key, in: mailbox.scope)
     return organizer
+  }
+
+  /// An answer can arrive after its mailbox was removed.
+  func remember(organizer: String?, as key: [String], in scope: MailboxScope) {
+    guard (try? vault.sender(scope.connection.id)) != nil else { return }
+    live.organizers[key] = .some(organizer)
   }
 
   // The record names no organizer, but the message it answered does while this device keeps its

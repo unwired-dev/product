@@ -1593,6 +1593,9 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
   }
   #expect(unread.mailboxes.count == 1 && !unread.mailboxRemovalPending)
   #expect(unread.removalNotice == "mailboxes.removal.unread")
+  // Meanwhile an open invitation finds out whose meeting an earlier answer was about.
+  let outbox = try relaunched.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  outbox.live.organizers = [[unread.mailboxes[0].id.rawValue, "message"]: "pat@example.org"]
 
   try stored.write(to: file)
   var left: SavedRegistration?
@@ -1611,6 +1614,7 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
     }
     #expect(finished.mailboxes.isEmpty && finished.removalNotice == nil)
   }
+  #expect(outbox.live.organizers.isEmpty)
 }
 
 /// Another device removed this one, whose confirmed removals cannot be read.

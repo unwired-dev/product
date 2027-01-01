@@ -1042,6 +1042,81 @@ func textOutlivesADiscardInAnotherWindow(synced: Bool, refused: Bool) async thro
   #expect(try await relaunched.recovered(profile: "personal") == [edit])
 }
 
+// Another window discards two Drafts while the texts of their closed composers are being stored for
+// Restore, one after the other.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aDiscardWhileTextIsStoredKeepsOnlyWhatTheDraftNeverHad(hadText: Bool, refused: Bool)
+  async throws
+{
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var others = [(window: DraftSession, edit: Draft)]()
+  var retired = [UnsavedDraft]()
+  for name in ["A", "B"] {
+    var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+    saved.subject = "Saved"
+    _ = try await repository.create(saved, profile: "personal")
+    let first = try await repository.open(id: saved.id, profile: "personal")
+    let second = try await repository.open(id: saved.id, profile: "personal")
+    var edit = saved
+    edit.subject = name
+    try first.edit(edit)
+    retired.append(try #require(first.retire(edit)))
+    others.append((second, edit))
+  }
+  vault.beforeJournal = {
+    for (window, edit) in others {
+      if hadText {
+        try window.edit(edit)
+        _ = try await window.save()
+      }
+      try await window.close(discard: true)
+    }
+    if refused { vault.journalFailures = [DraftFailure.unavailable] }
+  }
+  repository.adopt(retired)
+  #expect(await repository.finishAdopting())
+  #expect(vault.beforeJournal == nil)
+  #expect(try await repository.list(profile: "personal").isEmpty)
+  let kept = hadText ? [] : ["A", "B"]
+  for opened in [repository, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await opened.recovered(profile: "personal").map(\.subject).sorted() == kept)
+  }
+}
+
+// Two windows have the same text. One saves and discards it while the other one is still open, or
+// closed but not stored yet. Typing after that is new text.
+enum SameText: CaseIterable { case open, closed, typedOn }
+
+@Test(arguments: SameText.allCases) @MainActor
+func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Discarded"
+  try first.edit(edit)
+  try second.edit(edit)
+  _ = try await second.save()
+  let closed = other == .closed ? first.retire(edit) : nil
+  try await second.close(discard: true)
+  if other == .typedOn {
+    edit.subject = "New"
+    try first.edit(edit)
+  }
+  let next = DraftRepository(vault, automaticSync: false)
+  next.adopt([try #require(closed ?? first.retire(edit))], replacing: repository)
+  #expect(await next.finishAdopting())
+  for opened in [next, DraftRepository(vault, automaticSync: false)] {
+    #expect(
+      try await opened.recovered(profile: "personal") == (other == .typedOn ? [edit] : []))
+  }
+}
+
 // Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the
 // saved sender while the question is open, or the window is gone when the editor opens.
 @Test(arguments: [false, true]) @MainActor

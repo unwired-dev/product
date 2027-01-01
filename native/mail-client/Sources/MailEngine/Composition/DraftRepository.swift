@@ -60,6 +60,8 @@ struct Recovery: Codable {
   // Edits that storage did not take, for example because it is full. They are offered like the
   // journaled ones, from memory, until a later write stores them.
   private var unstored = [Unsaved]()
+  /// The edits that `adopt` is still to store.
+  private var storing = [Unsaved]()
   /// The Drafts of `Recovery.orphaned` texts.
   private var orphans = Set<Draft.ID>()
   /// It holds the attachments of its edit, but not the editor. An editor keeps its repository, so the
@@ -69,6 +71,8 @@ struct Recovery: Codable {
     let base: Draft
     /// The stored Draft had the same text. Discarding that Draft discards this too.
     var wasSaved = false
+    /// The Draft ended while this was being stored, so what was read before is outdated.
+    var outdated = false
     init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
@@ -140,6 +144,7 @@ struct Recovery: Codable {
   private func forgetText() {
     refused = []
     unstored = []
+    storing = []
     previous = nil
     processor?.accountEnded()
   }
@@ -152,8 +157,12 @@ struct Recovery: Codable {
       }
       refused.removeAll(where: ended)
       unstored.removeAll(where: ended)
+      for unsaved in storing where unsaved.edit.id == draft.id {
+        unsaved.wasSaved = ended(unsaved)
+        unsaved.outdated = true
+      }
       guard let record = previous?[draft.id], record.orphaned != true,
-        !(refused + unstored).contains(where: { $0.edit.id == draft.id })
+        !(refused + unstored + storing).contains(where: { $0.edit.id == draft.id })
       else { continue }
       if isReplaced || recovery(of: draft.id) == nil || record.version.sameContent(as: draft) {
         previous?[draft.id] = nil
@@ -224,6 +233,7 @@ struct Recovery: Codable {
         let gone = opened.document.drafts.filter { draft in
           !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
         }
+        for editor in holders.editors { gone.forEach { editor.value?.draftEnded($0) } }
         for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
         committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
@@ -309,9 +319,11 @@ struct Recovery: Codable {
     let earlier = [adopting, replaced?.adopting, discarding, replaced?.discarding]
     adopting = Task {
       for task in earlier { await task?.value }
-      var edits = refused + unstored
+      storing = refused + unstored
+      refused = []
+      unstored = []
       if let replaced {
-        edits += replaced.refused + replaced.unstored
+        storing += replaced.refused + replaced.unstored
         replaced.refused = []
         replaced.unstored = []
         replaced.previous = nil
@@ -324,20 +336,25 @@ struct Recovery: Codable {
         guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
         else { continue }
         let kept = Unsaved(edit, base: base)
+        kept.wasSaved = draft.session.lost(edit)
         let holders = draft.session.repository.holders
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: kept))
-        edits.append(kept)
+        storing.append(kept)
       }
+      // A Discard meanwhile can have left the text of an older record to store.
+      storing += unstored
+      unstored = []
       // A Draft has one recovery record, so journal only the newest of its edits. An older one
       // could replace newer text, now or in a retry.
-      let newest = Dictionary(edits.map { ($0.edit.id, $0) }) {
+      let newest = Dictionary(storing.map { ($0.edit.id, $0) }) {
         $1.edit.updatedAt < $0.edit.updatedAt ? $0 : $1
       }.values
-      var refused = [Unsaved]()
-      unstored = []
-      for edit in newest where await !adopt(edit) { refused.append(edit) }
-      self.refused = refused
+      storing = Array(newest)
+      while let edit = storing.first {
+        if await !adopt(edit) { refused.append(edit) }
+        storing.removeAll { $0 === edit }
+      }
       // The account can end during these writes.
       if holders.accountEnded { forgetText() }
     }
@@ -371,6 +388,7 @@ struct Recovery: Codable {
   // False when the registration refused the edit.
   private func adopt(_ unsaved: Unsaved) async -> Bool {
     let (edit, base) = (unsaved.edit, unsaved.base)
+    unsaved.outdated = false
     do {
       let document: DraftDocument
       do { document = try await read().document } catch {
@@ -390,8 +408,10 @@ struct Recovery: Codable {
       }
       try await readRecovery()
       let token = try await record(edit, base: base)
+      if unsaved.outdated { return await adopt(unsaved) }
       previous?[edit.id] = recovery(edit, base: base, token: token)
     } catch {
+      if unsaved.outdated { return await adopt(unsaved) }
       // The device can unlock before a write that failed while it was locked returns.
       if error is LockedRecord || error as? SessionFailure == .locked
         || (vault as? any DeliveryOperations)?.isCurrent == false
