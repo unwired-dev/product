@@ -363,6 +363,10 @@ public actor MailboxWorker {
   // The commits that end a change and have no reply yet, each with the revision that it replaces.
   private var unanswered = [UUID: (base: Int, ending: Ending)]()
 
+  // The changes with someone to hear of a refusal that a commit queues, each with the revision that
+  // the commit replaces. Only a later document shows whether it was saved.
+  private var queuedOver = [UUID: Int]()
+
   private func end(_ ending: Ending) {
     if let rejection = ending.rejection {
       // The rest of its Thread keeps its Undo.
@@ -795,7 +799,9 @@ public actor MailboxWorker {
         // An ending that is still undecided can turn out to be a refusal.
         changeOrigins = changeOrigins.filter { change, _ in
           active.contains(change) || unanswered.values.contains { $0.ending.change == change }
+            || (queuedOver[change] ?? -1) >= revision.number
         }
+        queuedOver = queuedOver.filter { $0.value >= revision.number }
       }
       failedRetries.formIntersection(progress.changes.map(\.token))
     } else {
@@ -996,6 +1002,9 @@ public actor MailboxWorker {
       if folderState == nil { state.endings = endings } else { folderState?.endings = endings }
     }
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
+    for change in queued(state) where changeOrigins[change] != nil {
+      queuedOver[change] = base.revision.number
+    }
     // Another read can find the save before its reply arrives.
     if ending.change != nil { unanswered[save] = (base.revision.number, ending) }
     let revision: MailboxRevision

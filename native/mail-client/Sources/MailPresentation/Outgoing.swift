@@ -26,6 +26,9 @@ import SwiftUI
   /// Tells VoiceOver how an action on picked messages ended. It can name a message, so a window
   /// that has moved to another Profile stays silent.
   public var announceSelected: (String) -> Void = { _ in }
+  /// Opens the Draft that `next` still offers once the window has closed the one it shows.
+  public var openNextRefused:
+    (_ next: @escaping () async -> (draft: Draft, reason: any Error)?) -> Void = { _ in }
   public var openNotificationSettings: () -> Void = {}
   /// Opens the message whose invitation a response answers.
   var openInvitation: (OutboxEntry, String) -> Void = { _, _ in }
@@ -259,21 +262,21 @@ import SwiftUI
 
   /// Returns whether storage confirmed that Undo took the request back.
   @discardableResult func perform(_ action: Action, on entry: OutboxEntry) async -> Bool {
-    await change(action, entry).undone
+    await change(action, entry) == .undone
   }
 
-  private func change(_ action: Action, _ entry: OutboxEntry) async -> (
-    changed: Bool, undone: Bool
-  ) {
+  private enum Change { case done, undone, refused, none }
+
+  private func change(_ action: Action, _ entry: OutboxEntry) async -> Change {
     guard actions(entry).contains(action), entries.contains(entry), !busy(entry),
       working.insert(entry.id).inserted
-    else { return (false, false) }
+    else { return .none }
     refusal = nil
     if let question = question(action, entry), await !confirm(question) {
       working.remove(entry.id)
-      return (false, false)
+      return .none
     }
-    var changed = true, undone = false
+    var changed = true, undone = false, refused = false
     var unsent: (draft: Draft, reason: any Error)?, unsaved: UnconfirmedSave?
     let uncertain = entry.state == .unknown
     // The card says how its own Undo ends in its own words.
@@ -344,6 +347,7 @@ import SwiftUI
         }
         if inOutbox { say(result) }
       } else {
+        refused = true
         refusal = (entry, action)
         unsaved = error as? UnconfirmedSave
       }
@@ -355,6 +359,7 @@ import SwiftUI
       let reason = await outbox.outcome(of: unsent.reason)
       changed = reason == nil
       if reason is UnconfirmedSave {
+        refused = true
         refusal = (entry, action)
       } else if let reason {
         explain(reason, unsent.draft)
@@ -365,7 +370,7 @@ import SwiftUI
       if refusal?.entry == entry { refusal = nil }
       if let draft = unsaved.restored { openReturned(draft, of: entry) }
     }
-    return (changed, undone)
+    return undone ? .undone : changed ? .done : refused ? .refused : .none
   }
 
   /// The composer marks the address to correct.
@@ -440,7 +445,7 @@ import SwiftUI
       if folder == .drafts { return await deleteDrafts(chosenDrafts) }
       let chosen = chosenEntries, picked = picks
       if let entry = chosen.first, chosen.count == 1, action != .edit || editsOne {
-        let changed = await change(action, entry).changed
+        let end = await change(action, entry), changed = end == .done
         // A new attempt can keep the ID of the one it repeats.
         if picks == picked {
           leave(changed ? [] : [entry.id])
@@ -448,8 +453,8 @@ import SwiftUI
         // An edited message opens in the composer instead.
         if changed, action != .edit {
           announceSelected(result(of: action, in: .outbox, changed: 1, of: 1))
-        } else if refused?.entry == entry, let refusedText {
-          announceSelected(refusedText)
+        } else if end == .refused, failed || refused?.entry == entry {
+          announceSelected(refusedText(action, entry))
         }
         return
       }
@@ -573,15 +578,18 @@ import SwiftUI
         partial = Partial(
           folder: folder, action: action, changed: changed, count: count, left: left)
       }
-      if changed == count || partialText != nil {
+      // Without the list there is no pane to say it.
+      if changed == count || partialText != nil || failed {
         announceSelected(result(of: action, in: folder, changed: changed, of: count))
       }
-      if uncertain { say(catalog.text("drafts.sendRefused.conflict")) }
+      if uncertain { announceSelected(catalog.text("drafts.sendRefused.conflict")) }
       // The composer says why Send refused the first one that no window has opened or edited since.
       // Any other one waits in Drafts and says so there.
-      for (draft, reason) in unsent where await outbox.refuses(draft) {
-        return openRefused(draft, reason)
+      func next() async -> (draft: Draft, reason: any Error)? {
+        for refused in unsent where await outbox.refuses(refused.draft) { return refused }
+        return nil
       }
+      if await next() != nil { openNextRefused(next) }
     }
 
     /// The toast. When nothing changed, the pane says so for the ones left.
@@ -608,12 +616,12 @@ import SwiftUI
     }
 
     /// Says that storage refused an action, and names its message.
-    var refusedText: String? {
-      refused.map {
-        catalog.text(
-          $0.action == .delete ? "outbox.notDeleted" : "outbox.notReturned",
-          values: ["subject": title($0.entry.draft)])
-      }
+    var refusedText: String? { refused.map { refusedText($0.action, $0.entry) } }
+
+    private func refusedText(_ action: Action, _ entry: OutboxEntry) -> String {
+      catalog.text(
+        action == .delete ? "outbox.notDeleted" : "outbox.notReturned",
+        values: ["subject": title(entry.draft)])
     }
 
     /// The pane still says why the ones left are there.

@@ -78,6 +78,9 @@
         due = { [weak self] in self?.reminders ?? [:] }
         open = { [weak self] in self?.opened.append($0) }
         outgoing.openRefused = { [weak self] draft, _ in self?.refused.append(draft) }
+        outgoing.openNextRefused = { [weak self] next in
+          Task { if let (draft, _) = await next() { self?.refused.append(draft) } }
+        }
         runtime.outgoingChanged = { [weak self] in self?.changes += 1 }
         outgoing.announceSelected = { [weak self] in self?.announced.append($0) }
         inbox.announce = outgoing.announceSelected
@@ -190,9 +193,11 @@
         inbox.run(.selectAll)
         #expect(inbox.hasUnread == unread)
         inbox.run(.toggleRead)
+        // The toast leaves on its own, maybe before a busy machine has sent every change.
+        try await waitUntil { inbox.showsToast && model.lastSelection?.count == (unread ? 4 : 5) }
         try await waitUntil {
           model.snapshot?.rows.allSatisfy { $0.message.unread != unread } == true
-            && window.settled() && inbox.showsToast && inbox.selectionCount == nil
+            && window.settled() && inbox.selectionCount == nil
         }
         #expect(model.lastSelection?.count == (unread ? 4 : 5))
         #expect(!inbox.allows(.undo) && !model.actionFailed)
@@ -1444,8 +1449,10 @@
     }
 
     // Gmail refuses the automatic read that two windows took over. The save that sends it once more
-    // gets no reply, and the mailbox cannot be read until later. Then Gmail refuses it again.
-    @Test func aRepeatedReadSavedWithoutAReplyStillReportsItsRefusal() async throws {
+    // can get no reply, and then the mailbox cannot be read until later. Meanwhile the windows get
+    // the earlier mailbox once more. Then Gmail refuses the read again.
+    @Test(arguments: [false, true])
+    func everyWindowHearsOfARepeatedReadWhoseSaveTakesLong(lost: Bool) async throws {
       let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
       let reports = Mutex([0, 0])
       _ = try await list.readOpened(rows[0].id)
@@ -1464,16 +1471,21 @@
         // The first save only records the refusal.
         await gmail.duringCommit {
           await gmail.duringCommit {
+            await worker.republish()
+            guard lost else { return }
             await gmail.loseCommitReply()
             await gmail.failReads(true)
           }
         }
+        await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
       }
       _ = await list.send(outcome)
-      #expect(reports.withLock { $0 } == [0, 0])
-      await gmail.failReads(false)
-      await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
-      try await worker.reconnect()
+      if lost {
+        #expect(reports.withLock { $0 } == [0, 0])
+        await worker.republish()
+        await gmail.failReads(false)
+        try await worker.reconnect()
+      }
       #expect(reports.withLock { $0 } == [1, 1])
       #expect(await gmail.state(rows[0].message.id).contains("UNREAD"))
       await list.close()
@@ -2302,7 +2314,7 @@
         return true
       }
       window.pickAll(.sendAgain)
-      try await waitUntil { !window.announced.isEmpty }
+      try await waitUntil { !window.announced.isEmpty && window.refused.count == (saved ? 0 : 1) }
       #expect(window.announced == ["Sending \(saved ? 2 : 1) of 2 messages again"])
       #expect(outgoing.entries.count == (saved ? 2 : 1))
       #expect(outgoing.drafts == window.refused && window.refused.count == (saved ? 0 : 1))
@@ -2317,8 +2329,6 @@
       await window.show(.outbox)
       let outgoing = window.outgoing, vault = window.vault
       let first = try #require(outgoing.entries.first).draft.subject
-      var said = [String]()
-      outgoing.announce = { said.append($0) }
       vault.interrupt = { text in
         guard text.contains("\"waiting\"") else { return false }
         vault.interrupt = nil
@@ -2338,9 +2348,11 @@
         return true
       }
       window.pickAll(.sendAgain)
-      try await waitUntil { !said.isEmpty }
-      #expect(said == [outgoing.catalog.text("drafts.sendRefused.conflict")])
-      #expect(window.announced == ["Sending 1 of 2 messages again"])
+      try await waitUntil { window.announced.count == 2 }
+      #expect(
+        window.announced == [
+          "Sending 1 of 2 messages again", outgoing.catalog.text("drafts.sendRefused.conflict"),
+        ])
       #expect(outgoing.entries.count == (sent ? 2 : 1))
       #expect(outgoing.drafts.map(\.subject) == (sent ? [] : ["Edited"]))
       #expect(window.refused.isEmpty)
@@ -2354,8 +2366,6 @@
       await window.show(.outbox)
       let outgoing = window.outgoing, vault = window.vault
       let subjects = outgoing.entries.map(\.draft.subject)
-      var said = [String]()
-      outgoing.announce = { said.append($0) }
       vault.interrupt = { text in
         guard text.contains("\"waiting\"") else { return false }
         vault.interrupt = nil
@@ -2369,7 +2379,10 @@
       }
       window.pickAll(.sendAgain)
       try await waitUntil { !window.refused.isEmpty }
-      #expect(said == [outgoing.catalog.text("drafts.sendRefused.conflict")])
+      #expect(
+        window.announced == [
+          "Sending 0 of 2 messages again", outgoing.catalog.text("drafts.sendRefused.conflict"),
+        ])
       #expect(window.refused.map(\.subject) == [subjects[1]] && window.opened.isEmpty)
       #expect(Set(outgoing.drafts.map(\.subject)) == ["Edited", subjects[1]])
     }
@@ -2465,10 +2478,10 @@
       #expect(window.refused.count == 3 && window.opened == [other])
     }
 
-    private enum Taken: CaseIterable { case edited, explained, open }
+    private enum Taken: CaseIterable { case edited, explained, open, explainedLater }
 
     // Another window edits the first one, says why, or already had it open when Send refused it,
-    // while the last is still being checked.
+    // while the last is still being checked. Or it says why while this window asks about its own Draft.
     @Test(arguments: Taken.allCases)
     private func theComposerSkipsARefusedDraftThatAnotherWindowTook(_ taken: Taken) async throws {
       let window = try await Window()
@@ -2496,6 +2509,12 @@
         vault.document = vault.document?.replacing("\"\(first.subject)\"", with: "\"Edited\"")
         vault.revision += 1
       case .explained: outgoing.explained(first.id)
+      case .explainedLater:
+        let open = outgoing.openNextRefused
+        outgoing.openNextRefused = { next in
+          outgoing.explained(first.id)
+          open(next)
+        }
       case .open:
         editor = try await window.runtime.outbox.repository.open(id: first.id, profile: "personal")
       }
@@ -2535,10 +2554,11 @@
       #expect(outgoing.selecting == nil)
     }
 
-    private enum AfterUndo: CaseIterable { case nothing, sent, refused, lost }
+    private enum AfterUndo: CaseIterable { case nothing, sent, refused, lost, lostAndDelivered }
 
     // Its ten seconds run while the next message is still being checked. Its Draft can then be sent
-    // from the composer, or storage does not say that it saved the Undo until the list is read.
+    // from the composer, or storage does not say that it saved the Undo until the list is read. Both
+    // can happen, and that message can reach Sent first.
     @Test(arguments: AfterUndo.allCases)
     private func aMessageSentAgainCanBeUndoneBeforeTheOthersAreSent(_ next: AfterUndo) async throws
     {
@@ -2556,15 +2576,15 @@
       await window.show(.outbox)
       let ids = Set(outgoing.selectable)
       #expect(outgoing.entries.map(\.state) == [.failed, .failed])
-      let check = Gate()
+      let check = Gate(), lost = next == .lost || next == .lostAndDelivered
       defer { check.open() }
       var writes = 0
       vault.interrupt = { _ in
         writes += 1
         // The first message is back in the Outbox, and the second has just left it.
         if writes == 3 { vault.beforeRead = { try await check.hold() } }
-        if writes == 4, next == .lost { failReads() }
-        return writes == 4 && next == .lost || writes == 5 && next == .refused
+        if writes == 4, lost { failReads() }
+        return writes == 4 && lost || writes == 5 && next == .refused
       }
       func failReads() {
         vault.beforeRead = {
@@ -2572,27 +2592,33 @@
           throw DraftFailure.unavailable
         }
       }
-      vault.lostWrite = next == .lost
+      vault.lostWrite = lost
       window.pickAll(.sendAgain)
       await check.entered()
       await outgoing.reload()
       let first = try #require(outgoing.entries.first)
       #expect(outgoing.entries.count == 1 && first.state == .waiting && ids.contains(first.id))
       await outgoing.perform(.edit, on: first)
-      #expect(window.opened.map(\.id) == (next == .lost ? [] : [first.id]))
+      #expect(window.opened.map(\.id) == (lost ? [] : [first.id]))
       #expect(!outgoing.working.isEmpty)
       vault.beforeRead = nil
-      if next == .sent || next == .refused {
+      if next != .nothing, next != .lost {
         let outbox = window.runtime.outbox
         let drafts = try await outbox.repository.list(profile: "personal")
         let undone = try #require(drafts.first { $0.draft.id == first.id })
         let sent = try? await outbox.admit(undone, profile: "personal")
-        #expect((sent != nil) == (next == .sent))
+        #expect((sent != nil) == (next != .refused))
+        if next == .lostAndDelivered {
+          vault.time = try #require(sent).sendAt
+          vault.answer = .response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
+          #expect(try await vault.run() == nil)
+        }
       }
       check.open()
       try await waitUntil { !window.announced.isEmpty }
       #expect(window.announced == ["Sending 1 of 2 messages again"])
-      #expect(outgoing.drafts.map(\.id) == (next == .sent ? [] : [first.id]))
+      #expect(
+        outgoing.drafts.map(\.id) == (next == .sent || next == .lostAndDelivered ? [] : [first.id]))
       #expect(outgoing.entries.count == (next == .sent ? 2 : 1))
       #expect(outgoing.entries.allSatisfy { $0.state == .waiting })
     }
@@ -2942,7 +2968,13 @@
         return true
       }
       window.pickAll(.deleteSelected)
-      try await waitUntil { outgoing.working.isEmpty && writes == count && outgoing.failed == last }
+      try await waitUntil {
+        outgoing.working.isEmpty && writes == count && outgoing.failed == last
+          && (outgoing.partial != nil || !window.announced.isEmpty)
+      }
+      // With a list, the pane says that none was deleted.
+      let said = count == 1 ? "Couldn’t delete “Two”." : "Deleted \(deleted) of 2 messages"
+      #expect(window.announced == (count == 2 && deleted == 0 && !last ? [] : [said]))
       if last {
         #expect(outgoing.selecting == nil)
         await window.readable()

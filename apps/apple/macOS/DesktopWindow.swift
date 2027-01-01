@@ -185,10 +185,16 @@ import SwiftUI
         do { try await self.openDraft(.existing(draft)) } catch { self.showFailure() }
       }
     }
-    outgoing.openRefused = { [weak self, weak mail, weak outgoing] draft, reason in
+    outgoing.openRefused = { [weak outgoing] draft, reason in
+      outgoing?.openNextRefused { (draft, reason) }
+    }
+    outgoing.openNextRefused = { [weak self, weak mail, weak outgoing] next in
       guard let self, self.mail === mail, profile == id else { return }
       Task {
-        guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
+        // Another window can open the Draft while this one asks about its own.
+        guard await self.finishDraft(), let (draft, reason) = await next(), self.profile == id,
+          self.mail === mail
+        else { return }
         do {
           try await self.openDraft(.existing(draft))
           self.composer?.explainRefusedSend(reason)

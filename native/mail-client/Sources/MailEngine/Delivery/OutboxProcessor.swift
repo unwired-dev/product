@@ -56,8 +56,8 @@ package struct UnconfirmedSave: Error {
       [String]: (sequence: Int, choice: InvitationChoice, task: Task<InvitationStatus, any Error>)
     ]()
     @ObservationIgnored var sendRefusals = [Draft.ID: (draft: Draft, reason: any Error)]()
-    /// The attempts that someone undid, each with whether storage confirmed that.
-    @ObservationIgnored var undone = [String: Bool]()
+    /// The attempts of each message that someone undid, and whether storage is known to have that.
+    @ObservationIgnored var undone = [Draft.ID: [String: Bool]]()
     /// The messages being handed to their provider, each until its answer is saved or held.
     @ObservationIgnored var submitting = [UUID: OutboxEntry]()
     /// The answers that are not saved yet.
@@ -287,6 +287,8 @@ package struct UnconfirmedSave: Error {
   private func admitted(_ entry: OutboxEntry, retrying key: UUID?) {
     retryAt[entry.id] = nil
     sendRefusals[entry.id] = nil
+    // It was a Draft again, so what undid its earlier attempts was saved.
+    live.undone[entry.id] = live.undone[entry.id]?.mapValues { _ in true }
     schedule(at: entry.sendAt)
     guard let key else { return }
     replaced[key]?.attempt = entry
@@ -318,7 +320,9 @@ package struct UnconfirmedSave: Error {
         }
         document.drafts.append(restored)
         attempted = restored
-        if live.undone[entry.attempt] == nil { live.undone[entry.attempt] = false }
+        if live.undone[entry.id]?[entry.attempt] == nil {
+          live.undone[entry.id, default: [:]][entry.attempt] = false
+        }
       }
     } catch {
       guard let restored = attempted, (try? vault.profile(restored.connection)) == profile
@@ -330,7 +334,7 @@ package struct UnconfirmedSave: Error {
     guard let restored = attempted else { throw DraftFailure.stale }
     retryAt[entry.id] = nil
     sendRefusals[entry.id] = nil
-    live.undone[entry.attempt] = true
+    live.undone[entry.id, default: [:]][entry.attempt] = true
     repository.scheduleSync()
     if entry.messageId != nil { schedule(at: now()) }
     return restored
@@ -424,7 +428,8 @@ package struct UnconfirmedSave: Error {
   /// Whether someone undid this attempt, also if its Draft was sent again since. Without a reply to
   /// that Undo, storage shows whether it was saved.
   package func undid(_ attempt: OutboxEntry) async -> Bool {
-    guard live.undone[attempt.attempt] == false else { return live.undone[attempt.attempt] == true }
+    guard let saved = live.undone[attempt.id]?[attempt.attempt] else { return false }
+    if saved { return true }
     guard let document = await repository.settled() else { return false }
     return (try? document.entries.contains { attempt.matches($0) }) == false
       && (try? document.sent.contains { $0.id == attempt.id }) == false
