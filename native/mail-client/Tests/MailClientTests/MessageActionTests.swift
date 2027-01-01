@@ -3430,6 +3430,43 @@ func aSavedIMAPBodyLeavesWithItsMessage(_ departure: IMAPDeparture) async throws
   await reopened.close(window)
 }
 
+// #4936: a message can be opened while the commit that forgets it is under way.
+@Test(.hangLimit) func anIMAPBodySavedWhileItsMessageLeavesGoesWithIt() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, inbox) = try await inboxRow(worker)
+  await server.expungeSource()
+  await source.beforeRemoval {
+    _ = try? await worker.presentation(row, in: inbox) { Letters() }
+    #expect(await source.saved.keys.contains(row.message.id))
+  }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  await worker.close(inbox)
+}
+
+// #4936: a sender that the message leaves ambiguous stays so in its saved copy.
+@Test(.hangLimit) func aSavedIMAPMessageKeepsItsSenderAmbiguous() async throws {
+  let source = ICloudSource(
+    IMAPFixture(account: UUID().uuidString),
+    bytes: Data("From: a@example.org\r\nFrom: b@example.org\r\n\r\nHello".utf8))
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, inbox) = try await inboxRow(worker)
+  let online = try await worker.presentation(row, in: inbox) { Letters() }
+  await source.disconnect()
+  let saved = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(!row.message.address.isEmpty)
+  #expect(saved.body.plainText == "Hello" && saved.correspondence?["from"] == nil)
+  #expect(saved.correspondence == online.correspondence)
+  await worker.close(inbox)
+}
+
 // #1279: the response goes out once, from the invited mailbox, or not at all.
 @Test(arguments: [false, true]) @MainActor
 func removingTheMailboxNeverSendsItsResponseAgain(handedOver: Bool) async throws {

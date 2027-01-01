@@ -211,8 +211,17 @@ extension AppleMailbox: GmailSource, AttachmentExport {
 }
 
 extension AppleMailbox: IMAPBodyCache {
-  public func removeBodies(_ ids: Set<String>) async throws(MailboxFailure) {
-    do { try await access.removeBodies(ids) } catch { throw failure(error) }
+  public func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing bodies: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    guard expectedRevision.scope == scope else { throw .invalidated }
+    do {
+      let number = try await access.commit(
+        document: document, expectedRevision: expectedRevision.number,
+        generation: scope.generation, history: history, removing: bodies)
+      return MailboxRevision(scope: scope, number: number)
+    } catch { throw failure(error) }
   }
 
   public func body(id: String, readOnly: Bool) async throws(MailboxFailure) -> String? {

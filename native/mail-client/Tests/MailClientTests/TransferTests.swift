@@ -653,7 +653,24 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
     saved[id] = document
     return true
   }
-  func removeBodies(_ ids: Set<String>) { for id in ids { saved[id] = nil } }
+  func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing bodies: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    await onRemoval?()
+    let revision =
+      if let history {
+        try await server.commit(
+          document: document, expectedRevision: expectedRevision, segments: history.segments,
+          keep: history.keep)
+      } else {
+        try await server.commit(document: document, expectedRevision: expectedRevision)
+      }
+    for id in bodies { saved[id] = nil }
+    return revision
+  }
+  private var onRemoval: (@Sendable () async -> Void)?
+  func beforeRemoval(_ action: @escaping @Sendable () async -> Void) { onRemoval = action }
   private var unreachable = false
   func disconnect() { unreachable = true }
   private var onRead: (@Sendable () async -> Void)?

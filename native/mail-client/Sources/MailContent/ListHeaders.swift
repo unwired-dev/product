@@ -22,6 +22,15 @@ package struct ActionHeaders: Codable, Sendable {
     ].compactMapValues { $0 }
   }
 
+  /// A group, a list, a repeated From or an ambiguous display name cannot grant consent.
+  package var sender: String? {
+    guard let from, from.utf8.count <= 998,
+      let match = from.wholeMatch(
+        of: #/(?:[^<>,@]*<([^<>@,\s]+@[^<>@,\s]+)>|([^<>@,\s]+@[^<>@,\s]+))/#)
+    else { return nil }
+    return (match.1 ?? match.2).map(String.init)
+  }
+
   package init(_ fields: [String: [String]]) {
     func single(_ name: String) -> String? {
       guard let values = fields[name], values.count == 1, values[0].utf8.count <= 65536 else {

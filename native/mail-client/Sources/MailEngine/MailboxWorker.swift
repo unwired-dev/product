@@ -151,8 +151,6 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
-  // IMAP messages that left, whose bodies are still to be removed from this device.
-  private var leftBodies = Set<String>()
   // Searches read the saved bodies in turn, so that no two decrypt the same one.
   nonisolated let textReads = WaitLine()
   // The bodies that are read now, without those that changed or left meanwhile.
@@ -611,18 +609,6 @@ public actor MailboxWorker {
     for changed in bodyObservers.values { changed(ids) }
   }
 
-  /// Before the commit that forgets these messages, so that no interruption leaves a body that
-  /// nothing names. What could not be removed is tried again with the next of these commits.
-  private func removeBodies(of left: Set<String>) async {
-    guard let store = mailbox as? any IMAPBodyCache else { return }
-    leftBodies.formUnion(left)
-    let ids = leftBodies
-    guard !ids.isEmpty, (try? await store.removeBodies(ids)) != nil else { return }
-    leftBodies.subtract(ids)
-    for id in ids { forgetText(of: id) }
-    bodiesGone(ids)
-  }
-
   /// The body was saved again. A read that is still running does not keep its earlier text.
   func forgetText(of id: String) {
     savedTexts.state.withLock { $0.texts[id] = nil }
@@ -907,9 +893,10 @@ public actor MailboxWorker {
     previews[id] ?? published?.previews?[id] ?? unsavedPreviews[id]
   }
 
+  /// The saved bodies of the IMAP messages that `left` names go with this commit.
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    rejection: UUID? = nil, absent: Bool = false
+    left: Set<String> = [], rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
@@ -928,18 +915,24 @@ public actor MailboxWorker {
     folderState?.transfers = state.transfers
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let revision: MailboxRevision
-    if let files {
-      guard let store = mailbox as? any GmailHistoryStore,
-        let names = state.historyNames
-      else {
-        throw MailboxFailure.unavailable
-      }
+    let history = try files.map { files in
+      guard let names = state.historyNames else { throw MailboxFailure.unavailable }
+      return (segments: files, keep: names)
+    }
+    if !left.isEmpty, let cache = mailbox as? any IMAPBodyCache {
+      revision = try await cache.commit(
+        document: text, expectedRevision: base.revision, history: history, removing: left)
+    } else if let history {
+      guard let store = mailbox as? any GmailHistoryStore else { throw MailboxFailure.unavailable }
       revision = try await store.commit(
-        document: text, expectedRevision: base.revision, segments: files, keep: names)
+        document: text, expectedRevision: base.revision, segments: history.segments,
+        keep: history.keep)
     } else {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
+    for id in left { forgetText(of: id) }
+    if !left.isEmpty { bodiesGone(left) }
     previews = previews.filter { adopted[$0.key] != $0.value }
     if let rejection {
       // The rest of its Thread keeps its Undo.
@@ -974,9 +967,10 @@ public actor MailboxWorker {
         if let settling, let store = mailbox as? any GmailHistoryStore {
           files = try await state.imap?.settleHistory(settling, store: store)
         }
-        if let settling, settling.departed { await removeBodies(of: [settling.item.message.id]) }
         try await commit(
-          state, over: base, files: files, rejection: rejection(), absent: settling?.absent == true)
+          state, over: base, files: files,
+          left: settling.flatMap { $0.departed ? [$0.item.message.id] : nil } ?? [],
+          rejection: rejection(), absent: settling?.absent == true)
         return result
       } catch MailboxFailure.conflict where conflicts < 2 || latest.revision > started {
         // The replies to a long change can overtake this one many times.
@@ -1980,8 +1974,7 @@ public actor MailboxWorker {
           let left = await current.left(since: earlier, store: store)
           try Task.checkCancellation()
           if wanted == nil { paused = false }
-          await removeBodies(of: left)
-          try await commit(current.snapshot(), over: base, files: step.files)
+          try await commit(current.snapshot(), over: base, files: step.files, left: left)
           // Only now, so that a conflict above does not lose the answers for the other rows.
           unidentified = skipped
           if unnamed == nil {
@@ -2929,8 +2922,7 @@ extension MailboxWorker {
           left.formUnion(
             changes.filter { $0.value == .departed }.map { "\(validity).\($0.key).\(folder)" })
         }
-        await removeBodies(of: left)
-        try await commit(next.snapshot(), over: base, files: files)
+        try await commit(next.snapshot(), over: base, files: files, left: left)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.
         func readable(_ state: IMAPState) -> Set<Data> {
           Set(state.folders.filter(\.selectable).map { Data($0.name.utf8) })

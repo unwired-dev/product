@@ -34,20 +34,10 @@ package struct MIMEHeaders {
   /// Whether the media type's parameters are all readable and none repeats.
   let exactType: Bool
   let attached, inline: Bool
-  let sender: String?
   let actions: ActionHeaders
 
   init(_ fields: [String: [String]], filename suppliedName: String? = nil) throws {
     actions = ActionHeaders(fields)
-    // A group, a list, a repeated From or an ambiguous display name cannot grant consent.
-    if let from = fields["from"], from.count == 1, from[0].utf8.count <= 998,
-      let match = from[0].wholeMatch(
-        of: #/(?:[^<>,@]*<([^<>@,\s]+@[^<>@,\s]+)>|([^<>@,\s]+@[^<>@,\s]+))/#)
-    {
-      sender = (match.1 ?? match.2).map(String.init)
-    } else {
-      sender = nil
-    }
     let types = try (fields["content-type"] ?? ["text/plain"]).map(Field.init)
     let dispositions = try (fields["content-disposition"] ?? []).map(Field.init)
     let first = types[0]

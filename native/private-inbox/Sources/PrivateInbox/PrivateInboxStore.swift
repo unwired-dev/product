@@ -409,18 +409,19 @@ public final class PrivateInboxStore: Sendable {
   // an interrupted commit leaves only unreferenced files, which the next history commit removes.
   public func commitMailbox(
     connection: String, address: String, subject: String, expectedRevision: Int, document: String,
-    history: (segments: [String: String], keep: Set<String>)? = nil
+    history: (segments: [String: String], keep: Set<String>)? = nil, removing: Set<String> = []
   ) throws -> [String: Any] {
     let revision = try writeMailboxDocument(
       connection: connection, address: address, subject: subject,
       expectedRevision: expectedRevision,
-      document: document, history: history, requireOwner: false)
+      document: document, history: history, removing: removing, requireOwner: false)
     return ["revision": revision, "address": address, "document": document]
   }
 
   func writeMailboxDocument(
     connection: String, address: String, subject: String, expectedRevision: Int, document: String,
-    history: (segments: [String: String], keep: Set<String>)?, requireOwner: Bool
+    history: (segments: [String: String], keep: Set<String>)?, removing: Set<String> = [],
+    requireOwner: Bool
   ) throws -> Int {
     try transaction {
       try adoptLegacyMailbox(connection: connection, address: address, subject: subject)
@@ -443,6 +444,12 @@ public final class PrivateInboxStore: Sendable {
         try write(
           JSONEncoder().encode(stored), file: try segmentPath(connection, name), key: key,
           authenticating: segmentAssociatedData(name))
+      }
+      // Before the document that forgets these messages, so no interruption leaves an unnamed body.
+      // A body saved meanwhile for the earlier revision is here too, and a later one conflicts.
+      if !removing.isEmpty {
+        let gone = Set(removing.map { Self.bodyName(address: address, subject: subject, id: $0).0 })
+        try removeURLs(bodies(connection).filter { gone.contains($0.name) }.map(\.file))
       }
       try write(
         JSONEncoder().encode(next), file: file, key: key, authenticating: mailboxAssociatedData)
@@ -1413,17 +1420,6 @@ public final class PrivateInboxStore: Sendable {
       return (
         ids.filter { stored.contains(name($0)) }, ids.filter { excluded.contains(name($0)) }
       )
-    }
-  }
-
-  public func removeMessageBodies(
-    connection: String, address: String, subject: String, ids: Set<String>
-  ) throws {
-    try transaction {
-      let gone = Set(ids.map { Self.bodyName(address: address, subject: subject, id: $0).0 })
-      for entry in try bodies(connection) where gone.contains(entry.name) {
-        try FileManager.default.removeItem(at: entry.file)
-      }
     }
   }
 

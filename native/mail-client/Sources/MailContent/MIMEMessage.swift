@@ -5,7 +5,7 @@ import MailDomain
 package struct MIMEMessage {
   let root: MIMEPart
   package var headers: ActionHeaders { root.fields.actions }
-  package var sender: String? { root.fields.sender }
+  package var sender: String? { root.fields.actions.sender }
   let html: MIMEPart?
   let images: [String: MIMEPart]
 

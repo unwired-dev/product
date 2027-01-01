@@ -608,7 +608,7 @@ extension RegistrationStore {
   func writeMailbox(
     connection id: String, address: String, expectedRevision: Int, document: String,
     generation: String, history: (segments: [String: String], keep: Set<String>)?,
-    requireOwner: Bool
+    removing: Set<String> = [], requireOwner: Bool
   ) async throws -> MailboxSnapshot {
     let owner = { [self] () throws -> String in
       guard mailboxGeneration(id).uuidString == generation else {
@@ -624,7 +624,7 @@ extension RegistrationStore {
     let (revision, subject) = try await mailboxWork(owner: owner) { mailCache, subject in
       let revision = try mailCache.writeMailboxDocument(
         connection: id, address: address, subject: subject, expectedRevision: expectedRevision,
-        document: document, history: history, requireOwner: requireOwner)
+        document: document, history: history, removing: removing, requireOwner: requireOwner)
       return (revision, subject)
     }
     return try mailboxSnapshot(
@@ -834,16 +834,6 @@ extension RegistrationStore {
       try $0.listMessageBodies(connection: connection, address: address, subject: $1, ids: ids)
     }
     return ["stored": listed.stored, "excluded": listed.excluded]
-  }
-
-  func removeMessageBodies(
-    connection: String, address: String, generation: String, ids: Set<String>
-  ) async throws {
-    try await bodyWork(
-      connection: connection, address: address, generation: generation, verified: true
-    ) {
-      try $0.removeMessageBodies(connection: connection, address: address, subject: $1, ids: ids)
-    }
   }
 
   func retainMessageBodies(

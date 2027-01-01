@@ -695,7 +695,9 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let kept = text.flatMap { $0.stays(insteadOf: body, listed: files != nil) ? $0 : nil }
     let reader = MessageReader(
-      body: kept ?? body, sender: row.message.address, attachments: files,
+      // The envelope also names a sender that the message leaves ambiguous.
+      body: kept ?? body, sender: imap == nil ? row.message.address : headers?.sender,
+      attachments: files,
       attachmentFailure: failure, downloads: downloads(for: row, in: inbox), context: context,
       calendar: calendar, headers: headers, transfer: transfer
     ) {
@@ -710,9 +712,9 @@ extension MailboxWorker {
       return .init(store: graph.transport) {
         try await graph.download($0, message: row.message.id)
       }
-    } else if imap != nil, let store = mailbox as? any IMAPBodyStore {
+    } else if imap != nil, let store = mailbox as? any IMAPBodyStore & AttachmentStore {
       // Opened from this device. Only a download asks the server for the message.
-      return .init(store: IMAPFiles(mailbox: store)) { descriptor in
+      return .init(store: store) { descriptor in
         guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
           throw MailboxFailure.unavailable
         }
@@ -730,31 +732,5 @@ extension MailboxWorker {
       }
     }
     return nil
-  }
-}
-
-/// Where the files of an IMAP message go that opened without its server.
-private struct IMAPFiles: AttachmentExport {
-  let mailbox: any IMAPBodyStore
-
-  func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
-    async throws(MailboxFailure) -> String
-  {
-    try await source().save(name: name, bytes: bytes, message: message, protecting: files)
-  }
-
-  func discard(_ file: String) async throws(MailboxFailure) { try await source().discard(file) }
-
-  func exportURL(_ file: String) async throws -> URL {
-    guard let source = try await source() as? any AttachmentExport else {
-      throw MailboxFailure.unavailable
-    }
-    return try await source.exportURL(file)
-  }
-
-  private func source() async throws(MailboxFailure) -> any MessageSource {
-    do { return try await mailbox.source() } catch {
-      throw error as? MailboxFailure ?? .unavailable
-    }
   }
 }

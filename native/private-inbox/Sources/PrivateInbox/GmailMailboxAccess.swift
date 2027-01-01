@@ -207,13 +207,15 @@ public struct MailboxSnapshot: Sendable {
 
   public func commit(
     document: String, expectedRevision: Int, generation: String,
-    history: (segments: [String: String], keep: Set<String>)? = nil
+    history: (segments: [String: String], keep: Set<String>)? = nil,
+    removing: Set<String> = []
   ) async throws -> Int {
     guard generation == self.generation else { throw PrivateInboxError.mailboxInvalidated }
     return try await perform(preflight: true) {
       try await store.writeMailbox(
         connection: connection, address: owner.address, expectedRevision: expectedRevision,
-        document: document, generation: generation, history: history, requireOwner: true
+        document: document, generation: generation, history: history, removing: removing,
+        requireOwner: true
       ).revision
     }
   }
@@ -468,7 +470,6 @@ extension GmailMailboxAccess {
   public func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
     async throws -> String
   {
-    guard !isIMAP else { throw PrivateInboxError.mailboxInvalidated }
     var saved: String?
     do {
       return try await perform(preflight: false) {
@@ -557,13 +558,6 @@ extension GmailMailboxAccess {
           "tier": protectedIDs.contains(id) ? "prefetched" : "opened",
           "protectedIds": protectedIDs, "expectedRevision": Double(revision),
         ])["admitted"] as? Bool == true
-    }
-  }
-
-  public func removeBodies(_ ids: Set<String>) async throws {
-    try await perform(preflight: false) {
-      try await store.removeMessageBodies(
-        connection: connection, address: owner.address, generation: generation, ids: ids)
     }
   }
 }

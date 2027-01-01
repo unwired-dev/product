@@ -106,8 +106,13 @@ extension IMAPState {
         let gone = Set(pass.departed ?? []).subtracting(old.departed ?? [])
         ids.formUnion(gone.map { "\(old.uidValidity).\($0).\(old.folder)" })
       } else if let store {
+        // The folder's list can still name some of it. A damaged part names nothing: its bodies
+        // stay until their connection goes, or others need the room.
+        let cache = cache(old.folder)
+        let listed = cache?.uidValidity == old.uidValidity ? cache?.messages.map(\.id) ?? [] : []
         for index in old.segments.indices {
-          ids.formUnion((try? await old.page(index, from: store))?.map(\.id) ?? [])
+          let page = try? await old.page(index, from: store)
+          ids.formUnion(Set(page?.map(\.id) ?? []).subtracting(listed))
         }
       }
     }

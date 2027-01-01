@@ -401,9 +401,10 @@ extension PrivateInboxTests {
         subject: subject, expectedRevision: 0, document: "{}")
       try save("7.3.INBOX", of: subject)
     }
-    try cache.removeMessageBodies(
+    _ = try cache.commitMailbox(
       connection: MailboxConnection.id(subject: subjects[0]), address: "alex@example.invalid",
-      subject: subjects[0], ids: ["7.3.INBOX", "7.4.INBOX"])
+      subject: subjects[0], expectedRevision: 1, document: "{}",
+      removing: ["7.3.INBOX", "7.4.INBOX"])
     #expect(try open("7.3.INBOX", of: subjects[0]) == nil)
     #expect(try open("7.3.INBOX", of: subjects[1]) != nil)
     // The limit has room for two, so the one read longest ago gives way.
