@@ -187,6 +187,4 @@ public struct Draft: Codable, Equatable, Sendable {
 
 public enum DraftFailure: Error, Equatable {
   case invalid, stale, unavailable, missingAsset, tooLarge, busy
-  /// Storage did not say whether it made the change, and could not be read since.
-  case unacknowledged
 }

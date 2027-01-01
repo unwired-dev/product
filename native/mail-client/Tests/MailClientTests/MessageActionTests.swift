@@ -852,7 +852,7 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   await response.update(reader: reader, in: scene, choice: .declined)
   guard case .pending(let next) = response.status else { Issue.record("Not queued"); return }
   #expect(outgoing.entries.isEmpty)
-  // Storage that cannot even be read refuses it too.
+  // Storage that cannot even be read does not say whether it still waits.
   func refuseReads() {
     vault.beforeRead = {
       refuseReads()
@@ -861,7 +861,7 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   }
   refuseReads()
   await response.undo(next, reader: reader, in: scene)
-  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
+  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t check your response")
   let gate = AsyncStream.makeStream(of: Void.self)
   var newer: Task<Void, Never>?
   vault.beforeRead = {
@@ -917,8 +917,11 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(response.status == .unanswered && response.failure == nil)
 }
 
-// The device locks after storage removed the response and before it says so.
-@Test(.hangLimit) @MainActor func anUndoOfUnknownOutcomeClaimsNothing() async throws {
+enum UnseenUndo: CaseIterable { case saved, undoneElsewhere, sentMeanwhile }
+
+// The window's list still has the response, and only storage knows what became of it.
+@Test(.hangLimit, arguments: UnseenUndo.allCases, [false, true]) @MainActor
+func aFailedUndoReportsOnlyWhatStorageSays(_ cause: UnseenUndo, inOutbox: Bool) async throws {
   let directory = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
   let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
@@ -935,44 +938,77 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   let response = InvitationResponse { spoken.append($0) }
   let watching = Task { await response.refresh(reader: reader, in: scene) }
   defer { watching.cancel() }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  let entry = try #require(outgoing.entries.first)
+  // An earlier refusal must not speak for this attempt.
+  outgoing.outbox.undoRefused.insert(entry.id)
+
   func refuseReads() {
     vault.beforeRead = {
       refuseReads()
       throw DraftFailure.unavailable
     }
   }
-  vault.lostWrite = true
-  for inOutbox in [false, true] {
-    await response.update(reader: reader, in: scene, choice: .accepted)
-    await outgoing.reload()
-    let entry = try #require(outgoing.entries.first)
-    // An earlier refusal must not speak for this attempt.
-    outgoing.outbox.undoRefused.insert(entry.id)
+  switch cause {
+  case .saved:
+    vault.lostWrite = true
     vault.interrupt = { _ in
       refuseReads()
       return true
     }
-    if inOutbox {
-      outgoing.folder = .outbox
-      outgoing.announce = { spoken.append($0) }
-      await outgoing.perform(.undo, on: entry)
-      #expect(spoken.last == catalog.text("outbox.listFailed"))
-    } else {
-      await response.undo(entry, reader: reader, in: scene)
-      #expect(response.status == nil)
-      #expect(spoken.last == "Couldn’t check your response. Choose Try Again.")
+  case .undoneElsewhere:
+    vault.beforeRead = {
+      try await outgoing.outbox.undoRequest(entry, profile: "personal")
+      refuseReads()
+      throw DraftFailure.unavailable
     }
-    #expect(outgoing.failed && outgoing.undoRefused.isEmpty)
-    // The next read of the Outbox that succeeds settles the card.
-    vault.interrupt = nil
-    vault.beforeRead = nil
-    await outgoing.reload()
-    // The window has left the response for its Outbox, which closes once empty.
-    if !inOutbox {
-      try await waitUntil { response.status == .unanswered && response.failure == nil }
+  case .sentMeanwhile:
+    vault.answer = .response(.init(status: 200, body: ""))
+    vault.beforeCommit = {
+      vault.beforeRead = {
+        vault.time = entry.sendAt
+        await outgoing.outbox.resume()
+        vault.time += 3_600_000
+        await outgoing.outbox.resume()
+        throw DraftFailure.unavailable
+      }
+      throw DraftFailure.unavailable
     }
-    #expect(outgoing.entries.isEmpty && vault.submissions.isEmpty)
   }
+  if inOutbox {
+    outgoing.folder = .outbox
+    outgoing.announce = { spoken.append($0) }
+    await outgoing.perform(.undo, on: entry)
+  } else {
+    await response.undo(entry, reader: reader, in: scene)
+  }
+  #expect(outgoing.undoRefused.isEmpty)
+  guard cause != .sentMeanwhile else {
+    #expect(vault.submissions.count == 1 && !outgoing.failed)
+    if inOutbox {
+      #expect(spoken.last == "Project review is in Sent.")
+    } else {
+      guard case .sent = response.status else { Issue.record("Not sent"); return }
+    }
+    return
+  }
+  #expect(outgoing.failed)
+  if inOutbox {
+    #expect(spoken.last == catalog.text("outbox.listFailed"))
+  } else {
+    #expect(response.status == nil)
+    #expect(spoken.last == "Couldn’t check your response. Choose Try Again.")
+  }
+  // The next read of the Outbox that succeeds settles the card. A window leaves the response for
+  // its Outbox, which closes once empty.
+  vault.interrupt = nil
+  vault.beforeRead = nil
+  await outgoing.reload()
+  if !inOutbox {
+    try await waitUntil { response.status == .unanswered && response.failure == nil }
+  }
+  #expect(outgoing.entries.isEmpty && vault.submissions.isEmpty)
 }
 
 // The window where the person acts says how that ends. A card in another window follows in silence.

@@ -339,27 +339,33 @@ extension OutboxProcessor {
         || (entry.unsubscribe?.account == vault.accountID && entry.unsubscribe?.profile == profile)
     else { throw DraftFailure.stale }
     live.handled.insert(entry.id)
-    var attempted = false
     do {
       _ = try await repository.update { document in
         guard now() < entry.sendAt, try vault.profile(entry.draft.connection) == profile,
           try vault.sender(entry.draft.connection)?.epoch == entry.epoch
         else { throw DraftFailure.stale }
         try document.replace(entry, with: nil)
-        attempted = true
       }
     } catch {
       // The write may have committed even if the acknowledgement was lost.
-      guard let document = try? await repository.read().document else {
-        live.handled.remove(entry.id)
-        // A stale write is known to have changed nothing.
-        throw attempted && error as? DraftFailure != .stale ? DraftFailure.unacknowledged : error
-      }
-      guard (try? document.hasDelivery(entry.id)) == false else {
+      guard let document = try? await repository.read().document,
+        (try? document.hasDelivery(entry.id)) == false
+      else {
         live.handled.remove(entry.id)
         throw error
       }
     }
+  }
+
+  package enum Standing { case held(OutboxEntry), sent, removed }
+
+  /// Where the saved Outbox has a message, from one read. Throws when that cannot be told.
+  package func standing(_ id: Draft.ID) async throws -> Standing {
+    let document = try await repository.read().document
+    if let held = try document.entries.first(where: { $0.id == id }) { return .held(held) }
+    if try document.sent.contains(where: { $0.id == id }) { return .sent }
+    guard try !document.hasDelivery(id) else { throw DraftFailure.invalid }
+    return .removed
   }
 
   // Persist the receipt before retiring the row. A retry of this step never submits mail.

@@ -249,22 +249,19 @@ import SwiftUI
       }
     } catch {
       if action == .undo {
-        await reload()
-        let unacknowledged = error as? DraftFailure == .unacknowledged
-        let held =
-          unacknowledged
-          ? try? await outbox.list(profile: profile) : failed ? [entry] : entries
-        // One that has left meanwhile was not refused, and one whose Undo has ended cannot repeat it.
-        if let left = held?.first(where: { $0.id == entry.id }) {
+        outbox.undoRefused.remove(entry.id)
+        // Only storage can say that the response still waits. This window's list can be older.
+        let result: String
+        switch try? await outbox.standing(entry.id) {
+        case .held(let left):
+          // One whose Undo has ended cannot repeat it.
           if outbox.shown(left).state == .waiting { outbox.undoRefused.insert(entry.id) }
-          if inOutbox { say(status(left)) }
-        } else if held == nil {
-          // Nothing says whether Undo took it back.
-          outbox.undoRefused.remove(entry.id)
-          if inOutbox { say(catalog.text("outbox.listFailed")) }
-        } else if unacknowledged, inOutbox {
-          say(catalog.text("outbox.undone", values: ["subject": title(entry)]))
+          result = status(left)
+        case .sent: result = catalog.text("outbox.inSent", values: ["subject": title(entry)])
+        case .removed: result = catalog.text("outbox.undone", values: ["subject": title(entry)])
+        case nil: result = catalog.text("outbox.listFailed")
         }
+        if inOutbox { say(result) }
       } else {
         refusal = (entry, action)
       }

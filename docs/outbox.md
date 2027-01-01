@@ -184,7 +184,8 @@ it.
   Invitation but no Edit; on iPhone and iPad they are capsules under its words.
   When storage refuses its Undo, the row reads _Couldn’t undo. Still waiting to
   send._ with an amber triangle and **Try Again** in place of Undo while it
-  still waits.
+  still waits. When storage cannot be read after a failed Undo, the row makes no
+  claim: VoiceOver hears that the Outbox didn’t open.
 - On Mac, when a send of the window's Mail Profile is refused or its outcome
   becomes unknown while the window lists something other than the Outbox, a
   toast above the search bar says **Message wasn’t sent** or **Sending status
