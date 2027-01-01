@@ -410,6 +410,8 @@ struct InboxFilter: Equatable {
     let id: MailboxProjection.ID
     let settled: Bool
     let pages: Int
+    /// Whether it came from the mail server and was never saved.
+    let online: Bool
     /// The count of opened messages when the wait began.
     var waits: Int?
   }
@@ -425,7 +427,9 @@ struct InboxFilter: Equatable {
   private func coverReader() {
     guard !compact else { return }
     if let id = inbox.selection {
-      covered = Covered(id: id, settled: inbox.settledReader == id, pages: listedPages)
+      covered = Covered(
+        id: id, settled: inbox.settledReader == id, pages: listedPages,
+        online: inbox.selected?.found == true)
     } else {
       covered?.waits = nil
     }
@@ -457,7 +461,7 @@ struct InboxFilter: Equatable {
     uncovering = true
     revealTask = Task {
       let found = await inbox.reveal(
-        covered.id.message, thread: false, in: scope, since: since)
+        covered.id.message, thread: false, in: scope, since: since, online: covered.online)
       // Opening Search again cancels the lookup.
       guard !Task.isCancelled else { return }
       uncovering = false
@@ -700,7 +704,7 @@ struct InboxFilter: Equatable {
   private var routed = false
   private var retired = false
   private var pending: Route?
-  private var requested: (id: String, thread: Bool)?
+  private var requested: (id: String, thread: Bool, online: Bool)?
   @ObservationIgnored private(set) var revealTask: Task<Void, Never>?
   // The place that this window opened with, until a person chooses another view.
   private var restored: String?
@@ -784,7 +788,7 @@ struct InboxFilter: Equatable {
       else { self?.failure = true; return }
       // An Outbox that empties while still open would close the message.
       outgoing?.folder = nil
-      reveal(mailbox.worker.scope, message)
+      reveal(mailbox.worker.scope, message, online: true)
     }
     next.outboxEmptied = { [weak self] in
       // An open Mailboxes stays, and only what it covers changes.
@@ -1067,7 +1071,8 @@ struct InboxFilter: Equatable {
       let inbox = inbox, since = inbox.selections
       revealTask = Task {
         let found = await inbox.reveal(
-          requested.id, thread: requested.thread, in: connection.worker.scope, since: since)
+          requested.id, thread: requested.thread, in: connection.worker.scope, since: since,
+          online: requested.online)
         if !found, !Task.isCancelled, inbox.selections == since, inbox === self.inbox {
           failure = true
         }
@@ -1312,9 +1317,11 @@ struct InboxFilter: Equatable {
     revealTask?.cancel()
   }
 
-  private func reveal(_ target: MailboxScope, _ id: String, thread: Bool = false) {
+  private func reveal(
+    _ target: MailboxScope, _ id: String, thread: Bool = false, online: Bool = false
+  ) {
     switchTo(.mailbox(target, folder: nil))
-    requested = (id, thread)
+    requested = (id, thread, online)
     loaded()
   }
 

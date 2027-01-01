@@ -522,7 +522,8 @@
       model.select(nil)
       let model = model, since = model.selections
       opening = Task { [weak self] in
-        if await !model.reveal(message, thread: false, in: scope, since: since),
+        if await !model.reveal(
+          message, thread: false, in: scope, since: since, online: true),
           !Task.isCancelled, self?.model === model, model.selections == since
         {
           self?.openFailed()

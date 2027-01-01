@@ -1754,6 +1754,36 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
   if late != .accepted { #expect(current.checks == (late == .unknown ? 1 : 0)) }
 }
 
+// A mailbox change during Check Again leaves only the replacement able to save what it found.
+@Test(.hangLimit) @MainActor func aCheckHearsWhatTheReplacementFound() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let entry = try await vault.admit()
+  let session = syntheticSession()
+  let first = try session.outbox { DraftRepository(vault) }
+  await first.resume()
+  let unknown = try #require(try await first.list(profile: "personal").first)
+  let (looked, look) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  defer { answer.finish() }
+  vault.duringCheck = {
+    look.finish()
+    for await _ in answered {}
+  }
+  let check = Task { await first.check(unknown) }
+  for await _ in looked {}
+  let next = vault.changeMailboxes()
+  next.evidence = [try #require(unknown.boundary)]
+  first.pause()
+  let outbox = try session.outbox { DraftRepository(next) }
+  defer { outbox.pause() }
+  await outbox.resume()
+  #expect(try await outbox.list(profile: "personal").isEmpty)
+  answer.finish()
+  #expect(await check.value == .confirmed)
+  #expect(outbox.handled.contains(entry.id) && outbox.live.receipted.isEmpty)
+}
+
 // The replacement can read the Outbox just before the message is stored as sending, and get the
 // answer before that read returns.
 @Test(.hangLimit) @MainActor func anAnswerDuringTheReplacementsReadIsStored() async throws {

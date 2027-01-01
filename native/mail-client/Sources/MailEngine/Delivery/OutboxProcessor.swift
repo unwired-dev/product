@@ -35,6 +35,8 @@ import Observation
     var unconfirmed = Set<Draft.ID>()
     var checking = Set<Draft.ID>()
     @ObservationIgnored var handled = Set<Draft.ID>()
+    /// The messages under check whose receipt was saved, also when it cannot be read back.
+    @ObservationIgnored var receipted = Set<Draft.ID>()
     @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
   }
   private(set) var live = LiveRequests()
@@ -52,8 +54,6 @@ import Observation
   package var checking: Set<Draft.ID> { live.checking }
   /// The requests that the person took back or found in Sent. The window where they did so says it.
   package var handled: Set<Draft.ID> { live.handled }
-  /// The messages under check whose receipt was saved, also when it cannot be read back.
-  private var receipted = Set<Draft.ID>()
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -325,12 +325,12 @@ import Observation
     live.handled.insert(entry.id)
     defer {
       live.checking.remove(entry.id)
-      receipted.remove(entry.id)
+      live.receipted.remove(entry.id)
     }
     retryAt[entry.id] = nil
     needsPass = true
     await processDue()
-    if receipted.contains(entry.id) { return .confirmed }
+    if live.receipted.contains(entry.id) { return .confirmed }
     if (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true {
       return .confirmed
     }
@@ -865,7 +865,7 @@ import Observation
     if case .sent = answer, !entry.editable {
       try await completeRequest(entry, at: at)
       live.answers[entry.id] = nil
-      if checking.contains(entry.id) { receipted.insert(entry.id) }
+      if checking.contains(entry.id) { live.receipted.insert(entry.id) }
       return
     }
     let (_, recorded) = try await repository.update { document -> OutboxEntry? in
@@ -896,6 +896,7 @@ import Observation
     }
     live.answers[entry.id] = nil
     guard let recorded else { return }
+    if case .sent = answer, checking.contains(entry.id) { live.receipted.insert(entry.id) }
     if case .accepted = answer, permitted() {
       try await file(recorded.moving(to: .filing), permitted: permitted)
     }

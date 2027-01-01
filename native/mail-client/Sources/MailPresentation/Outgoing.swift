@@ -77,7 +77,7 @@ import SwiftUI
   }
   private(set) var failed = false
   /// Whether a read has settled. Nothing can be counted before.
-  private var settled = false
+  private(set) var settled = false
   private var generation = 0
 
   init(

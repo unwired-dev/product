@@ -929,9 +929,12 @@ func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
   let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
   defer { observing.cancel() }
   let inbox = scene.inbox
-  func reveal(_ id: String) async -> Bool {
-    await inbox.reveal(id, thread: false, in: worker.scope, since: inbox.selections)
+  func reveal(_ id: String, online: Bool = true) async -> Bool {
+    await inbox.reveal(
+      id, thread: false, in: worker.scope, since: inbox.selections, online: online)
   }
+  // A link or a notification opens saved mail only.
+  #expect(await !reveal("7.3.Filed", online: false))
   // The same UID of another generation, or in a folder that is gone, is another message.
   #expect(await !reveal("8.3.Filed"))
   #expect(await !reveal("7.3.Gone"))
@@ -949,6 +952,48 @@ func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
   try await waitUntil { inbox.selected?.found != true }
   #expect(inbox.selection?.message == "7.3.Filed" && inbox.selected != nil)
   await worker.close(session)
+}
+
+// Only Open Invitation asks the mail server. Search beside the list then gives the message back.
+@Test(.hangLimit) @MainActor func onlyOpenInvitationLooksOnTheMailServer() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog(),
+    transfer: { Letters() })
+  scene.compact = false
+  scene.navigate(.list(.mailbox(worker.scope, folder: nil)))
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot != nil }
+
+  let connection = worker.scope.connection.id
+  let link = "unwired-mail://message/7.3.Filed?mailbox=\(connection.rawValue)"
+  let profile = "&profileId=\(scene.connection.profile)"
+  scene.receive(.link(try #require(URL(string: link + profile))))
+  #expect(!scene.failure)
+  scene.loaded()
+  try await #require(scene.revealTask).value
+  #expect(scene.inbox === inbox && inbox.selection == nil && scene.failure)
+
+  let draft = Draft(connection: connection, from: "", updatedAt: 0)
+  let response = OutboxEntry(
+    id: draft.id, draft: draft, message: .init(segments: [], size: 0, threadId: nil),
+    sendAt: 0, epoch: "original", state: .failed)
+  try #require(scene.outgoing).openInvitation(response, "7.3.Filed")
+  scene.loaded()
+  await scene.revealTask?.value
+  #expect(inbox.selection?.message == "7.3.Filed" && !scene.failure)
+
+  scene.searching = true
+  #expect(inbox.selection == nil)
+  scene.searching = false
+  await scene.revealTask?.value
+  #expect(inbox.selection?.message == "7.3.Filed")
 }
 
 // Each window's own check is heard, also when both leave delivery unknown.
@@ -1064,6 +1109,15 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
   await other.perform(.check, on: entry)
   #expect(vault.beforeRead == nil && other.entries.isEmpty)
   #expect(spoken.last == "other: Project review is in Sent.")
+
+  // A card whose read failed when the response left keeps reading until it has the answer.
+  let card = InvitationResponse(status: .pending(entry), provider: .imap) { _ in }
+  #expect(!card.follows(outgoing))
+  await outgoing.reload()
+  #expect(outgoing.entries.isEmpty && card.follows(outgoing))
+  await card.follow(reader: reader, in: scene)
+  guard case .sent = card.status else { Issue.record("Still \(card.status as Any)"); return }
+  #expect(card.failure == nil && !card.follows(outgoing))
 }
 
 @Test(.hangLimit) @MainActor

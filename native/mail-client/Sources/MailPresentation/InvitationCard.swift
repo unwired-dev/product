@@ -285,6 +285,16 @@ extension InboxConnection {
     return entry.state != .failed && entry.state != .unknown
   }
 
+  /// The card's response needs reading each second: it is on its way, or it left the Outbox and a
+  /// read that failed since kept it on the card.
+  func follows(_ outgoing: Outgoing?) -> Bool {
+    if underWay { return true }
+    guard failure == nil, case .pending(let entry) = status, let outgoing, outgoing.settled,
+      !outgoing.failed
+    else { return false }
+    return !outgoing.entries.contains { $0.id == entry.id }
+  }
+
   /// When Undo ends, or the distant past without one.
   var undoEnds: Date {
     guard case .pending(let entry) = status, entry.state == .waiting else { return .distantPast }
@@ -373,7 +383,7 @@ extension InboxConnection {
 
   /// Shows the Outbox's progress while a response is on its way.
   func follow(reader: MessageReader, in host: any InvitationHost) async {
-    while underWay, (try? await Task.sleep(for: .seconds(1))) != nil {
+    while follows(host.outgoing), (try? await Task.sleep(for: .seconds(1))) != nil {
       guard !busy, let outbox = host.outbox else { continue }
       let next = await Result { try await outbox.invitationStatus(reader) }
       guard !busy, !Task.isCancelled, host.inbox.presentation === reader.current else { continue }
@@ -721,7 +731,7 @@ struct InvitationCard: View {
       }
       .modifier(surface)
       .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: host) }
-      .task(id: response.underWay) { await response.follow(reader: reader, in: host) }
+      .task(id: response.follows(host.outgoing)) { await response.follow(reader: reader, in: host) }
       .tint(colors.primary)
       .alert(
         title("respondAgainTitle"),

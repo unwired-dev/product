@@ -539,10 +539,13 @@ import Observation
 
   /// Opens a message the list does not show from its connection's saved mail, unless the
   /// selection changed since `selections` read `since`, as when the person opened or left a
-  /// message meanwhile. Returns whether the saved mail has it.
-  func reveal(_ id: String, thread: Bool, in scope: MailboxScope, since: Int) async -> Bool {
+  /// message meanwhile. With `online`, one that was never saved comes from its mail server.
+  /// Returns whether it was found.
+  func reveal(
+    _ id: String, thread: Bool, in scope: MailboxScope, since: Int, online: Bool = false
+  ) async -> Bool {
     guard !Task.isCancelled, let window,
-      let found = await window.hold(id, thread: thread, in: scope, online: true)
+      let found = await window.hold(id, thread: thread, in: scope, online: online)
     else {
       return false
     }
