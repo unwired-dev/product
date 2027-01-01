@@ -890,9 +890,10 @@ form accessories, keyboards, status bar).
   saving follows [Draft saving and asset availability](docs/drafts.md#saving).
 - **Compose recipients and sender:** Recipient Suggestions appear beneath the
   active To/Cc/Bcc field; recipients are removable tokens. A selected token
-  takes the accent fill with `accent/on-fill` text, and an invalid one
-  `status/destructive` text on a 14% tint of it. Entry, validation and
-  From follow the
+  takes the accent fill with `accent/on-fill` text. An invalid one takes a solid
+  `status/destructive` fill with `surface/content` text on iPhone and iPad, where
+  the frames draw the name in the fill's own red, and `status/destructive` text
+  on a 14% tint of it on Mac. Entry, validation and From follow the
   [recipient and sender requirements](docs/product/messages-and-delivery.md#sending-identities-and-recipient-entry)
   and [Draft sender contract](docs/drafts.md#composing).
 - **Draft assistance panels:** Rewrite, Translate and Suggest Reply show progress,

@@ -87,7 +87,12 @@ public nonisolated struct MailColors {
   public var accentOnFill: Color { .white }
   func recipientToken(chosen: Bool, invalid: Bool) -> (text: Color, fill: Color) {
     if chosen { return (accentOnFill, accent) }
-    return invalid ? (destructive, destructive.opacity(0.14)) : (primary, quiet)
+    guard invalid else { return (primary, quiet) }
+    #if os(macOS)
+      return (destructive, destructive.opacity(0.14))
+    #else
+      return (content, destructive)
+    #endif
   }
   /// Dims the content behind a touch card, such as the iPad New Message card.
   var scrim: Color { .black.opacity(scheme == .light ? 0.22 : 0.4) }
