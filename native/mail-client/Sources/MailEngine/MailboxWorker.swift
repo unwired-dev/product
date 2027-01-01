@@ -195,6 +195,8 @@ public actor MailboxWorker {
   // Who hears of a second refusal, by the ID of the automatic read.
   // Several windows can claim the same read. Each hears of a refusal if its claim was saved.
   private var claimedReads = [String: [UUID: RefusalOrigin]]()
+  // The claims under way that no document has shown as saved yet.
+  private var claiming = Set<UUID>()
   // Each message's automatic reads that were refused, until a person here sets its read state.
   private var refusedReads = [String: Set<String>]()
   private(set) var published: InboxState?
@@ -343,13 +345,18 @@ public actor MailboxWorker {
     if let (id, discarded) = ending.excluded { excludeFromUndo(id, discarded: discarded) }
   }
 
+  private func ended(in state: InboxState) -> [UUID] { state.imap?.endings ?? state.endings ?? [] }
+
   /// A later document names the commits that were saved, also when others have followed them. Each
-  /// ending counts once, whether a read or the reply comes first.
+  /// ending counts once, whether a read or the reply comes first. The queue names the saved claims.
   private func settleUnanswered(_ document: MailboxDocument, _ state: InboxState) {
-    let endings = state.imap?.endings ?? state.endings ?? []
+    if !claiming.isEmpty {
+      claiming.subtract((state.pending ?? []).flatMap { $0.claims ?? [] })
+      claiming.subtract((state.imap?.pending ?? []).flatMap { $0.claims ?? [] })
+    }
     for (save, commit) in unanswered where commit.base < document.revision.number {
       unanswered[save] = nil
-      if endings.contains(save) { end(commit.ending) }
+      if ended(in: state).contains(save) { end(commit.ending) }
     }
   }
 
@@ -915,6 +922,8 @@ public actor MailboxWorker {
         // Windows show the change as queued until they hear that it was saved after all.
         if ending.change != nil, let (saved, state) = read {
           publish(state, revision: saved.revision, cacheOnly: saved.cacheOnly)
+          // Others have saved since, and the read has already ended the change.
+          if ended(in: state).contains(save) { return }
         }
         throw error
       }
@@ -1284,6 +1293,8 @@ public actor MailboxWorker {
     // The commit that settles the read sees the claim, or this one finds the read gone. That can be
     // before the reply to this one, so who hears of a refusal is known first.
     var asked = Set<String>()
+    claiming.insert(token)
+    defer { claiming.remove(token) }
     do {
       let reads = try await update { state in
         let ids = claim(&state)
@@ -1295,12 +1306,13 @@ public actor MailboxWorker {
       }
       return reads.isEmpty ? unclaimed : .claimed
     } catch {
-      // The claim can be saved without its reply, also under what others have saved since.
-      if let (base, state) = try await readable(),
-        (state.pending ?? []).contains(where: { $0.claims?.contains(token) == true })
-          || (state.imap?.pending ?? []).contains(where: { $0.claims?.contains(token) == true })
-      {
-        publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
+      // The claim can be saved without its reply. The mailbox has then read it before the automatic
+      // read settled, even if others have saved since.
+      let read = try await readable()
+      guard claiming.contains(token) else {
+        if let (base, state) = read {
+          publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
+        }
         return .claimed
       }
       for id in asked { claimedReads[id]?[token] = nil }
@@ -1736,7 +1748,7 @@ public actor MailboxWorker {
               current.pending?.insert(
                 Pending(
                   id: repeated, owner: owner, message: head.message, action: head.action,
-                  attempts: head.attempts, retryFrom: head.retryFrom, claims: claims), at: 0)
+                  attempts: head.attempts, retryFrom: head.retryFrom), at: 0)
             } else {
               // It has used all its attempts, and Discard may be waiting for it. Report it instead.
               refusal = true
@@ -3121,7 +3133,7 @@ extension MailboxWorker {
         current.pending?.insert(
           .init(
             id: repeated.uuidString, action: head.action, message: head.message, attempts: 0,
-            claims: claims, owner: owner), at: 0)
+            owner: owner), at: 0)
       }
     }
     if let settling, settling.departed, !settling.absent, let destination = head.action.destination

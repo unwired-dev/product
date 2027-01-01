@@ -941,11 +941,13 @@ public actor SearchCoordinator {
         try await holdUnlisted(&batch)
       }
       guard !closed else { continue }
-      batch.left = batch.left.filter {
-        guard let row = savedRow($0.id) else { return false }
+      let saved = batch.saved(current)
+      batch.left = batch.left.filter { picked in
+        guard let row = (saved.rows + saved.held).first(where: { $0.id == picked.id })
+        else { return false }
         return batch.action != .toggleRead || row.message.unread != batch.unread.isEmpty
       }
-      for status in current.coverage where status.cacheOnly {
+      for status in saved.coverage where status.cacheOnly {
         let count = batch.left.count
         batch.left.removeAll { $0.id.thread.scope == status.scope }
         if batch.left.count < count { batch.missed[status.scope] = .unavailable }
@@ -957,23 +959,22 @@ public actor SearchCoordinator {
         let parts = Dictionary(grouping: batch.left.map(\.id), by: \.thread.scope)
         let ready = try parts.filter {
           try select(Set($0.value))
-          return plan(batch.action) != nil
-            && plan(batch.action, in: batch.saved(current)) != nil
+          return plan(batch.action, in: saved) != nil
         }
         try select(Set(ready.values.joined()))
-        guard let (kind, selected) = plan(batch.action) else { throw MailboxFailure.invalidated }
+        guard let (kind, selected) = plan(batch.action, in: saved)
+        else { throw MailboxFailure.invalidated }
         changing = true
         if observer == nil { request = UUID() }
         defer { changing = false }
         selection = []
         if batch.change == nil { batch.change = await latest.begin() }
-        var (part, saved) = try await organize(
-          batch.action, kind, selected.map { batch.copies[$0.id] ?? $0 }, together: true,
-          report: report)
+        var (part, receipts) = try await organize(
+          batch.action, kind, selected, together: true, report: report)
         for scope in parts.keys where ready[scope] == nil { part.failures[scope] = .invalidated }
         batch.total.changed += part.changed
         batch.total.saved += part.saved
-        batch.receipts.merge(saved) { $1 }
+        batch.receipts.merge(receipts) { $1 }
         batch.total.failures.merge(part.failures) { $1 }
         batch.left.removeAll {
           let failure = part.failures[$0.id.thread.scope]
@@ -1051,10 +1052,11 @@ public actor SearchCoordinator {
     _ batch: inout Batch, asked: inout [MailboxProjection.ID: Int],
     report: @escaping @Sendable (MailboxScope) -> Void
   ) async throws -> Bool {
-    let revisions = current.coverage.reduce(into: [:]) { $0[$1.scope] = $1.revision }
+    let saved = batch.saved(current)
+    let revisions = saved.coverage.reduce(into: [:]) { $0[$1.scope] = $1.revision }
     let rows = batch.left.filter {
       asked[$0.id] != revisions[$0.id.thread.scope] ?? -1
-        && (!batch.unread.contains($0.id) || current.row($0.id)?.message.unread == false)
+        && (!batch.unread.contains($0.id) || saved.row($0.id)?.message.unread == false)
     }
     guard !rows.isEmpty else { return false }
     for row in rows { asked[row.id] = revisions[row.id.thread.scope] ?? -1 }

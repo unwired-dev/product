@@ -171,8 +171,13 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func omitThreadHeaders() { threadHeaders = false }
 
   private var losesCommitReply = false, unreadable = false
-  func loseCommitReply(unreadable: Bool = false) {
+  // `overtaking` runs while the mailbox looks for that save.
+  private var overtaking: (@Sendable () async -> Void)?
+  func loseCommitReply(
+    unreadable: Bool = false, overtaking: (@Sendable () async -> Void)? = nil
+  ) {
     losesCommitReply = true
+    self.overtaking = overtaking
     self.unreadable = unreadable
   }
   private var rejectCommit = false
@@ -216,6 +221,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     if losesCommitReply {
       losesCommitReply = false
       interruptRead = unreadable
+      onceRead = overtaking ?? onceRead
       throw .unavailable
     }
     // Fail the next read after the rejection is persisted, before the tail drains.

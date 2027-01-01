@@ -1422,8 +1422,9 @@
     }
 
     // The reply to the first window's claim is lost, and the second one claims the read before the
-    // mailbox looks for the first claim.
-    @Test func aClaimFoundUnderAnotherOneHearsOfTheRefusal() async throws {
+    // mailbox looks for the first claim. By then Gmail can also have accepted the read.
+    @Test(arguments: [false, true])
+    func aClaimFoundUnderAnotherOneIsKept(accepted: Bool) async throws {
       let gmail = Gmail(count: 2), (list, worker, rows) = try await list(gmail)
       let reports = Mutex([0, 0])
       _ = try await list.readOpened(rows[0].id)
@@ -1436,20 +1437,50 @@
             reports.withLock { $0[1] += 1 }
           }
           #expect(claim == .claimed)
+          if accepted { try? await worker.reconnect() }
         }
       }
       let outcome = try await list.apply(.toggleRead, to: shown.rows, reads: shown.reads) { _ in
         reports.withLock { $0[0] += 1 }
       }
       #expect(outcome.failures.isEmpty)
-      await gmail.duringWrite {
-        await gmail.failWrite(GmailReply(status: 400, body: ""))
-        await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+      if !accepted {
+        await gmail.duringWrite {
+          await gmail.failWrite(GmailReply(status: 400, body: ""))
+          await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+        }
       }
       _ = await list.send(outcome)
-      #expect(reports.withLock { $0 } == [1, 1])
+      #expect(reports.withLock { $0 } == (accepted ? [0, 0] : [1, 1]))
+      #expect(await gmail.state(rows[0].message.id).contains("UNREAD") == !accepted)
       await worker.close(inbox)
       await list.close()
+    }
+
+    // Another window has archived one picked message, which has left the list, and has read or opened
+    // a second one, which the list does not show yet. Only the third one still changes.
+    @Test(arguments: [false, true])
+    func markAsReadCountsOnlyWhatIsStillUnread(opened: Bool) async throws {
+      let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      _ = try await other.project(.inboxes)
+      try await other.select([rows[0].id])
+      _ = try await other.apply(.archive)
+      #expect(try await list.project(.inboxes).rows.count == 2)
+      _ = try await other.project(.inboxes)
+      if opened {
+        _ = try await other.readOpened(rows[1].id)
+      } else {
+        try await other.select([rows[1].id])
+        _ = try await other.apply(.toggleRead)
+      }
+      let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
+      #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+      let reads = await worker.published?.pending?.filter { $0.action.kind == .read } ?? []
+      #expect(reads.count == 2 && reads.filter { $0.claimed == true }.count == (opened ? 1 : 0))
+      await list.close()
+      await other.close()
     }
 
     // A search has lost one picked message, so the change follows the saved copies. By then another
@@ -1591,6 +1622,24 @@
       }
       #expect(await undo.offered())
       #expect(await undo.reduced)
+      await list.close()
+    }
+
+    // The reply to the discard is lost, and another change ends before the mailbox looks for it.
+    @Test func aDiscardFoundUnderALaterSaveIsNotReportedAsFailed() async throws {
+      let store = IMAPFixture(account: "account")
+      let imap = MailboxWorker(mailbox: store, profile: "personal")
+      try await imap.refresh(allowBackfill: { false })
+      let list = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [imap])
+      let rows = try await list.project(.inboxes).rows
+      _ = await list.send(try await list.apply(.archive, to: rows) { _ in })
+      let change = try #require(await imap.savedCoverage().changes.first)
+      await store.loseCommitReply {
+        try? await imap.update { $0.imap?.endings?.append(UUID()) }
+      }
+      try await imap.recover(change.token, .discard)
+      #expect(await imap.savedCoverage().changes.isEmpty)
       await list.close()
     }
 
