@@ -74,10 +74,12 @@ extension EnvironmentValues {
     }
   }
 
-  /// A failure stays until the meeting is in a calendar or the person acts again.
+  /// A failure stays until the meeting is in a calendar or the person acts again. An invitation that
+  /// no calendar can take shows no section, so nothing is read for it.
   func refresh(
     _ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost
   ) async {
+    guard reader.invitation?.fitsCalendar == true else { return }
     guard !busy else { return changed = true }
     reads += 1
     let read = reads

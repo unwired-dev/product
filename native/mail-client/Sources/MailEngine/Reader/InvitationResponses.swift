@@ -270,6 +270,19 @@ extension OutboxProcessor {
     guard let message = record.message else { return nil }
     let key = mailbox.scope.connection.answered(message)
     if let known = live.organizers[key] { return known }
+    // A change of the calendars can ask again during the download, which then serves both.
+    let live = live, reading = key + [mailbox.scope.generation]
+    if let work = live.readingOrganizers[reading], work.join() { return try await work.value() }
+    let work = SharedWork(
+      Task { try await readOrganizer(of: message, in: mailbox, for: key) })
+    live.readingOrganizers[reading] = work
+    defer { if live.readingOrganizers[reading] === work { live.readingOrganizers[reading] = nil } }
+    return try await work.value()
+  }
+
+  private func readOrganizer(
+    of message: String, in mailbox: any MailboxStore, for key: [String]
+  ) async throws -> String? {
     // Asks the backend nothing. Every change of the device's calendars can come here.
     var calendar = CachedBody.decode(
       try await (mailbox as? any MailExportSource)?.exportBody(id: message), id: message)?.calendar

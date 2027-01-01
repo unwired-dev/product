@@ -3016,6 +3016,38 @@ func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?, folder
   #expect(reads.first?.folder == folder && reads.first?.uid == 3)
 }
 
+// A change of the device's calendars can ask during the download. The message can be large.
+@Test(.hangLimit, arguments: [nil, MailboxFailure.unavailable], [false, true]) @MainActor
+func twoReadsOfAnOrganizerShareTheDownload(failure: MailboxFailure?, leaves: Bool) async throws {
+  let mime = "From: pat@example.org\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n"
+  let source = ICloudSource(
+    IMAPFixture(), bytes: Data((mime + invitation.replacing("\n", with: "\r\n")).utf8),
+    firstFailure: failure)
+  let outbox = DeliveryFixture().reopen(), download = Gate()
+  defer { download.open() }
+  await source.duringFirstRead { try? await download.hold() }
+  let answer = try Invitation(invitation).answer(.accepted, in: "7.3.Saved")
+  let first = Task { try await outbox.organizer(of: answer, in: source) }
+  await download.entered()
+  let second = Task { try await outbox.organizer(of: answer, in: source) }
+  await Task {}.value
+  // The card that asked first closes.
+  if leaves { first.cancel() }
+  download.open()
+  for reading in leaves ? [second] : [first, second] {
+    if let failure {
+      await #expect(throws: failure) { try await reading.value }
+    } else {
+      #expect(try await reading.value == "pat@example.org")
+    }
+  }
+  #expect(await source.reads.count == 1)
+  // A failed download is not kept.
+  _ = await first.result
+  #expect(try await outbox.organizer(of: answer, in: source) == "pat@example.org")
+  #expect(await source.reads.count == (failure == nil ? 1 : 2))
+}
+
 // Each window lists the Outbox again only when it hears of a write.
 @Test(.hangLimit) @MainActor func windowsHearOfAResponseWriteWithALostReply() async throws {
   let vault = DeliveryFixture()
@@ -4552,6 +4584,29 @@ func aForwardedInvitationIsOfferedUntilANewerOneIsAnswered() async throws {
   await letters.takeBack(answer)
   try await letters.publish(worker, to: reader, in: scene)
   try await waitUntil { addition.state == .place(.nowhere) }
+}
+
+/// Finding out what was answered can download a message, and these show no calendar section.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anInvitationThatFitsNoCalendarReadsNoAnswers(cancelled: Bool) async throws {
+  let event =
+    cancelled
+    ? invitation.replacing("METHOD:REQUEST", with: "METHOD:CANCEL")
+    : invitation.replacing(
+      "DURATION:PT1H",
+      with: """
+        DURATION:PT1H
+        RECURRENCE-ID;TZID=Pacific Standard Time:20261103T120000
+        RRULE:FREQ=WEEKLY;COUNT=3
+        """)
+  let (reader, scene, _, observing) = try await openInvitation(event)
+  defer { observing.cancel() }
+  #expect(reader.invitation?.fitsCalendar == false)
+  let calendar = InvitationCalendar(
+    ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
+  await Letters.$duringLocalRead.withValue({ Issue.record("The answers were read") }) {
+    await InvitationAddition { _ in }.refresh(reader, in: calendar, for: scene)
+  }
 }
 
 /// Another organizer can use the same UID. The answered message tells whose meeting it was.
