@@ -10,7 +10,7 @@ package enum UncarriedAddress: Error, Equatable {
 }
 
 /// Storage did not say whether the Outbox has the message. If it does, the message is sent on time.
-package struct UnconfirmedSend: Error {}
+package struct UnconfirmedSend: Error { let entry: OutboxEntry }
 
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
@@ -253,7 +253,7 @@ package struct UnconfirmedSend: Error {}
       repository.unacknowledged = true
       sendUnconfirmed?()
       guard let entries = try? await repository.read().document.entries else {
-        throw UnconfirmedSend()
+        throw UnconfirmedSend(entry: entry)
       }
       guard entries.contains(where: { entry.matches($0) }) else { throw error }
       return entry
@@ -305,6 +305,7 @@ package struct UnconfirmedSend: Error {}
     }
     guard let restored = attempted else { throw DraftFailure.stale }
     retryAt[entry.id] = nil
+    sendRefusals[entry.id] = nil
     repository.scheduleSync()
     if entry.messageId != nil { schedule(at: now()) }
     return restored
@@ -354,8 +355,11 @@ package struct UnconfirmedSend: Error {}
         reason = known
       }
       #if os(macOS)
-        // Before any window lists the Draft again. The Outbox can have an unconfirmed one instead.
-        if !(reason is UnconfirmedSend) { sendRefusals[draft.id] = (draft, reason) }
+        // Before any window lists the Draft again. One whose Send is unconfirmed is listed only if
+        // that Send was not saved.
+        sendRefusals[draft.id] = (
+          draft, reason is UnconfirmedSend ? DraftFailure.unavailable : reason
+        )
       #endif
       retryRefused?()
       return (draft, .failure(reason))
@@ -363,16 +367,12 @@ package struct UnconfirmedSend: Error {}
   }
 
   /// What became of a Send that storage did not confirm: nil if it was saved. The reason stays
-  /// unconfirmed while storage cannot be read, or has neither the message nor the same Draft.
-  package func unconfirmedSend(of draft: Draft) async -> (any Error)? {
-    guard let document = try? await repository.read().document else { return UnconfirmedSend() }
-    if document.drafts.contains(draft) {
-      #if os(macOS)
-        sendRefusals[draft.id] = (draft, DraftFailure.unavailable)
-      #endif
-      return DraftFailure.unavailable
-    }
-    return (try? document.hasDelivery(draft.id)) == true ? nil : UnconfirmedSend()
+  /// unconfirmed while storage cannot be read, or has neither this attempt nor its Draft. Another
+  /// window can have sent the same Draft meanwhile.
+  package func outcome(of send: UnconfirmedSend) async -> (any Error)? {
+    guard let document = try? await repository.read().document else { return send }
+    if document.drafts.contains(send.entry.draft) { return DraftFailure.unavailable }
+    return (try? document.entries.contains { send.entry.matches($0) }) == true ? nil : send
   }
 
   /// Delete. Removes a message that was not sent, or may not have been, and keeps no Draft.

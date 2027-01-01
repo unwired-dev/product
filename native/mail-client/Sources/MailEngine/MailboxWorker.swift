@@ -18,6 +18,13 @@ public actor MailboxWorker {
     var readerPreview: String?
     public var preview: String { readerPreview ?? message.preview }
 
+    /// Whether the message of a row without a revision is unread once the queued changes are made.
+    func unread(in state: InboxState) -> Bool? {
+      guard let imap, let folders = state.imap else { return current(in: state)?.unread }
+      return folders.cache(imap.folder)?.messages.first { $0.id == message.id }
+        .flatMap { folders.visible([$0]).first?.unread }
+    }
+
     func current(in state: InboxState) -> InboxMessage? {
       // A message moving to another connection has left every view of this one.
       if state.moving(message.id) { return nil }
@@ -1259,6 +1266,12 @@ public actor MailboxWorker {
         var pending = state.pending ?? []
         for (row, id) in zip(rows, queued) {
           guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
+          // A row without a revision can be older than this document, in which another window has
+          // set the read state. The change then counts only the messages that still need it.
+          guard
+            !together || ![.read, .unread].contains(change.kind) || row.searchRevision != nil
+              || row.unread(in: state) == row.message.unread
+          else { throw MailboxFailure.invalidated }
           guard
             !reported
               || (!message.isDraft && !(state.isGraph && message.isLegacySentDraft))
@@ -1573,18 +1586,31 @@ public actor MailboxWorker {
     state.imap?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id) ?? []
   }
 
-  /// The changes that a send attempts now. A stopped move to another connection waits for the person.
-  func attempted() -> Set<UUID> {
-    guard let published else { return [] }
-    return Set(
-      queued(published) + (published.transfers ?? []).filter { !$0.isBlocked }.map(\.id))
+  /// Whether a person settled this change, or does so now.
+  func settled(_ change: UUID) -> Bool {
+    guard recovered.contains(change), let published else { return false }
+    return !queued(published).contains(change)
+      || recovering.values.contains { $0.intent == change }
   }
 
-  /// Whether a person settled one of these changes, or does so now, and none of them still waits.
-  func settled(_ changes: Set<UUID>) -> Bool {
-    guard !recovered.isDisjoint(with: changes), let published else { return false }
-    let waiting = Set(queued(published) + (published.transfers ?? []).map(\.id))
-    return changes.intersection(waiting).subtracting(recovering.values.map(\.intent)).isEmpty
+  /// Why the queue stopped, and at which change.
+  struct Stop {
+    let failure: MailboxFailure
+    let change: UUID?
+  }
+
+  /// One turn of the queue, which ends before a person can settle the change it stopped at.
+  func attempt() async throws -> Stop? {
+    do {
+      try await drain(nil)
+      return nil
+    } catch MailboxFailure.deviceRevoked {
+      throw MailboxFailure.deviceRevoked
+    } catch {
+      return Stop(
+        failure: error as? MailboxFailure ?? .unavailable,
+        change: published.flatMap { queued($0).first })
+    }
   }
 
   /// Called by the connection after intake and on reconnect, including without a window.

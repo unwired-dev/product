@@ -334,10 +334,18 @@ actor ActionQueue {
 
   func drain(_ worker: MailboxWorker, recovery: (UUID, MailboxWorker.Recovery)? = nil) async throws
   {
+    try await line(of: worker).run { try await worker.drain(recovery) }
+  }
+
+  func attempt(_ worker: MailboxWorker) async throws -> MailboxWorker.Stop? {
+    try await line(of: worker).run { try await worker.attempt() }
+  }
+
+  private func line(of worker: MailboxWorker) -> WaitLine {
     let key = [worker.scope.account.id, worker.scope.connection.id.rawValue]
     let line = lines[key] ?? WaitLine()
     lines[key] = line
-    try await line.run { try await worker.drain(recovery) }
+    return line
   }
 }
 

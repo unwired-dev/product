@@ -1890,17 +1890,20 @@ extension SearchCoordinator {
   /// Sends what a change saved. It does not stop when a search replaces this window's list, so no
   /// failure is lost. A change that is not sent waits in its mailbox's queue for the next refresh.
   package func send(_ change: Outcome) async -> [MailboxScope: MailboxFailure] {
-    var failures = [MailboxScope: MailboxFailure](), attempted = [MailboxScope: Set<UUID>]()
-    for worker in change.saved { attempted[worker.scope] = await worker.attempted() }
+    var failures = [MailboxScope: MailboxFailure](), stops = [MailboxScope: UUID]()
     for worker in change.saved {
-      do { try await worker.reconnect() } catch MailboxFailure.deviceRevoked {
+      do {
+        let stop = try await ActionQueue.shared.attempt(worker)
+        failures[worker.scope] = stop?.failure
+        stops[worker.scope] = stop?.change
+      } catch MailboxFailure.deviceRevoked {
         _ = await revoke()
         return [:]
       } catch { failures[worker.scope] = error as? MailboxFailure ?? .unavailable }
     }
     // The person can settle a stopped change while slower mailboxes still answer.
-    for worker in change.saved where failures[worker.scope] != nil {
-      if await worker.settled(attempted[worker.scope] ?? []) { failures[worker.scope] = nil }
+    for worker in change.saved {
+      if let stop = stops[worker.scope], await worker.settled(stop) { failures[worker.scope] = nil }
     }
     return failures
   }

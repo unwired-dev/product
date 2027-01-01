@@ -292,7 +292,7 @@ import SwiftUI
           // The person may have moved on while Send checked the message.
           if folder == .outbox, selection == entry.id { selection = next.id }
         case .failure(let reason):
-          if let reason = await refusal(reason, of: draft) {
+          if let reason = await refusal(reason) {
             changed = false
             explain(reason, draft)
           }
@@ -349,8 +349,9 @@ import SwiftUI
   }
 
   /// Why Try Again did not send the Draft again, or nil if it did.
-  private func refusal(_ reason: any Error, of draft: Draft) async -> (any Error)? {
-    reason is UnconfirmedSend ? await outbox.unconfirmedSend(of: draft) : reason
+  private func refusal(_ reason: any Error) async -> (any Error)? {
+    guard let send = reason as? UnconfirmedSend else { return reason }
+    return await outbox.outcome(of: send)
   }
 
   private func explain(_ reason: any Error, _ draft: Draft) {
@@ -453,7 +454,7 @@ import SwiftUI
           case .retry:
             let (draft, next) = try await outbox.retry(
               entry, profile: profile, acknowledgingUnknown: uncertain)
-            if case .failure(let reason) = next, let reason = await refusal(reason, of: draft) {
+            if case .failure(let reason) = next, let reason = await refusal(reason) {
               if refused == nil { refused = (draft, reason) }
               continue
             }

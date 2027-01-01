@@ -1505,6 +1505,28 @@
       await other.close()
     }
 
+    // The Inbox's first page lists its rows without a revision. Another window marks one as read
+    // while the change is being saved.
+    @Test func markAsReadCountsOnlyWhatIsStillUnreadOnTheFirstPage() async throws {
+      let gmail = Gmail(count: 2), (other, worker, rows) = try await list(gmail)
+      let model = InboxModel(workers: [worker])
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.count == 2 && model.unread == 2 }
+      model.runSelecting(.selectAll)
+      await gmail.duringRead {
+        await #expect(throws: Never.self) {
+          _ = try await other.project(.inboxes)
+          try await other.select([rows[0].id])
+          _ = try await other.apply(.toggleRead)
+        }
+      }
+      model.changeSelection(.toggleRead)
+      try await waitUntil { !model.saving && model.unread == 0 && model.lastSelection != nil }
+      #expect(model.lastSelection?.count == 1 && !model.actionFailed)
+      await other.close()
+    }
+
     // A search has lost one picked message, so the change follows the saved copies. By then another
     // window has moved the other one to Spam, which the list does not show yet.
     @Test func deleteLeavesAMessageThatMovedToSpamMeanwhile() async throws {
@@ -1941,7 +1963,7 @@
     // Only the saved copy of a message can change, but a mail server's match has a Thread to pin.
     @Test(arguments: [false, true])
     func selectAllPicksTheMailServersMatchesToo(mixed: Bool) async throws {
-      let gmail = Gmail(count: 3), worker = await gmail.worker()
+      let gmail = Gmail(count: 3, account: UUID().uuidString), worker = await gmail.worker()
       await gmail.find(["2", "1"])
       try await worker.refresh()
       let inbox = try #require(
@@ -1953,7 +1975,8 @@
       defer { observing.cancel() }
       try await waitUntil { model.snapshot?.online.count == 2 }
       if mixed {
-        // Opening a match saves it.
+        // Opening a match saves it. It joins the saved mail once the search has read all bodies.
+        try await waitUntil { model.snapshot?.coverage.first?.searchPending == false }
         model.select(model.snapshot?.online.first?.id)
         try await waitUntil { model.snapshot?.rows.count == 1 && model.snapshot?.online.count == 1 }
       }
@@ -1989,7 +2012,8 @@
     // A search lists a saved message among the mail servers' matches once it has read its body.
     @Test(arguments: [MacInbox.Command.archive, .toggleRead])
     func aSavedMatchAmongTheServersTakesTheChange(command: MacInbox.Command) async throws {
-      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      // The held read takes a share of its account's reads, which other tests would wait for.
+      let gmail = Gmail(count: 2, account: UUID().uuidString), worker = await gmail.worker()
       try await worker.refresh()
       for (id, subject) in [("11", "Timetable"), ("12", "Newer")] {
         await gmail.deliver(id, from: "a@example.org", subject: subject)
@@ -2025,7 +2049,7 @@
           : snapshot.listedSaved.count == 2 && snapshot.unread == 0
       }
       guard command == .archive else { return }
-      #expect(inbox.allows(.undo))
+      try await waitUntil { inbox.allows(.undo) }
       inbox.run(.undo)
       try await waitUntil { model.snapshot?.listedSaved.count == 2 }
     }
@@ -2202,8 +2226,9 @@
       #expect(outgoing.drafts == window.refused && window.refused.count == (saved ? 0 : 1))
     }
 
-    // Another window edits the Draft before storage can say what became of the Send.
-    @Test func tryAgainOfSeveralDoesNotCountADraftThatChangedMeanwhile() async throws {
+    // Another window edits or sends the Draft before storage can say what became of the Send.
+    @Test(arguments: [false, true])
+    func tryAgainOfSeveralDoesNotCountADraftThatChangedMeanwhile(sent: Bool) async throws {
       let window = try await Window()
       defer { window.close() }
       try await window.send(["One", "Two"], .tooLarge)
@@ -2216,8 +2241,16 @@
         guard text.contains("\"waiting\"") else { return false }
         vault.interrupt = nil
         vault.beforeRead = {
-          vault.document = vault.document?.replacing("\"\(first)\"", with: "\"Edited\"")
-          vault.revision += 1
+          if sent {
+            let outbox = window.runtime.outbox
+            let drafts = try await outbox.repository.list(profile: "personal")
+            vault.time += 1
+            _ = try await outbox.admit(
+              try #require(drafts.first { $0.draft.subject == first }), profile: "personal")
+          } else {
+            vault.document = vault.document?.replacing("\"\(first)\"", with: "\"Edited\"")
+            vault.revision += 1
+          }
           throw DraftFailure.unavailable
         }
         return true
@@ -2226,27 +2259,60 @@
       try await waitUntil { !said.isEmpty }
       #expect(said == [outgoing.catalog.text("drafts.sendRefused.conflict")])
       #expect(window.announced == ["Sending 1 of 2 messages again"])
-      #expect(outgoing.entries.count == 1 && outgoing.drafts.map(\.subject) == ["Edited"])
+      #expect(outgoing.entries.count == (sent ? 2 : 1))
+      #expect(outgoing.drafts.map(\.subject) == (sent ? [] : ["Edited"]))
       #expect(window.refused.isEmpty)
     }
 
-    // Storage first does not say whether it saved them, and then still has both Drafts.
-    @Test func everyMessageWhoseSendWasNotSavedSaysWhy() async throws {
+    // Storage first does not say whether it saved them, and then still has both Drafts. It can take
+    // until the list is read again to say so.
+    @Test(arguments: [false, true])
+    func everyMessageWhoseSendWasNotSavedSaysWhy(late: Bool) async throws {
       let window = try await Window()
       defer { window.close() }
       try await window.send(["One", "Two"], .tooLarge)
       await window.show(.outbox)
       let outgoing = window.outgoing, vault = window.vault
+      var sends = 0
       vault.interrupt = { text in
         guard text.contains("\"waiting\"") else { return false }
-        vault.beforeRead = { throw DraftFailure.unavailable }
+        sends += 1
+        vault.beforeRead = { [sends] in
+          if late, sends == 2 { vault.beforeRead = { throw DraftFailure.unavailable } }
+          throw DraftFailure.unavailable
+        }
         return true
       }
       window.pickAll(.sendAgain)
-      try await waitUntil { window.refused.count == 1 }
+      try await waitUntil { window.refused.count == 1 && outgoing.drafts.count == 2 }
+      #expect(sends == 2 && vault.beforeRead == nil)
       let other = try #require(outgoing.drafts.first { $0 != window.refused[0] })
       outgoing.open(other)
       #expect(window.refused.last == other && window.opened.isEmpty)
+    }
+
+    // The Outbox proves to have it, so its Draft was not refused.
+    @Test func anUnconfirmedSendThatWasSavedLeavesAnOrdinaryDraft() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault, outbox = window.runtime.outbox
+      vault.lostWrite = true
+      vault.interrupt = { text in
+        guard text.contains("\"waiting\"") else { return false }
+        vault.interrupt = nil
+        vault.beforeRead = { throw DraftFailure.unavailable }
+        return true
+      }
+      let failed = try #require(outgoing.entries.first)
+      let retried = try await outbox.retry(failed, profile: "personal")
+      #expect(throws: UnconfirmedSend.self) { try retried.entry.get() }
+      let sent = try #require(try await outbox.list(profile: "personal").first)
+      let draft = try await outbox.undo(sent, profile: "personal")
+      #expect(draft == retried.draft)
+      outgoing.open(draft)
+      #expect(window.refused.isEmpty && window.opened == [draft])
     }
 
     // Only one of them can open in the composer.

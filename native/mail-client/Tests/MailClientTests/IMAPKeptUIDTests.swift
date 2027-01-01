@@ -190,6 +190,8 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
         "uidValidity": 7, "uidNext": next, "messages": open.count + unlisted,
       ])
     case .mark: return try json([:])
+    // It has no record of a move that was lost.
+    case .receipt: return try json([:])
     case .newest(let count, let total):
       // As the vault does.
       guard (1...200).contains(count), total > 0 else { throw MailboxFailure.unavailable }
@@ -252,6 +254,39 @@ extension MailboxWorker {
     try await saved(view, in: inbox, query: nil, pins: [], pages: pages).rows
       .compactMap(\.source.imap?.uid).sorted()
   }
+}
+
+// The IMAP server stops the first of two moves, and Gmail answers last. The person discards that move
+// meanwhile, and the second one is still being sent.
+@Test(.hangLimit) private func aDiscardedMoveIsNotReportedForTheOneBehindIt() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": []])
+  let gmail = Gmail(count: 1, account: server.scope.account.id)
+  let imap = MailboxWorker(mailbox: server, profile: "personal"), write = Gate(), move = Gate()
+  defer {
+    write.open()
+    move.open()
+  }
+  let workers = [imap, await gmail.worker()]
+  for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+  let list = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: workers)
+  await gmail.duringWrite { try? await write.hold() }
+  var archived = try await list.apply(.archive, to: try await list.project(.inboxes).rows) { _ in }
+  archived.saved.sort { first, _ in first === imap }
+  let queued = await imap.published?.imap?.pending?.map(\.message.uid) ?? []
+  try #require(queued.count == 2)
+  await server.loseMove(of: queued[0])
+  await server.hold(move, moving: queued[1])
+  let sent = Task { [archived] in await list.send(archived) }
+  await write.entered()
+  let stopped = try #require(await imap.savedCoverage().changes.first)
+  let discarding = Task { try await imap.recover(stopped.token, .discard) }
+  await move.entered()
+  write.open()
+  #expect(await sent.value.isEmpty)
+  move.open()
+  try await discarding.value
+  await list.close()
 }
 
 @Test(arguments: [MailboxSelection.Role.archive, .spam, .trash], [true, false])
