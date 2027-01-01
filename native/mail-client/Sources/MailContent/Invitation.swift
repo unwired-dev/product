@@ -130,15 +130,25 @@ public struct Invitation: Hashable, Sendable {
 
   /// Whether it is a guest's response, such as the copy in Sent of one sent here.
   package static func isReply(_ calendar: String) -> Bool {
-    calendar.contains(#/(?im)^METHOD:REPLY\s*$/#)
+    let lines = unfold(calendar).split(separator: "\n").map {
+      $0.trimmingCharacters(in: .whitespaces).uppercased()
+    }
+    let methods = lines.filter { $0.hasPrefix("METHOD:") || $0.hasPrefix("METHOD;") }
+    // The calendar's own fields come before its first event.
+    let fields = lines.dropFirst().prefix { !$0.hasPrefix("BEGIN:") }
+    return methods == ["METHOD:REPLY"] && lines.first == "BEGIN:VCALENDAR"
+      && fields.contains("METHOD:REPLY")
+  }
+
+  private static func unfold(_ calendar: String) -> String {
+    calendar.replacing("\r\n", with: "\n").replacing(#/\n[ \t]/#, with: "")
   }
 
   package init(_ calendar: String) throws {
     guard calendar.utf8.count <= 256 * 1024, !calendar.contains("\u{fffd}") else {
       throw MIMEFailure.limit
     }
-    let unfolded = calendar.replacing("\r\n", with: "\n").replacing(
-      #/\n[ \t]/#, with: "")
+    let unfolded = Self.unfold(calendar)
     var stack = [String](), fields = [String: [Line]](), method: String?
     var opened = false, event = false, version = false
     for raw in unfolded.split(separator: "\n") {

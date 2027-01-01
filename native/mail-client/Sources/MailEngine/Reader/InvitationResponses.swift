@@ -271,7 +271,7 @@ extension OutboxProcessor {
       if let confirmed = history.first(where: {
         $0.matches(event, in: context.row.message.id) && $0.sequence == event.sequence
           && $0.sent && $0.choice == choice
-      }) {
+      }), await answers(confirmed, event, in: context) {
         try await reader.requireCurrent()
         _ = try await repository.update { document in
           guard try self.sender(for: context).epoch == failed.epoch else {

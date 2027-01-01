@@ -1082,6 +1082,9 @@ func aFailedUndoReportsOnlyWhatStorageSays(_ cause: UnseenUndo, inOutbox: Bool) 
   try await waitUntil { refused > 1 }
   #expect(response.status == .sent(found))
   #expect(shown != nil && response.notice(reader: reader, in: scene) == shown)
+  // A card that could not read the provider yet names no time either.
+  let opened = InvitationResponse(status: .sent(found))
+  #expect(opened.notice(reader: reader, in: scene) == shown)
 }
 
 // The window where the person acts says how that ends. A card in another window follows in silence.
@@ -2140,6 +2143,14 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
     .accepted, from: "from@example.org", at: Date(timeIntervalSince1970: 0))
   let sent = try await Letters(calendar: reply).open()
   #expect(sent.invitation == nil && !sent.unreadableInvitation)
+  for damaged in [
+    "METHOD:REQUEST\r\nMETHOD:REPLY", "METHOD:REP\r\n LY\r\nMETHOD:REPLY", "VERSION:2.0",
+  ] {
+    #expect(
+      !Invitation.isReply(
+        "BEGIN:VCALENDAR\r\n\(damaged)\r\nBEGIN:VEVENT\r\nMETHOD:REPLY\r\nEND:VEVENT\r\nEND:VCALENDAR"
+      ))
+  }
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
 }
 
@@ -2713,6 +2724,39 @@ func anotherOrganizersMeetingLeavesAResponseInTheOutbox(newerAfterRefusal: Bool)
   }
   #expect(second.draft.to.first?.address == "sam@example.org")
   #expect(try await outbox.list(profile: "personal") == [first, second])
+  await worker.close(inbox)
+}
+
+// A saved record names no organizer, so only the message that it answered proves whose it is.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(own: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: reader)
+  vault.answer = .response(.init(status: 400, body: ""))
+  vault.time += 10_000
+  let refused = try #require(try await vault.run())
+  #expect(refused.state == .failed)
+  let event = try #require(reader.invitation)
+  let sent = event.answer(.accepted, in: own ? row.message.id : "another message")
+    .confirmed(1_000, accepted: true)
+  _ = try await vault.server.saveResponse(sent, replacing: nil, revision: sent)
+  // The other message has the same UID from another organizer.
+  if !own { await vault.server.reviseInvitation(organizer: "sam@example.org") }
+  let status = try await outbox.respond(.accepted, to: reader)
+  let held = try await outbox.list(profile: "personal")
+  if own {
+    #expect(status == .sent(sent) && held.isEmpty)
+  } else {
+    #expect(held.map(\.state) == [.waiting] && status == held.first.map { .pending($0) })
+  }
   await worker.close(inbox)
 }
 

@@ -391,7 +391,7 @@ extension InboxConnection {
   ) async throws -> InvitationStatus {
     if let outbox = host.outbox {
       // A failed read keeps the provider of the status that the card still shows.
-      provider = outbox.deliveryProvider(reader) ?? provider
+      defer { provider = outbox.deliveryProvider(reader) ?? provider }
       return try await outbox.invitationStatus(reader)
     }
     // The local transcript can read invitations but never submit or queue a reply.
@@ -618,14 +618,16 @@ extension InboxConnection {
       return .init(
         "info.circle", .quiet, text("older"), text("olderDetail"))
     case .sent(let answer):
-      let time = (imap ? answer.acceptedAt : answer.at).map {
+      // Only a server that answers each response at once has no other time in its record.
+      let timed = self.provider == .gmail || self.provider == .microsoft
+      let time = (timed ? answer.at : answer.acceptedAt).map {
         catalog.clock(Date(timeIntervalSince1970: $0 / 1000))
       }
       let detail =
-        switch (imap, time) {
-        case (true, nil): text("sentDetailUntimed_imap", server)
-        case (true, let time?): text("sentDetail_imap", server.merging(["time": time]) { $1 })
-        case (false, _):
+        switch (timed, time) {
+        case (false, nil): text("sentDetailUntimed_imap", server)
+        case (false, let time?): text("sentDetail_imap", server.merging(["time": time]) { $1 })
+        case (true, _):
           text(
             "sentDetail", ["provider": provider, "name": summary.organizer, "time": time ?? ""])
         }
