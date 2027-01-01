@@ -631,7 +631,10 @@ public actor SearchCoordinator {
     var saved = [MailboxWorker]()
   }
 
-  private func plan(_ action: Action) -> (GmailAction, [MailboxProjection.Row])? {
+  private func plan(_ action: Action, in saved: MailboxProjection? = nil) -> (
+    GmailAction, [MailboxProjection.Row]
+  )? {
+    let current = saved ?? current
     guard !changing, !closed, !selection.isEmpty else { return nil }
     var selected = (current.rows + current.held).filter { selection.contains($0.id) }
     guard selected.count == selection.count else { return nil }
@@ -855,11 +858,22 @@ public actor SearchCoordinator {
     var left: [MailboxProjection.Row]
     /// What to change instead of the listed rows, in a mailbox whose list has lost one of them.
     var copies = [MailboxProjection.ID: MailboxProjection.Row]()
+    /// What the mailboxes of those copies offer.
+    var coverage = [MailboxProjection.Coverage]()
     var total = Outcome()
     var change: UUID?
     var receipts = [MailboxScope: WindowUndo.Receipt]()
     /// Why messages that are no longer in `left` were not changed. Asking again changes nothing here.
     var missed = [MailboxScope: MailboxFailure]()
+
+    /// The list as saved. A copy can be newer than its row and no longer offer the change.
+    func saved(_ list: MailboxProjection) -> MailboxProjection {
+      var list = list
+      list.rows = list.rows.map { copies[$0.id] ?? $0 }
+      list.held = list.held.map { copies[$0.id] ?? $0 }
+      list.coverage = list.coverage.map { old in coverage.first { $0.scope == old.scope } ?? old }
+      return list
+    }
 
     mutating func fail(_ failure: MailboxFailure?) {
       for row in left { total.failures[row.id.thread.scope] = failure }
@@ -944,6 +958,7 @@ public actor SearchCoordinator {
         let ready = try parts.filter {
           try select(Set($0.value))
           return plan(batch.action) != nil
+            && plan(batch.action, in: batch.saved(current)) != nil
         }
         try select(Set(ready.values.joined()))
         guard let (kind, selected) = plan(batch.action) else { throw MailboxFailure.invalidated }
@@ -979,6 +994,7 @@ public actor SearchCoordinator {
   /// rows of one revision only, so its other messages follow their saved copies too.
   private func holdUnlisted(_ batch: inout Batch) async throws {
     batch.copies = [:]
+    batch.coverage = []
     // The mailboxes read, each with what kept it from answering.
     var read = [MailboxScope: MailboxFailure?]()
     // The list can change during each read, so what it has lost is asked again.
@@ -1009,6 +1025,7 @@ public actor SearchCoordinator {
       for asked in rows { batch.copies[asked.id] = saved?.row(asked.id) }
       // A mailbox or page that could not be read says nothing about its messages.
       let status = saved?.coverage.first
+      if let status { batch.coverage.append(status) }
       let unreadable = status?.failedFolders.isEmpty == false ? MailboxFailure.unavailable : nil
       read.updateValue(saved == nil ? failure : status?.failure ?? unreadable, forKey: scope)
     }

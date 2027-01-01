@@ -1295,6 +1295,14 @@ public actor MailboxWorker {
       }
       return reads.isEmpty ? unclaimed : .claimed
     } catch {
+      // The claim can be saved without its reply, also under what others have saved since.
+      if let (base, state) = try await readable(),
+        (state.pending ?? []).contains(where: { $0.claims?.contains(token) == true })
+          || (state.imap?.pending ?? []).contains(where: { $0.claims?.contains(token) == true })
+      {
+        publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
+        return .claimed
+      }
       for id in asked { claimedReads[id]?[token] = nil }
       throw error
     }
@@ -1728,7 +1736,7 @@ public actor MailboxWorker {
               current.pending?.insert(
                 Pending(
                   id: repeated, owner: owner, message: head.message, action: head.action,
-                  attempts: head.attempts, retryFrom: head.retryFrom), at: 0)
+                  attempts: head.attempts, retryFrom: head.retryFrom, claims: claims), at: 0)
             } else {
               // It has used all its attempts, and Discard may be waiting for it. Report it instead.
               refusal = true
@@ -3113,7 +3121,7 @@ extension MailboxWorker {
         current.pending?.insert(
           .init(
             id: repeated.uuidString, action: head.action, message: head.message, attempts: 0,
-            owner: owner), at: 0)
+            claims: claims, owner: owner), at: 0)
       }
     }
     if let settling, settling.departed, !settling.absent, let destination = head.action.destination

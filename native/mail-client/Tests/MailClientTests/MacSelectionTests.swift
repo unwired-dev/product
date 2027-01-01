@@ -1421,6 +1421,60 @@
       await other.close()
     }
 
+    // The reply to the first window's claim is lost, and the second one claims the read before the
+    // mailbox looks for the first claim.
+    @Test func aClaimFoundUnderAnotherOneHearsOfTheRefusal() async throws {
+      let gmail = Gmail(count: 2), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex([0, 0])
+      _ = try await list.readOpened(rows[0].id)
+      let shown = try await list.project(.inboxes)
+      let inbox = try await worker.open(profile: "personal")
+      await gmail.duringCommit {
+        await gmail.loseCommitReply()
+        await gmail.duringRead {
+          let claim = try? await worker.claimRead(rows[0].message.id, in: inbox) {
+            reports.withLock { $0[1] += 1 }
+          }
+          #expect(claim == .claimed)
+        }
+      }
+      let outcome = try await list.apply(.toggleRead, to: shown.rows, reads: shown.reads) { _ in
+        reports.withLock { $0[0] += 1 }
+      }
+      #expect(outcome.failures.isEmpty)
+      await gmail.duringWrite {
+        await gmail.failWrite(GmailReply(status: 400, body: ""))
+        await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+      }
+      _ = await list.send(outcome)
+      #expect(reports.withLock { $0 } == [1, 1])
+      await worker.close(inbox)
+      await list.close()
+    }
+
+    // A search has lost one picked message, so the change follows the saved copies. By then another
+    // window has moved the other one to Spam, which the list does not show yet.
+    @Test func deleteLeavesAMessageThatMovedToSpamMeanwhile() async throws {
+      let gmail = Gmail(count: 2), (list, worker, _) = try await list(gmail)
+      let pins = Set(try await list.project(.inboxes).rows.map(\.pin))
+      let rows = try await list.project(.pins, query: "is:unread", pins: pins).rows
+      _ = try await list.readOpened(rows[0].id)
+      #expect(try await list.project(.pins, query: "is:unread", pins: pins).rows.count == 1)
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      _ = try await other.project(.inboxes)
+      try await other.select([rows[1].id])
+      _ = try await other.apply(.spam)
+      let outcome = try await list.apply(.trash, to: rows) { _ in }
+      #expect(outcome.changed == 0 && outcome.failures == [worker.scope: .invalidated])
+      _ = await other.send(outcome)
+      try await worker.reconnect()
+      let labels = await gmail.state(rows[1].message.id)
+      #expect(labels.contains("SPAM") && !labels.contains("TRASH"))
+      await list.close()
+      await other.close()
+    }
+
     // Gmail refuses the automatic read, and then the person's own, before the reply to the save that
     // made it theirs.
     @Test func aReadRefusedBeforeTheReplyToItsClaimIsReported() async throws {
