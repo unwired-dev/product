@@ -328,9 +328,11 @@ public actor MailboxWorker {
     var excluded: (id: UUID, discarded: Bool)?
     var change: UUID? { rejection ?? excluded?.id }
   }
-  // The endings whose commit has no reply yet, by the change that each ends. `base` is the revision
-  // that the commit replaces with `document`.
-  private var unanswered = [UUID: (base: Int, document: String, ending: Ending)]()
+  // The endings whose commit has no reply yet, by the change that each ends. The commit `save`
+  // replaces the revision `base` with `document`.
+  private var unanswered = [UUID: (save: UUID, base: Int, document: String, ending: Ending)]()
+  // The commits that storage has not answered, each with the revision that it replaces.
+  private var saving = [UUID: Int]()
 
   private func end(_ ending: Ending) {
     if let rejection = ending.rejection {
@@ -352,10 +354,15 @@ public actor MailboxWorker {
       (state.pending ?? []).map(\.id) + (state.transfers ?? []).map(\.id)
         + (state.imap?.pending ?? []).compactMap { UUID(uuidString: $0.id) })
     for (change, commit) in settled {
+      let saved: Bool
+      if revision == commit.base + 1 {
+        saved = document.document == commit.document
+      } else {
+        // Undo can have withdrawn the change from the same revision instead. Its reply tells.
+        if saving.contains(where: { $0 != commit.save && $1 == commit.base }) { continue }
+        saved = !queued.contains(change)
+      }
       unanswered[change] = nil
-      let saved =
-        revision == commit.base + 1
-        ? document.document == commit.document : !queued.contains(change)
       if saved { end(commit.ending) }
     }
   }
@@ -883,11 +890,16 @@ public actor MailboxWorker {
     folderState?.transfers = state.transfers
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let ending = Ending(rejection: rejection, absent: absent, excluded: excluded)
+    let save = UUID()
+    saving[save] = base.revision.number
     // Another read can find the save before its reply arrives.
-    if let change = ending.change { unanswered[change] = (base.revision.number, text, ending) }
+    if let change = ending.change {
+      unanswered[change] = (save, base.revision.number, text, ending)
+    }
     let revision: MailboxRevision
     var cacheOnly = false
     do {
+      defer { saving[save] = nil }
       if let files {
         guard let store = mailbox as? any GmailHistoryStore,
           let names = state.historyNames
@@ -910,7 +922,8 @@ public actor MailboxWorker {
         (revision, cacheOnly) = (saved.revision, saved.cacheOnly)
       } else {
         // Windows show the change as queued until they hear that it was saved after all.
-        if ending.change != nil, let (saved, state) = read {
+        if let change = ending.change, let (saved, state) = read {
+          if saved.revision.number == base.revision.number { unanswered[change] = nil }
           publish(state, revision: saved.revision, cacheOnly: saved.cacheOnly)
         }
         throw error
@@ -1277,9 +1290,13 @@ public actor MailboxWorker {
       shown.map { refusedReads[message]?.contains($0) == true } == true ? .refused : .none
     }
     guard var published, !claim(&published).isEmpty else { return unclaimed }
-    // The commit that settles the read sees the claim, or this one finds the read gone.
-    let reads = try await update(claim)
-    for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
+    // The commit that settles the read sees the claim, or this one finds the read gone. That can be
+    // before the reply to this one, so who hears of a refusal is known first.
+    let reads = try await update { state in
+      let ids = claim(&state)
+      for id in ids { claimedReads[id] = .init(subscription: inbox.id, report: report) }
+      return ids
+    }
     return reads.isEmpty ? unclaimed : .claimed
   }
 

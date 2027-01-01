@@ -175,6 +175,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     losesCommitReply = true
     self.unreadable = unreadable
   }
+  private var rejectCommit = false
+  func failCommit() { rejectCommit = true }
   private var cacheOnly = false
   func useCache(_ value: Bool) { cacheOnly = value }
   // Runs once, when a read already holds its document.
@@ -201,6 +203,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       throw .conflict
     }
     guard expectedRevision == saved().revision else { throw .conflict }
+    if rejectCommit {
+      rejectCommit = false
+      throw .unavailable
+    }
     revision += 1
     self.document = document
     if losesCommitReply {

@@ -1233,6 +1233,85 @@
       await list.close()
     }
 
+    // Storage fails to save the refusal. Undo then withdraws the change, and something else saves
+    // before the reply to that.
+    @Test func aWithdrawnChangeIsNotReportedAsRefused() async throws {
+      let gmail = Gmail(count: 2), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex(0)
+      await gmail.change([rows[0].message.id], to: nil, event: "messagesDeleted")
+      let outcome = try await list.apply(.spam, to: Array(rows.prefix(1))) { _ in
+        reports.withLock { $0 += 1 }
+      }
+      await gmail.duringCommit {
+        await gmail.duringCommit {
+          await gmail.failCommit()
+          await gmail.failReads(true)
+        }
+      }
+      #expect(await list.send(outcome) == [gmail.scope: .unavailable])
+      await gmail.failReads(false)
+      await gmail.beforeCommitReply {
+        await gmail.saveElsewhere()
+        _ = await worker.savedInbox()
+      }
+      #expect(try await list.undo().changed == 1)
+      #expect(await worker.savedCoverage().pending == 0 && reports.withLock { $0 } == 0)
+      await list.close()
+    }
+
+    // Storage fails to save the refusal. Another process then sends the change, which goes through.
+    @Test func aChangeThatAnotherProcessSendsIsNotReportedAsRefused() async throws {
+      let store = IMAPFixture(account: UUID().uuidString), reports = Mutex(0)
+      let workers = (0..<2).map { _ in MailboxWorker(mailbox: store, profile: "personal") }
+      try await workers[0].refresh(allowBackfill: { false })
+      let list = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [workers[0]])
+      let rows = try await list.project(.inboxes).rows
+      let outcome = try await list.apply(.toggleRead, to: rows) { _ in
+        reports.withLock { $0 += 1 }
+      }
+      await store.beforeRequest { [store] in
+        guard case .mark = $0 else { return }
+        await store.failCommit()
+        throw IMAPFailure.rejected
+      }
+      #expect(await list.send(outcome) == [store.scope: .unavailable])
+      await store.beforeRequest { _ in }
+      let inbox = try await workers[1].open(profile: "personal")
+      try await workers[1].reconnect()
+      var snapshots = inbox.snapshots.makeAsyncIterator()
+      let row = try #require(await snapshots.next()?.rows.first)
+      try await workers[1].organize(.unread, row, in: inbox)
+      _ = await workers[0].savedInbox()
+      #expect(reports.withLock { $0 } == 0)
+      await workers[1].close(inbox)
+      await list.close()
+    }
+
+    // Gmail refuses the automatic read, and then the person's own, before the reply to the save that
+    // made it theirs.
+    @Test func aReadRefusedBeforeTheReplyToItsClaimIsReported() async throws {
+      let gmail = Gmail(count: 2), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex(0)
+      _ = try await list.readOpened(rows[0].id)
+      let shown = try await list.project(.inboxes)
+      await gmail.beforeCommitReply {
+        await gmail.duringWrite {
+          await gmail.failWrite(GmailReply(status: 400, body: ""))
+          await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+        }
+        try? await worker.reconnect()
+      }
+      let outcome = try await list.apply(.toggleRead, to: shown.rows, reads: shown.reads) { _ in
+        reports.withLock { $0 += 1 }
+      }
+      _ = await list.send(outcome)
+      #expect(reports.withLock { $0 } == 1)
+      #expect(await gmail.state(rows[0].message.id).contains("UNREAD"))
+      #expect(await !gmail.state(rows[1].message.id).contains("UNREAD"))
+      await list.close()
+    }
+
     // The device goes offline while the reply to a save is on its way.
     @Test func aSaveFoundOfflineLeavesTheMailboxOffline() async throws {
       let gmail = Gmail(count: 1), worker = await gmail.worker()
