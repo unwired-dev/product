@@ -1918,8 +1918,7 @@ public actor MailboxWorker {
   /// before the copy is made. A move that never ends stops counting after a month.
   func expectImport(_ id: UUID, of message: InboxMessage) async throws {
     guard rules != nil else { return }
-    let until = Date(timeIntervalSince1970: Double(now()) / 1000).addingTimeInterval(30 * 86_400)
-      .ISO8601Format(.init(includingFractionalSeconds: true))
+    let until = date(after: 30 * 86_400)
     let key = RuleRun.Import.key(message)
     try await update { state in
       var run = state.ruleRun ?? RuleRun()
@@ -1930,10 +1929,22 @@ public actor MailboxWorker {
     }
   }
 
-  func forgetImport(_ id: UUID) async throws {
+  /// The move ended without a known copy. One can still have landed, and the next refresh then lists
+  /// it, so the message counts as moved here until that refresh.
+  func endImport(_ id: UUID) async throws {
     guard try await readable()?.1.ruleRun?.imports.contains(where: { $0.id == id }) == true
     else { return }
-    try await update { $0.ruleRun?.imports.removeAll { $0.id == id } }
+    let now = date(after: 0)
+    try await update { state in
+      for i in (state.ruleRun?.imports ?? []).indices where state.ruleRun?.imports[i].id == id {
+        state.ruleRun?.imports[i].until = now
+      }
+    }
+  }
+
+  private func date(after seconds: TimeInterval) -> String {
+    Date(timeIntervalSince1970: Double(now()) / 1000).addingTimeInterval(seconds)
+      .ISO8601Format(.init(includingFractionalSeconds: true))
   }
 
   func settleImport(

@@ -17,7 +17,8 @@ struct RuleRun: Codable, Equatable {
   /// knows its ID, and a rule that moved it would hide it from the move, which then makes another.
   struct Import: Codable, Equatable {
     let id: UUID
-    let key, until: String
+    let key: String
+    var until: String
 
     static func key(_ message: InboxMessage) -> String {
       message.address.lowercased() + " "
@@ -94,7 +95,9 @@ extension InboxState {
     let (imported, received) = arrivals.reduce(into: ([InboxMessage](), [InboxMessage]())) {
       if imports.contains(RuleRun.Import.key($1)) { $0.0.append($1) } else { $0.1.append($1) }
     }
-    run.handle(imported.map(ruleKey))
+    // What the person is moving into the Inbox is not new either.
+    let restored = (pending ?? []).filter { $0.rule == nil && $0.action.add.contains("INBOX") }
+    run.handle(imported.map(ruleKey) + restored.map(\.message.id))
     let new = received.filter { $0.receivedAt >= cutoff && $0.draft != true }
       .map { RuleRun.Arrival(message: $0, original: inboxMessage($0.id)) }
     guard let rules else {

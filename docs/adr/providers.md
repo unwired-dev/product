@@ -74,8 +74,10 @@ transaction.
   server's `APPENDUID` names it. A Mail Rule on another device can take a copy
   out of the Inbox before its lost reply is reconciled. If the Inbox lacks the
   copy but another folder, other than Sent, Drafts and All Mail, holds the
-  `Message-ID`, the move stops as user-action-required. A copy the destination already held, such as
-  the same message delivered to both accounts, is never mistaken for it.
+  `Message-ID`, or the server did not list every folder, the move stops as
+  user-action-required. A rule moves no mail to those three. A copy the
+  destination already held, such as the same message delivered to both accounts,
+  is never mistaken for it.
   The other destinations follow the same rule
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
   - **Gmail** imports the bytes with `messages.import`, which the existing
@@ -93,8 +95,9 @@ transaction.
     import the action records the IDs of the folder's messages with the same
     `Message-ID`. A copy counts as this move's only when the import's reply
     names it, or it is the one such message in the folder that the record
-    does not name. A move to the Inbox records and searches every folder,
+    does not name. For a move to the Inbox the record covers every folder,
     because a Mail Rule on another device can take the copy out of the Inbox.
+    A new one in another folder stops the move as user-action-required.
 - **Failure and partial copies.** An interrupted or ambiguous attempt
   reconciles before it retries: if the destination holds this move's copy, it
   is not appended again and the source is trashed once. A changed

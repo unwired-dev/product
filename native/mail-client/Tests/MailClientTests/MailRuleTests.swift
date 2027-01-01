@@ -222,6 +222,45 @@ private final class Rules: Sendable {
   #expect(marks.withLock { $0 } == [true, true, false])
 }
 
+// A move that searches for its copy leaves Sent out, so no rule may file mail there.
+@Test func imapRuleLeavesMailWhenItsFolderBecomesSent() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markFiled(as: "\\HasNoChildren")
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  let (base, saved) = try await worker.read()
+  var state = saved
+  let message = try #require(state.messages.first)
+  let left = state.run(
+    [rule("Status", from: "pat@example.org", .move(to: "Filed"))], on: [message],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  #expect(left.isEmpty)
+  _ = try await store.commit(
+    document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
+  await store.markFiled(as: "\\Sent")
+  try await worker.reconnect()
+  #expect(await store.moved.isEmpty)
+}
+
+// The person's own move into the Inbox is queued while the provider already lists the message there.
+@Test func aRuleLeavesMailThatIsBeingMovedIntoTheInbox() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  var state = try await worker.read().1
+  let message = try #require(state.messages.first)
+  let owner = MailboxOwner(gmail.scope, profile: "personal")
+  let restore = Pending(
+    id: UUID(), owner: owner, message: message,
+    action: .init(kind: .restore, add: ["INBOX"], remove: ["SPAM"]))
+  state.pending = [restore]
+  let new = state.run(
+    [rule("All", from: "@", .archive)], on: [message], owner: owner, roles: [], choices: [:])
+  #expect(new.map(\.id) == [message.id])
+  #expect(state.pending?.map(\.id) == [restore.id])
+}
+
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.
 @Test func aLateRuleLeavesMailThatWasFiled() async throws {
   let gmail = Gmail(count: 1)
@@ -329,8 +368,8 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     defer { Task { await store.close() } }
     var itinerary = rule("Itinerary", .read)
     itinerary.conditions = [.init(field: .subject, value: "Itinerary")]
-    let rules = Rules([itinerary])
-    let worker = rules.worker(store)
+    let worker = Rules([itinerary]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     try await store.command("move")

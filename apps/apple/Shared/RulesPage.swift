@@ -279,7 +279,9 @@
       return rule
     }
 
-    var valid: Bool { edited.valid }
+    var valid: Bool {
+      edited.valid && (chosen.isEmpty || actions.allSatisfy { offers($0.value.kind) })
+    }
 
     private var chosen: [RuleSettings.Mailbox] {
       mailboxes.filter { mailbox == nil || $0.id == mailbox }
@@ -294,13 +296,15 @@
 
     /// What the mailboxes can do, with the action's own kind.
     func kinds(for action: MailRule.Action) -> [MailRule.Action.Kind] {
-      MailRule.Action.Kind.allCases.filter { kind in
-        switch kind {
-        case action.kind, .read: true
-        case .move: chosen.contains { !$0.folders.isEmpty }
-        case .label: chosen.contains { !$0.labels.isEmpty }
-        case .archive: chosen.contains(where: \.archives)
-        }
+      MailRule.Action.Kind.allCases.filter { $0 == action.kind || offers($0) }
+    }
+
+    private func offers(_ kind: MailRule.Action.Kind) -> Bool {
+      switch kind {
+      case .read: true
+      case .move: chosen.contains { !$0.folders.isEmpty }
+      case .label: chosen.contains { !$0.labels.isEmpty }
+      case .archive: chosen.contains(where: \.archives)
       }
     }
 
@@ -310,17 +314,17 @@
         if let mailbox = await RuleSettings.Mailbox(connection) { found.append(mailbox) }
       }
       mailboxes = found
-      if isNew { adapt() }
+      if isNew, !offers(.move), actions.map(\.value) == [.move(to: "")] {
+        actions[0].value = .read
+      }
     }
 
-    /// Replaces what the chosen mailboxes cannot do. An action whose folder or label they lack waits
-    /// for another name.
+    /// An action whose folder or label the chosen mailboxes lack waits for another name. One that
+    /// they cannot do stays until the person replaces it.
     private func adapt() {
       for index in actions.indices {
         let action = actions[index].value
-        if !kinds(for: .read).contains(action.kind) {
-          actions[index].value = .read
-        } else if !chosen.contains(where: {
+        if !chosen.contains(where: {
           (action.kind == .label ? $0.labels : $0.folders).contains(action.name)
         }) {
           actions[index].value = .init(action.kind)
@@ -534,7 +538,7 @@
         Button(catalog.text(remove), systemImage: "minus", action: removing).disabled(only)
           .accessibilityValue(clause)
         Button(catalog.text(add), systemImage: "plus", action: adding)
-      }.buttonStyle(StepperButton(size: 28 * scale, colors: colors))
+      }.buttonStyle(StepperButton(size: 26 * scale, colors: colors))
     }
 
     private func field(_ label: String, text: Binding<String>, _ field: Field) -> some View {
@@ -622,6 +626,8 @@
         .opacity(configuration.isPressed ? 0.6 : 1)
         #if os(iOS)
           .touchTarget(width: size, height: size)
+        #else
+          .contentShape(.circle.inset(by: -1))
         #endif
     }
   }
