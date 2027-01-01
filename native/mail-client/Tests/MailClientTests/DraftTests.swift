@@ -768,6 +768,42 @@ func textFollowsTheSenderThatAnotherWindowSaved(also: OtherWindowsEdit, profile:
   #expect(drafts.count == (also == .sender ? 1 : 2) && drafts.contains { $0.subject == "Unsaved" })
 }
 
+// One window discards a Draft while another has unsaved text, then a mailbox change closes that one.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func textOutlivesADiscardInAnotherWindow(synced: Bool, refused: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await repository.create(saved, profile: "personal")
+  if synced { try await repository.synchronize() }
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Unsaved"
+  try first.edit(edit)
+  try await first.checkpoint()
+  try await second.close(discard: true)
+  if synced { try await repository.synchronize() }
+  let next = DraftRepository(vault, automaticSync: false)
+  if refused { vault.journalFailures = [DraftFailure.unavailable] }
+  next.adopt([try #require(first.retire(edit))], replacing: repository)
+  #expect(try await next.recovered(profile: "personal") == [edit])
+  #expect(await next.finishAdopting())
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == [edit])
+  // More typing keeps it recoverable after a crash.
+  let restored = try await relaunched.open(id: saved.id, profile: "personal", restoring: true)
+  edit.subject = "More"
+  try restored.edit(edit)
+  try await restored.checkpoint()
+  let crashed = DraftRepository(vault, automaticSync: false)
+  #expect(try await crashed.recovered(profile: "personal") == [edit])
+  _ = try await restored.save()
+  #expect(try await relaunched.list(profile: "personal").map(\.draft.subject) == ["More"])
+  #expect(vault.recovery.isEmpty)
+}
+
 // A mailbox change can replace the repository while its recovery is being discarded, after the
 // next one has read the same checkpoint.
 @Test(arguments: [false, true]) @MainActor

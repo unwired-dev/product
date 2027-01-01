@@ -1947,6 +1947,7 @@ removal’s synchronization, whose requests give up after 30 seconds without an 
 If the text still cannot be saved, for example because the Outgoing Content Store is
 full or the Mac became a Pending Device, Quit asks before it drops the text. Saved text
 whose unsaved sender was removed goes back to its Draft’s saved sender and signature.
+Text whose Draft another window discarded is still offered, and Save keeps it as a new Draft.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command

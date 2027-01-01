@@ -13,8 +13,10 @@ public struct DraftRevision: Sendable {
 struct Recovery: Codable {
   let version: Draft
   let base: Draft?
+  /// Another window discarded or sent the Draft, and this text is still unsaved.
+  var orphaned: Bool?
   var token: String?
-  enum CodingKeys: CodingKey { case version, base }
+  enum CodingKeys: CodingKey { case version, base, orphaned }
 }
 
 // One repository per account, shared by every window and the Outbox processor.
@@ -53,6 +55,8 @@ struct Recovery: Codable {
   // Edits that storage did not take, for example because it is full. They are offered like the
   // journaled ones, from memory, until a later write stores them.
   private var unstored = [Unsaved]()
+  /// The Drafts of `Recovery.orphaned` texts.
+  private var orphans = Set<Draft.ID>()
   private typealias Unsaved = (edit: Draft, base: Draft, session: DraftSession)
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
   private var isReplaced = false
@@ -265,10 +269,16 @@ struct Recovery: Codable {
   // False when the registration refused the edit.
   private func adopt(_ unsaved: Unsaved) async -> Bool {
     let (edit, base, _) = unsaved
+    let drafts = try? await read().document.drafts
+    if drafts?.contains(where: { $0.id == edit.id }) == true {
+      orphans.remove(edit.id)
+    } else {
+      orphans.insert(edit.id)
+    }
     do {
       try await readRecovery()
       let token = try await record(edit, base: base)
-      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+      previous?[edit.id] = recovery(edit, base: base, token: token)
     } catch {
       // The device can unlock before a write that failed while it was locked returns.
       if error is LockedRecord || error as? SessionFailure == .locked
@@ -287,7 +297,7 @@ struct Recovery: Codable {
   private func offer(_ unsaved: Unsaved) {
     let id = unsaved.edit.id
     let token = previous?[id]?.token ?? UUID().uuidString
-    previous?[id] = Recovery(version: unsaved.edit, base: unsaved.base, token: token)
+    previous?[id] = recovery(unsaved.edit, base: unsaved.base, token: token)
   }
 
   // A Discard that did not finish leaves the editor's last checkpoint on disk. Offer that.
@@ -295,8 +305,13 @@ struct Recovery: Codable {
     if let records = try? await records() { previous?[id] = records[id] }
   }
 
+  private func recovery(_ edit: Draft, base: Draft, token: String? = nil) -> Recovery {
+    let orphaned = orphans.contains(edit.id) ? true : nil
+    return Recovery(version: edit, base: base, orphaned: orphaned, token: token)
+  }
+
   private func record(_ edit: Draft, base: Draft) async throws -> String {
-    let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
+    let bytes = try JSONEncoder().encode(recovery(edit, base: base))
     return try await vault.journal(
       id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
   }
@@ -349,6 +364,7 @@ struct Recovery: Codable {
   // A peer tombstone can commit before an editor checkpoints under its new
   // identity. Keep the acknowledged edit recoverable against its original
   // base. Saving it preserves a conflict instead of resurrecting the deletion.
+  // The same goes for text that outlived a Discard in another window here.
   private func recoverable(_ record: Recovery, in document: DraftDocument, profile: String)
     -> (version: Draft, base: Draft)?
   {
@@ -358,9 +374,10 @@ struct Recovery: Codable {
       guard !record.version.sameContent(as: stored) else { return nil }
     } else {
       guard
-        document.synced.contains(where: {
-          $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
-        })
+        record.orphaned == true
+          || document.synced.contains(where: {
+            $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
+          })
       else { return nil }
     }
     // Another window can have saved a sender that the edit and its base do not have.
@@ -413,6 +430,7 @@ struct Recovery: Codable {
       else { throw DraftFailure.stale }
       (value, base) = found
       token = recovery.token
+      if recovery.orphaned == true { orphans.insert(id) }
       previous?[id] = nil
       unstored.removeAll { $0.edit.id == id }
     } else {
