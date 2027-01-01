@@ -850,7 +850,7 @@ public actor MailboxWorker {
   // `rejection` is read after `change`, which can decide it.
   func update<Value>(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
-    rejection: @autoclosure () -> UUID? = nil,
+    rejection: @autoclosure () -> UUID? = nil, absent: Bool = false,
     checking check: (MailboxDocument) throws -> Void = { _ in },
     _ change: (inout InboxState) throws -> Value
   ) async throws -> Value {
@@ -869,7 +869,8 @@ public actor MailboxWorker {
           files = try await state.imap?.settleHistory(settling, store: store)
         }
         try await commit(
-          state, over: base, files: files, rejection: rejection(), absent: settling?.absent == true)
+          state, over: base, files: files, rejection: rejection(),
+          absent: absent || settling?.absent == true)
         return result
       } catch MailboxFailure.conflict where conflicts < 2 || latest.revision > started {
         // The replies to a long change can overtake this one many times.
@@ -1160,10 +1161,10 @@ public actor MailboxWorker {
 
   /// The person chose Mark as Read while the message's automatic read is still being sent. If the
   /// provider refuses that read, it is sent once more as the person's own, unless a later change
-  /// already sets the read state. `report` hears of a second refusal. Returns false when no
-  /// automatic read is waiting.
+  /// already sets the read state. `report` hears of a second refusal. Returns false when the read
+  /// settled meanwhile, and nil when no automatic read was waiting.
   func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil)
-    async throws -> Bool
+    async throws -> Bool?
   {
     func claim(_ state: inout InboxState) -> [String] {
       var ids = [String]()
@@ -1183,7 +1184,7 @@ public actor MailboxWorker {
       }
       return ids
     }
-    guard var published, !claim(&published).isEmpty else { return false }
+    guard var published, !claim(&published).isEmpty else { return nil }
     // The commit that settles the read sees the claim, or this one finds the read gone.
     let reads = try await update(claim)
     for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
@@ -1545,13 +1546,14 @@ public actor MailboxWorker {
           throw error
         }
       }
-      if labels == nil { forgetGone(head.id) }
+      let gone = labels == nil
+      if gone { forgetGone(head.id) }
       var refusal =
         !discarding && head.refused == true
         && (!head.silent || recovering[head.id] != nil)
       var followed = true
       let repeated = UUID()
-      let settled = try await update(rejection: refusal ? head.id : nil) { current in
+      let settled = try await update(rejection: refusal ? head.id : nil, absent: gone) { current in
         try requireHead(head, current)
         func target(in state: InboxState) -> GmailHistory.Change? {
           let id = head.message.id

@@ -808,7 +808,7 @@ public actor SearchCoordinator {
         do {
           let claimed = try await source.worker.claimRead(
             row.id.message, in: source.inbox, report: reportSpamFailure)
-          if claimed { return Outcome() }
+          if claimed == true { return Outcome() }
         } catch MailboxFailure.deviceRevoked {
           throw await revoke()
         }
@@ -845,7 +845,8 @@ public actor SearchCoordinator {
   /// One change of several messages, on whichever list it has reached.
   private struct Batch {
     let action: Action
-    let unread: Bool
+    /// The messages that Mark as Read changes. It is empty for Mark as Unread.
+    var unread: Set<MailboxProjection.ID>
     /// The messages still to change.
     var left: [MailboxProjection.Row]
     var total = Outcome()
@@ -869,7 +870,8 @@ public actor SearchCoordinator {
     _ action: Action, to rows: [MailboxProjection.Row],
     report: @escaping @Sendable (MailboxScope) -> Void
   ) async throws -> Outcome {
-    var batch = Batch(action: action, unread: rows.contains(where: \.message.unread), left: rows)
+    var batch = Batch(
+      action: action, unread: Set(rows.filter(\.message.unread).map(\.id)), left: rows)
     try await advance(&batch, report: report)
     var attempts = 0
     // What is saved keeps its Undo if no new list opens.
@@ -900,7 +902,7 @@ public actor SearchCoordinator {
       // A closed list is empty, which says nothing about its messages.
       guard !closed else { return batch.fail(.invalidated) }
       batch.fail(nil)
-      if batch.action == .toggleRead, batch.unread {
+      if batch.action == .toggleRead, !batch.unread.isEmpty {
         try await claimReads(&batch, report: report)
         guard !closed else { continue }
       }
@@ -913,7 +915,7 @@ public actor SearchCoordinator {
       }
       batch.left = batch.left.filter {
         guard let row = current.row($0.id) else { return false }
-        return batch.action != .toggleRead || row.message.unread == batch.unread
+        return batch.action != .toggleRead || row.message.unread != batch.unread.isEmpty
       }
       guard !batch.left.isEmpty else { return }
       attempts += 1
@@ -946,20 +948,23 @@ public actor SearchCoordinator {
   }
 
   /// Mark as Read of a message whose automatic read is still being sent makes that read the
-  /// person's own, as for one message.
+  /// person's own, as for one message. Any other message that was already read stays as it is, even
+  /// if another window has marked it unread since.
   private func claimReads(
     _ batch: inout Batch, report: @escaping @Sendable (MailboxScope) -> Void
   ) async throws {
     var settling = false
-    for row in batch.left where current.row(row.id)?.message.unread == false {
+    for row in batch.left
+    where !batch.unread.contains(row.id) || current.row(row.id)?.message.unread == false {
       let scope = row.id.thread.scope
       guard let source = sources[scope] else { continue }
       do {
-        if try await source.worker.claimRead(
+        let claimed = try await source.worker.claimRead(
           row.id.message, in: source.inbox, report: { report(scope) })
-        {
+        if claimed == true || claimed == nil && !batch.unread.contains(row.id) {
           batch.left.removeAll { $0.id == row.id }
         } else {
+          batch.unread.insert(row.id)
           settling = true
         }
       } catch MailboxFailure.deviceRevoked {
@@ -1455,6 +1460,14 @@ extension SearchCoordinator {
           pages = page.index
           reload = Array(sources.keys)
         case .pins:
+          // A mailbox that could not be read before may be readable now.
+          for worker in shown where sources[worker.scope] == nil {
+            do {
+              sink.yield(.subscribe(try await open(worker, token: token)))
+            } catch MailboxFailure.deviceRevoked {
+              throw await revoke()
+            } catch { try check(token) }
+          }
           reload = Array(sources.keys)
         case .openAgain:
           for source in sources.values where source.worker.imap != nil {

@@ -290,6 +290,33 @@
       await list.close()
     }
 
+    // Another window marks a picked message unread after this list showed it as read.
+    @Test(arguments: [false, true])
+    func markAsReadLeavesAMessageMarkedUnreadMeanwhile(listed: Bool) async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+      try await worker.refresh()
+      func open() throws -> SearchCoordinator {
+        try SearchCoordinator(
+          account: gmail.scope.account, profile: "personal", workers: [worker])
+      }
+      let list = try open(), other = try open()
+      let rows = try await list.project(.inboxes).rows
+      #expect(rows.map(\.message.unread) == [false, true])
+      _ = try await other.project(.inboxes)
+      let marked = try await other.apply(.toggleRead, to: [rows[0]]) { _ in }
+      #expect(marked.changed == 1)
+      _ = await other.send(marked)
+      if listed { _ = try await list.project(.inboxes) }
+      let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
+      #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+      _ = await list.send(outcome)
+      #expect(await gmail.state("1").contains("UNREAD") == false)
+      #expect(await gmail.state("2").contains("UNREAD"))
+      await list.close()
+      await other.close()
+    }
+
     // The list already shows the open message as read.
     @Test func markAsReadIncludesAReadThatIsStillBeingSent() async throws {
       let gmail = Gmail(count: 2), worker = await gmail.worker()
@@ -420,6 +447,26 @@
       #expect(!window.inbox.model.confirmsChange)
     }
 
+    // Another client deleted one of them for good, which the list does not show yet.
+    @Test func undoReturnsTheOthersWhenOneIsGone() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox, gmail = window.gmails[0]
+      await gmail.change(["1"], to: nil, event: "messagesDeleted")
+      window.pickAll(.delete)
+      try await waitUntil {
+        for id in ["2", "3"] where await !gmail.state(id).contains("TRASH") { return false }
+        return window.settled()
+      }
+      #expect(inbox.allows(.undo) && !inbox.model.actionFailed)
+      inbox.run(.undo)
+      try await waitUntil {
+        for id in ["2", "3"] where await !gmail.state(id).contains("INBOX") { return false }
+        return window.settled() && inbox.model.snapshot?.rows.count == 2
+      }
+      #expect(await gmail.state("1").isEmpty && !inbox.model.actionFailed)
+    }
+
     // One mailbox saves its part before the list closes. The other one follows on a new list.
     @Test func oneUndoCoversAChangeThatNeedsANewList() async throws {
       let gmails = [Gmail(count: 2), Gmail(count: 2)]
@@ -530,6 +577,32 @@
       save.open()
       try await waitUntil { inbox.model.snapshot?.rows.map(\.id) == [ids[2]] }
       #expect(inbox.selectedIDs == [ids[2]])
+    }
+
+    @Test func aChangeOfPinsShowsAMailboxThatCanBeReadAgain() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox, second = window.workers[1].scope
+      let pins = try #require(inbox.model.snapshot?.rows.map(\.pin))
+      let collections = MailCollections(
+        Pins(second.account), profile: "personal", workers: window.workers)
+      inbox.collections = collections
+      try await collections.pin(Set(pins.filter { $0.scope != second }), pinned: true)
+      await inbox.refreshCollections()
+      await window.gmails[1].lock(true)
+      inbox.go(.pins)
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { inbox.model.snapshot?.rows.count == 3 }
+      inbox.run(.selectAll)
+      let picked = inbox.selectedIDs
+      #expect(picked?.count == 3)
+      await window.gmails[1].lock(false)
+      // Another window pins them.
+      try await collections.pin(Set(pins.filter { $0.scope == second }), pinned: true)
+      await inbox.refreshCollections()
+      try await waitUntil { inbox.model.snapshot?.rows.count == 5 }
+      #expect(inbox.selectedIDs == picked)
     }
 
     @Test func aChangeOfPinsReadsAPinsListThatFailed() async throws {
