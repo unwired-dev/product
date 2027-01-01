@@ -1922,10 +1922,11 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   #expect(after.mailboxes.isEmpty && !requests.contains("POST"))
 }
 
-/// Another device moved the mailbox to a Profile that this device cannot read. A question that
-/// names its messages must go at once, though restoration still waits for the mail server.
-@Test(.timeLimit(.minutes(1)))
-@MainActor func aMovedMailboxIsHiddenBeforeItsServerAnswers() async throws {
+/// Another device moved the mailbox to a Profile that this device cannot read, or a known move
+/// starts to count as the mailbox `adopts` the connection it was for. A question that names its
+/// messages must go at once, though restoration still waits for the mail server.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func aMovedMailboxIsHiddenBeforeItsServerAnswers(adopts: Bool) async throws {
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
@@ -1938,7 +1939,7 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   let (store, adapter, session) = fixture.device(
     cache: PrivateInboxStore(
       directory: folder, service: service, protectedDataAvailable: { true }),
-    imap: imap)
+    imap: imap, smtp: ControlledSmtp())
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
     return
@@ -1952,13 +1953,31 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   _ = try await session.connectIMAP(
     AppleSession.imapLogin(setup, password: "secret"), for: account)
   let local = try #require(adapter.localMailboxes().connections.first)
+  let epoch = try #require(local.epoch)
+  if adopts {
+    var saved = try store.saved()
+    saved.update(local.id.rawValue) {
+      $0.epoch = "unpublished"
+      $0.published = nil
+    }
+    try store.save(saved)
+    store.newlyAuthorizedMailboxes.insert(local.id.rawValue)
+    try store.recordProfiles([
+      "profiles": [],
+      "owners": [
+        [
+          "profile": "work", "record": local.record, "epoch": epoch, "version": 1, "updatedAt": 1,
+        ]
+      ],
+    ])
+  } else {
+    let moved = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "mailbox", "record": local.record, "epoch": epoch, "profile": "work", "version": 2,
+      ]))
+    fixture.backend.records[account.id, default: [:]][moved.payloadIdentifier] = moved
+  }
   #expect(try adapter.assignedProfile(local.id) == "default")
-  let moved = try fixture.row(
-    store.sealProfileRecord([
-      "kind": "mailbox", "record": local.record, "epoch": try #require(local.epoch),
-      "profile": "work", "version": 2,
-    ]))
-  fixture.backend.records[account.id, default: [:]][moved.payloadIdentifier] = moved
 
   var held: CheckedContinuation<Void, Never>?
   imap.duringVerify = { await withCheckedContinuation { held = $0 } }

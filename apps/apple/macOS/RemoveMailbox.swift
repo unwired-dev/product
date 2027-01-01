@@ -13,8 +13,10 @@ extension DesktopWindow {
       guard let mail, mail === MacRuntime.shared.mail else { return false }
       #if REGISTRATION
         // The saved Profile, as the listed one changes only once restoration ends.
-        let adapter = ApplicationSession.shared.adapter
-        return (try? adapter?.assignedProfile(account.id)) == account.profile
+        guard let adapter = ApplicationSession.shared.adapter else { return false }
+        do { return try adapter.assignedProfile(account.id) == account.profile } catch {
+          return false
+        }
       #else
         return true
       #endif
@@ -37,7 +39,7 @@ extension DesktopWindow {
       guard !blocked, listed() else { return }
       let removal = MailboxRemoval(
         account.mailbox, address: account.address, provider: catalog.text(account.provider),
-        unsent: unsent, opensOutbox: true, device: "Mac", catalog: catalog)
+        unsent: unsent, opensOutbox: account.profile != nil, device: "Mac", catalog: catalog)
       let alert = NSAlert()
       alert.messageText = removal.title
       alert.informativeText = removal.message
@@ -54,7 +56,9 @@ extension DesktopWindow {
       let answer = await alert.beginSheetModal(for: window)
       removalAlert = nil
       guard !closed else { return }
-      if answer == .alertThirdButtonReturn { return showOutbox(in: account.profile, of: mail) }
+      if answer == .alertThirdButtonReturn, let profile = account.profile {
+        return showOutbox(in: profile, of: mail)
+      }
       guard answer == .alertSecondButtonReturn else { return }
       #if REGISTRATION
         // Keeps the window open for a failure.

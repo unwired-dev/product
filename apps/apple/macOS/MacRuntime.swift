@@ -274,9 +274,9 @@ import Observation
         let list: [ProfileDetails] =
           [("default", "", nil, nil, false, nil)] + (try adapter.profiles(account: account.id))
         let identities = try? adapter.macWindows(account: account).identities
-        // Accounts that wait for sign-in have no worker. No Profile lists a quarantined one.
-        let accounts = try current.mailboxes.compactMap { mailbox -> MacProfiles.Account? in
-          guard let profile = try adapter.assignedProfile(mailbox.id) else { return nil }
+        // Accounts that wait for sign-in have no worker.
+        let accounts = try current.mailboxes.map { mailbox in
+          let profile = try adapter.assignedProfile(mailbox.id)
           let address =
             identities?.first { $0.id == mailbox.id }?.address
             ?? (try? adapter.mailboxAddress(mailbox.id)) ?? ""

@@ -1047,7 +1047,8 @@ A quarantined connection, whose Mail Profile is missing or being removed, keeps 
 worker that syncs, sends and takes push wakes, as the
 [ADR](../adr/profiles.md#replacement-connection-bound-routing-amendment--2026-10-17)
 requires. Its scope has no Profile, and the coordinator's public `workers` leave it
-out, so windows, badges and alerts never show its mail. Its queued changes keep the
+out, so windows, badges and alerts never show its mail. Settings still lists it, so that it can
+be removed. Its queued changes keep the
 assigned Profile, so they continue when the Profile returns. Each activation or poll
 restores the session until then. A push keeps the warm runtime. A registration that
 cannot be read still fails.
