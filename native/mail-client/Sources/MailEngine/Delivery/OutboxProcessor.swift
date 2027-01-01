@@ -327,6 +327,8 @@ package struct UnconfirmedSave: Error {
     } catch {
       guard let restored = attempted, (try? vault.profile(restored.connection)) == profile
       else { throw error }
+      // The Outbox had it, so what storage said of its Send before is settled.
+      sendRefusals[entry.id] = nil
       let save = UnconfirmedSave(deleted: [entry.draft], restored: restored)
       guard let document = try? await repository.read().document else { throw save }
       guard (try? save.isSaved(in: document)) == true else { throw error }

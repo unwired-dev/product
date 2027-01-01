@@ -186,7 +186,7 @@ import SwiftUI
       }
     }
     outgoing.openRefused = { [weak outgoing] draft, reason in
-      outgoing?.openNextRefused { (draft, reason) }
+      Task { await outgoing?.openNextRefused? { (draft, reason) } }
     }
     outgoing.openNextRefused = { [weak self, weak mail, weak outgoing] next in
       guard let self, self.mail === mail, profile == id else { return }

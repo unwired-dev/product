@@ -981,13 +981,8 @@ public actor SearchCoordinator {
         let change = batch.change ?? UUID()
         var (part, receipts) = try await organize(
           batch.action, kind, selected, of: change, together: true, report: report)
-        // Messages refused before the save change nothing, so the change before keeps its Undo.
-        if batch.change == nil,
-          part.changed > 0
-            || part.failures.values.contains(where: { ![.invalidated, .conflict].contains($0) })
-        {
-          batch.change = await latest.begin(change)
-        }
+        // The change before keeps its Undo until this one has changed something.
+        if batch.change == nil, part.changed > 0 { batch.change = await latest.begin(change) }
         for scope in parts.keys where ready[scope] == nil { part.failures[scope] = .invalidated }
         batch.total.changed += part.changed
         batch.total.saved += part.saved

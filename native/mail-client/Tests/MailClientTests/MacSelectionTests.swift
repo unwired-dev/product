@@ -79,7 +79,7 @@
         open = { [weak self] in self?.opened.append($0) }
         outgoing.openRefused = { [weak self] draft, _ in self?.refused.append(draft) }
         outgoing.openNextRefused = { [weak self] next in
-          Task { if let (draft, _) = await next() { self?.refused.append(draft) } }
+          if let (draft, _) = await next() { self?.refused.append(draft) }
         }
         runtime.outgoingChanged = { [weak self] in self?.changes += 1 }
         outgoing.announceSelected = { [weak self] in self?.announced.append($0) }
@@ -1048,6 +1048,26 @@
       inbox.run(.undo)
       try await waitUntil { await window.labels() == before && window.settled() }
       #expect(inbox.model.snapshot?.rows.count == 5)
+    }
+
+    // Storage refuses all of the next change. Undo still reverses the one before it.
+    @Test func aChangeThatFailsCompletelyKeepsTheUndoBeforeIt() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox, before = await window.labels()
+      let first = try #require(inbox.model.snapshot?.rows.first)
+      inbox.model.change(.archive, first.id)
+      try await waitUntil { inbox.allows(.undo) && window.settled() }
+      #expect(inbox.model.snapshot?.rows.count == 2)
+      await window.gmails[0].failCommit()
+      window.pickAll(.archive)
+      try await waitUntil {
+        inbox.model.actionFailed && window.settled() && inbox.allows(.undo)
+      }
+      #expect(inbox.model.snapshot?.rows.count == 2)
+      inbox.run(.undo)
+      try await waitUntil { await window.labels() == before && window.settled() }
+      #expect(inbox.model.snapshot?.rows.count == 3)
     }
 
     // One mailbox's storage refuses the Undo. The toast would still count what the other returned.
@@ -2414,28 +2434,38 @@
       #expect(window.refused.last == other && window.opened.isEmpty)
     }
 
-    // The Outbox proves to have it, so its Draft was not refused.
-    @Test func anUnconfirmedSendThatWasSavedLeavesAnOrdinaryDraft() async throws {
+    // The Outbox proves to have it, so its Draft was not refused. Storage can confirm its Undo only
+    // once the list is read.
+    @Test(arguments: [false, true])
+    func anUnconfirmedSendThatWasSavedLeavesAnOrdinaryDraft(late: Bool) async throws {
       let window = try await Window()
       defer { window.close() }
       try await window.send(["One"], .tooLarge)
       await window.show(.outbox)
       let outgoing = window.outgoing, vault = window.vault, outbox = window.runtime.outbox
       vault.lostWrite = true
-      vault.interrupt = { text in
-        guard text.contains("\"waiting\"") else { return false }
-        vault.interrupt = nil
-        vault.beforeRead = { throw DraftFailure.unavailable }
-        return true
+      func lose(_ isLost: @escaping (String) -> Bool) {
+        vault.interrupt = { text in
+          guard isLost(text) else { return false }
+          vault.interrupt = nil
+          vault.beforeRead = { throw DraftFailure.unavailable }
+          return true
+        }
       }
+      lose { $0.contains("\"waiting\"") }
       let failed = try #require(outgoing.entries.first)
       let retried = try await outbox.retry(failed, profile: "personal")
       #expect(throws: UnconfirmedSend.self) { try retried.entry.get() }
       let sent = try #require(try await outbox.list(profile: "personal").first)
-      let draft = try await outbox.undo(sent, profile: "personal")
-      #expect(draft == retried.draft)
-      outgoing.open(draft)
-      #expect(window.refused.isEmpty && window.opened == [draft])
+      if late {
+        await outgoing.reload()
+        lose { _ in true }
+        await outgoing.perform(.edit, on: sent)
+        #expect(vault.interrupt == nil && vault.beforeRead == nil)
+      } else {
+        outgoing.open(try await outbox.undo(sent, profile: "personal"))
+      }
+      #expect(window.refused.isEmpty && window.opened == [retried.draft])
     }
 
     // Only one of them can open in the composer.
@@ -2510,10 +2540,10 @@
         vault.revision += 1
       case .explained: outgoing.explained(first.id)
       case .explainedLater:
-        let open = outgoing.openNextRefused
+        let open = try #require(outgoing.openNextRefused)
         outgoing.openNextRefused = { next in
           outgoing.explained(first.id)
-          open(next)
+          await open(next)
         }
       case .open:
         editor = try await window.runtime.outbox.repository.open(id: first.id, profile: "personal")
@@ -2552,6 +2582,52 @@
       #expect(window.announced.last == "Sending 1 of 1 message again")
       #expect(outgoing.entries.map(\.id) == [failed.id] && outgoing.entries[0].state == .waiting)
       #expect(outgoing.selecting == nil)
+    }
+
+    // Another window can say why while this one asks about its own Draft.
+    @Test(arguments: [false, true])
+    func oneRefusedMessageOpensInOnlyOneWindow(elsewhere: Bool) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, open = try #require(window.outgoing.openNextRefused)
+      window.vault.access = .authorizationRequired
+      var asked = false
+      outgoing.openNextRefused = { next in
+        if elsewhere { outgoing.explained(outgoing.outbox.sendRefusals.keys.first!) }
+        await open(next)
+        asked = true
+      }
+      window.pickAll(.sendAgain)
+      try await waitUntil { asked && outgoing.working.isEmpty && outgoing.drafts.count == 1 }
+      #expect(window.refused == (elsewhere ? [] : outgoing.drafts) && window.opened.isEmpty)
+    }
+
+    // Another window edits the Draft before storage can say what became of the Send. Only the main
+    // window may say so.
+    @Test func oneUncertainSendIsSaidAsTheOthersAre() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault
+      var said = [String]()
+      outgoing.announce = { said.append($0) }
+      vault.interrupt = { text in
+        guard text.contains("\"waiting\"") else { return false }
+        vault.interrupt = nil
+        vault.beforeRead = {
+          vault.document = vault.document?.replacing("\"One\"", with: "\"Edited\"")
+          vault.revision += 1
+          throw DraftFailure.unavailable
+        }
+        return true
+      }
+      window.pickAll(.sendAgain)
+      try await waitUntil { !said.isEmpty || !window.announced.isEmpty }
+      #expect(window.announced == [outgoing.catalog.text("drafts.sendRefused.conflict")])
+      #expect(said.isEmpty && window.refused.isEmpty && window.opened.isEmpty)
     }
 
     private enum AfterUndo: CaseIterable { case nothing, sent, refused, lost, lostAndDelivered }

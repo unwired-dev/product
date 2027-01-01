@@ -26,9 +26,10 @@ import SwiftUI
   /// Tells VoiceOver how an action on picked messages ended. It can name a message, so a window
   /// that has moved to another Profile stays silent.
   public var announceSelected: (String) -> Void = { _ in }
-  /// Opens the Draft that `next` still offers once the window has closed the one it shows.
-  public var openNextRefused:
-    (_ next: @escaping () async -> (draft: Draft, reason: any Error)?) -> Void = { _ in }
+  public typealias NextRefused = @MainActor () async -> (draft: Draft, reason: any Error)?
+  /// Opens the Draft that `next` still offers once the window has closed the one it shows. Only a
+  /// Mac has other windows that can open it first.
+  public var openNextRefused: (@MainActor (_ next: @escaping NextRefused) async -> Void)?
   public var openNotificationSettings: () -> Void = {}
   /// Opens the message whose invitation a response answers.
   var openInvitation: (OutboxEntry, String) -> Void = { _, _ in }
@@ -267,7 +268,8 @@ import SwiftUI
 
   private enum Change { case done, undone, refused, none }
 
-  private func change(_ action: Action, _ entry: OutboxEntry) async -> Change {
+  private func change(_ action: Action, _ entry: OutboxEntry, picked: Bool = false) async -> Change
+  {
     guard actions(entry).contains(action), entries.contains(entry), !busy(entry),
       working.insert(entry.id).inserted
     else { return .none }
@@ -300,7 +302,7 @@ import SwiftUI
             if reason is UnconfirmedSend || reason is UnconfirmedSave {
               unsent = (draft, reason)
             } else {
-              explain(reason, draft)
+              await explain(reason, draft, picked: picked)
             }
           }
         }
@@ -362,7 +364,7 @@ import SwiftUI
         refused = true
         refusal = (entry, action)
       } else if let reason {
-        explain(reason, unsent.draft)
+        await explain(reason, unsent.draft, picked: picked)
       }
     }
     if let unsaved, await outbox.confirms(unsaved) {
@@ -378,9 +380,12 @@ import SwiftUI
     if let reason = uncarried(entry) { openRefused(draft, reason) } else { open(draft) }
   }
 
-  private func explain(_ reason: any Error, _ draft: Draft) {
+  private func explain(_ reason: any Error, _ draft: Draft, picked: Bool) async {
     if reason is UnconfirmedSend {
-      say(catalog.text("drafts.sendRefused.conflict"))
+      let text = catalog.text("drafts.sendRefused.conflict")
+      if picked { announceSelected(text) } else { say(text) }
+    } else if let openNextRefused {
+      await openNextRefused { [outbox] in await outbox.refuses(draft) ? (draft, reason) : nil }
     } else {
       openRefused(draft, reason)
     }
@@ -445,7 +450,7 @@ import SwiftUI
       if folder == .drafts { return await deleteDrafts(chosenDrafts) }
       let chosen = chosenEntries, picked = picks
       if let entry = chosen.first, chosen.count == 1, action != .edit || editsOne {
-        let end = await change(action, entry), changed = end == .done
+        let end = await change(action, entry, picked: true), changed = end == .done
         // A new attempt can keep the ID of the one it repeats.
         if picks == picked {
           leave(changed ? [] : [entry.id])
@@ -589,7 +594,7 @@ import SwiftUI
         for refused in unsent where await outbox.refuses(refused.draft) { return refused }
         return nil
       }
-      if await next() != nil { openNextRefused(next) }
+      if await next() != nil { await openNextRefused?(next) }
     }
 
     /// The toast. When nothing changed, the pane says so for the ones left.
