@@ -1398,8 +1398,30 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(await store.changes == ["copy", "delete 3"])
 }
 
+// The name of a folder that is no longer listed can open another one, which can have a message with
+// the same UID. Undo must not return that message.
+@Test func imapUndoLeavesTheMessagesOfAnotherFolderWithTheSameName() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.expunge(3, in: "INBOX")
+  await store.markFiled(as: "\\Archive")
+  try await worker.reconnect()
+  #expect(try await worker.undo(undo, in: inbox) == 1)
+  await store.removeArchive()
+  try await worker.reconnect()
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty != false)
+  #expect(await store.changes == ["copy", "delete 3"])
+}
+
 // The last two are still listed, but no longer as the only Trash.
-enum LostCopyFolder: CaseIterable { case gone, replaced, unopenable, unreadable }
+enum LostCopyFolder: CaseIterable { case gone, replaced, unlistable, unopenable, unreadable }
 
 // The connection drops once the source is gone, and the folder that has the copy can then no longer
 // be checked. The changes after this one must still be sent.
@@ -1421,6 +1443,7 @@ func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(
   await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
   await store.expunge(3, in: "INBOX")
   if trash { await store.markFiled(as: "\\Trash") } else { await store.removeArchive() }
+  let refused = Mutex(false)
   await store.beforeRequest { request in
     switch request {
     // What the Apple adapter reports if a folder is gone, has no UIDVALIDITY or refuses the read.
@@ -1428,7 +1451,11 @@ func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(
     case .examine("Saved") where lost == .gone: throw MailboxFailure.unavailable
     case .examine("Bin") where lost == .unopenable: throw MailboxFailure.unavailable
     case .flags([20]) where lost == .unreadable: throw MailboxFailure.unavailable
-    case .select("INBOX") where sourceReadOnly: throw IMAPFailure.rejected
+    case .list where lost == .unlistable && refused.withLock { $0 }:
+      throw MailboxFailure.unavailable
+    case .select("INBOX") where sourceReadOnly:
+      refused.withLock { $0 = true }
+      throw IMAPFailure.rejected
     default: break
     }
   }

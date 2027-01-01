@@ -273,7 +273,9 @@ extension IMAPReader {
     guard let copy = item.copied, let destination = item.action.destination else { return .refused }
     let source = item.message
     return try await session { session in
-      let folders = try await session.listing().folders
+      var folders: [IMAPState.Folder] = []
+      // Without a list the copy stays uncertain. A lost connection also fails the source read.
+      do { folders = try await session.listing().folders } catch MailboxFailure.unavailable {}
       let live = try await holds(copy, in: destination, of: folders, deleting: false, session)
       let selected: Selected
       do { selected = try await session.read(.examine(source.folder)) } catch IMAPFailure
@@ -315,8 +317,13 @@ extension IMAPReader {
       if let destination = item.action.destination {
         let listing = try await session.listing()
         let resolved = listing.folders.resolving(transport.imapChoices)
+        // Like the copy's folder, the source must be listed: an Undo takes the message from there.
+        var budget = 1 << 24
         destinationValid =
-          listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+          listing.retains(message.folder, budget: &budget)
+          && listing.folders.contains {
+            $0.selectable && $0.name.utf8.elementsEqual(destination.utf8)
+          }
           && !(protectDrafts
             && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {

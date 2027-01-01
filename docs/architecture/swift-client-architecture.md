@@ -634,8 +634,9 @@ If the source is gone and the saved UID is live in its folder, the worker record
 that folder has lost its role since, so Undo can return the message. Without that proof it records no
 move. A folder that the server no longer lists gives no proof, because its name can open a folder of
 another namespace. A folder that the worker cannot open or read gives none either. The queue
-waits for it only while the worker may still delete the source. A message whose copy is uncertain
-is reported, also when Delete covers several.
+waits for it only while the worker may still delete the source. A move, such as an Undo, also never
+takes a message from a folder that the server no longer lists. A message whose copy is uncertain is
+reported, also when Delete covers several.
 If the destination disappears and the source still has `\Deleted`, the
 worker keeps the receipt pending. It cannot safely clear another client's
 flag or expunge the source without proof of a surviving copy.
