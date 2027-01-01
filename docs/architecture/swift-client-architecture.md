@@ -632,7 +632,8 @@ deleting just the source UID. It verifies the source is gone after UID
 EXPUNGE before recording a move. Reopening this step cannot repeat COPY.
 If the source is gone and the saved UID is live in its folder, the worker records the move, also when
 that folder has lost its role since, so Undo can return the message. Without that proof it records no
-move. A message whose copy is uncertain is reported, also when Delete covers several.
+move. A folder that the worker cannot open, such as one that is gone, gives no proof. The queue
+waits for it only while the worker may still delete the source. A message whose copy is uncertain is reported, also when Delete covers several.
 If the destination disappears and the source still has `\Deleted`, the
 worker keeps the receipt pending. It cannot safely clear another client's
 flag or expunge the source without proof of a surviving copy.

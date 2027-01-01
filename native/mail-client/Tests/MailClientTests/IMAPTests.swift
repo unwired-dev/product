@@ -1398,9 +1398,12 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(await store.changes == ["copy", "delete 3"])
 }
 
-// The connection drops once the source is gone, and another client then removes the folder that has
-// the copy. The changes after this one must still be sent.
-@Test func imapGoesOnWhenTheFolderOfACopyIsGone() async throws {
+enum LostCopyFolder: CaseIterable { case gone, goneAndSourceReadOnly, noLongerTheOnlyTrash }
+
+// The connection drops once the source is gone, and the folder that has the copy can then no longer
+// be checked. The changes after this one must still be sent.
+@Test(arguments: LostCopyFolder.allCases)
+func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(_ lost: LostCopyFolder) async throws {
   let store = IMAPFixture()
   await store.useCopy()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1409,14 +1412,19 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   var updates = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await updates.next()?.rows.first)
   let other = try #require(try await worker.folder("Filed", in: inbox).first)
-  _ = try await worker.archive(row, in: inbox)
+  let trash = lost == .noLongerTheOnlyTrash
+  _ = try await worker.organize(trash ? .trash : .archive, row, in: inbox)
   try await worker.organize(.read, other, in: inbox)
   await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
   await store.expunge(3, in: "INBOX")
-  await store.removeArchive()
+  if trash { await store.markFiled(as: "\\Trash") } else { await store.removeArchive() }
   await store.beforeRequest { request in
-    // What the Apple adapter reports for a folder that the server does not have.
-    if case .examine("Saved") = request { throw MailboxFailure.unavailable }
+    switch request {
+    // What the Apple adapter reports for a folder that is gone or has no UIDVALIDITY.
+    case .examine(trash ? "Bin" : "Saved"): throw MailboxFailure.unavailable
+    case .select("INBOX") where lost == .goneAndSourceReadOnly: throw IMAPFailure.rejected
+    default: break
+    }
   }
   try await worker.reconnect()
   let state = try IMAPState.decode(await store.read().document)

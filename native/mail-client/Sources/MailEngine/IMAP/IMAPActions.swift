@@ -242,11 +242,17 @@ extension IMAPReader {
 
   /// Whether the copy that the server confirmed is still live in its folder. Nil proves neither,
   /// such as after the folder was renumbered.
-  private func holds(_ copy: IMAPState.Copy, in folder: String, _ session: Session)
-    async throws -> Bool?
-  {
+  ///
+  /// EXAMINE of a folder that is gone or reports no UIDVALIDITY fails like a lost connection. Only a
+  /// deletion is worth another try then. Otherwise read the source next: that fails if the
+  /// connection is lost.
+  private func holds(
+    _ copy: IMAPState.Copy, in folder: String, deleting: Bool, _ session: Session
+  ) async throws -> Bool? {
     let target: Selected
     do { target = try await session.read(.examine(folder)) } catch IMAPFailure.missingFolder {
+      return nil
+    } catch MailboxFailure.unavailable where !deleting {
       return nil
     }
     guard target.uidValidity == copy.uidValidity else { return nil }
@@ -261,6 +267,7 @@ extension IMAPReader {
     guard let copy = item.copied, let destination = item.action.destination else { return .refused }
     let source = item.message
     return try await session { session in
+      let live = try await holds(copy, in: destination, deleting: false, session)
       let selected: Selected
       do { selected = try await session.read(.examine(source.folder)) } catch IMAPFailure
         .missingFolder
@@ -269,7 +276,6 @@ extension IMAPReader {
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
       guard let current = reply.flags.first(where: { $0.uid == source.uid }) else {
-        let live = try await holds(copy, in: destination, session)
         return live == true ? .applied(copy) : .absent(unsure: live == nil)
       }
       if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) {
@@ -302,11 +308,8 @@ extension IMAPReader {
       if let destination = item.action.destination {
         let listing = try await session.listing()
         let resolved = listing.folders.resolving(transport.imapChoices)
-        let listed = listing.folders.contains {
-          $0.selectable && $0.name.utf8.elementsEqual(destination.utf8)
-        }
         destinationValid =
-          listed
+          listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
           && !(protectDrafts
             && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {
@@ -319,9 +322,9 @@ extension IMAPReader {
             }
           } ?? true)
         if let copy = item.copied {
-          // EXAMINE of a folder that is gone fails like a lost connection, which would be retried.
-          if listed { live = try await holds(copy, in: destination, session) }
-          if live != true || !capabilities.contains("UIDPLUS") { destinationValid = false }
+          if !capabilities.contains("UIDPLUS") { destinationValid = false }
+          live = try await holds(copy, in: destination, deleting: destinationValid, session)
+          if live != true { destinationValid = false }
         } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) {
           return .refused
         }
