@@ -868,7 +868,8 @@ extension CalendarConnection {
       window.cancel()
     }
     let read = Task { await page.refresh() }
-    try await until { requested == 1 && page.sources.count == 2 && page.isReading }
+    try await until { requested >= 1 && page.sources.count == 2 && page.isReading }
+    #expect(requested == 1)
     let loading = try #require(page.missing(on: page.shownDays))
     #expect(loading.hasPrefix("Google · work@example.invalid is still loading for "))
     release.finish()

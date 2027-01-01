@@ -169,6 +169,8 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
   /// Opens the Profile's calendar in a window of its own.
   func showCalendar(profile: String) {
+    // Another device may have removed the Profile while the menu was open.
+    guard MacRuntime.shared.mail?.profiles[profile] != nil else { return }
     let host = make(.inbox)
     host.select(profile, place: .calendar(of: profile))
     host.show()
