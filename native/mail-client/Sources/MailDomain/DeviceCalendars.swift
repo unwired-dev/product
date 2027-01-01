@@ -129,7 +129,7 @@ public protocol DeviceCalendarOperations: Sendable {
 /// What a mailbox recorded. `files` changes only when the mailbox is removed with its records, and
 /// `mail` whenever the mailbox or the Outbox was written, which have its responses.
 public typealias StoredInvitationEvents = (
-  files: UUID?, mail: String, revision: Int, document: String?
+  files: UUID?, mail: [String], revision: Int, document: String?
 )
 
 /// Which invitations were added to a calendar of this device, by the mailbox they came to. It never

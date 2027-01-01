@@ -513,13 +513,17 @@ public final class PrivateInboxStore: Sendable {
 
   // Changes with every write of the mailbox or of the Drafts, which has the Outbox. Each write
   // replaces the file.
-  func mailWrites(connection: String) throws -> String {
+  func mailWrites(connection: String) throws -> [String] {
     try ["drafts.enc", connectionPath(connection, "mailbox.enc")].map { name in
-      let file = try? FileManager.default.attributesOfItem(
-        atPath: directory.appending(path: name).path)
-      let written = (file?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
-      return "\(file?[.systemFileNumber] as? Int ?? 0) \(written)"
-    }.joined(separator: "\n")
+      do {
+        let file = try FileManager.default.attributesOfItem(
+          atPath: directory.appending(path: name).path)
+        guard let number = file[.systemFileNumber] as? Int,
+          let written = file[.modificationDate] as? Date
+        else { throw PrivateInboxError.unavailable }
+        return "\(number) \(written.timeIntervalSinceReferenceDate)"
+      } catch CocoaError.fileReadNoSuchFile { return "" }
+    }
   }
 
   private func readConnectionDocument(

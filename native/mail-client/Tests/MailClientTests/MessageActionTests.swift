@@ -4168,7 +4168,7 @@ private actor ProfileInvitationEvents: InvitationEventStore {
     let apart = mailbox.connection.id.rawValue == moved
     var found = await saved.invitationEvents(beside: mailbox)
     for (id, files) in files {
-      found[id] = (files, "", found[id]?.revision ?? 0, found[id]?.document)
+      found[id] = (files, [], found[id]?.revision ?? 0, found[id]?.document)
     }
     leaving.map(connect)
     leaving = nil
@@ -4764,7 +4764,7 @@ private actor EndingInvitationEvents: InvitationEventStore {
   private let last: Int
   private var reading: Int
   /// Changes with the mailbox, as the file that has it does.
-  private var mail = ""
+  private var mail: [String] = []
   private(set) var writes = 0
   private var ended = false
   private var ending: CheckedContinuation<Void, Never>?
@@ -4773,7 +4773,7 @@ private actor EndingInvitationEvents: InvitationEventStore {
 
   var waits: Bool { ending != nil }
 
-  func end(mail: String = "") {
+  func end(mail: [String] = []) {
     ended = true
     self.mail = mail
     ending?.resume()
@@ -5074,7 +5074,7 @@ func anAnswerDuringTheAdditionStopsIt(reading: Int) async throws {
     {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
     "at":1793613120000,"message":"m2"}
     """)
-  await store.end(mail: "answered")
+  await store.end(mail: ["answered"])
   await adding.value
   #expect(addition.state == .older)
   #expect(await device.events.isEmpty)

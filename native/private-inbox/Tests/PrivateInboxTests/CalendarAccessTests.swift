@@ -301,7 +301,7 @@ import Testing
   @Test func addedInvitationsTellWhenAResponseCanBeNew() async throws {
     try await registered { store, access in
       let mailbox = opened(try #require(try store.saved().connections.first), in: store)
-      @MainActor func mail() async throws -> String {
+      @MainActor func mail() async throws -> [String] {
         try #require(try await access.invitationEvents(beside: mailbox)[mailbox.id]).mail
       }
       let first = try await mail()

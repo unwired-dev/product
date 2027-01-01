@@ -167,7 +167,7 @@ public actor InvitationCalendar {
           try await reader.requireCurrent()
           // Again for what changed during the first check, which can wait for a mail server. The read
           // after a check can wait too, and only tells by `mail` that an answer may be newer.
-          var mail: String?
+          var mail: [String]?
           for left in (0..<5).reversed() {
             try await check()
             // A mailbox that added the meeting can have joined the Mail Profile.
@@ -251,7 +251,7 @@ public actor InvitationCalendar {
   /// What a mailbox is to record, and what it has written of that.
   private struct Saved {
     var files: UUID?
-    var mail = ""
+    var mail: [String] = []
     var revision = 0
     var records: [InvitationEvent] = []
     var written: [InvitationEvent] = []

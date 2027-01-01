@@ -258,7 +258,7 @@ struct CalendarGrant: Codable {
   /// Profile that has this one. `files` changes only when a mailbox and its records are removed,
   /// and `mail` whenever the mailbox or the Outbox was written, which have its responses.
   public func invitationEvents(beside mailbox: Mailbox) async throws
-    -> [String: (files: UUID?, mail: String, revision: Int, document: String?)]
+    -> [String: (files: UUID?, mail: [String], revision: Int, document: String?)]
   {
     try await gate.perform {
       let mailboxes = try connections(beside: mailbox).map {
