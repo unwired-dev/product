@@ -901,6 +901,39 @@ private let sender = Draft.Sender(
     #expect(try await DraftRepository(vault).list(profile: "personal").isEmpty)
   }
 
+  @Test @MainActor func sendMarksTheAddressThatSMTPCannotCarry() async throws {
+    let vault = DeliveryFixture()
+    vault.provider = .imap
+    let long = String(repeating: "a", count: 65) + "@example.org"
+    vault.uncarried = [long]
+    var draft = try vault.draft()
+    draft.cc = [.init(long, name: "Pat")]
+    let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+    let outbox = vault.reopen()
+    let model = try await openComposer(vault, draft: draft, senders: [sender]) {
+      _ = try await outbox.admit(
+        DraftRevision(
+          source: outbox.repository.source, matchesEdit: true, number: $0.number, draft: $0.draft),
+        profile: "personal")
+    }
+    await model.perform(.send)
+    #expect(model.problem == .address && !model.closed)
+    #expect(model.cannotCarry(draft.cc[0]) && !model.cannotCarry(draft.to[0]))
+    model.edit { $0.subject = "Still marked" }
+    #expect(model.cannotCarry(draft.cc[0]))
+    // Another mailbox may reach it.
+    model.edit { $0.connection = "other" }
+    #expect(!model.cannotCarry(draft.cc[0]))
+    model.edit { $0.connection = draft.connection }
+    vault.uncarried = [draft.from]
+    await model.perform(.send)
+    #expect(model.problem == .sender && !model.cannotCarry(draft.cc[0]))
+    #expect(try await outbox.repository.read().document.drafts == [model.draft])
+    vault.uncarried = []
+    await model.perform(.send)
+    #expect(model.closed)
+  }
+
   @Test @MainActor func sendReadsFinalInputOnlyOnceAndRejectsLateAcknowledgements() async throws {
     let vault = DraftFixture()
     let international = Draft.Sender(connection: "home", address: "josé@example.org")

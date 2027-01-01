@@ -1670,7 +1670,7 @@
               ForEach(people, id: \.address) { person in
                 RecipientToken(
                   person: person, field: name, catalog: catalog, regular: regular,
-                  chosen: chosen == person.address
+                  chosen: chosen == person.address, invalid: model.cannotCarry(person)
                 ) { remove(person) }
               }
               entry(name)
@@ -1725,7 +1725,7 @@
     let person: Draft.Recipient
     let field: String
     let catalog: InterfaceCatalog
-    let regular, chosen: Bool
+    let regular, chosen, invalid: Bool
     let remove: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1734,15 +1734,16 @@
       let colors = MailColors(scheme: scheme)
       let large = typeSize.isAccessibilitySize
       let height: CGFloat = regular ? 23.6 : 28
+      let style = colors.recipientToken(chosen: chosen, invalid: invalid)
       Button(action: remove) {
         // Without a language, a part of an address longer than the line takes no hyphen.
         Text(person.name ?? (large ? person.address.wrappable : person.address))
           .typesettingLanguage(.init(identifier: "zxx"), isEnabled: large && person.name == nil)
           .lineLimit(large ? nil : 1).truncationMode(.middle)
-          .foregroundStyle(chosen ? colors.accentOnFill : colors.primary)
+          .foregroundStyle(style.text)
           .padding(.horizontal, regular ? 9.2 : 10).frame(minWidth: 44, minHeight: height)
           .background(
-            chosen ? colors.accent : colors.quiet,
+            style.fill,
             in: .rect(cornerRadius: MailRadius.control * (regular ? MailScale.ipadList : 1))
           )
           .touchTarget(height: height)
@@ -1759,6 +1760,7 @@
             } ?? person.address,
           ])
       )
+      .accessibilityValue(invalid ? catalog.text("drafts.sendRefused.addresses") : "")
       .accessibilityHint(catalog.text("drafts.removeRecipient"))
     }
   }

@@ -3,6 +3,12 @@ import MailContent
 import MailDomain
 import Observation
 
+/// What SMTP cannot carry a message from or to, so that the mail server would never get it.
+package enum UncarriedAddress: Error, Equatable {
+  case sender
+  case recipients(Set<String>)
+}
+
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
 @MainActor public final class OutboxProcessor {
@@ -168,9 +174,25 @@ import Observation
       && aliases.contains { $0.lowercased() == address.lowercased() }
   }
 
+  /// The addresses that keep this Draft's mailbox from sending it, or nil if SMTP carries them all.
+  package func uncarried(_ draft: Draft) -> UncarriedAddress? {
+    guard let smtp = vault as? any SMTPDelivery, let mailbox = try? vault.sender(draft.connection),
+      mailbox.provider == .imap
+    else { return nil }
+    guard smtp.carries(mailbox.address) else { return .sender }
+    let refused = (draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) }
+    return refused.isEmpty ? nil : .recipients(Set(refused))
+  }
+
   // The composer supplies its acknowledged Save. A competing edit must
   // refuse Send even when storage retries this transaction on a newer file.
   public func admit(_ revision: DraftRevision, profile: String) async throws -> OutboxEntry {
+    try await admit(revision, profile: profile, retrying: nil)
+  }
+
+  private func admit(_ revision: DraftRevision, profile: String, retrying key: UUID?) async throws
+    -> OutboxEntry
+  {
     let draft = revision.draft
     guard revision.source == repository.source, revision.matchesEdit,
       try vault.profile(draft.connection) == profile,
@@ -178,6 +200,7 @@ import Observation
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
     guard try await allows(draft.from, on: mailbox) else { throw DraftFailure.stale }
+    if let uncarried = uncarried(draft) { throw uncarried }
     try await requireKnownSent(mailbox)
     for asset in draft.assets {
       guard asset.state == .complete, let digest = asset.digest,
@@ -191,24 +214,39 @@ import Observation
       id: draft.id, draft: draft, message: message, sendAt: at + 10_000,
       epoch: mailbox.epoch, mailboxAddress: mailbox.address, state: .waiting)
     if mailbox.provider == .imap { _ = try entry.envelope() }
+    var attempted = false
     do {
       _ = try await repository.update { document in
+        attempted = false
         guard try vault.sender(draft.connection) == mailbox,
           try vault.profile(draft.connection) == profile,
           let index = document.drafts.firstIndex(of: draft), try !document.hasDelivery(draft.id)
         else { throw DraftFailure.stale }
         document.drafts.remove(at: index)
         try document.replace(nil, with: entry)
+        attempted = true
       }
     } catch {
-      // A replacement may be durable even if its acknowledgement was lost.
+      // The write may have committed even if the acknowledgement was lost. Then it is sent on time,
+      // also when storage cannot be read now.
+      guard attempted else { throw error }
+      admitted(entry, retrying: key)
       guard let entries = try? await repository.read().document.entries,
         entries.contains(where: { entry.matches($0) })
       else { throw error }
+      return entry
     }
+    admitted(entry, retrying: key)
+    return entry
+  }
+
+  private func admitted(_ entry: OutboxEntry, retrying key: UUID?) {
     retryAt[entry.id] = nil
     schedule(at: entry.sendAt)
-    return entry
+    guard let key else { return }
+    replaced[key]?.attempt = entry
+    if replaced[key]?.sent != nil { schedule(at: now()) }
+    if running == nil { releaseUnconfirmed() }
   }
 
   public func undo(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false)
@@ -281,13 +319,10 @@ import Observation
       // An edit made since the message returned no longer matches, so it is not sent.
       let saved = try await repository.list(profile: profile).first { $0.draft == draft }
       guard let saved else { throw DraftFailure.stale }
-      let next = try await admit(saved, profile: profile)
-      replaced[key]?.attempt = next
-      if replaced[key]?.sent != nil { schedule(at: now()) }
-      if running == nil { releaseUnconfirmed() }
-      return (draft, .success(next))
+      return (draft, .success(try await admit(saved, profile: profile, retrying: key)))
     } catch {
-      replaced[key] = nil
+      // An attempt that storage may hold stays, so that finding the original withdraws it.
+      if replaced[key]?.attempt == nil { replaced[key] = nil }
       retryRefused?()
       return (draft, .failure(error))
     }
@@ -594,6 +629,9 @@ import Observation
       return try await transition(entry, to: entry.moving(to: .failed, failure))
     }
     guard permitted() else { return }
+    guard uncarried(entry.draft) == nil else {
+      return try await transition(entry, to: entry.moving(to: .failed, .refused))
+    }
     if entry.claim != .held {
       if entry.claim == nil {
         var requested = entry

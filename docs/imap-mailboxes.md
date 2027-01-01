@@ -835,6 +835,15 @@ waits to send until the connection's folder list has been read.
   says **Not sent. The mail server refused this message.**, a message over the server's
   advertised size limit is too large, and a temporary refusal, an unreachable server
   or a failed TLS setup waits to send and tries again.
+- SwiftMail itself refuses some addresses before they reach the server: a name of more
+  than 64 characters before the `@`, and a domain whose last part is Punycode, such as
+  `.xn--p1ai`, although that one is valid
+  ([#4937](https://github.com/unwired-dev/product/issues/4937)). The Swift apps check
+  this on Send. The Draft stays open, each such recipient is marked as invalid, and the
+  composer says to use a plain address. When it is the mailbox's own address, it asks
+  for another mailbox instead. A message that an earlier version left waiting ends as
+  not sent with the same words, which do not name the mail server, and can be edited,
+  tried again or deleted.
 - Once the message's end may have reached the server without a final answer, its
   outcome is **Delivery unknown** and it is never submitted again automatically.
   **Check Again** looks for exactly one copy with its Message-ID in the Sent folder,

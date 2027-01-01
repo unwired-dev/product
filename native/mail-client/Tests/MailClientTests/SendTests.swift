@@ -648,6 +648,97 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   #expect(vault.submissions == [unknown.message])
 }
 
+// The device can lock between the write and the read that looks for it.
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+func aSendWithoutAnAnswerFromStorageIsSentOnlyIfItWasSaved(saved: Bool) async throws {
+  let vault = DeliveryFixture()
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let revision = try await processor.repository.create(vault.draft(), profile: "personal")
+  vault.lostWrite = saved
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    // The Undo Send Window passes, so the timer needs no wait.
+    vault.time += 10_000
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    return true
+  }
+  await #expect(throws: DraftFailure.unavailable) {
+    try await processor.admit(revision, profile: "personal")
+  }
+  if saved {
+    while try await !processor.list(profile: "personal").isEmpty {
+      try await Task.sleep(for: .milliseconds(1))
+    }
+    await #expect(throws: DraftFailure.stale) {
+      try await processor.admit(revision, profile: "personal")
+    }
+  } else {
+    #expect(try await processor.repository.read().document.drafts == [revision.draft])
+  }
+  await processor.processDue()
+  #expect(vault.submissions.count == (saved ? 1 : 0))
+}
+
+@Test @MainActor func tryAgainWithoutAnAnswerFromStorageIsWithdrawnWhenTheOriginalWasSent()
+  async throws
+{
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  vault.duringCheck = {
+    vault.lostWrite = true
+    vault.interrupt = { text in
+      guard text.contains("\"waiting\"") else { return false }
+      vault.interrupt = nil
+      vault.beforeRead = { throw DraftFailure.unavailable }
+      return true
+    }
+    let retried = try await processor.retry(
+      unknown, profile: "personal", acknowledgingUnknown: true)
+    #expect(throws: DraftFailure.unavailable) { try retried.entry.get() }
+    vault.evidence = [try #require(unknown.boundary)]
+  }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").isEmpty)
+  vault.time += 10_001
+  await processor.processDue()
+  #expect(vault.submissions == [unknown.message])
+}
+
+// SMTP refuses such an address before the mail server sees it, so waiting could never send it.
+@Test(arguments: [
+  String(repeating: "a", count: 65) + "@example.org", "pat@example.xn--p1ai", "from@example.org",
+]) @MainActor
+func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(address: String) async throws {
+  #expect(DraftAccess.carries(address) == (address == "from@example.org"))
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  var draft = try vault.draft()
+  let own = draft.from == address
+  if !own { draft.cc = [.init(address, name: "Pat")] }
+  // An earlier version let it into the Outbox.
+  let waiting = try await vault.admit(draft)
+  vault.uncarried = [address]
+  vault.time = waiting.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let failed = try #require(try await processor.list(profile: "personal").first)
+  #expect(failed.state == .failed && failed.problem == .refused && vault.submissions.isEmpty)
+  let expected = own ? UncarriedAddress.sender : .recipients([address])
+  #expect(processor.uncarried(failed.draft) == expected)
+  let retried = try await processor.retry(failed, profile: "personal")
+  #expect(throws: expected) { try retried.entry.get() }
+  let document = try await processor.repository.read().document
+  #expect(try document.entries.isEmpty && document.drafts == [retried.draft])
+}
+
 @Test @MainActor func completedTryAgainsLeaveNoRetainedMessages() async throws {
   let vault = DeliveryFixture()
   let processor = vault.reopen()

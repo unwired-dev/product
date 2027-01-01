@@ -324,6 +324,13 @@ import SwiftUI
   /// What its saved state says, whatever the last Undo or check found.
   private func standing(_ entry: OutboxEntry) -> String {
     let entry = outbox.shown(entry)
+    // The mail server never got it, so it refused nothing.
+    if entry.state == .failed, entry.problem == .refused,
+      let uncarried = outbox.uncarried(entry.draft)
+    {
+      return catalog.text(
+        "drafts.sendRefused." + (uncarried == .sender ? "sender" : "addresses"))
+    }
     if entry.invitation != nil {
       switch (entry.state, entry.problem) {
       case (.waiting, _): return catalog.text("outbox.invitation.waiting")

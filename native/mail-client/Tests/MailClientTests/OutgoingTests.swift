@@ -80,6 +80,24 @@
     #expect(!outgoing.failed && outgoing.drafts == [draft])
   }
 
+  // The mail server never got the message, so the row must not say that it refused it.
+  @Test @MainActor func aMessageThatSMTPCannotCarrySaysWhatToCorrect() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.provider = .imap
+    let refusal = Submission.response(GmailReply(status: 400, body: ""))
+    let (outgoing, entry) = try await window.outbox(refusal)
+    #expect(outgoing.status(entry) == "Not sent. The mail server refused this message.")
+    window.vault.uncarried = ["to@example.org"]
+    #expect(outgoing.status(entry).hasPrefix("An address in this message uses characters"))
+    #expect(outgoing.actions(entry) == [.edit, .retry, .delete])
+    await outgoing.perform(.retry, on: entry)
+    #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
+    #expect(window.refused == outgoing.drafts && outgoing.entries.isEmpty)
+    window.vault.uncarried = ["from@example.org"]
+    #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
+  }
+
   @Test @MainActor func quarantinedMailboxHidesOnlyItsOwnDraftsAndOutboxEntries() async throws {
     let window = Window()
     defer { window.close() }
