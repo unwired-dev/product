@@ -74,6 +74,8 @@ struct Recovery: Codable {
     var wasSaved = false
     /// The Draft ended while this was being stored, so what was read before is outdated.
     var outdated = false
+    /// The tokens of the records that its window wrote or was given. This text replaces them.
+    var records = Set<String>()
     init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
@@ -170,7 +172,11 @@ struct Recovery: Codable {
     let gone = before.filter { draft in
       !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
     }
-    for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
+    for repository in holders.repositories.allObjects {
+      // An Undo can have brought a Draft back.
+      repository.orphans.subtract(document.drafts.map(\.id))
+      repository.forgetText(of: gone)
+    }
   }
 
   /// The records that would offer after a relaunch a text that the Draft has or had. An Undo can have
@@ -404,6 +410,7 @@ struct Recovery: Codable {
         let kept = Unsaved(edit, base: base)
         let holders = draft.session.repository.holders
         kept.wasSaved = holders.replaced(edit)
+        kept.records = draft.session.records
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: kept))
         storing.append(kept)
@@ -411,15 +418,10 @@ struct Recovery: Codable {
       // A Discard meanwhile can have left the text of an older record to store.
       storing += unstored
       unstored = []
-      // A Draft has one recovery record, so journal only the newest of its edits. An older one
-      // could replace newer text, now or in a retry.
-      let newest = Dictionary(storing.map { ($0.edit.id, $0) }) {
-        $1.edit.updatedAt < $0.edit.updatedAt ? $0 : $1
-      }.values
-      storing = Array(newest)
-      while let edit = storing.first {
-        if await !adopt(edit) { refused.append(edit) }
-        storing.removeAll { $0 === edit }
+      while let id = storing.first?.edit.id {
+        let texts = storing.filter { $0.edit.id == id }
+        if await !store(texts) { refused += texts }
+        storing.removeAll { $0.edit.id == id }
       }
       // The account can end during these writes.
       if holders.accountEnded { forgetText() }
@@ -451,33 +453,55 @@ struct Recovery: Codable {
     }
   }
 
-  // False when the registration refused the edit.
-  private func adopt(_ unsaved: Unsaved) async -> Bool {
+  // A Draft has one recovery record, so journal only the newest of its texts. An older one could
+  // replace newer text, now or in a retry. Text that the Draft has or had gives way to text that it
+  // never had. False when the registration refused them.
+  private func store(_ texts: [Unsaved]) async -> Bool {
+    for text in texts { text.outdated = false }
+    let opened: Result<DraftDocument, any Error>
+    do { opened = .success(try await read().document) } catch { opened = .failure(error) }
+    let saved = (try? opened.get())?.drafts.first { $0.id == texts.first?.edit.id }
+    let known = saved?.fingerprints
+    let hasText = { [holders] (draft: Draft) in
+      known.map { draft.fingerprint.map($0.contains) ?? false } ?? holders.replaced(draft)
+    }
+    let isKnown = { (text: Unsaved) in known == nil && text.wasSaved || hasText(text.edit) }
+    let ranked = texts.sorted {
+      isKnown($0) == isKnown($1) ? $0.edit.updatedAt < $1.edit.updatedAt : isKnown($0)
+    }
+    guard let unsaved = ranked.last else { return true }
     let (edit, base) = (unsaved.edit, unsaved.base)
-    unsaved.outdated = false
+    let isOutdated = { texts.contains(where: \.outdated) }
     do {
-      let document: DraftDocument
-      do { document = try await read().document } catch {
-        // The Draft can be gone. Text that it never had is offered anyway.
-        if !unsaved.wasSaved { orphans.insert(edit.id) }
-        throw error
-      }
-      if let saved = document.drafts.first(where: { $0.id == edit.id }) {
+      // The Draft can be gone. Text that it never had is offered anyway.
+      if case .failure = opened, !unsaved.wasSaved { orphans.insert(edit.id) }
+      let document = try opened.get()
+      if let saved {
         orphans.remove(edit.id)
         if edit.sameContent(as: saved) { unsaved.wasSaved = true }
       } else {
         if unsaved.wasSaved, !document.removedElsewhere(edit.id) {
-          previous?[edit.id] = nil
+          // The record can have the text of a window that closed earlier.
+          if let record = previous?[edit.id], holders.replaced(record.version) {
+            previous?[edit.id] = nil
+          }
           return true
         }
         orphans.insert(edit.id)
       }
       try await readRecovery()
+      // The record can have such text of another window, which is open or closed earlier.
+      if isKnown(unsaved), let record = try await records()[edit.id], !hasText(record.version),
+        let token = record.token, !texts.contains(where: { $0.records.contains(token) })
+      {
+        if isOutdated() { return await store(texts) }
+        return true
+      }
       let token = try await record(edit, base: base)
-      if unsaved.outdated { return await adopt(unsaved) }
+      if isOutdated() { return await store(texts) }
       previous?[edit.id] = recovery(edit, base: base, token: token)
     } catch {
-      if unsaved.outdated { return await adopt(unsaved) }
+      if isOutdated() { return await store(texts) }
       // The device can unlock before a write that failed while it was locked returns.
       if error is LockedRecord || error as? SessionFailure == .locked
         || (vault as? any DeliveryOperations)?.isCurrent == false
@@ -485,7 +509,8 @@ struct Recovery: Codable {
         return false
       }
       await offerCheckpoint(of: base.id)
-      unstored.append(unsaved)
+      // The last one is offered.
+      unstored += ranked
       offer(unsaved)
     }
     return true
@@ -512,6 +537,11 @@ struct Recovery: Codable {
 
   private func isOrphaned(_ edit: Draft) -> Bool {
     orphans.contains(edit.id) && !holders.replaced(edit)
+  }
+
+  /// The Draft had this text and ended here with it, so nothing offers it again.
+  func hasEnded(_ edit: Draft) -> Bool {
+    orphans.contains(edit.id) && holders.replaced(edit)
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -640,7 +670,9 @@ struct Recovery: Codable {
       else { throw DraftFailure.stale }
       (value, base) = found
       checkpoint = recovery.token.map { (recovery.stored ?? value, $0) }
-      if recovery.orphaned == true { orphans.insert(id) }
+      if recovery.orphaned == true, !document.drafts.contains(where: { $0.id == id }) {
+        orphans.insert(id)
+      }
       // The person chose this text, so it is new again, also if the Draft had it before.
       holders.replaced[id]?.subtract(value.fingerprints)
       previous?[id] = nil
@@ -743,15 +775,16 @@ struct Recovery: Codable {
     return token
   }
 
-  /// The token of the recovery record, or an empty one without a record. Nil when a window writes
-  /// it meanwhile. `hides` means that a relaunch would not offer its text, because the record does not
-  /// say yet that the Draft is gone.
+  /// The token of the recovery record, or an empty one without a record that anyone needs. Nil when a
+  /// window writes it meanwhile. `hides` means that a relaunch would not offer its text, because the
+  /// record does not say yet that the Draft is gone.
   func idleRecord(of id: Draft.ID) async throws -> (token: String, hides: Bool)? {
     let before = writes[id, default: (0, 0)]
     guard let record = try await vault.recoveries().first(where: { $0.id == id }) else {
       return isIdle(id, since: before) ? ("", false) : nil
     }
     let saved = try? decodeDraftValue(Recovery.self, Data(record.document.utf8))
+    if let saved, hasEnded(saved.version) { return isIdle(id, since: before) ? ("", false) : nil }
     return isIdle(id, since: before)
       ? (record.token, saved.map { $0.orphaned != true && isOrphaned($0.version) } ?? false) : nil
   }

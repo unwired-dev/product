@@ -166,7 +166,9 @@ public struct UnsavedDraft {
   }
 
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
-    let changed = !edit.sameContent(as: base)
+    // A Draft has one record, which another window can need for text that the Draft never had.
+    let ended = repository.hasEnded(edit)
+    let changed = !edit.sameMessage(as: base) && !ended
     await confirmWrites()
     if changed {
       if retrying, try await !canRetry(edit) { return }
@@ -190,9 +192,15 @@ public struct UnsavedDraft {
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying ? edit : nil)
     } else {
-      try await clearCheckpoints(retrying: retrying ? edit : nil)
+      do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
+        // Nothing of an ended text is left to keep. The next change tries again.
+        if !ended { throw error }
+      }
     }
   }
+
+  /// The tokens of the records that this window wrote or was given.
+  var records: Set<String> { Set(checkpoints.map(\.token) + found.map(\.token)) }
 
   /// Finds out whether storage kept the record of a failed write, so this window can remove it.
   /// While storage cannot be read, the next change asks again.

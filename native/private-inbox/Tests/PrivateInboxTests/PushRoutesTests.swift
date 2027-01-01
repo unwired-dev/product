@@ -523,8 +523,10 @@ extension PrivateInboxTests {
     #expect(try store.saved().connection(id)?.pushVerified == true)
   }
 
-  // Gmail can keep the stop itself. A watch that starts before its answer could end with it.
-  @Test(.timeLimit(.minutes(1))) @MainActor func aLateStopCannotEndANewWatch() async throws {
+  // Gmail can keep the stop itself. A watch that starts before its answer could end with it, also
+  // when the request fails here.
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func aLateStopCannotEndANewWatch(fails: Bool) async throws {
     let (store, google, _, keys) = pushDevice()
     defer { try? keys.remove("registration") }
     _ = try await store.signIn()
@@ -542,9 +544,15 @@ extension PrivateInboxTests {
     try await store.routeMailboxes(device: device, topic: topic, now: 0)
     #expect(google.gmailRequests.isEmpty)
     #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == false)
+    if fails { google.gmailFailure = URLError(.cancelled) }
     try #require(stop).resume()
     try await waitUntil { store.stoppingWatches.isEmpty }
+    google.gmailFailure = nil
     try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    if fails {
+      #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == false)
+      try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    }
     #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == true)
   }
 

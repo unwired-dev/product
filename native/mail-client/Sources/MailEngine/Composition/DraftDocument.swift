@@ -55,6 +55,11 @@ extension Draft {
     return [unsigned.fingerprint, signed.fingerprint].compactMap(\.self)
   }
 
+  /// The same message from the same sender. Its composer can look different.
+  func sameMessage(as other: Draft) -> Bool {
+    connection == other.connection && from == other.from && fingerprint == other.fingerprint
+  }
+
   /// The same content, also after a move to a conflict copy.
   func sameText(as other: Draft?) -> Bool {
     guard var other else { return false }

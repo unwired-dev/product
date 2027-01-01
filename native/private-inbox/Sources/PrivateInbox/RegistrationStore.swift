@@ -506,6 +506,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var unwatchDeadline: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
   /// The Google accounts with a stop that Gmail has not answered. It could end a newer watch.
   var stoppingWatches = [UUID: String]()
+  /// The Google accounts with a stop that failed without an answer. Gmail can still carry it out.
+  var unansweredStops = Set<String>()
   // Rechecked after asynchronous credentials/trust work, immediately before provider handoff.
   var deliveryAllowed: @MainActor () -> Bool = {
     #if os(iOS)

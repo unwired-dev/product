@@ -2230,7 +2230,8 @@ composer. [MobileScenes](../../native/mail-client/Sources/MailPresentation/Mobil
 retires all windows together and keeps their last text in memory until a runtime of the
 same account journals it, even if the device locks or further changes replace that
 runtime first. Each window then offers the unsaved Drafts of
-its Profile. Of two windows on one Draft, the newest text is offered. If storing it fails
+its Profile. Of two windows on one Draft, the newest text is offered, but text that the
+Draft has or had gives way to text that it never had. If storing it fails
 for another reason, it is offered from memory, and is lost if the app ends before a later
 write succeeds. Signing out drops the text, and text that its Draft already had goes when
 that Draft does.

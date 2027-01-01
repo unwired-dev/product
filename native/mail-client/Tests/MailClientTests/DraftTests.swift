@@ -1233,6 +1233,52 @@ func openTextOutlivesADiscardInAnotherWindowAndARelaunch(_ text: OpenText, resto
   #expect(!window.closed)
 }
 
+// Two windows have a Draft, and only the first one has text that the Draft never had. The second one
+// shows Bcc later, or has text that the Draft had before. The app ends, also after the second window
+// or both close, and after a third window discarded the Draft.
+enum KnownText: CaseIterable { case shownBcc, shownBccAndDiscarded, earlierAndDiscarded }
+enum ClosedWindows: CaseIterable { case none, second, both }
+
+@Test(arguments: KnownText.allCases, ClosedWindows.allCases) @MainActor
+func textThatADraftHadDoesNotReplaceNewText(
+  _ known: KnownText, closed: ClosedWindows
+) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Earlier"
+  _ = try await repository.create(saved, profile: "personal")
+  let third = try await repository.open(id: saved.id, profile: "personal")
+  saved.subject = "Saved"
+  try third.edit(saved)
+  _ = try await third.save()
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var (new, old) = (saved, saved)
+  (new.subject, new.updatedAt) = ("New", 2)
+  try first.edit(new)
+  try await first.checkpoint()
+  (old.copies, old.updatedAt) = (true, 3)
+  if known == .earlierAndDiscarded { old.subject = "Earlier" }
+  try second.edit(old)
+  try await second.checkpoint()
+  if known != .shownBcc { try await third.close(discard: true) }
+  if known == .shownBccAndDiscarded { try await second.checkpoint() }
+  if closed != .none {
+    let retired = try (closed == .both ? [first, second] : [second]).map {
+      try #require($0.retire())
+    }
+    repository.adopt(retired)
+    #expect(await repository.finishAdopting())
+    if closed == .both { #expect(try await repository.recovered(profile: "personal") == [new]) }
+  }
+  let kept = new
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal") == [kept]
+  }
+  #expect(first.closed == (closed == .both) && second.closed == (closed != .none))
+}
+
 // Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the
 // saved sender while the question is open, or the window is gone when the editor opens.
 @Test(arguments: [false, true]) @MainActor

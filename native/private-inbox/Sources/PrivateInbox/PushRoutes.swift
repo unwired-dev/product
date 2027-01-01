@@ -195,7 +195,9 @@ extension RegistrationStore {
         next.update(connection.id) {
           $0.pushRoute = verification.routeId
           $0.pushExpiration = expiration
-          $0.pushVerified = verification.verified
+          // Gmail can still end this watch after an unanswered stop, so the next verification renews it.
+          $0.pushVerified =
+            self.unansweredStops.remove($0.receipt.subject) == nil && verification.verified
         }
         try self.save(next)
       }
@@ -295,7 +297,10 @@ extension RegistrationStore {
     stoppingWatches[stop] = subject
     defer { stoppingWatches[stop] = nil }
     let (status, _) = try await mailReply(id, refuses: GmailTransport.refuses) {
-      try await provider.gmail(access, url: Self.stopURL, body: Data())
+      do { return try await provider.gmail(access, url: Self.stopURL, body: Data()) } catch {
+        unansweredStops.insert(subject)
+        throw error
+      }
     }
     guard (200..<300).contains(status) else { throw RegistrationError.unavailable }
   }
