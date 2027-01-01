@@ -121,6 +121,9 @@ import Observation
     #elseif REGISTRATION
       let session = ApplicationSession.shared
       session.refreshChanged = { [weak self] in self?.update() }
+      session.profilesChanged = {
+        for host in UnwiredMac.shared.windows { host.checkRemovalAlert() }
+      }
       session.activate()
     #endif
   }
@@ -133,6 +136,7 @@ import Observation
     #elseif REGISTRATION
       let session = ApplicationSession.shared
       session.refreshChanged = nil
+      session.profilesChanged = nil
       session.suspend(locked: true)
     #endif
     mail = nil

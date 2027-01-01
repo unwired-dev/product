@@ -474,6 +474,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var reportFailure: @MainActor () -> Void = {}
   // The platform host withdraws delivered mail alerts at every native cleanup entry point.
   var withdrawNotifications: @MainActor (String?) -> Void = { _ in }
+  // Runs once a changed Profile or assignment is saved, before the requests that can follow it.
+  var profilesChanged: @MainActor () -> Void = {}
   var wakes = PushWakes.shared
   /// Serializes this store's operations, which a mailbox's removal can interrupt.
   var gate: RegistrationOperationGate?

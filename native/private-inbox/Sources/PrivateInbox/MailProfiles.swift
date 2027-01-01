@@ -386,5 +386,6 @@ extension RegistrationStore {
       saved.calendars?.removeAll { removed.contains($0.profile) }
     }
     try save(saved)
+    profilesChanged()
   }
 }

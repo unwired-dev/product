@@ -1922,6 +1922,58 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
   #expect(after.mailboxes.isEmpty && !requests.contains("POST"))
 }
 
+/// Another device moved the mailbox to a Profile that this device cannot read. A question that
+/// names its messages must go at once, though restoration still waits for the mail server.
+@Test(.timeLimit(.minutes(1)))
+@MainActor func aMovedMailboxIsHiddenBeforeItsServerAnswers() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  let setup = IMAPSetup(
+    address: "alex@example.invalid", host: "imap.example.invalid", port: 993, username: "alex",
+    smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: "")
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(setup, password: "secret"), for: account)
+  let local = try #require(adapter.localMailboxes().connections.first)
+  #expect(try adapter.assignedProfile(local.id) == "default")
+  let moved = try fixture.row(
+    store.sealProfileRecord([
+      "kind": "mailbox", "record": local.record, "epoch": try #require(local.epoch),
+      "profile": "work", "version": 2,
+    ]))
+  fixture.backend.records[account.id, default: [:]][moved.payloadIdentifier] = moved
+
+  var held: CheckedContinuation<Void, Never>?
+  imap.duringVerify = { await withCheckedContinuation { held = $0 } }
+  var hidden = false
+  adapter.onProfilesChanged {
+    if (try? adapter.assignedProfile(local.id)) == nil { hidden = true }
+  }
+  let restoration = Task { try await session.restore() }
+  while held == nil { await Task.yield() }
+  #expect(hidden)
+  held?.resume()
+  _ = try await restoration.value
+  #expect(try adapter.assignedProfile(local.id) == nil)
+}
+
 enum ServerWait: CaseIterable { case verifying, connecting, submitting, filing }
 
 /// A mail server keeps a message, or its copy for Sent, while the person removes the mailbox.

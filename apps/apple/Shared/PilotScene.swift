@@ -341,6 +341,16 @@ import SwiftUI
           })
         guard adapter == nil else { return }
         adapter = opened
+        // A removal question must not name the messages of a mailbox that this device may no longer
+        // show, and restoration can still wait on a provider.
+        opened.onProfilesChanged { [weak self] in
+          #if os(iOS)
+            guard let self else { return }
+            mobile.updateAssignments(self)
+          #else
+            self?.profilesChanged?()
+          #endif
+        }
         #if os(iOS)
           mobile.startupFailure = nil
         #else
@@ -470,6 +480,9 @@ import SwiftUI
       let mobile = MobileInstallation()
     #endif
     var refreshChanged: (() -> Void)?
+    #if os(macOS)
+      var profilesChanged: (() -> Void)?
+    #endif
     private(set) var refresh: RefreshCoordinator? {
       didSet {
         if refresh == nil { gmailWaits.close() }

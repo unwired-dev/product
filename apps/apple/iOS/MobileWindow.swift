@@ -132,14 +132,7 @@
             (try? session.adapter?.profiles(account: current.account.id)) ?? []
           } else { [ProfileDetails]() }
         if !listed.elementsEqual(profiles, by: ==) { profiles = listed }
-        var assigned = [MailboxScope.Connection.ID: String?]()
-        if case .account(let current) = state, !current.pendingDevice {
-          for mailbox in current.mailboxes {
-            assigned.updateValue(
-              try? session.adapter?.assignedProfile(mailbox.id), forKey: mailbox.id)
-          }
-        }
-        if assigned != assignments { assignments = assigned }
+        updateAssignments(session)
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
@@ -170,6 +163,17 @@
             }
           }
         }
+      }
+
+      func updateAssignments(_ session: ApplicationSession) {
+        var assigned = [MailboxScope.Connection.ID: String?]()
+        if case .account(let current) = state, !current.pendingDevice {
+          for mailbox in current.mailboxes {
+            assigned.updateValue(
+              try? session.adapter?.assignedProfile(mailbox.id), forKey: mailbox.id)
+          }
+        }
+        if assigned != assignments { assignments = assigned }
       }
 
       func pins(for account: MailboxScope.Account, using adapter: AppleSession) throws -> MobilePins

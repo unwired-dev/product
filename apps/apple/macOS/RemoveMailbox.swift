@@ -11,9 +11,13 @@ extension DesktopWindow {
     // Its subjects must go with its mail, also when it moved to a Profile that this Mac cannot read.
     let listed = { [weak mail] in
       guard let mail, mail === MacRuntime.shared.mail else { return false }
-      return mail.profiles.mailboxes.contains {
-        $0.id == account.id && $0.profile == account.profile
-      }
+      #if REGISTRATION
+        // The saved Profile, as the listed one changes only once restoration ends.
+        let adapter = ApplicationSession.shared.adapter
+        return (try? adapter?.assignedProfile(account.id)) == account.profile
+      #else
+        return true
+      #endif
     }
     Task {
       #if REGISTRATION
