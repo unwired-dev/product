@@ -2415,7 +2415,7 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   guard case .waiting(let entry) = result else { Issue.record("Lost email admission"); return }
   #expect(result == queued && vault.clicks.isEmpty)
   vault.interrupt = nil
-  vault.beforeRead = { vault.time = entry.sendAt }
+  vault.time = entry.sendAt
   await #expect(throws: DraftFailure.stale) {
     try await outbox.undoRequest(entry, profile: "personal")
   }
@@ -3236,6 +3236,45 @@ func aRefusalNamesOnlyTheChoiceThatWasSent(declinedBefore: Bool) async throws {
   #expect(notice.title == (declinedBefore ? "Declined" : "Not sent"))
   #expect(declinedBefore || notice.detail.hasPrefix("Nothing was sent."))
   #expect(vault.submissions.count == (declinedBefore ? 2 : 1))
+}
+
+// Another message's delivery can hold the saved Outbox until the time to undo is over.
+@Test @MainActor func anUndoThatStartsInTimeKeepsTheResponseBack() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let outbox = vault.reopen()
+  let reader = try await imapReader(vault)
+  guard case .pending(let entry) = try await outbox.respond(.accepted, to: reader) else {
+    Issue.record("No IMAP response"); return
+  }
+  vault.time = entry.sendAt - 1
+  vault.beforeRead = { vault.time = entry.sendAt }
+  try await outbox.undoRequest(entry, profile: "personal")
+  #expect(vault.time == entry.sendAt)
+  #expect(try await vault.run() == nil && vault.submissions.isEmpty)
+}
+
+// SMTP refuses such a name before the mail server sees it, so the Outbox could never send it.
+@Test @MainActor func aResponseToAnAddressThatSMTPCannotCarryIsNotQueued() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let long = String(repeating: "a", count: 65) + "@example.org"
+  await vault.server.reviseInvitation(organizer: long)
+  let reader = try await imapReader(vault)
+  #expect(reader.invitation?.organizer == long)
+  await #expect(throws: DraftFailure.invalid) {
+    try await vault.reopen().respond(.accepted, to: reader)
+  }
+  #expect(try await vault.reopen().list(profile: "personal").isEmpty)
+}
+
+@MainActor private func imapReader(_ vault: DeliveryFixture) async throws -> MessageReader {
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  return try await worker.presentation(row, in: inbox) { Letters() }
 }
 
 // The connection can drop between opening the invitation and choosing.

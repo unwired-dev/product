@@ -341,6 +341,8 @@ extension AppleDrafts: UnsubscribeOperations {
 }
 
 extension AppleDrafts: SMTPDelivery {
+  func carries(_ address: String) -> Bool { DraftAccess.carries(address) }
+
   func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
     try AppleMailbox(
       access.imap(connection: mailbox.connection.rawValue, generation: mailbox.generation))

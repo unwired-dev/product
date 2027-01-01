@@ -873,6 +873,11 @@ extension DraftAccess {
       store: store, gate: gate, account: account, connection: connection, provider: .imap)
   }
 
+  /// Whether SMTP can carry this address, by the rules of the client that would submit it.
+  public nonisolated static func carries(_ address: String) -> Bool {
+    SwiftMailSmtp.carries(address)
+  }
+
   public func smtp(
     _ segments: [Segment], recipients: [String], connection: String, generation: String,
     permitted: @escaping @MainActor () -> Bool

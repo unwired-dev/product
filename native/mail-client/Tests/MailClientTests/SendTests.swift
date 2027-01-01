@@ -52,6 +52,7 @@ import Testing
   let server = IMAPFixture(account: "account")
   var recipients = [String]()
   var appended = [FrozenMessage]()
+  func carries(_ address: String) -> Bool { address.prefix { $0 != "@" }.count <= 64 }
 
   func smtp(
     _ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,

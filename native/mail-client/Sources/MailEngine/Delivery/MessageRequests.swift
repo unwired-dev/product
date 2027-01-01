@@ -258,7 +258,9 @@ extension OutboxProcessor {
   ) async throws -> OutboxEntry? {
     guard let context = reader.context, entry.validPurpose else { throw DraftFailure.invalid }
     if mailbox.provider == .imap {
-      _ = try entry.envelope()
+      guard let smtp = vault as? any SMTPDelivery,
+        try entry.envelope().recipients.allSatisfy(smtp.carries)
+      else { throw DraftFailure.invalid }
       do { try await requireSent(mailbox) } catch MailboxFailure.unavailable {
         try await requireKnownSent(mailbox)
       }
@@ -338,6 +340,8 @@ extension OutboxProcessor {
     return entry.moving(to: .queued)
   }
 
+  /// An Undo that starts in time holds for a request that is still waiting, also when the saved
+  /// Outbox is read later. Another message's delivery can keep it that long.
   public func undoRequest(_ entry: OutboxEntry, profile: String) async throws {
     guard !entry.editable, shown(entry).state == .waiting,
       entry.unsubscribe == nil
@@ -346,7 +350,7 @@ extension OutboxProcessor {
     live.handled.insert(entry.id)
     do {
       _ = try await repository.update { document in
-        guard now() < entry.sendAt, try vault.profile(entry.draft.connection) == profile,
+        guard try vault.profile(entry.draft.connection) == profile,
           try vault.sender(entry.draft.connection)?.epoch == entry.epoch
         else { throw DraftFailure.stale }
         try document.replace(entry, with: nil)

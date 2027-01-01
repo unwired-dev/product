@@ -35,6 +35,7 @@ extension ScenarioDrafts: UnsubscribeOperations, SMTPDelivery {
       access: .verified)
   }
 
+  public func carries(_ address: String) -> Bool { true }
   public func aliases(_ mailbox: DeliveryMailbox) -> [String] { [] }
   public func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) -> [String] {
     current

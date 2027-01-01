@@ -56,6 +56,9 @@ protocol SmtpProvider: Sendable {
 #if canImport(SwiftMail)
   // SwiftMail's SMTP client. Each operation opens one authenticated session and closes it.
   struct SwiftMailSmtp: SmtpProvider {
+    // SwiftMail refuses some addresses itself, such as one with a local part over 64 characters.
+    static func carries(_ address: String) -> Bool { address.isValidEmail() }
+
     private func session(
       _ account: SmtpAccount, _ password: String,
       _ work: @Sendable (SMTPServer) async throws -> Void
@@ -92,8 +95,6 @@ protocol SmtpProvider: Sendable {
         }
       case SMTPError.tlsFailed: return SmtpFailure.insecure
       case SMTPError.messageTooLarge: return PrivateInboxError.tooLarge
-      // SwiftMail refuses some addresses itself, such as one with a local part over 64 characters.
-      case SMTPError.invalidEmailAddress: return SmtpFailure.rejected
       default:
         let type = String(reflecting: Swift.type(of: error))
         return type.contains("NIOSSL") || type.contains("BoringSSL")
@@ -119,6 +120,7 @@ protocol SmtpProvider: Sendable {
   }
 #else
   struct SwiftMailSmtp: SmtpProvider {
+    static func carries(_ address: String) -> Bool { false }
     func verify(_ account: SmtpAccount, password: String) async throws {
       throw SmtpFailure.offline
     }
