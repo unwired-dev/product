@@ -573,9 +573,9 @@ public actor MailboxWorker {
     savedTexts.withLock { $0 = ([:], $0.forgotten + 1) }
   }
 
-  /// Any read can be the first to find that this device lost access to the mailbox.
-  func forgettingTextsOnceLocked<Value>(_ read: () async throws -> Value) async throws -> Value {
-    do { return try await read() } catch let error as MailboxFailure
+  /// Any read or commit can be the first to find that this device lost access to the mailbox.
+  func forgettingTextsOnceLocked<Value>(_ work: () async throws -> Value) async throws -> Value {
+    do { return try await work() } catch let error as MailboxFailure
       where [.locked, .deviceRevoked, .invalidated].contains(error)
     {
       forgetTexts()
@@ -870,10 +870,14 @@ public actor MailboxWorker {
       else {
         throw MailboxFailure.unavailable
       }
-      revision = try await store.commit(
-        document: text, expectedRevision: base.revision, segments: files, keep: names)
+      revision = try await forgettingTextsOnceLocked {
+        try await store.commit(
+          document: text, expectedRevision: base.revision, segments: files, keep: names)
+      }
     } else {
-      revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
+      revision = try await forgettingTextsOnceLocked {
+        try await mailbox.commit(document: text, expectedRevision: base.revision)
+      }
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
     previews = previews.filter { adopted[$0.key] != $0.value }
@@ -1904,6 +1908,10 @@ public actor MailboxWorker {
   public func historyPage(_ index: Int, in inbox: Inbox, folder: String = "INBOX") async throws
     -> [Row]
   {
+    try await forgettingTextsOnceLocked { try await page(index, in: inbox, folder: folder) }
+  }
+
+  private func page(_ index: Int, in inbox: Inbox, folder: String) async throws -> [Row] {
     guard windows[inbox.id] != nil, let store = mailbox as? any GmailHistoryStore else {
       throw MailboxFailure.invalidated
     }
@@ -2475,11 +2483,15 @@ extension MailboxWorker {
       for (message, _) in rows { bodies[message.id] = saved.contains(message.id) }
       // An entry can also say that the message has no saved body, or be unreadable.
       let ids = Array(saved)
-      let read = try await readBodies(ids)
-      for (index, id) in ids.enumerated() {
-        let body: CachedBody?? =
-          if let read { read[index] } else { try await readBodies([id])?.first }
-        bodies[id] = body.map { $0 != nil }
+      for start in stride(from: 0, to: ids.count, by: 50) {
+        try Task.checkCancellation()
+        let batch = Array(ids[start..<min(start + 50, ids.count)])
+        let read = try await readBodies(batch)
+        for (index, id) in batch.enumerated() {
+          let body: CachedBody?? =
+            if let read { read[index] } else { try await readBodies([id])?.first }
+          bodies[id] = body.map { $0 != nil }
+        }
       }
     }
     return (

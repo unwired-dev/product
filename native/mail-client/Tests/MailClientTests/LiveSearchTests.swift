@@ -1419,6 +1419,31 @@ extension MailboxWorker {
     await window.close()
   }
 
+  // More pages add up to many matches. They are checked as the bodies are read for a search.
+  @Test func theBodiesOfServerMatchesAreReadInBatchesThatStop() async throws {
+    let gmail = Gmail(count: 90, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in 1...90 { await gmail.saveBody(String(id), text: "Attached") }
+    await gmail.find((1...50).map(String.init), more: true)
+    await gmail.findNext((51...90).map(String.init))
+    let inbox = try await worker.open(profile: "personal")
+    var found = try await worker.find("timetable", in: inbox)
+    found.append(try await worker.find("timetable", after: found, in: inbox))
+    let all = found
+    #expect(try await worker.list(all, in: inbox).bodies.count == 90)
+    #expect(await gmail.bodyBatches.map(\.count) == [50, 40])
+    let first = Gate()
+    defer { first.open() }
+    await gmail.beforeBody { try? await first.hold() }
+    let listing = Task { try await worker.list(all, in: inbox) }
+    await first.entered()
+    listing.cancel()
+    first.open()
+    await #expect(throws: (any Error).self) { try await listing.value }
+    #expect(await gmail.bodyBatches.count == 3)
+  }
+
   // Typing another letter stops a search between two bodies.
   @Test func aStoppedSearchKeepsTheBodiesItHasRead() async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)

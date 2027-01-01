@@ -725,8 +725,8 @@ A window's list observes its search instead, and `observe` asks each shown mailb
 once half a second passes after the last edit
 ([#4504](https://github.com/unwired-dev/product/issues/4504)). Every mailbox first lists what
 matches by sender, address and subject in its cached views, with the changes that its history has
-recorded. Pins in a Microsoft mailbox read its history at once, because Pins leave out drafts and only
-the history knows all of them. Only then does each search its downloaded history, whose matches join newest first, and
+recorded. A Microsoft mailbox reads its history at once, because only the history knows all drafts, which
+offer fewer commands. Only then does each search its downloaded history, whose matches join newest first, and
 read its saved bodies, newest first and beside the window's updates, so that a server's answer does
 not wait for them. What the bodies add moves no listed match: it joins below the other saved ones,
 in place of the same match from a server, or, once servers' matches show, below them under **Saved
