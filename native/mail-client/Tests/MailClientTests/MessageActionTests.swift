@@ -645,12 +645,17 @@ extension Gmail: GmailSource {
   outbox.refusals = refusals
   let failed = entry.moving(to: .failed, .authorization)
   refusals.update([failed])
-  for (signedIn, detail) in [(false, "until you sign in"), (true, "Nothing was sent. Choose a")] {
+  let outgoing = Outgoing(profile: "personal", outbox: outbox, catalog: catalog) { _ in }
+  for (signedIn, detail, status) in [
+    (false, "until you sign in", "Enter it again in Settings."),
+    (true, "Nothing was sent. Choose a", "Nothing was sent. Choose a"),
+  ] {
     if signedIn { refusals.answer(entry.draft.connection) }
     let notice = InvitationResponse(status: .pending(failed), provider: .imap).notice(
       event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
       provider: "IMAP", outbox: outbox, catalog: catalog)
     #expect(notice?.detail.contains(detail) == true)
+    #expect(outgoing.status(failed).contains(status))
   }
 }
 

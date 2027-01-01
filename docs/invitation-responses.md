@@ -304,7 +304,7 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   Settings at the mailboxes, scrolled to that mailbox's password entry, which
   opens in place beneath its row among the other mailboxes. Once the person has
   signed in again, the card reads **Not sent** · _Nothing was sent. Choose a
-  response to try again._
+  response to try again._ The Outbox row says the same sentence then.
   This is the accepted reading of the owner's
   [decision](https://github.com/unwired-dev/product/issues/2463): no separate
   mailbox page exists.

@@ -330,6 +330,8 @@ import SwiftUI
       case (.queued, nil): return catalog.text("outbox.invitation.queued")
       case (.sending, nil): return catalog.text("outbox.invitation.sending")
       case (.failed, nil), (.failed, .refused): return catalog.text("outbox.invitation.refused")
+      case (.failed, .authorization) where outbox.signedIn(since: entry):
+        return catalog.text("invitation.notSentDetail")
       case (.unknown, _): return catalog.text("outbox.invitation.unknown")
       default: break
       }
