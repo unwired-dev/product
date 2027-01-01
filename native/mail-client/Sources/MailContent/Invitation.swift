@@ -142,22 +142,21 @@ public struct Invitation: Hashable, Sendable {
 
   /// Who organizes the calendar's one event, also when the rest of it is not understood.
   package static func organizer(_ calendar: String) -> String? {
-    var stack = [String](), events = 0, organizers = [Substring]()
+    var stack = [String](), events = 0, organizers = [Line]()
     for raw in unfold(calendar).split(separator: "\n") {
-      let start = raw.prefix(16).uppercased()
-      if start.hasPrefix("BEGIN:") {
-        stack.append(start)
-        if start == "BEGIN:VEVENT" { events += 1 }
-      } else if start.hasPrefix("END:") {
-        _ = stack.popLast()
-      } else if stack == ["BEGIN:VCALENDAR", "BEGIN:VEVENT"],
-        start.hasPrefix("ORGANIZER:") || start.hasPrefix("ORGANIZER;")
-      {
-        organizers.append(raw)
+      guard let line = try? Line(raw) else { continue }
+      let value = line.value.uppercased()
+      switch line.name {
+      case "BEGIN":
+        stack.append(value)
+        if value == "VEVENT" { events += 1 }
+      case "END":
+        guard stack.popLast() == value else { return nil }
+      case "ORGANIZER" where stack == ["VCALENDAR", "VEVENT"]: organizers.append(line)
+      default: break
       }
     }
-    guard events == 1, organizers.count == 1 else { return nil }
-    return try? Line(organizers[0]).address
+    return events == 1 && organizers.count == 1 ? organizers[0].address : nil
   }
 
   private static func unfold(_ calendar: String) -> String {

@@ -2667,11 +2667,12 @@ extension IMAPFixture: CachedBodyStore {
     if let invitationOrganizer {
       event.replace("mailto:pat@example.org", with: "mailto:" + invitationOrganizer)
     }
-    // A task can have an organizer of its own.
+    // A task or an alarm can have an organizer of its own.
     if id == "another message" {
       event.replace(
         "BEGIN:VEVENT",
-        with: "BEGIN:VTODO\nORGANIZER:mailto:task@example.org\nEND:VTODO\nBEGIN:VEVENT")
+        with: "BEGIN:VTODO\nORGANIZER:mailto:task@example.org\nEND:VTODO\nBEGIN:VEVENT\n"
+          + "BEGIN;X-VENDOR=1:VALARM\nORGANIZER:mailto:alarm@example.org\nEND:VALARM")
     }
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
@@ -3063,6 +3064,37 @@ func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async 
     _ = try await vault.reopen().respond(.declined, to: reader)
   }
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
+}
+
+// The connection can drop between opening the invitation and choosing.
+@Test(arguments: [false, true]) @MainActor
+func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  if !hasSent { await vault.server.duplicateRole() }
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  guard hasSent else {
+    await #expect(throws: DeliveryFailure.sentFolder) {
+      try await vault.reopen().respond(.accepted, to: reader)
+    }
+    return
+  }
+  guard case .pending = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("No response in the Outbox"); return
+  }
+  vault.time += 10_000
+  #expect(try await vault.run() != nil && vault.submissions.isEmpty)
+  await vault.server.beforeRequest { _ in }
+  vault.time += 3_600_000
+  _ = try await vault.run()
+  #expect(vault.submissions.count == 1)
+  await worker.close(inbox)
 }
 
 // #1279: the response goes out once, from the invited mailbox, or not at all.

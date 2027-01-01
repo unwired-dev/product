@@ -249,6 +249,8 @@ iPad.
   Outbox. A handoff without a confirmed answer reads as **Delivery unknown**:
   it is never submitted again on its own and further choices are ignored;
   **Check Again** looks for it in Sent by its Message-ID.
+- When the mail server can't be reached, the Swift apps check the saved folder list
+  for a Sent folder instead, and the response waits in the Outbox.
 - A response under way ignores further choices, the confirmed choice is not sent
   twice, and an older revision cannot respond. A mailbox without an outgoing
   server or a Sent folder refuses the choice; no other address sends it.

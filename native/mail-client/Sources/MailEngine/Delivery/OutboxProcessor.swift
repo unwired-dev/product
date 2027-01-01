@@ -175,17 +175,7 @@ import Observation
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
     guard try await allows(draft.from, on: mailbox) else { throw DraftFailure.stale }
-    // Admission can run offline. A missing listing waits for the live handoff check.
-    if mailbox.provider == .imap, mailbox.access == .verified, let smtp = vault as? any SMTPDelivery
-    {
-      do {
-        let cached = try await smtp.imap(mailbox).read()
-        let folders = try IMAPState.decode(cached.document).folders
-        if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
-      } catch MailboxFailure.unavailable {
-        // Recheck the live listing before submission.
-      }
-    }
+    try await requireKnownSent(mailbox)
     for asset in draft.assets {
       guard asset.state == .complete, let digest = asset.digest,
         try await vault.bytes(id: asset.id, digest: digest).count == asset.size
@@ -691,6 +681,20 @@ import Observation
       } catch {
         if permitted() { retry(intent.id) }
       }
+    }
+  }
+
+  /// Admission can run offline. A missing listing waits for the live check before the handoff.
+  func requireKnownSent(_ mailbox: DeliveryMailbox) async throws {
+    guard mailbox.provider == .imap, mailbox.access == .verified,
+      let smtp = vault as? any SMTPDelivery
+    else { return }
+    do {
+      let cached = try await smtp.imap(mailbox).read()
+      let folders = try IMAPState.decode(cached.document).folders
+      if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
+    } catch MailboxFailure.unavailable {
+      // Recheck the live listing before submission.
     }
   }
 
