@@ -1528,8 +1528,9 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
     directory: folder, service: service, protectedDataAvailable: { true })
   let (store, _, account) = try await interruptedRemoval(in: fixture, cache: cache)
   let opened = try cache.openDraftDocument(owner: account.id)
+  let text = try #require(opened.document)
   var fields = try #require(
-    JSONSerialization.jsonObject(with: Data(#require(opened.document).utf8)) as? [String: Any])
+    JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
   fields["drafts"] = [["newer": true]]
   _ = try cache.commitDraftDocument(
     owner: account.id, expectedRevision: opened.revision,
@@ -1713,6 +1714,91 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
   try await Task.sleep(for: .milliseconds(50))
   #expect(requests == ["GET"])
   #expect(try store.saved().connections.isEmpty)
+}
+
+/// A message can wait for a new access token while the removal that discards it waits for Outlook.
+@Test(.timeLimit(.minutes(1))) @MainActor func aDiscardedMessageIsNotSentAfterItsTokenRenews()
+  async throws
+{
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
+  let (store, adapter, session) = fixture.device(cache: cache, microsoft: microsoft)
+  store.deliveryAllowed = { true }
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.microsoft)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  let repository = outbox.repository
+  var draft = Draft(connection: connection, from: microsoft.address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await repository.create(draft, profile: "default")
+  _ = try await outbox.admit(revision, profile: "default")
+  // Its time to undo is over.
+  _ = try await repository.update {
+    var rows = try #require($0.delivery["outbox"] as? [[String: Any]])
+    rows[0]["sendAt"] = 0
+    $0.delivery["outbox"] = rows
+  }
+
+  var renewal: CheckedContinuation<Void, Never>?
+  microsoft.beforeRefresh = { await withCheckedContinuation { renewal = $0 } }
+  let pass = Task { await outbox.resume() }
+  while renewal == nil { await Task.yield() }
+  #expect(try await repository.read().document.entries.map(\.state) == [.sending])
+
+  // Outlook does not answer about the draft of another message.
+  let other = Draft(connection: connection, from: microsoft.address, updatedAt: 1).id
+  _ = try await repository.update {
+    try $0.setCleanup(
+      .init(
+        id: other, connection: connection, address: microsoft.address,
+        messageId: "m1.b1@example.invalid"), for: other)
+  }
+  var requests = [String]()
+  microsoft.graphReply = { method, _, _ in
+    requests.append(method)
+    return (200, Data(#"{"value":[]}"#.utf8))
+  }
+  var held: CheckedContinuation<Void, Never>?
+  microsoft.duringGraph = { await withCheckedContinuation { held = $0 } }
+  let reviewed = try await session.unsent(connection, for: account)
+  #expect(reviewed.messages.map(\.outcome) == [.uncertain])
+  let removal = Task {
+    try await session.removeMailbox(connection, discarding: reviewed, for: account)
+  }
+  while held == nil { await Task.yield() }
+  microsoft.duringGraph = nil
+  // The mailbox is still connected, so only the discard can stop the message.
+  #expect(try adapter.localMailboxes().connections.map(\.id) == [connection])
+  #expect(try await repository.read().document.entries.isEmpty)
+
+  renewal?.resume()
+  await pass.value
+  #expect(requests.isEmpty)
+
+  held?.resume()
+  guard case .account(let after) = try await removal.value else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(after.mailboxes.isEmpty && !requests.contains("POST"))
 }
 
 // Answers nothing about the registration once it stored a mailbox's removal.

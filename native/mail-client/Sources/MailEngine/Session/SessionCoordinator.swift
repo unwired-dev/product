@@ -502,6 +502,7 @@ extension IMAPLogin {
     // next restoration finishes what was interrupted. It needs the installation gate, which the
     // command below holds.
     let deliveries = try deliveries(of: account)
+    let outbox = try deliveries.outbox()
     _ = try await deliveries.update {
       // Another device's removal may have arrived while the person was asked. Settings then offers
       // no second attempt, so what they reviewed goes now and the rest stays.
@@ -512,12 +513,14 @@ extension IMAPLogin {
         else { throw DraftFailure.stale }
       }
       try $0.discardDeliveries(of: connection, reviewed.messages)
+      // Before the write, as a request could start before its completion is known here.
+      outbox.stopSubmitting(from: connection)
       if let mailbox {
         let others = try $0.removals.filter { $0.connection != connection }
         try $0.setRemovals(others + [.init(connection: connection, epoch: mailbox.epoch)])
       }
     }
-    try await deliveries.outbox().cleanPrepared(of: connection)
+    await outbox.cleanPrepared(of: connection)
     return try await perform(queued: true) { _ in
       guard let mailbox = try connected(connection, for: account) else { return try vault.state() }
       guard mailbox.epoch == reviewed.epoch else { throw DraftFailure.stale }

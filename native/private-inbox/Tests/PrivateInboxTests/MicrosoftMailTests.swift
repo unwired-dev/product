@@ -1060,7 +1060,9 @@ extension PrivateInboxTests {
     await #expect(throws: (any Error).self) { _ = try await prepare(files) }
     #expect(reached == 1 && microsoft.uploads.count == started)
     microsoft.beforeUpload = nil
+    _ = try await store.refreshMailbox(id)
     _ = try await store.verifyMailbox()
+    try store.confirmMailbox(id)
     generation = store.mailboxGeneration(id).uuidString
 
     // A positive revocation between ranges purges local authorization before any later PUT.

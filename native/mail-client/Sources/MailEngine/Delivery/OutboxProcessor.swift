@@ -22,6 +22,8 @@ import MailDomain
     var confirming = Set<[String]>()
     var confirmedMessages = Set<[String]>()
     var responding = Set<[String]>()
+    /// The attempts that may still start their request. Each leaves when a removal discards it.
+    var submitting = [UUID: MailboxScope.Connection.ID]()
   }
   private(set) var live = LiveRequests()
   private var running: Task<Void, Never>?
@@ -63,6 +65,12 @@ import MailDomain
     answers = previous.answers
     live = previous.live
     replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
+  }
+
+  /// Keeps the attempts of a mailbox that is being removed from starting a request, such as one that
+  /// waits for a new access token. An answer to a request that started is still recorded.
+  func stopSubmitting(from connection: MailboxScope.Connection.ID) {
+    live.submitting = live.submitting.filter { $0.value != connection }
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
@@ -679,6 +687,10 @@ import MailDomain
     }
     let envelope = mailbox.provider == .imap ? try entry.envelope() : nil
     let sending = entry.moving(to: .sending)
+    // Before the write, because a removal can discard the message as soon as it is saved.
+    let attempt = UUID()
+    live.submitting[attempt] = mailbox.connection
+    defer { live.submitting[attempt] = nil }
     if entry.unsubscribe?.retries != nil {
       let (_, proceed) = try await repository.update { document in
         guard !knownSent(entry) else { throw DraftFailure.busy }
@@ -703,7 +715,8 @@ import MailDomain
     let result: Submission
     if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
       let allowed = { @MainActor [self] in
-        permitted() && !knownSent(entry) && (try? vault.sender(mailbox.connection)) == mailbox
+        permitted() && live.submitting[attempt] != nil && !knownSent(entry)
+          && (try? vault.sender(mailbox.connection)) == mailbox
       }
       if let envelope {
         guard let smtp = vault as? any SMTPDelivery else { throw DraftFailure.invalid }
