@@ -134,8 +134,8 @@ public struct Invitation: Hashable, Sendable {
       $0.trimmingCharacters(in: .whitespaces).uppercased()
     }
     let methods = lines.filter { $0.hasPrefix("METHOD:") || $0.hasPrefix("METHOD;") }
-    // The calendar's own fields come before its first event.
-    let fields = lines.dropFirst().prefix { !$0.hasPrefix("BEGIN:") }
+    // The calendar's own fields come before its first event and its end.
+    let fields = lines.dropFirst().prefix { !$0.hasPrefix("BEGIN:") && !$0.hasPrefix("END:") }
     return methods == ["METHOD:REPLY"] && lines.first == "BEGIN:VCALENDAR"
       && fields.contains("METHOD:REPLY")
   }

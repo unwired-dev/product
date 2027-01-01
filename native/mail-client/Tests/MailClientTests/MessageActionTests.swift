@@ -2151,6 +2151,7 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
         "BEGIN:VCALENDAR\r\n\(damaged)\r\nBEGIN:VEVENT\r\nMETHOD:REPLY\r\nEND:VEVENT\r\nEND:VCALENDAR"
       ))
   }
+  #expect(!Invitation.isReply("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\nMETHOD:REPLY"))
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
 }
 
@@ -2756,6 +2757,21 @@ func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(own: Bool) async
     #expect(status == .sent(sent) && held.isEmpty)
   } else {
     #expect(held.map(\.state) == [.waiting] && status == held.first.map { .pending($0) })
+    // Its own record replaces the other one, so a refused change does not send it a third time.
+    vault.answer = .response(.init(status: 200, body: ""))
+    vault.time += 10_000
+    let accepted = vault.time
+    #expect(try await vault.run()?.state == .filing)
+    vault.time += 3_600_000
+    #expect(try await vault.run() == nil)
+    let record = try #require(try await vault.server.invitationHistory().1.first)
+    #expect(record.message == row.message.id && record.acceptedAt == accepted + 0.5)
+    _ = try await outbox.respond(.declined, to: reader)
+    vault.answer = .response(.init(status: 400, body: ""))
+    vault.time += 10_000
+    #expect(try await vault.run()?.state == .failed)
+    #expect(try await outbox.respond(.accepted, to: reader) == .sent(record))
+    #expect(try await outbox.list(profile: "personal").isEmpty)
   }
   await worker.close(inbox)
 }

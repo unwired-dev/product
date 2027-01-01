@@ -434,7 +434,10 @@ extension OutboxProcessor {
       let previous = history.first {
         $0.sequence == answer.sequence && $0.sameMeeting(as: answer)
       }
-      if previous?.choice != answer.choice || previous?.sent != true {
+      // The record of another message may be about another organizer's meeting with the same UID.
+      if previous?.choice != answer.choice || previous?.sent != true
+        || previous?.message != answer.message
+      {
         let accepted = try await repository.read().document.accepted[entry.id.rawValue]
         let save = { @Sendable in
           _ = try await store.saveResponse(
