@@ -352,10 +352,14 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   Mac card's buttons are AppKit push buttons, which hold no spinner, and the iPhone and iPad
   card matches the Mac. The Swift clients show both, as the frames do.
 - The Expo and React Native macOS cards do not offer **Add to Calendar…**.
-- The card and the prompt say that Unwired keeps an added event up to date, as the approved frames
-  do. That holds only once [#1281](https://github.com/unwired-dev/product/issues/1281) ships. Until
-  then an update or a cancellation leaves the event as it was added, so a release must not offer
-  **Add to Calendar…** before #1281 is in it.
+- The card and the prompt say that Unwired keeps an added event up to date, as the
+  [approved frames](https://github.com/unwired-dev/product/issues/1277#issuecomment-6541477161) do.
+  That holds only once [#1281](https://github.com/unwired-dev/product/issues/1281) ships. Until then
+  an update or a cancellation leaves the event as it was added. Only the owner's internal
+  [TestFlight builds](testflight.md) can have **Add to Calendar…** before that: public distribution
+  ([#669](https://github.com/unwired-dev/product/issues/669)) waits for the
+  [launch slices](product/power-user-launch.md#provider-draft-and-invitation-delivery-slices), which
+  include #1281.
 
 ## Add to Calendar
 
