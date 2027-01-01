@@ -458,8 +458,11 @@ import SwiftUI
         // An edited message opens in the composer instead.
         if changed, action != .edit {
           announceSelected(result(of: action, in: .outbox, changed: 1, of: 1))
-        } else if end == .refused, failed || refused?.entry == entry {
-          announceSelected(refusedText(action, entry))
+        } else if end == .refused {
+          // Another window can have taken the message, so that this one shows no refusal.
+          announceSelected(
+            failed || refused?.entry == entry
+              ? refusedText(action, entry) : result(of: action, in: .outbox, changed: 0, of: 1))
         }
         return
       }

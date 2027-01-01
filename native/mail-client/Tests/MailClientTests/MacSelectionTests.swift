@@ -1070,6 +1070,26 @@
       #expect(inbox.model.snapshot?.rows.count == 3)
     }
 
+    // Storage saves the next change, but says so only later. Undo must not reverse the one before it.
+    @Test func aChangeThatIsConfirmedLateEndsTheUndoBeforeIt() async throws {
+      let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
+      let first = try await list.apply(.archive, to: [rows[0]]) { _ in }
+      #expect(first.hasUndo)
+      _ = await list.send(first)
+      let left = try await list.project(.inboxes).rows
+      await gmail.duringCommit {
+        await gmail.loseCommitReply()
+        await gmail.failReads(true)
+      }
+      let outcome = try await list.apply(.archive, to: left) { _ in }
+      #expect(outcome.changed == 0 && outcome.failures == [worker.scope: .unavailable])
+      await gmail.failReads(false)
+      try await worker.reconnect()
+      for row in rows { #expect(await !gmail.state(row.message.id).contains("INBOX")) }
+      await #expect(throws: MailboxFailure.self) { try await list.undo() }
+      await list.close()
+    }
+
     // One mailbox's storage refuses the Undo. The toast would still count what the other returned.
     @Test func anUndoOfOnlyOneMailboxEndsTheToast() async throws {
       let window = try await Window(mailboxes: 2)
@@ -2628,6 +2648,33 @@
       try await waitUntil { !said.isEmpty || !window.announced.isEmpty }
       #expect(window.announced == [outgoing.catalog.text("drafts.sendRefused.conflict")])
       #expect(said.isEmpty && window.refused.isEmpty && window.opened.isEmpty)
+    }
+
+    // Another window moves the message to Drafts while this one asks.
+    @Test(arguments: [MacInbox.Command.sendAgain, .deleteSelected])
+    func oneMessageThatAnotherWindowTookIsNotCounted(command: MacInbox.Command) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .unknown)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, entry = try #require(outgoing.entries.first)
+      outgoing.confirm = { _ in
+        let outbox = window.runtime.outbox
+        return (try? await outbox.undo(entry, profile: "personal", acknowledgingUnknown: true))
+          != nil
+      }
+      var picked = ListSelection<Draft.ID>()
+      picked.selectAll([entry.id])
+      outgoing.pick(picked)
+      window.inbox.run(command)
+      try await waitUntil { !window.announced.isEmpty }
+      #expect(
+        window.announced == [
+          command == .sendAgain
+            ? "Sending 0 of 1 message again" : "Deleted 0 of 1 message"
+        ])
+      #expect(outgoing.entries.count == 1 && outgoing.drafts.count == 1)
+      #expect(outgoing.selecting == nil && window.refused.isEmpty)
     }
 
     private enum AfterUndo: CaseIterable { case nothing, sent, refused, lost, lostAndDelivered }

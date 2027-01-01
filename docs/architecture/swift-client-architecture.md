@@ -2041,8 +2041,9 @@ picked rows, and drops one that leaves its list. The pane in the reader's place,
 menus and the Command Palette all ask `MacInbox.allows`, which offers a change only when every
 picked message takes it. A search also picks the mail servers' matches, which take only Pin.
 `SearchCoordinator` asks each mailbox once for its own messages and offers one Undo for all that
-changed. A mailbox that refuses leaves the others' changes and their Undo. If none of them saves
-anything, the change before keeps its Undo. If a search closes the
+changed. A mailbox that refuses leaves the others' changes and their Undo. If storage
+refuses all of them, the change before keeps its Undo. If storage does not say whether it saved one,
+nothing can be undone, because the list can still show that change as the latest. If a search closes the
 list before a mailbox has saved its part, the change goes on over all saved mail of the same view.
 A picked message that only leaves the list still changes: `is:unread` loses one once it is read, and new
 mail can push one off the first page. A

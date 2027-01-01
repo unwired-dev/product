@@ -979,10 +979,13 @@ public actor SearchCoordinator {
         defer { changing = false }
         selection = []
         let change = batch.change ?? UUID()
-        var (part, receipts) = try await organize(
+        var (part, receipts, unconfirmed) = try await organize(
           batch.action, kind, selected, of: change, together: true, report: report)
-        // The change before keeps its Undo until this one has changed something.
-        if batch.change == nil, part.changed > 0 { batch.change = await latest.begin(change) }
+        // The change before keeps its Undo if storage refused all of this one. Otherwise Undo could
+        // reverse that one while the list shows this one as the latest.
+        if batch.change == nil, part.changed > 0 || unconfirmed {
+          batch.change = await latest.begin(change)
+        }
         for scope in parts.keys where ready[scope] == nil { part.failures[scope] = .invalidated }
         batch.total.changed += part.changed
         batch.total.saved += part.saved
@@ -1118,7 +1121,7 @@ public actor SearchCoordinator {
     let latestChange = await latest.begin()
     let report: (@Sendable (MailboxScope) -> Void)? =
       if let reportSpamFailure { { _ in reportSpamFailure() } } else { nil }
-    var (outcome, receipts) = try await organize(
+    var (outcome, receipts, _) = try await organize(
       action, change, selected, of: latestChange, report: report)
     await keep(receipts, of: latestChange, in: &outcome)
     return outcome
@@ -1136,11 +1139,11 @@ public actor SearchCoordinator {
   private func organize(
     _ action: Action, _ change: GmailAction, _ selected: [MailboxProjection.Row], of part: UUID,
     together: Bool = false, report: (@Sendable (MailboxScope) -> Void)?
-  ) async throws -> (Outcome, [MailboxScope: WindowUndo.Receipt]) {
+  ) async throws -> (Outcome, [MailboxScope: WindowUndo.Receipt], unconfirmed: Bool) {
     let notSpam = action == .restore && selected.first.flatMap(current.removed) == .spam
     var receipts = [MailboxScope: WindowUndo.Receipt]()
-    var outcome = Outcome()
-    typealias Part = (MailboxWorker, Int, WindowUndo.Receipt?, MailboxFailure?)
+    var outcome = Outcome(), unconfirmed = false
+    typealias Part = (MailboxWorker, Int, WindowUndo.Receipt?, (any Error)?)
     try await withThrowingTaskGroup(of: Part.self) { group in
       for (scope, rows) in Dictionary(grouping: selected, by: \.id.thread.scope) {
         guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
@@ -1158,10 +1161,13 @@ public actor SearchCoordinator {
               WindowUndo.Receipt(worker: source.worker, inbox: source.inbox, undo: $0)
             }
             return (source.worker, targets.count, receipt, nil)
-          } catch { return (source.worker, 0, nil, error as? MailboxFailure ?? .unavailable) }
+          } catch { return (source.worker, 0, nil, error) }
         }
       }
-      for try await (worker, count, receipt, error) in group {
+      for try await (worker, count, receipt, failed) in group {
+        let unsettled = failed as? MailboxWorker.UnconfirmedChange
+        if unsettled != nil { unconfirmed = true }
+        let error = failed.map { unsettled?.failure ?? $0 as? MailboxFailure ?? .unavailable }
         if error == .deviceRevoked { throw await revoke() }
         outcome.changed += count
         outcome.failures[worker.scope] = error
@@ -1171,7 +1177,7 @@ public actor SearchCoordinator {
       }
     }
     if !action.stays && outcome.changed > 0 { selected.map(\.id).forEach(release) }
-    return (outcome, receipts)
+    return (outcome, receipts, unconfirmed)
   }
 
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the

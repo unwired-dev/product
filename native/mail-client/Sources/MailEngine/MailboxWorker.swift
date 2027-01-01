@@ -1232,6 +1232,9 @@ public actor MailboxWorker {
     try await organize(action, rows: [row], in: inbox)
   }
 
+  /// Storage did not say whether it saved a window's change.
+  struct UnconfirmedChange: Error { let failure: MailboxFailure }
+
   /// Validate and append all intents against one document. Retrying a CAS never sends mail. A
   /// quiet change, as opening marks mail read, announces no refusal and keeps the latest Undo.
   /// `together` is a change that a person asked for on several messages. `part` is the window's change
@@ -1251,12 +1254,13 @@ public actor MailboxWorker {
     // These moves exclude Drafts and report a refusal to the window that asked.
     let reported = change.kind == .spam || change.kind == .restore
     let queued = rows.map { _ in UUID() }
-    var items = [Undo.Item]()
+    var items = [Undo.Item](), tried = false
     unconfirmed.formUnion(queued)
     defer { unconfirmed.subtract(queued) }
     do {
       try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
         items = []
+        tried = false
         if graph != nil {
           guard change.graphValid else { throw MailboxFailure.invalidated }
           if let folder = change.destination {
@@ -1324,13 +1328,22 @@ public actor MailboxWorker {
           }
         }
         if let folderState { state = folderState.snapshot() } else { state.pending = pending }
+        tried = true
       }
     } catch {
+      let failure = error as? MailboxFailure ?? .unavailable
       // The change may be saved even if its reply was lost.
-      guard let (base, state) = try await readable() else { throw error }
-      let saved = Set(
-        (state.pending ?? []).map(\.id.uuidString) + (state.imap?.pending ?? []).map(\.id))
-      guard saved.isSuperset(of: queued.map(\.uuidString)) else { throw error }
+      let read = try await readable()
+      let saved = read.map { _, state in
+        Set((state.pending ?? []).map(\.id.uuidString) + (state.imap?.pending ?? []).map(\.id))
+      }
+      guard let (base, state) = read, saved?.isSuperset(of: queued.map(\.uuidString)) == true else {
+        // A copy from before the change cannot tell either.
+        if part != nil, tried, failure != .conflict, read?.0.cacheOnly != false {
+          throw UnconfirmedChange(failure: failure)
+        }
+        throw error
+      }
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
     }
     if quiet { return nil }
