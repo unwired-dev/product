@@ -291,7 +291,8 @@ it.
   request, such as for a new access token, is not sent, and a removal that an ended app
   interrupted is finished at the next start, or by **Try Again** in Settings when that
   fails too. The question counts a quarantined mailbox's messages without naming them,
-  and also an unsubscribe request made before the mailbox changed Profile. A removal does
+  and also an unsubscribe request made before the mailbox changed Profile. It tells what the
+  provider answered, also while that answer is not saved yet. A removal does
   not wait for other work's provider: work that would hold it up ends as if offline, and a
   late answer brings nothing back. Before the mailbox's access goes, it tries once, for
   five seconds at most and only if the mailbox was verified, to delete the Outlook drafts

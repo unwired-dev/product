@@ -396,7 +396,11 @@ extension IMAPLogin {
     // Read first, so a mailbox that is connected again meanwhile is asked about again.
     let epoch = try connected(connection, for: account)?.epoch
     let deliveries = try deliveries(of: account)
-    var unsent = try await interruptingProviders { try await deliveries.unsent(of: connection) }
+    // An Outbox whose access ended can still hold answers that are not saved.
+    let outbox = outbox
+    var unsent = try await interruptingProviders {
+      try await deliveries.unsent(of: connection) { outbox?.known($0) ?? $0 }
+    }
     unsent.epoch = epoch
     return unsent
   }
@@ -589,11 +593,10 @@ extension IMAPLogin {
         let mailbox = try connected(connection, for: account)
         if let mailbox {
           guard mailbox.epoch == reviewed.epoch,
-            try $0.unsent(of: connection) == reviewed.messages
+            try $0.unsent(of: connection, known: outbox.known) == reviewed.messages
           else { throw DraftFailure.stale }
         }
-        try $0.discardDeliveries(
-          of: connection, reviewed.messages, isRefused: outbox.isRefused)
+        try $0.discardDeliveries(of: connection, reviewed.messages, known: outbox.known)
         // Before the write, as a request could start before its completion is known here.
         outbox.stopSubmitting(from: connection)
         if let mailbox {

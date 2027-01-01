@@ -252,16 +252,21 @@ struct Recovery: Codable {
     }
   }
 
-  public func unsent(of connection: MailboxScope.Connection.ID) async throws -> UnsentMail {
+  /// What a mailbox's removal discards. `known` applies the answers that are not saved yet.
+  public func unsent(
+    of connection: MailboxScope.Connection.ID,
+    known: @MainActor (OutboxEntry) -> OutboxEntry = { $0 }
+  ) async throws -> UnsentMail {
     let document = try await read().document
     let entries = try document.entries.filter { $0.draft.connection == connection }
-    let messages = try document.unsent(of: connection)
+    let messages = try document.unsent(of: connection, known: known)
     do {
       let listed = try self.listed(entries, in: vault.profile(connection))
       var unsent = UnsentMail(messages, reviewable: !listed.isEmpty)
       // An unsubscribe request made before the mailbox changed Profile is the other Profile's.
       for entry in entries where !listed.contains(entry) {
-        for index in unsent.messages.indices where unsent.messages[index] == .init(entry) {
+        for index in unsent.messages.indices
+        where unsent.messages[index].id == UnsentMail.Message(entry).id {
           unsent.messages[index].subject = nil
         }
       }

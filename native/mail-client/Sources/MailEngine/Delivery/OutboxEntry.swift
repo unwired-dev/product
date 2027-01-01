@@ -183,38 +183,38 @@ extension DraftDocument {
     (row["draft"] as? [String: Any])?["connection"] as? String == connection.rawValue
   }
 
-  /// What `discardDeliveries` would discard, also the messages this version cannot read.
-  func unsent(of connection: MailboxScope.Connection.ID) throws -> [UnsentMail.Message] {
-    try unsentRows(of: connection).map(\.message)
+  /// What `discardDeliveries` would discard, also the messages this version cannot read. `known`
+  /// applies the answers that are not saved yet.
+  func unsent(
+    of connection: MailboxScope.Connection.ID, known: (OutboxEntry) -> OutboxEntry = { $0 }
+  ) throws -> [UnsentMail.Message] {
+    try unsentRows(of: connection, known: known).map(\.message)
   }
 
-  private func unsentRows(of connection: MailboxScope.Connection.ID) throws
-    -> [(id: String, message: UnsentMail.Message)]
-  {
-    let known = Dictionary(
+  private func unsentRows(
+    of connection: MailboxScope.Connection.ID, known: (OutboxEntry) -> OutboxEntry
+  ) throws -> [(id: String, message: UnsentMail.Message)] {
+    let readable = Dictionary(
       try entries.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
     return try rows.filter { isDelivery($0, of: connection) }.map { row in
       let id = row["id"] as? String ?? ""
-      let message = known[id].map(UnsentMail.Message.init)
+      let message = readable[id].map { UnsentMail.Message(known($0)) }
       return (id, message ?? .init(id: id, subject: "", outcome: .unreadable))
     }
   }
 
   /// Forgets the `reviewed` messages of a mailbox that is being removed, and keeps those that are
   /// new or changed since. The provider draft of one that was certainly not sent becomes
-  /// `abandoned`. Another's may be the message itself, so it is left alone. `isRefused` tells of an
-  /// answer that is not saved yet.
+  /// `abandoned`. Another's may be the message itself, so it is left alone.
   mutating func discardDeliveries(
     of connection: MailboxScope.Connection.ID, _ reviewed: [UnsentMail.Message],
-    isRefused: (OutboxEntry) -> Bool = { _ in false }
+    known: (OutboxEntry) -> OutboxEntry = { $0 }
   ) throws {
-    let unsent = try unsentRows(of: connection)
-    let refused = Set(try entries.filter(isRefused).map(\.id.rawValue))
+    let unsent = try unsentRows(of: connection, known: known)
     let discarded = Set(unsent.filter { reviewed.contains($0.message) }.map(\.id))
     let kept = try rows.filter { !discarded.contains($0["id"] as? String ?? "") }
     delivery["outbox"] = kept.isEmpty ? nil : kept
     let uncertain = Set(unsent.filter { !$0.message.outcome.isCertainlyUnsent }.map(\.id))
-      .subtracting(refused)
     for intent in try cleanup
     where discarded.intersection(uncertain).contains(intent.id.rawValue) {
       try setCleanup(nil, for: intent.id)

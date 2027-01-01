@@ -720,6 +720,11 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
   var kept = ""
   dump(processor.replaced, to: &kept)
   #expect(!kept.contains(unknown.draft.from) && !kept.contains(next.draft.from))
+  // A removal tells the new attempt as sent, as the message that it repeats was.
+  let told = try await processor.repository.unsent(
+    of: next.draft.connection, known: processor.known)
+  #expect(
+    told.messages.map(\.outcome) == (check == .receiptUnacknowledged ? [] : [.unfiled]))
   if check == .attemptEdited { _ = try await processor.undo(next, profile: "personal") }
   vault.time += 30_000
   if check == .outboxReplaced {
@@ -811,6 +816,9 @@ func confirmedSendWithARefusedReceiptCannotBeRecovered(
   }
   #expect(vault.checks == 2)
   #expect(try await processor.list(profile: "personal") == [unknown])
+  let told = try await processor.repository.unsent(
+    of: unknown.draft.connection, known: processor.known)
+  #expect(told.messages.map(\.outcome) == [.unfiled])
   vault.interrupt = nil
   vault.time += 30_000
   await processor.processDue()
@@ -834,6 +842,11 @@ func acceptedSMTPSendWithARefusedWriteCannotBeRecovered(_ recovery: OutboxRecove
   // The first processor still holds the answer and must refuse. A relaunch would lose it.
   let unknown = try #require(try await vault.run())
   #expect(unknown.state == .unknown)
+  // A removal tells it as sent, and asks again when the answer came after its question.
+  let told = try await processor.repository.unsent(
+    of: unknown.draft.connection, known: processor.known)
+  #expect(told.messages.map(\.outcome) == [.unfiled])
+  #expect(told.messages != [UnsentMail.Message(unknown)])
   await #expect(throws: DraftFailure.self) {
     try await recovery.perform(on: unknown, with: processor)
   }
@@ -1766,10 +1779,12 @@ func aRemovalDeletesTheOutlookDraftOfARefusedMessage(refused: Bool) async throws
   vault.interrupt = nil
   let connection = entry.draft.connection
   #expect(try await outbox.repository.read().document.entries.map(\.state) == [.sending])
+  let told = try await outbox.repository.unsent(of: connection, known: outbox.known)
+  #expect(told.messages.map(\.outcome) == [refused ? .waiting : .uncertain])
 
   _ = try await outbox.repository.update {
     try $0.discardDeliveries(
-      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
   }
   await outbox.cleanPrepared(of: connection)
   #expect(vault.discards == (refused ? [messageId] : []))
@@ -1792,7 +1807,7 @@ func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) asyn
 
   _ = try await outbox.repository.update {
     try $0.discardDeliveries(
-      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
     outbox.stopSubmitting(from: connection)
   }
   await outbox.cleanPrepared(of: connection)
@@ -1843,7 +1858,7 @@ func aRefusalDuringTheRemovalsWriteStillDeletesTheOutlookDraft(startsOver: Bool)
   }
   _ = try await outbox.repository.update {
     try $0.discardDeliveries(
-      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
     outbox.stopSubmitting(from: connection)
   }
   removed.finish()
@@ -1869,7 +1884,7 @@ func aRefusalDuringTheRemovalsWriteStillDeletesTheOutlookDraft(startsOver: Bool)
   try await waitUntil { !vault.sentDrafts.isEmpty }
   _ = try await outbox.repository.update {
     try $0.discardDeliveries(
-      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
     outbox.stopSubmitting(from: connection)
   }
 
@@ -2252,7 +2267,7 @@ func aLateAnswerKeepsNoRemovedMail(signedOut: Bool) async throws {
   try await waitUntil { !vault.sentDrafts.isEmpty }
   _ = try await outbox.repository.update {
     try $0.discardDeliveries(
-      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
     outbox.stopSubmitting(from: connection)
   }
   _ = vault.changeMailboxes()

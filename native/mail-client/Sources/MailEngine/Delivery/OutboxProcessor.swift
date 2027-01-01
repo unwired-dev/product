@@ -591,11 +591,24 @@ import MailDomain
     }
   }
 
-  /// Whether the provider is known not to have this message, while the stored row still waits for
-  /// that answer.
-  func isRefused(_ entry: OutboxEntry) -> Bool {
-    guard let known = live.answers[entry.id], known.matches(entry) else { return false }
-    return known.answer.isRefusal
+  /// The message as its provider's answer leaves it, also while the stored row still waits for that
+  /// answer.
+  func known(_ entry: OutboxEntry) -> OutboxEntry {
+    // Sent has the message that this attempt repeats.
+    if entry.state == .waiting,
+      replaced.values.contains(where: { $0.sent != nil && $0.attempt == entry.fingerprint })
+    {
+      return entry.moving(to: .filing)
+    }
+    guard [.sending, .unknown].contains(entry.state), let known = live.answers[entry.id],
+      known.matches(entry)
+    else { return entry }
+    return switch known.answer {
+    case .accepted, .sent: entry.moving(to: .filing)
+    case .failed(let reason): entry.moving(to: .failed, reason)
+    case .queued(let reason): entry.moving(to: .queued, reason)
+    case .unknown: entry
+    }
   }
 
   private func knownSent(_ entry: OutboxEntry) -> Bool {

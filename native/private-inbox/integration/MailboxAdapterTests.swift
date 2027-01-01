@@ -1326,6 +1326,23 @@ extension PrivateInboxTests {
   #expect(try mailboxes().contains(removed) && saved(removed))
   #expect(try await session.unsent(removed, for: account) == reviewed)
 
+  // The server accepted a message while the question was open, and that is not saved yet.
+  let waiting = try #require(
+    try await runtime.drafts.read().document.entries.first { $0.draft.connection == removed })
+  let asked = waiting.moving(to: .unknown)
+  _ = try await runtime.drafts.update { try $0.replace(waiting, with: asked) }
+  let unknown = try await session.unsent(removed, for: account)
+  #expect(unknown.messages.map(\.outcome) == [.uncertain])
+  runtime.outbox.live.answers[asked.id] = .init(
+    .accepted, to: asked.fingerprint, in: .unknown, at: 1)
+  #expect(try await session.unsent(removed, for: account).messages.map(\.outcome) == [.unfiled])
+  await #expect(throws: DraftFailure.stale) {
+    try await session.removeMailbox(removed, discarding: unknown, for: account)
+  }
+  #expect(try mailboxes().contains(removed) && saved(removed))
+  runtime.outbox.live.answers = [:]
+  _ = try await runtime.drafts.update { try $0.replace(asked, with: waiting) }
+
   // Storage refuses the Outbox write, so the mailbox stays with its messages.
   failing.withLock { $0 = "drafts.enc" }
   await #expect(throws: (any Error).self) {
