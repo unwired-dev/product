@@ -98,9 +98,11 @@ extension IMAPState {
   }
 
   /// The messages of `earlier` that neither a folder's list nor its history names any more.
-  /// `files` are the parts of the history that this state saves.
+  /// `files` are the parts of the history that this state saves. Nothing looks for the messages in
+  /// `expunged`, which the server no longer has.
   func left(
-    since earlier: Self, files: [String: String], store: any GmailHistoryStore
+    since earlier: Self, expunged: Set<String>, files: [String: String],
+    store: any GmailHistoryStore
   ) async -> Set<String> {
     var ids = Set(earlier.mailboxes.flatMap { $0.cache.messages.map(\.id) })
     let kept = names
@@ -114,8 +116,9 @@ extension IMAPState {
         ids.formUnion((try? await old.read(index, from: store))?.map(\.id) ?? [])
       }
     }
+    ids.subtract(expunged)
     let listed = await listed(ids, files: files, store: store)
-    return ids.subtracting(listed.named).subtracting(listed.unknown)
+    return ids.subtracting(listed.named).subtracting(listed.unknown).union(expunged)
   }
 
   /// Those of `ids` that a folder's list or its history names. While a part of a history cannot be
@@ -127,7 +130,9 @@ extension IMAPState {
     var unknown = Set<String>()
     for pass in history ?? [] {
       var sought = ids.subtracting(named).subtracting(pass.departedIDs).filter {
-        $0.hasPrefix("\(pass.uidValidity).") && $0.hasSuffix(".\(pass.folder)")
+        guard let place = Self.place(of: $0) else { return false }
+        return place.validity == pass.uidValidity
+          && place.folder.utf8.elementsEqual(pass.folder.utf8)
       }
       var damaged = false
       // First the parts in memory: the rows of a part that changed are most likely there.

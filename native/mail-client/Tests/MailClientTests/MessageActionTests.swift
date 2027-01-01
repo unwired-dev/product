@@ -3410,7 +3410,7 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
 // #4936: a body stays only while the saved mail names its message. Some servers keep a message's
 // UID when it moves, so one can be missing from a history that has read its place.
 @Test func anIMAPBodyStaysWhileTheSavedMailNamesItsMessage() async throws {
-  let store = IMAPFixture()
+  let store = ICloudSource(IMAPFixture())
   var files = [String: String]()
   let parts = try [[letter(9), letter(8)], [letter(5), letter(4)]].map {
     try IMAPState.History.segment($0, files: &files)
@@ -3436,27 +3436,49 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
     document: earlier.encoded(over: nil), expectedRevision: store.read().revision, segments: files,
     keep: earlier.names)
   // The window drops 9, which history names, and 7, which moved into a place that it had read.
-  #expect(await state([], parts).left(since: earlier, files: [:], store: store) == ["7.7.INBOX"])
+  #expect(
+    await state([], parts).left(since: earlier, expunged: [], files: [:], store: store)
+      == ["7.7.INBOX"])
   // A history that starts again names only what it has read, and the window the rest.
   var next = [String: String]()
   let fresh = try IMAPState.History.segment([letter(9)], files: &next)
   #expect(
-    await state([8], [fresh]).left(since: earlier, files: next, store: store)
+    await state([8], [fresh]).left(since: earlier, expunged: [], files: next, store: store)
       == ["7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
   // A part that cannot be read can name any of them.
   let unread = state([], [fresh])
-  #expect(await unread.left(since: earlier, files: [:], store: store).isEmpty)
+  #expect(await unread.left(since: earlier, expunged: [], files: [:], store: store).isEmpty)
   // But it is no proof that it does.
   #expect(await unread.listed(["7.9.INBOX"], store: store).named.isEmpty)
+  // Nor can it name mail of a folder whose name only ends like its own.
+  #expect(await unread.listed(["7.3.Project.INBOX"], store: store).unknown.isEmpty)
+  // No part is read for a message that the server no longer has.
+  let reads = await store.segmentReads
+  #expect(
+    await state([], parts).left(
+      since: state([9], parts), expunged: ["7.9.INBOX"], files: [:], store: store)
+      == ["7.9.INBOX"])
+  #expect(await store.segmentReads == reads)
 }
 
 // #4936: nothing would remove the body of a message that only the server's search names.
-@Test(.hangLimit) func aBodyFoundOnlyByTheServerIsNotSaved() async throws {
+// An older app saved its window without the Message-IDs that the search finds.
+@Test(.hangLimit, arguments: [false, true])
+func aBodyFoundOnlyByTheServerIsNotSaved(olderWindow: Bool) async throws {
   let server = IMAPFixture(account: UUID().uuidString)
   let source = ICloudSource(server)
   let worker = MailboxWorker(mailbox: source, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
-  try await worker.backfillStep()
+  if olderWindow {
+    let base = await source.read()
+    var state = try IMAPState.decode(base.document)
+    state.mailboxes[0].cache.messages[0].messageID = nil
+    state.mailboxes[0].cache.messages[0].thread = nil
+    _ = try await source.commit(
+      document: state.encoded(over: base.document), expectedRevision: base.revision)
+  } else {
+    try await worker.backfillStep()
+  }
   let inbox = try await worker.open(profile: "personal")
   await server.find(2, newest: 3)
   let rows = try await worker.search("status", in: inbox)

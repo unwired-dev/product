@@ -894,11 +894,12 @@ public actor MailboxWorker {
   }
 
   /// The messages whose saved bodies go with the commit of `next`.
-  private func left(_ next: IMAPState, since earlier: IMAPState, files: [String: String]) async
-    -> Set<String>
-  {
+  private func left(
+    _ next: IMAPState, since earlier: IMAPState, expunged: Set<String> = [],
+    files: [String: String]
+  ) async -> Set<String> {
     guard let store = mailbox as? any IMAPBodyCache & GmailHistoryStore else { return [] }
-    return await next.left(since: earlier, files: files, store: store)
+    return await next.left(since: earlier, expunged: expunged, files: files, store: store)
   }
 
   /// Whether the saved mail names an IMAP message that a search found on the server. Otherwise
@@ -1026,9 +1027,16 @@ public actor MailboxWorker {
     for match: InboxMessage?, imap original: IMAPState.Message? = nil, in state: InboxState,
     revision: MailboxRevision
   ) -> BodyAdmission? {
-    if let match, !state.messages.contains(where: match.identifies),
-      state.views?.contains(where: { $0.messages.contains(where: match.identifies) }) != true,
-      original.flatMap({ row in state.imap?.history?.contains { $0.lists(row) } }) != true
+    if let original, let imap = state.imap {
+      // Its ID alone names an IMAP message. A window of an older app can lack its Message-ID.
+      guard
+        match == nil || imap.history?.contains(where: { $0.lists(original) }) == true
+          || imap.mailboxes.contains(where: {
+            $0.cache.messages.contains { $0.id.utf8.elementsEqual(original.id.utf8) }
+          })
+      else { return nil }
+    } else if let match, !state.messages.contains(where: match.identifies),
+      state.views?.contains(where: { $0.messages.contains(where: match.identifies) }) != true
     {
       return nil
     }
@@ -2919,6 +2927,13 @@ extension MailboxWorker {
         var (next, arrivals, changes) = try await imap.synchronize(
           current, folder: folder, started: started)
         var files: [String: String]?
+        var expunged = Set<String>()
+        if let folder, let cache = next.cache(folder) {
+          expunged = Set(
+            changes.filter { $0.value == .departed }.map {
+              "\(cache.uidValidity).\($0.key).\(folder)"
+            })
+        }
         if let store = mailbox as? any GmailHistoryStore {
           // Even without new files, this commit deletes those of a folder that is gone.
           files = [:]
@@ -2934,7 +2949,7 @@ extension MailboxWorker {
           let hidden = next.mailboxes.lastIndex { !kept.contains($0.name) }
           next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)
         }
-        let left = await left(next, since: current, files: files ?? [:])
+        let left = await left(next, since: current, expunged: expunged, files: files ?? [:])
         try await commit(next.snapshot(), over: base, files: files, left: left)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.
         func readable(_ state: IMAPState) -> Set<Data> {

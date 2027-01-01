@@ -703,8 +703,10 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
   {
     try await server.commit(document: document, expectedRevision: expectedRevision)
   }
+  private(set) var segmentReads = 0
   func segment(_ name: String) async throws(MailboxFailure) -> String {
-    try await server.segment(name)
+    segmentReads += 1
+    return try await server.segment(name)
   }
   func commit(
     document: String, expectedRevision: MailboxRevision, segments: [String: String],
