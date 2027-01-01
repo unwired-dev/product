@@ -663,7 +663,10 @@ extension InboxConnection {
         case .authorization: authentication
         case .mailbox: removed
         case .sentFolder: sentFolder
-        default: .init(warning, .destructive, text("refused"), text("refusedDetail_imap", server))
+        case nil, .refused:
+          .init(warning, .destructive, text("refused"), text("refusedDetail_imap", server))
+        // The server never got to refuse it, such as a response over its size limit.
+        default: .init(warning, .destructive, text("refused"), text("notSentDetail"))
         }
       }
     case .receiveOnly:

@@ -258,7 +258,7 @@ extension OutboxProcessor {
   ) async throws -> OutboxEntry? {
     guard let context = reader.context, entry.validPurpose else { throw DraftFailure.invalid }
     if mailbox.provider == .imap {
-      guard let smtp = vault as? any SMTPDelivery,
+      guard let smtp = vault as? any SMTPDelivery, smtp.carries(mailbox.address),
         try entry.envelope().recipients.allSatisfy(smtp.carries)
       else { throw DraftFailure.invalid }
       do { try await requireSent(mailbox) } catch MailboxFailure.unavailable {

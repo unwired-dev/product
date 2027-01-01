@@ -642,6 +642,7 @@ func anOrganizerLinkWithMoreThanAnAddressIsRefused(link: String) throws {
     (.failed, .refused, "Not sent", "The mail server refused", false),
     (.failed, .authorization, "IMAP needs you to sign in again", "Nothing has been sent", false),
     (.failed, .mailbox, "Not sent", "was removed from Unwired", false),
+    (.failed, .tooLarge, "Not sent", "Nothing was sent.", false),
     (.failed, .sentFolder, "Not sent", "one Sent folder for from@example.org", false),
   ]
   for (state, problem, title, detail, underWay) in expected {
@@ -3255,13 +3256,17 @@ func aRefusalNamesOnlyTheChoiceThatWasSent(declinedBefore: Bool) async throws {
 }
 
 // SMTP refuses such a name before the mail server sees it, so the Outbox could never send it.
-@Test @MainActor func aResponseToAnAddressThatSMTPCannotCarryIsNotQueued() async throws {
+@Test(arguments: [false, true]) @MainActor
+func aResponseWithAnAddressThatSMTPCannotCarryIsNotQueued(own: Bool) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   let long = String(repeating: "a", count: 65) + "@example.org"
-  await vault.server.reviseInvitation(organizer: long)
+  vault.uncarried = [own ? "from@example.org" : long]
+  if !own {
+    await vault.server.reviseInvitation(organizer: long)
+  }
   let reader = try await imapReader(vault)
-  #expect(reader.invitation?.organizer == long)
+  #expect(reader.invitation?.organizer == (own ? "pat@example.org" : long))
   await #expect(throws: DraftFailure.invalid) {
     try await vault.reopen().respond(.accepted, to: reader)
   }

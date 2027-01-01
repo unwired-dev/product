@@ -332,8 +332,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   An **Undo** chosen in time holds, even when that delivery ends only after the 10 seconds.
   VoiceOver hears how **Undo** and **Check Again** end once, from the window where the person
   chose them; the card in another window changes in silence.
-- In the Swift clients, a response to an organizer address that SMTP cannot carry, such as one
-  with more than 64 characters before the `@`, never enters the Outbox. The card reads
+- In the Swift clients, a response never enters the Outbox when SMTP cannot carry the organizer's
+  or the mailbox's own address, such as one with more than 64 characters before the `@`. The card reads
   **Not sent** · _Nothing was sent. Choose a response to try again._
 - In the Swift clients, a mailbox whose Sent folder Unwired cannot identify reads **Not sent** ·
   _Unwired can’t identify one Sent folder for {address}, so it can’t send your response._
