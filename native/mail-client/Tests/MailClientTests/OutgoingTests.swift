@@ -112,6 +112,10 @@
     window.vault.uncarried = ["primary@example.org"]
     window.vault.removed = true
     #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
+    // The same account can be added again with another address.
+    window.vault.primaryAddress = "new@example.org"
+    window.vault.removed = false
+    #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
   }
 
   @Test @MainActor func aRemovedGmailMailboxStillSaysThatItsProviderRefusedTheMessage()

@@ -188,11 +188,9 @@ package struct UnconfirmedSend: Error {}
   }
 
   package func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
-    let mailbox = try? vault.sender(entry.draft.connection)
     // Once the mailbox is removed, the missing Message-ID still tells a Gmail message apart.
-    guard mailbox.map({ $0.provider == .imap }) ?? (entry.messageId != nil) else { return nil }
-    return uncarried(
-      entry.draft, from: mailbox?.address ?? entry.mailboxAddress ?? entry.draft.from)
+    guard provider(entry).map({ $0 == .imap }) ?? (entry.messageId != nil) else { return nil }
+    return uncarried(entry.draft, from: entry.mailboxAddress ?? entry.draft.from)
   }
 
   // The composer supplies its acknowledged Save. A competing edit must

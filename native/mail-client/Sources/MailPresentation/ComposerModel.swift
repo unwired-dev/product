@@ -128,8 +128,10 @@ import UniformTypeIdentifiers
 
   /// Says why Try Again could not send the Draft that this composer opened.
   public func explainRefusedSend(_ reason: any Error) {
+    // Also marks the recipients when another problem comes first.
+    let address = addressProblem(reason)
     problem =
-      sendProblem ?? addressProblem(reason)
+      sendProblem ?? address
       ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
   }
 

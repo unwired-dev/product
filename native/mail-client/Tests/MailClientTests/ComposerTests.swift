@@ -901,6 +901,14 @@ private let sender = Draft.Sender(
     #expect(try await DraftRepository(vault).list(profile: "personal").isEmpty)
   }
 
+  @Test @MainActor func aRefusedAddressIsMarkedWhenItsMailboxIsGoneToo() async throws {
+    let vault = DeliveryFixture()
+    let draft = try vault.draft()
+    let model = try await openComposer(vault, draft: draft, senders: [])
+    model.explainRefusedSend(UncarriedAddress.recipients([draft.to[0].address]))
+    #expect(model.problem == .sender && model.cannotCarry(draft.to[0]))
+  }
+
   @Test @MainActor func sendMarksTheAddressThatSMTPCannotCarry() async throws {
     let vault = DeliveryFixture()
     vault.provider = .imap
