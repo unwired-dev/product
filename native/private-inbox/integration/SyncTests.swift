@@ -167,6 +167,8 @@ import Testing
           "deviceEncryptionPublicKey": backend.deviceKeys[$0]?.base64EncodedString() as Any,
         ]
       }
+    case "productAccount:unregisterTrustedDevice":
+      value = ["registered": false]
     case "productSync:getEncryptedPayloadForTrustedDevice":
       if recoveryUnavailable { throw URLError(.notConnectedToInternet) }
       value = try object(

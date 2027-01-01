@@ -6,6 +6,7 @@ import PrivateInbox
 // Supply the initiating scene's window throughout a command, including both link prompts.
 @MainActor public final class AppleSession: SessionOperations {
   let vault: SessionVault
+  public var unfinishedRemovals = [ConfirmedRemoval]()
 
   public init(_ vault: SessionVault) { self.vault = vault }
 
@@ -151,7 +152,8 @@ import PrivateInbox
           id: value.id, provider: product(value.provider),
           providers: Set(value.providers.map(product)), pendingDevice: value.pending,
           mailboxes: mailboxes, lastMailboxRemoved: value.lastMailboxRemoved,
-          mailboxRemovalPending: value.mailboxRemovalPending,
+          mailboxRemovalPending: value.mailboxRemovalPending
+            || unfinishedRemovals.contains { mailboxes.contains(where: $0.names) },
           setupReason: value.setupReason))
     }
   }

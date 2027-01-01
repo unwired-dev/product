@@ -46,17 +46,22 @@ public struct MailboxRemoval: Identifiable {
         line(.waiting, "removal.waiting"), line(.uncertain, "removal.uncertain"),
         line(.unfiled, "removal.unfiled"), line(.unreadable, "removal.unreadable"),
       ]
-      var note = text("removal.discards")
-      if unsent.messages.contains(where: { [.uncertain, .unreadable].contains($0.outcome) }) {
-        note += " " + text("removal.checkSent")
+      let uncertain = unsent.messages.contains {
+        [.uncertain, .unreadable].contains($0.outcome)
       }
-      if unsent.reviewable && !opensOutbox { note += " " + text("removal.signIn") }
-      paragraphs = [work.compactMap(\.self).joined(separator: "\n"), note]
+      let note =
+        switch (uncertain, unsent.reviewable && !opensOutbox) {
+        case (false, false): "removal.discards"
+        case (true, false): "removal.discardsCheckSent"
+        case (false, true): "removal.discardsSignIn"
+        case (true, true): "removal.discardsCheckSentSignIn"
+        }
+      paragraphs = [work.compactMap(\.self).joined(separator: "\n"), text(note)]
     }
     paragraphs.append(text(mailbox.consent == nil ? "confirm_imap" : "confirm"))
     message = paragraphs.joined(separator: "\n\n")
     action = text(discards ? "removal.discard" : "removal.remove")
-    failed = text("removeFailed") + (discards ? " " + text("removal.discarded") : "")
+    failed = text(discards ? "removal.failedDiscarded" : "removeFailed")
     unconfirmed = text("removeUnconfirmed")
   }
 

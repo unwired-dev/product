@@ -1632,6 +1632,11 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   vault.removed = false
   vault.epoch = "again"
   vault.discarded = true
+  // Verifying it first would hold the registration while Outlook answers.
+  vault.access = .cached
+  await vault.reopen().cleanPrepared(of: connection)
+  #expect(vault.verifications == 0 && vault.discards.count == 1)
+  vault.access = .verified
   await vault.reopen().cleanPrepared(of: connection)
   #expect(try await outbox.repository.read().document.abandoned.isEmpty)
 }

@@ -1149,7 +1149,8 @@ struct InboxFilter: Equatable {
   }
 
   enum Route {
-    case list(MailboxDestination), profile(String), incoming(MailDestination)
+    case list(MailboxDestination), profile(String), profileOutbox(String)
+    case incoming(MailDestination)
     case draft(Draft.ID, refused: (any Error)?)
     case inbox, allInboxes, search, outbox, drafts, account, sendingIdentities
   }
@@ -1177,8 +1178,7 @@ struct InboxFilter: Equatable {
 
   /// Leaves Settings for the Profile's Outbox.
   public func showOutbox(in profile: String) {
-    navigate(.profile(profile))
-    navigate(.outbox)
+    navigate(.profileOutbox(profile))
   }
 
   func finishNavigation() {
@@ -1193,6 +1193,11 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
+    if case .profileOutbox(let id) = route {
+      guard showsOutbox(in: id) else { return }
+      if id != activeProfile { show(.profile(id)) }
+      return show(.outbox)
+    }
     cancelReveal(for: route)
     account = false
     showSendingIdentities = false
@@ -1200,7 +1205,7 @@ struct InboxFilter: Equatable {
     switch route {
     // These cover the list or leave it as it is.
     case .search, .outbox, .drafts, .draft, .account, .sendingIdentities: break
-    case .list, .profile, .incoming, .inbox, .allInboxes: outgoing?.folder = nil
+    case .list, .profile, .profileOutbox, .incoming, .inbox, .allInboxes: outgoing?.folder = nil
     }
     switch route {
     case .profile(let id):
@@ -1210,6 +1215,7 @@ struct InboxFilter: Equatable {
       switchTo(.allInboxes, in: owner.worker.scope)
       // Its mailboxes replace the last Profile's where the person chose it.
       showsMailboxes = shown
+    case .profileOutbox: break
     case .allInboxes: list(.allInboxes)
     case .inbox: list(.mailbox(selection, folder: nil))
     case .list(let next): list(next)

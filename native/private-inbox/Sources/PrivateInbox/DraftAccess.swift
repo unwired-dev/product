@@ -797,11 +797,12 @@ extension DraftAccess {
         }
         reply = try await store.graphPrepare(
           segments: values(segments), messageId: messageId,
-          files: attachments, connection: connection, address: address, generation: generation)
+          files: attachments, connection: connection, address: address, generation: generation,
+          gate: gate)
       case .discard(let messageId):
         reply = try await store.graphDiscard(
           messageId: messageId, connection: connection,
-          address: address, generation: generation)
+          address: address, generation: generation, gate: gate)
       case .sent(let url):
         try await store.prepareMailbox(connection)
         _ = try verified(connection, generation: generation, provider: .microsoftGraph)

@@ -288,8 +288,9 @@ it.
   Removing a mailbox in the Swift clients [asks first](gmail-inbox.md#gmail-mailboxes)
   and then discards its messages. Their delivery claims stay with the backend. From
   that moment the mailbox admits no new message, and a removal that an ended app
-  interrupted is finished at the next start. Before the mailbox's access goes, it tries
-  once, for five seconds at most, to delete the Outlook drafts of messages that were
+  interrupted is finished at the next start, or by **Try Again** in Settings when that
+  fails too. Before the mailbox's access goes, it tries
+  once, for five seconds at most and only if the mailbox was verified, to delete the Outlook drafts of messages that were
   certainly not sent. When that fails, the mailbox is still removed, and
   this device keeps each draft's ID and address, encrypted, to delete it once the
   mailbox is connected again.

@@ -627,9 +627,10 @@
       "unreadable_one": "{{count}} message that this version can’t read. It may have been sent.",
       "unreadable_other": "{{count}} messages that this version can’t read. They may have been sent.",
       "discards": "Removing discards them from the Outbox. Nothing is sent first.",
-      "checkSent": "Check Sent before trying again.",
-      "signIn": "To review them in the Outbox first, sign in to {{address}} again.",
-      "discarded": "Its messages may already be gone from the Outbox.",
+      "discardsCheckSent": "Removing discards them from the Outbox. Nothing is sent first. Check Sent before trying again.",
+      "discardsSignIn": "Removing discards them from the Outbox. Nothing is sent first. To review them in the Outbox first, sign in to {{address}} again.",
+      "discardsCheckSentSignIn": "Removing discards them from the Outbox. Nothing is sent first. Check Sent before trying again. To review them in the Outbox first, sign in to {{address}} again.",
+      "failedDiscarded": "Couldn’t remove {{address}}. It is still connected here and on your other devices. Try again. Its messages may already be gone from the Outbox.",
       "unchecked": "This {{device}} couldn’t check the Outbox for messages from {{address}}, so nothing was removed. Try again.",
       "pending": "A removed mailbox is still being removed from this device or your other devices."
     },

@@ -38,6 +38,23 @@ public struct SessionMailbox: Sendable, Equatable {
   }
 }
 
+/// A mailbox's removal that the person confirmed, saved with the loss of its messages. Until the
+/// removal ends, the mailbox admits no message, and restoration finishes what was interrupted.
+public struct ConfirmedRemoval: Codable, Sendable, Equatable {
+  public let connection: MailboxScope.Connection.ID
+  public let epoch: String?
+
+  public init(connection: MailboxScope.Connection.ID, epoch: String?) {
+    self.connection = connection
+    self.epoch = epoch
+  }
+
+  /// False for the same mailbox when it was connected again since.
+  public func names(_ mailbox: SessionMailbox) -> Bool {
+    mailbox.id == connection && mailbox.epoch == epoch
+  }
+}
+
 public struct AccountSession: Sendable, Equatable {
   public let account: MailboxScope.Account
   public let provider: ProductProvider
@@ -45,7 +62,8 @@ public struct AccountSession: Sendable, Equatable {
   public let pendingDevice: Bool
   public let mailboxes: [SessionMailbox]
   public let lastMailboxRemoved: Bool
-  /// Whether a removed mailbox still has mail on this device, or the other devices still list it.
+  /// Whether a removed mailbox is still connected or has mail on this device, or the other devices
+  /// still list it.
   public let mailboxRemovalPending: Bool
   public let setupReason: String?
 
@@ -76,6 +94,9 @@ public enum SessionState: Sendable, Equatable {
 // in custody across the steps of one command.
 @MainActor public protocol SessionOperations: PrivateSyncOperations {
   func state() throws -> SessionState
+  /// The confirmed removals that did not finish. `state` reports them as pending while their
+  /// mailboxes are connected.
+  var unfinishedRemovals: [ConfirmedRemoval] { get set }
   func drafts(account: MailboxScope.Account) throws -> any DraftOperations
   func checkRevocation() async throws
   func beginRestoration() async

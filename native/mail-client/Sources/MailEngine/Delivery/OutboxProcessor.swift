@@ -609,8 +609,11 @@ import MailDomain
     for intent in try await repository.read().document.abandoned
     where connection == nil || intent.connection == connection {
       guard permitted() else { return }
-      // Nothing can delete the draft of a removed mailbox.
-      guard try vault.sender(intent.connection) != nil else { continue }
+      // Nothing can delete the draft of a removed mailbox. A removal does not verify its mailbox
+      // first, because that holds the registration while the provider answers.
+      guard let mailbox = try vault.sender(intent.connection),
+        connection == nil || mailbox.access == .verified
+      else { continue }
       if connection == nil, let date = retryAt[intent.id], date > now() {
         schedule(at: date)
         continue

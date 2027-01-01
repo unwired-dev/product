@@ -76,13 +76,6 @@ struct DeliveryCleanup: Codable, Equatable {
   let address, messageId: String
 }
 
-/// A mailbox's removal that the person confirmed, saved with the loss of its messages. Until the
-/// removal ends, the mailbox admits no message, and restoration finishes what was interrupted.
-struct ConfirmedRemoval: Codable, Equatable {
-  let connection: MailboxScope.Connection.ID
-  let epoch: String?
-}
-
 extension DraftDocument {
   private var rows: [[String: Any]] {
     get throws {
