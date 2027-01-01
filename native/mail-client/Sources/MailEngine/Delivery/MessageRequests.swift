@@ -259,12 +259,8 @@ extension OutboxProcessor {
     guard let context = reader.context, entry.validPurpose else { throw DraftFailure.invalid }
     if mailbox.provider == .imap {
       _ = try entry.envelope()
-      do {
-        // After a relaunch without a connection the mailbox is not verified yet.
-        guard mailbox.access == .verified else { throw MailboxFailure.unavailable }
-        try await requireSent(mailbox)
-      } catch MailboxFailure.unavailable {
-        try await requireKnownSent(mailbox, in: context.worker.mailbox)
+      do { try await requireSent(mailbox) } catch MailboxFailure.unavailable {
+        try await requireKnownSent(mailbox)
       }
     }
     if let status, try await invitationStatus(reader) != status { throw DraftFailure.stale }

@@ -250,7 +250,9 @@ iPad.
   it is never submitted again on its own and further choices are ignored;
   **Check Again** looks for it in Sent by its Message-ID.
 - When the mail server can't be reached, the Swift apps check the saved folder list
-  for a Sent folder instead, and the response waits in the Outbox.
+  for a Sent folder instead, and the response waits in the Outbox. This covers an
+  invitation that is already open. The contents of IMAP messages are not saved on the
+  device, so after an offline relaunch none can be opened or answered.
 - A response under way ignores further choices, the confirmed choice is not sent
   twice, and an older revision cannot respond. A mailbox without an outgoing
   server or a Sent folder refuses the choice; no other address sends it.

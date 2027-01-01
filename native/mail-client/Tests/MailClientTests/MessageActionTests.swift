@@ -3202,11 +3202,9 @@ func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(
     choices == (firstFails ? [nil, .declined] : [receiptUnseen ? nil : .accepted, .accepted]))
 }
 
-// The connection can drop between opening the invitation and choosing, or before a relaunch.
-@Test(arguments: [false, true], [SessionMailbox.Access.verified, .cached]) @MainActor
-func anIMAPResponseChosenOfflineWaitsInTheOutbox(
-  hasSent: Bool, access: SessionMailbox.Access
-) async throws {
+// The connection can drop between opening the invitation and choosing.
+@Test(arguments: [false, true]) @MainActor
+func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   if !hasSent { await vault.server.duplicateRole() }
@@ -3217,7 +3215,6 @@ func anIMAPResponseChosenOfflineWaitsInTheOutbox(
   let row = try #require(await snapshots.next()?.rows.first)
   let reader = try await worker.presentation(row, in: inbox) { Letters() }
   await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
-  vault.access = access
   guard hasSent else {
     await #expect(throws: DeliveryFailure.sentFolder) {
       try await vault.reopen().respond(.accepted, to: reader)
@@ -3230,7 +3227,6 @@ func anIMAPResponseChosenOfflineWaitsInTheOutbox(
   vault.time += 10_000
   #expect(try await vault.run() != nil && vault.submissions.isEmpty)
   await vault.server.beforeRequest { _ in }
-  vault.access = .verified
   vault.time += 3_600_000
   _ = try await vault.run()
   #expect(vault.submissions.count == 1)

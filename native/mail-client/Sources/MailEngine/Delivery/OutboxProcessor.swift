@@ -687,15 +687,12 @@ import Observation
   }
 
   /// Admission can run offline. A missing listing waits for the live check before the handoff.
-  /// `store` is the mailbox that an open message reads, also while it is not verified.
-  func requireKnownSent(
-    _ mailbox: DeliveryMailbox, in store: (any MailboxStore)? = nil
-  ) async throws {
-    guard mailbox.provider == .imap, store != nil || mailbox.access == .verified,
+  func requireKnownSent(_ mailbox: DeliveryMailbox) async throws {
+    guard mailbox.provider == .imap, mailbox.access == .verified,
       let smtp = vault as? any SMTPDelivery
     else { return }
     do {
-      let cached = try await (store ?? smtp.imap(mailbox)).read()
+      let cached = try await smtp.imap(mailbox).read()
       let folders = try IMAPState.decode(cached.document).folders
       if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
     } catch MailboxFailure.unavailable {
