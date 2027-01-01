@@ -275,7 +275,11 @@
       return settings.removeFirst()
     }
 
+    private var requestFailure: MailboxFailure?
+    func failRequests(_ failure: MailboxFailure) { requestFailure = failure }
+
     func graph(_ request: GraphRequest) async throws(MailboxFailure) -> GmailReply {
+      if let requestFailure { throw requestFailure }
       let change: [String: Any]
       switch request {
       case .read(let url):

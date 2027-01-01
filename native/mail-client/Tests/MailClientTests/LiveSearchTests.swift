@@ -1863,6 +1863,68 @@ private final class TypingPause: Sendable {
     #expect(next.rows.map(\.id.message) == ["1"] && next.unreadBodies == ["2"])
   }
 
+  // Another window can fail to read it, and a list that follows reads it again.
+  @Test func aFailedReadInAnotherWindowKeepsAListedMatch() async throws {
+    let gmail = Gmail(count: 1, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    func list(after previous: MailboxProjection?) async throws -> [MailboxProjection.Row] {
+      try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous
+      ).rows
+    }
+    let first = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
+    #expect(first.rows.map(\.id.message) == ["1"])
+    await gmail.failBodyLists(2)
+    await gmail.beforeBody {
+      await gmail.beforeBody { throw MailboxFailure.unavailable }
+      throw MailboxFailure.unavailable
+    }
+    #expect(try await list(after: nil).isEmpty)
+    #expect(try await list(after: first).map(\.id.message) == ["1"])
+  }
+
+  enum Operation: CaseIterable { case list, search, imapSearch, readAhead, category }
+  // Any of them can be the first to find it. The mailbox may be readable again before another looks.
+  @Test(
+    arguments: Operation.allCases,
+    [MailboxFailure.locked, .invalidated, .authorizationRequired, .deviceRevoked])
+  func anOperationThatFindsNoAccessForgetsTheTexts(
+    operation: Operation, failure: MailboxFailure
+  ) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let imap = IMAPFixture()
+    let worker =
+      operation == .imapSearch
+      ? MailboxWorker(mailbox: imap, profile: "personal") : await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
+    #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
+    switch operation {
+    case .list:
+      await gmail.beforeRead { () throws(MailboxFailure) in throw failure }
+      _ = try? await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
+    case .search:
+      await gmail.failSearch(failure)
+      _ = try? await worker.find("timetable", in: inbox)
+    case .imapSearch:
+      await imap.beforeRequest { _ in throw failure }
+      _ = try? await worker.find("timetable", in: inbox)
+    case .readAhead:
+      await gmail.failExports(failure)
+      _ = try? await worker.prefetchStep()
+    case .category:
+      await gmail.failNextCategoryCommit(with: failure)
+      _ = try? await worker.correct(row, to: [.promotions], in: inbox)
+    }
+    #expect(worker.texts.isEmpty)
+  }
+
   // Bodies read ahead are announced together at the end, and a failed save is not announced, but
   // both can have evicted a body of any mailbox.
   @Test(arguments: [false, true], [0, 2])
@@ -2632,6 +2694,19 @@ private final class TypingPause: Sendable {
         }
       }
       try await waitUntil { retried }
+    }
+
+    @Test func aMicrosoftSearchThatFindsNoAccessForgetsTheTexts() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let inbox = try await worker.open(profile: "personal")
+      let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
+      #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
+      await store.failRequests(.locked)
+      await #expect(throws: MailboxFailure.locked) { try await worker.find("timetable", in: inbox) }
+      #expect(worker.texts.isEmpty)
     }
 
     // A window that shows the folder, or its history, finds it gone. Neither names its mail.

@@ -469,7 +469,8 @@ extension MailboxWorker {
       }
       do {
         let mime = try await BodyReads.shared.load(scope) {
-          try await MIMEMessage(bytes: source.source(id: id))
+          try await MIMEMessage(
+            bytes: self.savedTexts.forgettingOnceLocked { try await source.source(id: id) })
         }
         let files = try mime.attachments(), calendar = try? mime.calendar()
         var images: CachedBody.Images? =
@@ -491,7 +492,9 @@ extension MailboxWorker {
             version: cached.version, id: id, text: cached.text, html: cached.html,
             excluded: cached.excluded, images: images ?? cached.images,
             attachments: files, calendar: calendar, headers: mime.headers)
-          try await admission.save(enriched, in: store)
+          try await forgettingTextsOnceLocked {
+            _ = try await admission.save(enriched, in: store)
+          }
           _ = try await bodyAccess(row, in: inbox)
         }
         return (body, files, nil, calendar, mime.headers)
@@ -560,8 +563,10 @@ extension MailboxWorker {
             var admission = access.admission
             do {
               while let current = admission,
-                try await !current.save(
-                  body, whole: whole, files: received.0.hasAttachments, in: store)
+                try await !self.savedTexts.forgettingOnceLocked({
+                  try await current.save(
+                    body, whole: whole, files: received.0.hasAttachments, in: store)
+                })
               { admission = try await self.bodyAccess(row, in: inbox).admission }
             } catch MailboxFailure.unavailable {}  // The text opens even if it cannot be saved.
           }

@@ -729,8 +729,10 @@ body per message there: each separate read asks the server
 ([#4927](https://github.com/unwired-dev/product/issues/4927)).
 The worker keeps the readable text in memory for the next search until the mailbox locks, the iPhone
 or iPad locks, this device is removed or its runtime retires, as when the person signs out or
-removes the mailbox. A locked Mac screen does not drop it. An open search of a mailbox that stays
-can read it again. `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app
+removes the mailbox. A locked Mac screen does not drop it. Each operation on the mailbox first
+checks that this device still has access, so any of them can be the first to find that it has not,
+and then drops the text (`SavedTexts.forget`). An open search of a mailbox that stays can read it
+again. `RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app
 right after. The text of a body that the cache no longer holds goes with the next search, and at
 once when the person clears the downloads (`downloadsCleared`). All mailboxes share the cache's
 limit, so an open search also checks its bodies after another mailbox of the account saved one, and
@@ -759,7 +761,7 @@ them. The lists that follow use the same history and the same list of saved bodi
 bodies cannot be listed, the search reads the body of every message instead, and trusts no text that
 it read before that change or check. Another window that is reading bodies then reads them again. A
 match that is already listed for its text stays: when that text is forgotten, as after another save
-of the body, the list reads it again first. An answer that
+of the body, or another window failed to read it, the list reads it again first. An answer that
 comes before the first list waits for it. `list` reads the bodies of the server's matches too, but
 while the search still reads the saved ones it leaves out those that are not known yet, and lists
 the answer again once they are. A body that could not be read is tried again by the next search, or

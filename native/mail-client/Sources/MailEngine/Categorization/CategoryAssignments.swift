@@ -410,7 +410,11 @@ extension MailboxWorker {
         for (index, segment) in pass.segments.enumerated()
         where !read.contains(segment.name) && segment.newest.map({ $0 >= since }) != false {
           try Task.checkCancellation()
-          guard let store, let rows = try? await pass.page(index, from: store) else { continue }
+          guard let store,
+            let rows = try? await forgettingTextsOnceLocked({
+              try await pass.page(index, from: store)
+            })
+          else { continue }
           add(rows.received(since: since), from: segment.name)
         }
       }
@@ -429,7 +433,9 @@ extension MailboxWorker {
       for segment in (history.previous?.segments ?? []) + history.current.segments
       where !read.contains(segment.name) {
         try Task.checkCancellation()
-        guard let store, let rows = try? await segment.read(from: store) else { continue }
+        guard let store,
+          let rows = try? await forgettingTextsOnceLocked({ try await segment.read(from: store) })
+        else { continue }
         add(rows.received(since: since).filter { changes[$0.id] == nil }, from: segment.name)
       }
     }
@@ -526,9 +532,11 @@ extension MailboxWorker {
   {
     try validate(row, in: inbox)
     guard let store = mailbox as? any CategoryStore else { throw MailboxFailure.unavailable }
-    try await updateAssignments(in: store) {
-      $0.correct(
-        row.message.id, row.assignment, to: categories, messageID: row.imap?.messageID)
+    try await forgettingTextsOnceLocked {
+      try await updateAssignments(in: store) {
+        $0.correct(
+          row.message.id, row.assignment, to: categories, messageID: row.imap?.messageID)
+      }
     }
     republish()
     categorizeSoon()
@@ -536,6 +544,7 @@ extension MailboxWorker {
 
   private func report(categories error: any Error) {
     guard !(error is CancellationError), error as? MailboxFailure != .cancelled else { return }
+    savedTexts.forget(after: error)
     categoryFailure = error as? MailboxFailure ?? .unavailable
   }
 

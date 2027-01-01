@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Synchronization
 
 extension MailboxProjection.Coverage {
   fileprivate mutating func missed(_ folder: String) {
@@ -392,6 +393,8 @@ extension MailboxWorker {
         // save. A list without it would close its reader.
         let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
         var needed = others.map(\.message.id).filter(before.contains)
+        // Another search can have failed to read it meanwhile.
+        for id in needed { if case .unreadable = savedText(id) { forgetText(of: id) } }
         // Without the list of them there can be many, which an open search reads beside its updates.
         if bodies == .all && (!coverage.bodyFailure || previous == nil) {
           needed = (others + listed).map(\.message.id)
@@ -450,6 +453,33 @@ extension MailboxWorker {
     case all
   }
 
+  /// What searches have read of the saved bodies. Not isolated, because a device that locks can
+  /// suspend the app before the worker runs again.
+  final class SavedTexts: Sendable {
+    /// `forgotten` counts how often they were forgotten, and `ended` how often that also ended the
+    /// searches that read them.
+    let state = Mutex(
+      (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0, ended: 0))
+
+    /// Each operation of the mailbox first checks that this device still has access to it, so any of
+    /// them can be the first to find that it has not. A search that can read the bodies again does.
+    func forget(after error: (any Error)?) {
+      guard let failure = error as? MailboxFailure,
+        [.locked, .deviceRevoked, .invalidated, .authorizationRequired].contains(failure)
+      else { return }
+      state.withLock { $0 = ([:], [:], $0.forgotten + 1, $0.ended) }
+    }
+
+    nonisolated(nonsending) func forgettingOnceLocked<Value>(
+      _ work: () async throws -> Value
+    ) async throws -> Value {
+      do { return try await work() } catch {
+        forget(after: error)
+        throw error
+      }
+    }
+  }
+
   /// What a search knows of a saved body, in memory only (ADR 0006).
   enum BodyText {
     /// Folded. The text of a `final` body changes only when that body is saved again. A message
@@ -505,11 +535,11 @@ extension MailboxWorker {
     }
   }
 
-  /// Reads these bodies until each is known. Another search can forget some of them meanwhile, and
-  /// another save can replace them. Only a lock ends it early.
+  /// Reads these bodies until each is known. Another search or a failure can forget some of them
+  /// meanwhile, and another save can replace them. A device that locks ends it before a read fails.
   func readAllTexts(_ ids: [String]) async throws {
-    let forgotten = textsForgotten
-    while forgotten == textsForgotten, ids.contains(where: { savedText($0) == nil }) {
+    let ended = textReadsEnded
+    while ended == textReadsEnded, ids.contains(where: { savedText($0) == nil }) {
       try await readTexts(ids)
     }
   }

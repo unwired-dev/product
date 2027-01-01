@@ -3,15 +3,24 @@ import MailDomain
 
 struct IMAPReader: Sendable {
   let transport: any IMAPTransport
+  /// Nil for a delivery, which searches nothing.
+  var texts: MailboxWorker.SavedTexts?
   let segments = SegmentIndex()
 
+  func send(_ request: IMAPRequest, session: IMAPSession.ID? = nil) async throws -> Data {
+    do { return try await transport.imap(request, session: session) } catch {
+      texts?.forget(after: error)
+      throw error
+    }
+  }
+
   struct Session: Sendable {
-    let transport: any IMAPTransport
+    let reader: IMAPReader
     let id: IMAPSession.ID
 
     func read<T: Decodable>(_ request: IMAPRequest) async throws -> T {
       try Task.checkCancellation()
-      let data = try await transport.imap(request, session: id)
+      let data = try await reader.send(request, session: id)
       switch request {
       case .move, .copy, .mark, .expunge, .append: break
       default: try Task.checkCancellation()
@@ -39,11 +48,11 @@ struct IMAPReader: Sendable {
     _ work: (Session) async throws -> T
   ) async throws -> T {
     try Task.checkCancellation()
-    let opened = try await transport.imap(.open, session: nil)
+    let opened = try await send(.open)
     guard let id = (try? JSONDecoder().decode(Opened.self, from: opened))?.session
     else { throw MailboxFailure.unavailable }
     do {
-      let value = try await work(Session(transport: transport, id: id))
+      let value = try await work(Session(reader: self, id: id))
       await transport.closeIMAP(id)
       return value
     } catch {

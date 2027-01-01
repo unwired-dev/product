@@ -117,7 +117,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
     ("me@example.org", try stored())
   }
-  func exportBody(id: String) -> String? { savedBodies[id] }
+  private var exportFailure: MailboxFailure?
+  func failExports(_ failure: MailboxFailure) { exportFailure = failure }
+  func exportBody(id: String) throws -> String? {
+    if let exportFailure { throw exportFailure }
+    return savedBodies[id]
+  }
   func evictBody(_ id: String) { savedBodies[id] = nil }
   /// Takes the place of text that must not open and could not be replaced.
   func excludeBody(_ id: String) {
@@ -187,8 +192,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return true
   }
 
-  private var failCategories = false
-  func failNextCategoryCommit() { failCategories = true }
+  private var categoryFailure: MailboxFailure?
+  func failNextCategoryCommit(with failure: MailboxFailure = .unavailable) {
+    categoryFailure = failure
+  }
   private var categoryFile: (revision: Int, document: String?) = (0, nil)
   /// Leaves a mailbox saved before Categories existed.
   func forgetCategories() { categoryFile = (0, nil) }
@@ -214,9 +221,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
     guard !locked else { throw .locked }
     guard expectedRevision == categoryFile.revision else { throw .conflict }
-    if failCategories {
-      failCategories = false
-      throw .unavailable
+    if let failure = categoryFailure {
+      categoryFailure = nil
+      throw failure
     }
     categoryFile = (expectedRevision + 1, document)
     return categoryFile.revision
@@ -1651,5 +1658,5 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
 }
 
 extension MailboxWorker {
-  nonisolated var texts: [String: BodyText] { savedTexts.withLock { $0.texts } }
+  nonisolated var texts: [String: BodyText] { savedTexts.state.withLock { $0.texts } }
 }

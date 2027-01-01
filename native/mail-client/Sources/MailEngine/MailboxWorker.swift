@@ -149,14 +149,15 @@ public actor MailboxWorker {
   nonisolated let textReads = WaitLine()
   // The bodies that are read now, without those that changed or left meanwhile.
   var readingTexts = Set<String>()
-  // Not isolated, because a device that locks can suspend the app before this actor runs again.
-  nonisolated let savedTexts = Mutex(
-    (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0))
+  nonisolated let savedTexts = SavedTexts()
   /// What searches have read of this saved body, until the mailbox locks or this session ends. Never
   /// copy the whole dictionary, or its keys, out of the lock: that would outlive a locked device.
-  nonisolated func savedText(_ id: String) -> BodyText? { savedTexts.withLock { $0.texts[id] } }
-  nonisolated var textIDs: Set<String> { savedTexts.withLock { Set($0.texts.keys) } }
-  nonisolated var textsForgotten: Int { savedTexts.withLock { $0.forgotten } }
+  nonisolated func savedText(_ id: String) -> BodyText? {
+    savedTexts.state.withLock { $0.texts[id] }
+  }
+  nonisolated var textIDs: Set<String> { savedTexts.state.withLock { Set($0.texts.keys) } }
+  nonisolated var textsForgotten: Int { savedTexts.state.withLock { $0.forgotten } }
+  nonisolated var textReadsEnded: Int { savedTexts.state.withLock { $0.ended } }
   // When the last synchronization ended, whose recent bodies are read until none is left or a read
   // failed.
   var bodiesDue: Int64?
@@ -230,7 +231,7 @@ public actor MailboxWorker {
         throw MailboxFailure.invalidated
       }
       try checkGmailLimit()
-      let admitted = AdmittedGmail(base: transport, waits: waits, now: now)
+      let admitted = AdmittedGmail(base: transport, waits: waits, now: now, texts: savedTexts)
       return GmailReader(transport: admitted, reads: reads)
     }
   }
@@ -366,8 +367,10 @@ public actor MailboxWorker {
   private(set) var refreshing = false
   /// Whether a runtime has asked this mailbox for changes.
   private(set) var asked = false
-  private var syncFailure: MailboxFailure?
-  private var backfillFailure: MailboxFailure?
+  private var syncFailure: MailboxFailure? { didSet { savedTexts.forget(after: syncFailure) } }
+  private var backfillFailure: MailboxFailure? {
+    didSet { savedTexts.forget(after: backfillFailure) }
+  }
   private let arrived: @Sendable ([InboxMessage]) async -> Void
 
   public init(
@@ -381,12 +384,12 @@ public actor MailboxWorker {
     self.quarantined = quarantined
     self.readsOpenedViews = readsOpenedViews
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
-      graph = GraphReader(transport: transport, reads: reads)
+      graph = GraphReader(transport: transport, reads: reads, texts: savedTexts)
     } else {
       graph = nil
     }
     if let transport = mailbox as? any IMAPTransport, transport.isIMAP {
-      imap = IMAPReader(transport: transport)
+      imap = IMAPReader(transport: transport, texts: savedTexts)
     } else {
       imap = nil
     }
@@ -578,7 +581,7 @@ public actor MailboxWorker {
     savesAhead = false
     awaitingBody = []
     bodySaves += 1
-    savedTexts.withLock { saved in
+    savedTexts.state.withLock { saved in
       saved.texts = saved.texts.filter { $0.value.isFinal }
     }
     if let id { forgetText(of: id) }
@@ -594,7 +597,7 @@ public actor MailboxWorker {
 
   /// The body was saved again. A read that is still running does not keep its earlier text.
   func forgetText(of id: String) {
-    savedTexts.withLock { $0.texts[id] = nil }
+    savedTexts.state.withLock { $0.texts[id] = nil }
     readingTexts.remove(id)
   }
 
@@ -606,48 +609,42 @@ public actor MailboxWorker {
     bodiesChanged()
   }
 
-  /// A read of bodies that is still running then keeps none of them.
+  /// Ends the reads of bodies that are still running, which keep none of them.
   nonisolated func forgetTexts() {
-    savedTexts.withLock { $0 = ([:], [:], $0.forgotten + 1) }
+    savedTexts.state.withLock { $0 = ([:], [:], $0.forgotten + 1, $0.ended + 1) }
   }
 
-  /// Any read or commit can be the first to find that this device lost access to the mailbox. Only
-  /// that forgets the texts: a folder or a window that is gone ends no other window's search.
+  /// For work on the saved mailbox whose failure is not recorded elsewhere.
   func forgettingTextsOnceLocked<Value>(_ work: () async throws -> Value) async throws -> Value {
-    do { return try await work() } catch let error as MailboxFailure
-      where [.locked, .deviceRevoked, .invalidated].contains(error)
-    {
-      forgetTexts()
-      throw error
-    }
+    try await savedTexts.forgettingOnceLocked(work)
   }
 
   /// Of these messages, the cache holds only the bodies in `saved`. A read that is still running
   /// does not bring back another.
   func keepTexts(of saved: Set<String>, among ids: [String]) {
     let gone = Set(ids).subtracting(saved)
-    savedTexts.withLock { saved in
+    savedTexts.state.withLock { saved in
       saved.texts = saved.texts.filter { !gone.contains($0.key) }
     }
     readingTexts.subtract(gone)
   }
 
   func keepTexts(where keeps: (BodyText) -> Bool) {
-    savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
+    savedTexts.state.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
   }
 
   /// Holds the bodies of a batch where a lock can drop them, until each is taken.
   func hold(_ bodies: [String: CachedBody], unlessForgottenSince forgotten: Int) {
-    savedTexts.withLock { if $0.forgotten == forgotten { $0.unread = bodies } }
+    savedTexts.state.withLock { if $0.forgotten == forgotten { $0.unread = bodies } }
   }
 
   func takeBody(_ id: String) -> CachedBody? {
-    savedTexts.withLock { $0.unread.removeValue(forKey: id) }
+    savedTexts.state.withLock { $0.unread.removeValue(forKey: id) }
   }
 
   /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
   func keep(_ read: [String: BodyText], unlessForgottenSince forgotten: Int) -> Bool {
-    savedTexts.withLock { saved in
+    savedTexts.state.withLock { saved in
       guard saved.forgotten == forgotten else { return false }
       saved.texts.merge(read) { $1 }
       return true
@@ -1066,7 +1063,10 @@ public actor MailboxWorker {
     // saved one that lists fewer files.
     let stored =
       body.interruption == nil
-      ? nil : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
+      ? nil
+      : try await forgettingTextsOnceLocked {
+        try await CachedBody.read(mailbox, id: message.id, readOnly: true)
+      }
     var copy = body
     if let earlier = stored ?? saved {
       // A read with incomplete resources keeps those of an earlier copy.
@@ -1102,7 +1102,7 @@ public actor MailboxWorker {
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision)
     {
-      try await current.save(copy, in: store)
+      try await forgettingTextsOnceLocked { _ = try await current.save(copy, in: store) }
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
     }
     return body
@@ -2646,7 +2646,7 @@ extension MailboxWorker {
   {
     try Task.checkCancellation()
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
-    return try await graph.transport.graph(request)
+    return try await graph.send(request)
   }
 
   public func categories(in inbox: Inbox) async throws -> [GraphCategory] {

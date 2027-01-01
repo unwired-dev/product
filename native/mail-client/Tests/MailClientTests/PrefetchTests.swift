@@ -89,7 +89,7 @@ import Testing
     while try await worker.prefetchStep() {}
     #expect(try await previews(worker) == [""])
     // Offline, the saved text can still be read.
-    let saved = try #require(CachedBody.decode(await gmail.exportBody(id: "1"), id: "1"))
+    let saved = try #require(CachedBody.decode(try await gmail.exportBody(id: "1"), id: "1"))
     #expect(try await saved.presentation().body.plainText == "Plain offer")
   }
 
@@ -368,7 +368,7 @@ import Testing
     try await worker.refresh(allowBackfill: { false })
     #expect(try await worker.prefetchStep())
     func saved() async throws -> CachedBody {
-      try #require(CachedBody.decode(await gmail.exportBody(id: "1"), id: "1"))
+      try #require(CachedBody.decode(try await gmail.exportBody(id: "1"), id: "1"))
     }
     #expect(try await saved().calendar == nil)
     let inbox = try await worker.open(profile: "personal")
@@ -580,7 +580,7 @@ import Testing
     let worker = worker(gmail)
     try await worker.refresh(allowBackfill: { false })
     while try await worker.prefetchStep() {}
-    let saved = try #require(CachedBody.decode(await gmail.exportBody(id: "1"), id: "1"))
+    let saved = try #require(CachedBody.decode(try await gmail.exportBody(id: "1"), id: "1"))
     #expect(saved.calendar == "hi" || saved.attachments?.map(\.name) == ["a.pdf"])
   }
 

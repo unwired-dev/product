@@ -266,10 +266,10 @@ extension IMAPReader {
         previous = nil
       }
     }
-    let data = try await transport.imap(
+    let data = try await send(
       .history(
         folder, above: previous?.above ?? 1, below: previous?.below,
-        known: known.map(\.uid)), session: nil)
+        known: known.map(\.uid)))
     guard let page = try? JSONDecoder().decode(Page.self, from: data), page.uidValidity > 0,
       page.uidNext > 0, page.total >= 0
     else { throw MailboxFailure.unavailable }
