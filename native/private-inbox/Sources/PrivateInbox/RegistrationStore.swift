@@ -91,11 +91,19 @@ struct GoogleRegistrationIdentity {
   let scopes: Set<String>
   let tokenExpiresAt: Double
 
+  var access: GoogleAccess { GoogleAccess(subject: subject, accessToken: accessToken) }
   var productIdentity: ProductSignInIdentity {
     ProductSignInIdentity(
       provider: .google, subject: subject, idToken: idToken,
       credential: credential, contactEmail: nil, tokenExpiresAt: tokenExpiresAt)
   }
+}
+
+// What a Gmail or Calendar request sends. The request can outlive the connection, or the account, so
+// it never holds the archived credential.
+struct GoogleAccess {
+  let subject: String
+  let accessToken: String
 }
 
 struct AppleRegistrationIdentity {
@@ -214,11 +222,11 @@ extension ProductRegistrationReceipt {
   // An interactive sign-in that asks only for reading calendars.
   func signInCalendar(hint: String?) async throws -> GoogleRegistrationIdentity
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity
-  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
-  // One Gmail API request with this identity's access token: a read, or a `method` request with
+  func verifyGmail(_ access: GoogleAccess) async throws -> GmailRegistrationReceipt
+  // One Gmail API request with this access token: a read, or a `method` request with
   // a body of `contentType`. HTTP failures are returned, not thrown.
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String,
     method: String
   ) async throws -> (Int, Data)
 }
@@ -226,16 +234,16 @@ extension ProductRegistrationReceipt {
 extension GoogleRegistrationProvider {
   // A read, or a POST of a body of `contentType`.
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String
   ) async throws -> (Int, Data) {
-    try await gmail(identity, url: url, body: body, contentType: contentType, method: "POST")
+    try await gmail(access, url: url, body: body, contentType: contentType, method: "POST")
   }
 
   // A read, or a JSON POST with a body.
-  func gmail(_ identity: GoogleRegistrationIdentity, url: URL, body: Data?) async throws -> (
+  func gmail(_ access: GoogleAccess, url: URL, body: Data?) async throws -> (
     Int, Data
   ) {
-    try await gmail(identity, url: url, body: body, contentType: "application/json")
+    try await gmail(access, url: url, body: body, contentType: "application/json")
   }
 }
 
@@ -897,7 +905,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
         $0.lowercased().hasSuffix("mail.read") || $0.lowercased().hasSuffix("mail.readwrite")
       }
       guard readsMail, access.granted(by: identity.scopes) else { throw RegistrationError.declined }
-      guard MailboxConnection.id(try await microsoft.verify(identity)) == id else {
+      guard MailboxConnection.id(try await microsoft.verify(identity.accessToken)) == id else {
         throw RegistrationError.unavailable
       }
       credential = identity.credential
@@ -920,7 +928,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     guard let grant = mailboxAuthorization?.grant else { throw RegistrationError.unavailable }
     guard case .microsoft(let identity) = grant else { return try await verifyGmail() }
     let microsoft = try microsoftProvider()
-    let receipt = try await answer { try await microsoft.verify(identity) }
+    let receipt = try await answer { [token = identity.accessToken] in
+      try await microsoft.verify(token)
+    }
     guard receipt.mailProvider == .microsoftGraph, !receipt.subject.isEmpty,
       !receipt.address.isEmpty
     else { throw RegistrationError.invalidIdentity }
@@ -933,7 +943,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     guard case .google(let gmail)? = mailboxAuthorization?.grant else {
       throw RegistrationError.unavailable
     }
-    let receipt = try await answer { try await self.provider.verifyGmail(gmail) }
+    let receipt = try await answer { [access = gmail.access] in
+      try await self.provider.verifyGmail(access)
+    }
     guard receipt.subject == gmail.subject, receipt.mailProvider == .gmail,
       !receipt.address.isEmpty
     else {

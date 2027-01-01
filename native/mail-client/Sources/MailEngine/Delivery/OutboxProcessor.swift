@@ -20,21 +20,28 @@ import MailDomain
   /// whose answer is still to come nor misses that answer.
   @MainActor final class LiveRequests {
     var confirming = Set<[String]>()
-    var confirmedMessages = Set<[String]>()
+    var confirmedMessages = Set<[String]>() { didSet { if ended { confirmedMessages = [] } } }
     var responding = Set<[String]>()
     /// The messages being handed to their provider, each until its answer is saved or held.
     var submitting = [UUID: OutboxEntry]()
     /// Those that may not start their request any more, because a removal discarded their message.
     var stopped = Set<UUID>()
     /// The answers that are not saved yet.
-    var answers = [Draft.ID: Answer]()
+    var answers = [Draft.ID: Answer]() { didSet { if ended { answers = [:] } } }
     /// The provider drafts of discarded messages that a late answer tells were not sent, until the
     /// Outbox lists them as abandoned.
-    var unsent = [DeliveryCleanup]()
+    var unsent = [DeliveryCleanup]() { didSet { if ended { unsent = [] } } }
     /// The latest Outbox, the only one that can still save an answer after a mailbox change.
     weak var latest: OutboxProcessor?
     /// Opens the Drafts with the access that is left once a removal ended this Outbox's own.
     var reopen: (() throws -> DraftRepository)?
+    /// The account is gone. A request without an answer can outlive it, and then keeps nothing here.
+    private var ended = false
+    func accountEnded() {
+      ended = true
+      (confirmedMessages, answers, unsent) = ([], [:], [])
+      reopen = nil
+    }
   }
   /// It knows its message only by a fingerprint. An answer can arrive after a removal or a sign-out,
   /// and another request can then keep it in memory.
@@ -43,8 +50,8 @@ import MailDomain
     let state: OutboxEntry.State
     let answer: DeliveryAnswer
     let at: Double
-    init(_ answer: DeliveryAnswer, to entry: OutboxEntry, at: Double) {
-      (message, state) = (entry.fingerprint, entry.state)
+    init(_ answer: DeliveryAnswer, to message: Data, in state: OutboxEntry.State, at: Double) {
+      (self.message, self.state) = (message, state)
       (self.answer, self.at) = (answer, at)
     }
     func matches(_ entry: OutboxEntry) -> Bool { entry.fingerprint == message }
@@ -100,7 +107,7 @@ import MailDomain
   func accountEnded() {
     upcoming = []
     replaced = [:]
-    live.answers = [:]
+    live.accountEnded()
   }
 
   /// Keeps the attempts of a mailbox that is being removed from starting a request, such as one that
@@ -442,63 +449,74 @@ import MailDomain
       guard let cleaning = try await startPass(permitted: permitted) else { return }
       while !upcoming.isEmpty {
         guard permitted() else { return }
-        let entry = upcoming.removeFirst()
-        // The Outbox that this one replaced still waits for the answer, and then starts a pass here.
-        if entry.state == .sending, live.submitting.values.contains(where: { $0.matches(entry) }) {
-          continue
-        }
-        let original = replaced.first { $0.value.attempt?.matches(entry) == true }
-        let sent = original?.value.sent
-        // A timer services only its due work. It must not bypass another
-        // message's backoff or repeat a completed, inconclusive Sent check.
-        if sent == nil, let date = retryAt[entry.id], date > now() {
-          schedule(at: date)
-          continue
-        }
-        retryAt[entry.id] = nil
-        do {
-          if let original, let sent, entry.state == .waiting {
-            // The message that this attempt repeats was sent after all.
-            _ = try await repository.update {
-              try $0.replace(
-                entry, with: nil,
-                receipt: SentReceipt(id: entry.id, message: sent.message, sentAt: sent.at))
-            }
-            replaced[original.key] = nil
-            repository.scheduleSync()
-          } else if let at = entry.unsubscribe?.sentAt {
-            try await completeRequest(entry, at: at)
-          } else if let known = live.answers[entry.id] {
-            // The answer can be newer than this pass's copy of the message.
-            guard
-              let answered = try await repository.read().document.entries.first(where: {
-                $0.id == entry.id && known.matches($0)
-              })
-            else { throw DraftFailure.stale }
-            try await record(
-              known.answer, for: answered.moving(to: known.state), permitted: permitted)
-          } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
-            schedule(at: entry.sendAt)
-          } else if entry.state == .sending || entry.state == .unknown {
-            try await reconcile(entry, permitted: permitted)
-          } else if entry.state == .filing {
-            try await file(entry, permitted: permitted)
-          } else if entry.state != .failed {
-            try await deliver(entry, permitted: permitted)
-          }
-        } catch {
-          if permitted() { retry(entry.id) }
+        guard let lookup = await attemptNext(permitted: permitted) else { continue }
+        do { try await reconcile(lookup, permitted: permitted) } catch {
+          if permitted() { retry(lookup.id) }
         }
       }
       if permitted(), cleaning { try await cleanPrepared(permitted: permitted) }
     } catch { schedule(at: now() + 30_000) }
   }
 
+  /// Does what the next message of the pass needs, except for a Sent lookup, which it returns.
+  /// Separate, so that the pass keeps no copy of the message while the provider answers the lookup.
+  private func attemptNext(permitted: @escaping @MainActor () -> Bool) async -> Lookup? {
+    let entry = upcoming.removeFirst()
+    // The Outbox that this one replaced still waits for the answer, and then starts a pass here.
+    if entry.state == .sending, live.submitting.values.contains(where: { $0.matches(entry) }) {
+      return nil
+    }
+    let original = replaced.first { $0.value.attempt?.matches(entry) == true }
+    let sent = original?.value.sent
+    // A timer services only its due work. It must not bypass another
+    // message's backoff or repeat a completed, inconclusive Sent check.
+    if sent == nil, let date = retryAt[entry.id], date > now() {
+      schedule(at: date)
+      return nil
+    }
+    retryAt[entry.id] = nil
+    do {
+      if let original, let sent, entry.state == .waiting {
+        // The message that this attempt repeats was sent after all.
+        _ = try await repository.update {
+          try $0.replace(
+            entry, with: nil,
+            receipt: SentReceipt(id: entry.id, message: sent.message, sentAt: sent.at))
+        }
+        replaced[original.key] = nil
+        repository.scheduleSync()
+      } else if let at = entry.unsubscribe?.sentAt {
+        try await completeRequest(entry, at: at)
+      } else if let known = live.answers[entry.id] {
+        // The answer can be newer than this pass's copy of the message.
+        guard
+          let answered = try await repository.read().document.entries.first(where: {
+            $0.id == entry.id && known.matches($0)
+          })
+        else { throw DraftFailure.stale }
+        try await record(
+          known.answer, for: answered.moving(to: known.state), permitted: permitted)
+      } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
+        schedule(at: entry.sendAt)
+      } else if entry.state == .sending || entry.state == .unknown {
+        return try await lookup(entry)
+      } else if entry.state == .filing {
+        try await file(entry, permitted: permitted)
+      } else if entry.state != .failed {
+        try await deliver(entry, permitted: permitted)
+      }
+    } catch {
+      if permitted() { retry(entry.id) }
+    }
+    return nil
+  }
+
   private func transition(_ entry: OutboxEntry, to next: OutboxEntry) async throws {
     _ = try await repository.update { try $0.replace(entry, with: next) }
   }
 
-  private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
+  /// The provider of the message's mailbox, which has to be the one that the message was made for.
+  private func requiredProvider(_ entry: OutboxEntry) throws -> DeliveryProvider {
     if let request = entry.unsubscribe {
       guard request.account == vault.accountID,
         try vault.assignment(entry.draft.connection) == request.profile
@@ -510,13 +528,16 @@ import MailDomain
       entry.invitation == nil || provider == .imap,
       (provider == .gmail) == (entry.messageId == nil)
     else { throw DeliveryFailure.mailbox }
+    return provider
+  }
+
+  private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
+    let provider = try requiredProvider(entry)
     let expected = entry.state == .queued ? (entry.mailboxAddress ?? entry.draft.from) : nil
     let mailbox = try await verified(
       entry.draft.connection, address: expected, epoch: entry.epoch, provider: provider)
     if mailbox.address != entry.draft.from {
-      guard entry.editable, entry.epoch == mailbox.epoch,
-        entry.message.segments.first?.text?.hasPrefix("From: " + entry.draft.from + "\r\n") == true
-      else { throw DeliveryFailure.mailbox }
+      guard entry.canUseAlias, entry.epoch == mailbox.epoch else { throw DeliveryFailure.mailbox }
       if entry.state == .queued, !(try await allows(entry.draft.from, on: mailbox)) {
         throw DeliveryFailure.mailbox
       }
@@ -845,7 +866,7 @@ import MailDomain
         try vault.sender(mailbox.connection) == mailbox
       else { throw DraftFailure.stale }
       _ = try await DeliveryReconciler(vault: vault).sentCopy(
-        entry, from: mailbox, permitted: permitted)
+        id, filing: entry.message, from: mailbox, permitted: permitted)
       // The copy is confirmed. A failed view refresh must not cause another APPEND.
       if permitted(), let smtp = vault as? any SMTPDelivery, let store = try? smtp.imap(mailbox),
         let profile = try? vault.assignment(mailbox.connection)
@@ -874,36 +895,69 @@ import MailDomain
     try await record(.sent(id), for: entry, permitted: permitted)
   }
 
-  private func reconcile(_ entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool)
-    async throws
-  {
-    var unknown = entry
+  /// What a Sent lookup needs of its message, which can be discarded before the provider answers.
+  private struct Lookup {
+    let id: Draft.ID
+    let fingerprint: Data
+    let connection: MailboxScope.Connection.ID
+    let provider: DeliveryProvider
+    let epoch: String?
+    let from: String
+    /// Whether the message can have another sender than the mailbox's own address.
+    let usesAlias: Bool
+    let boundary, messageId: String?
+  }
+
+  private func lookup(_ entry: OutboxEntry) async throws -> Lookup {
     if entry.state == .sending {
-      (_, unknown) = try await repository.update { document in
+      _ = try await repository.update { document in
         guard
           let current = try document.entries.first(where: {
             $0.state == .sending && $0.matches(entry)
           })
         else { throw DraftFailure.stale }
-        let next = current.moving(to: .unknown)
-        try document.replace(current, with: next)
-        return next
+        try document.replace(current, with: current.moving(to: .unknown))
       }
     }
+    return Lookup(
+      id: entry.id, fingerprint: entry.fingerprint, connection: entry.draft.connection,
+      provider: try requiredProvider(entry), epoch: entry.epoch, from: entry.draft.from,
+      usesAlias: entry.canUseAlias, boundary: entry.boundary, messageId: entry.messageId)
+  }
+
+  private func reconcile(_ lookup: Lookup, permitted: @escaping @MainActor () -> Bool) async throws
+  {
     guard permitted() else { return }
-    let mailbox = try await verified(entry)
+    let mailbox = try await verified(
+      lookup.connection, epoch: lookup.epoch, provider: lookup.provider)
+    guard mailbox.address == lookup.from || (lookup.usesAlias && lookup.epoch == mailbox.epoch)
+    else { throw DeliveryFailure.mailbox }
     guard permitted() else { return }
     let found: String?
     do {
       found = try await DeliveryReconciler(vault: vault).find(
-        unknown, from: mailbox, permitted: permitted)
+        boundary: lookup.boundary, messageId: lookup.messageId, from: mailbox, permitted: permitted)
     } catch is DeliveryReconciler.MalformedReply { found = nil }
     if let id = found {
-      try await record(.sent(id), for: unknown, permitted: permitted)
+      // Kept through a failed read, like the answer to a send.
+      live.answers[lookup.id] = Answer(
+        .sent(id), to: lookup.fingerprint, in: .unknown, at: now().rounded(.down))
+      // Try Again can have taken the message out meanwhile.
+      var entry = replaced.values.first { $0.original.fingerprint == lookup.fingerprint }?.original
+      if entry == nil {
+        entry = try await repository.read().document.entries.first {
+          $0.id == lookup.id && $0.fingerprint == lookup.fingerprint
+        }
+      }
+      guard let entry else {
+        live.answers[lookup.id] = nil
+        return
+      }
+      try await record(.sent(id), for: entry, permitted: permitted)
     } else if permitted() {
       // An inconclusive lookup consumes checks that joined it. Only a
       // subsequent activation or Check Again can make it eligible again.
-      retryAt[entry.id] = .infinity
+      retryAt[lookup.id] = .infinity
     }
   }
 
@@ -913,7 +967,7 @@ import MailDomain
     _ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool
   ) async throws {
     let at = confirmedAt(entry) ?? now().rounded(.down)
-    live.answers[entry.id] = Answer(answer, to: entry, at: at)
+    live.answers[entry.id] = Answer(answer, to: entry.fingerprint, in: entry.state, at: at)
     if case .sent(let message) = answer,
       let key = replaced.first(where: { $0.value.original.matches(entry) })?.key
     {
@@ -957,9 +1011,8 @@ import MailDomain
       try await file(recorded.moving(to: .filing), permitted: permitted)
     }
     if case .queued = answer, permitted() { retry(entry.id) }
-    if case .unknown = answer, permitted() {
-      try await reconcile(recorded.moving(to: .unknown), permitted: permitted)
-    }
+    // The pass looks for it in Sent next.
+    if case .unknown = answer, permitted() { upcoming.insert(recorded.moving(to: .unknown), at: 0) }
   }
 }
 

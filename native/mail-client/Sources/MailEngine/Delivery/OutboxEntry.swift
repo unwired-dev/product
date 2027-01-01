@@ -21,6 +21,10 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   public internal(set) var unsubscribe: ListRequest?
   public var editable: Bool { invitation == nil && unsubscribe == nil }
   var claim: Claim?
+  /// Whether it can have another sender than its mailbox's own address.
+  var canUseAlias: Bool {
+    editable && message.segments.first?.text?.hasPrefix("From: " + draft.from + "\r\n") == true
+  }
   public internal(set) var problem: DeliveryFailure?
 
   func matches(_ other: Self) -> Bool {

@@ -162,11 +162,11 @@ extension RegistrationStore {
     generation: String, verifying alias: String? = nil,
     permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
-    let product = try mailboxAccount(id)
+    let owner = try mailboxAccount(id).productAccountId
     guard (1...1_000).contains(recipients.count), recipients.allSatisfy(Self.envelopeAddress),
       Self.envelopeAddress(address)
     else { throw RegistrationError.unavailable }
-    let message = try await outgoingMessage(segments: segments, owner: product.productAccountId)
+    let message = try await outgoingMessage(segments: segments, owner: owner)
     guard mailboxGeneration(id).uuidString == generation else {
       throw PrivateInboxError.mailboxInvalidated
     }
@@ -175,17 +175,18 @@ extension RegistrationStore {
       throw PrivateInboxError.mailboxInvalidated
     }
     // A submission requires a current Trusted Device proof, as every provider write does.
-    try await requireTrustedDevice(product)
+    try await requireTrustedDevice(try mailboxAccount(id))
     guard mailboxGeneration(id).uuidString == generation, verifiedMailboxes.contains(id) else {
       throw PrivateInboxError.mailboxInvalidated
     }
     let (account, password) = try smtpConnection(id)
-    _ = try mailboxAccount(id)
+    // The submission can outlive the connection, so it holds no other credential.
+    let device = try mailboxAccount(id).trustedDeviceId
     guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     if let alias, recipients != [alias] { throw RegistrationError.unavailable }
     let allowed: @MainActor @Sendable () -> Bool = { [self] in
       mailboxGeneration(id).uuidString == generation && verifiedMailboxes.contains(id)
-        && removedDevice != product.trustedDeviceId
+        && removedDevice != device
         && (try? mailboxAccount(id)) != nil && permitted() && deliveryAllowed()
     }
     try await GmailTransport.$submissionAllowed.withValue(allowed) {

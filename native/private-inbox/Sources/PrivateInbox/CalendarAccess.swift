@@ -97,7 +97,7 @@ struct CalendarGrant: Codable {
         // The device can have been removed while Google asked.
         _ = try saved()
         let (status, data) = try await store.provider.gmail(
-          identity, url: Self.url("users/me/calendarList/primary"), body: nil)
+          identity.access, url: Self.url("users/me/calendarList/primary"), body: nil)
         guard status == 200 else { throw Self.failure(status, data) }
         struct Primary: Decodable { let id: String }
         return (identity, try JSONDecoder().decode(Primary.self, from: data).id)
@@ -195,7 +195,7 @@ struct CalendarGrant: Codable {
           credential = renewed.credential
         }
         let (status, data) = try await gate.released {
-          try await store.provider.gmail(renewed, url: url, body: nil)
+          try await store.provider.gmail(renewed.access, url: url, body: nil)
         }
         _ = try current()
         guard status == 200 else { throw Self.failure(status, data) }

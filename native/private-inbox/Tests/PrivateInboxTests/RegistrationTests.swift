@@ -70,14 +70,13 @@ import Testing
     if let refreshFailure { throw refreshFailure }
     return identity
   }
-  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
-  {
+  func verifyGmail(_ access: GoogleAccess) async throws -> GmailRegistrationReceipt {
     if let verificationFailure { throw verificationFailure }
-    guard gmailAvailable, !refusedSubjects.contains(identity.subject) else {
+    guard gmailAvailable, !refusedSubjects.contains(access.subject) else {
       throw RegistrationError.gmailUnavailable
     }
     return GmailRegistrationReceipt(
-      subject: identity.subject, address: mailboxAddresses[identity.subject] ?? address)
+      subject: access.subject, address: mailboxAddresses[access.subject] ?? address)
   }
   var gmailRequests: [URL] = []
   var gmailBodies: [Data?] = []
@@ -87,7 +86,7 @@ import Testing
   var gmailResponse: (Int, Data) = (200, Data(#"{"historyId":"7"}"#.utf8))
   var gmailFailure: (any Error)?
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String,
     method: String
   ) async throws -> (Int, Data) {
     gmailRequests.append(url)

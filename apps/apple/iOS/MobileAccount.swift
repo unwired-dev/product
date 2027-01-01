@@ -2315,7 +2315,7 @@
         return false
       } unreadable: {
         #if REGISTRATION
-          session.mobile.uncheckedRemoval = (removal, account.account)
+          session.mobile.uncheckedRemoval = (removal.failures, account.account)
         #endif
       }
     }

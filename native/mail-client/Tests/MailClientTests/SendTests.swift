@@ -2188,6 +2188,36 @@ func aLateAnswerKeepsNoRemovedMail(signedOut: Bool) async throws {
   #expect(next.submissions.count == 1)
 }
 
+// The removal discarded the message, so a refusal names its Outlook draft for deletion. After a
+// sign-out nothing can delete it any more, and another request can keep what the Outbox knows.
+@Test(.hangLimit) @MainActor func aLateRefusalKeepsNothingAfterSignOut() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = .unavailable
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  let session = syntheticSession()
+  let outbox = try session.outbox { DraftRepository(vault, automaticSync: false) }
+  let sending = Task { await outbox.resume() }
+  try await waitUntil { !vault.sentDrafts.isEmpty }
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+    outbox.stopSubmitting(from: connection)
+  }
+  _ = vault.changeMailboxes()
+  session.accountEnded()
+
+  answer.finish()
+  await sending.value
+  var kept = ""
+  dump(outbox.live, to: &kept)
+  #expect(!kept.contains("from@example.org"))
+  #expect(!kept.contains(try #require(entry.messageId)))
+}
+
 enum LateAnswer: CaseIterable {
   case sent, accepted, notSent, refused, unknown
 

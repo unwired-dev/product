@@ -373,8 +373,7 @@ extension RegistrationStore {
       var start = 0
       while start < bytes.count {
         try Task.checkCancellation()
-        let product = try mailboxAccount(connection)
-        try await requireTrustedDevice(product)
+        try await requireTrustedDevice(try mailboxAccount(connection))
         // The wait releases the gate, so the mailbox can go until the request starts.
         let allowed: @MainActor @Sendable () -> Bool = { [self] in
           (try? mailboxAccount(connection))?.productAccountId == owner
@@ -434,34 +433,13 @@ extension RegistrationStore {
     return ["status": 201, "body": #"{"id":"\#(draft)"}"#]
   }
 
-  // One Graph request for a Microsoft connection, fenced like a Gmail request: work from before a
-  // removal or another verification is stale, and a refused grant asks for authorization again.
-  // While `sending`, a failure once the request starts is deliveryUnknown, and Graph's answer is
-  // returned whatever changed meanwhile, as the message may already be sent.
-  private func graphCall(
-    url: URL, method: String, body: Data?, contentType: String = "application/json",
-    connection id: String, address: String, generation expected: String, sending: Bool = false,
-    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil,
-    progress: (@Sendable (Int) -> Void)? = nil, raw: Bool = false
-  ) async throws -> [String: Any] {
-    let generation = mailboxGeneration(id)
-    guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
-    _ = try mailboxAccount(id)
-    guard verifiedMailboxes.contains(id) else { throw RegistrationError.unavailable }
-    let (credential, mailbox) = try connectedMailbox(id)
-    guard mailbox.mailProvider == .microsoftGraph else { throw RegistrationError.unavailable }
-    guard mailbox.address == address else { throw PrivateInboxError.mailboxInvalidated }
-    func current() -> Bool {
-      generation == mailboxGeneration(id) && verifiedMailboxes.contains(id)
-        && (try? connectedMailbox(id))?.1.account == mailbox.account
-    }
-    // A write requires current device trust; the offline cache preflight cannot authorize it.
-    if body != nil {
-      let product = try mailboxAccount(id)
-      try await requireTrustedDevice(product)
-      guard current() else { throw PrivateInboxError.mailboxInvalidated }
-    }
-    let microsoft = try microsoftProvider()
+  // Renews the connection's access token. Separate, so that the request that follows, which can
+  // outlive the connection, does not keep its saved tokens.
+  private func graphToken(
+    _ id: String, _ microsoft: any MicrosoftMailProvider, gate: RegistrationOperationGate?,
+    current: () -> Bool
+  ) async throws -> String {
+    let credential = try connectedMailbox(id).0
     let identity: MicrosoftMailIdentity
     do {
       identity = try await outside(gate) { try await microsoft.refresh(credential) }
@@ -476,7 +454,7 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     try Task.checkCancellation()
-    guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
+    guard current() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep renewed tokens unless the connection changed while they were renewed.
     if identity.credential != credential, var latest = try load(),
       latest.connection(id)?.credential == credential
@@ -484,6 +462,39 @@ extension RegistrationStore {
       latest.update(id) { $0.credential = identity.credential }
       try save(latest)
     }
+    return identity.accessToken
+  }
+
+  // One Graph request for a Microsoft connection, fenced like a Gmail request: work from before a
+  // removal or another verification is stale, and a refused grant asks for authorization again.
+  // While `sending`, a failure once the request starts is deliveryUnknown, and Graph's answer is
+  // returned whatever changed meanwhile, as the message may already be sent.
+  private func graphCall(
+    url: URL, method: String, body: Data?, contentType: String = "application/json",
+    connection id: String, address: String, generation expected: String, sending: Bool = false,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil,
+    progress: (@Sendable (Int) -> Void)? = nil, raw: Bool = false
+  ) async throws -> [String: Any] {
+    let generation = mailboxGeneration(id)
+    guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
+    _ = try mailboxAccount(id)
+    guard verifiedMailboxes.contains(id) else { throw RegistrationError.unavailable }
+    let mailbox = try connectedMailbox(id).1
+    guard mailbox.mailProvider == .microsoftGraph else { throw RegistrationError.unavailable }
+    guard mailbox.address == address else { throw PrivateInboxError.mailboxInvalidated }
+    func current() -> Bool {
+      generation == mailboxGeneration(id) && verifiedMailboxes.contains(id)
+        && (try? connectedMailbox(id))?.1.account == mailbox.account
+    }
+    // A write requires current device trust; the offline cache preflight cannot authorize it.
+    if body != nil {
+      let product = try mailboxAccount(id)
+      try await requireTrustedDevice(product)
+      guard current() else { throw PrivateInboxError.mailboxInvalidated }
+    }
+    let microsoft = try microsoftProvider()
+    let token = try await graphToken(id, microsoft, gate: gate, current: current)
+    guard sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     let status: Int
     let data: Data
     if sending {
@@ -501,7 +512,7 @@ extension RegistrationStore {
       let request = {
         try await GmailTransport.$progress.withValue(progress) {
           try await microsoft.graph(
-            identity, url: url, method: method, body: body, contentType: contentType)
+            token, url: url, method: method, body: body, contentType: contentType)
         }
       }
       if body != nil {

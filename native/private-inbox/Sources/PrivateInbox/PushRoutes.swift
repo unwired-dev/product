@@ -244,8 +244,8 @@ extension RegistrationStore {
     let request = try JSONSerialization.data(withJSONObject: [
       "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
     ])
-    let (status, data) = try await answer {
-      try await self.provider.gmail(gmail, url: Self.watchURL, body: request)
+    let (status, data) = try await answer { [access = gmail.access] in
+      try await self.provider.gmail(access, url: Self.watchURL, body: request)
     }
     guard status == 200, let watch = try? JSONDecoder().decode(Watch.self, from: data),
       let expiration = Double(watch.expiration)
@@ -259,35 +259,36 @@ extension RegistrationStore {
     return (verification, expiration)
   }
 
-  // Stops a Gmail connection's watch unless another device's route still needs it. It can outlive the
-  // removal that started it, so it waits with nothing but the credential that it sends.
-  private func stopWatch(_ id: String, subject: String, _ product: ProductRegistrationReceipt)
-    async throws
-  {
+  private func shouldStopWatch(_ subject: String) async throws -> Bool {
+    guard let product = try saved().product else { throw RegistrationError.unavailable }
     let relayConnection = Self.relayConnection(
       account: product.productAccountId, subject: subject)
-    let stop: Bool = try await relay(
+    return try await relay(
       .query, "pushRelay:shouldStopGmailWatch", ["opaqueConnectionId": relayConnection], product)
-    guard stop else { return }
+  }
+
+  // A stopped or interrupted stop cannot cover mail if sign-out or deletion is later refused.
+  private func unwatchedCredential(_ id: String) throws -> Data {
+    var next = try saved()
+    guard let connection = next.connection(id) else { throw RegistrationError.unavailable }
+    next.update(id) {
+      $0.pushExpiration = nil
+      $0.pushVerified = false
+    }
+    try save(next)
+    return connection.credential
+  }
+
+  // Stops a Gmail connection's watch unless another device's route still needs it. It can outlive the
+  // removal that started it, so it waits with nothing but the credential that it sends.
+  private func stopWatch(_ id: String, subject: String) async throws {
+    guard try await shouldStopWatch(subject) else { return }
     // A removal that stopped waiting may be over, and the mailbox connected and watched again.
     try Task.checkCancellation()
-    // A stopped or interrupted stop cannot cover mail if sign-out or deletion is later refused.
-    let credential: Data
-    do {
-      var next = try saved()
-      guard let connection = next.connection(id) else { throw RegistrationError.unavailable }
-      credential = connection.credential
-      next.update(id) {
-        $0.pushExpiration = nil
-        $0.pushVerified = false
-      }
-      try save(next)
-    }
-    let gmail = try await provider.refresh(credential)
-    guard gmail.subject == subject else { throw RegistrationError.invalidIdentity }
+    let access = try await provider.refresh(try unwatchedCredential(id)).access
+    guard access.subject == subject else { throw RegistrationError.invalidIdentity }
     try Task.checkCancellation()
-    let (status, _) = try await provider.gmail(
-      gmail, url: Self.stopURL, body: Data())
+    let (status, _) = try await provider.gmail(access, url: Self.stopURL, body: Data())
     guard (200..<300).contains(status) else { throw RegistrationError.unavailable }
   }
 
@@ -315,7 +316,7 @@ extension RegistrationStore {
     if let route = connection.pushRoute { wakes.drop([route]) }
     try await attempt {
       try await limited(by: self.unwatchDeadline) { [subject = connection.receipt.subject] in
-        try await self.stopWatch(id, subject: subject, product)
+        try await self.stopWatch(id, subject: subject)
       }
     }
     let relayConnection = Self.relayConnection(
@@ -358,10 +359,10 @@ extension RegistrationStore {
   // Before sign-out or deletion, whose backend step removes this device's routes.
   func stopMailboxWatches() async throws {
     pushRoutingPaused = true
-    guard let saved = try load(), let product = saved.product else { return }
+    guard let saved = try load(), saved.product != nil else { return }
     for connection in saved.connections where connection.receipt.mailProvider == .gmail {
       try await attempt {
-        try await self.stopWatch(connection.id, subject: connection.receipt.subject, product)
+        try await self.stopWatch(connection.id, subject: connection.receipt.subject)
       }
     }
   }

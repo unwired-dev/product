@@ -108,12 +108,12 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     await pause?()
     return identity()
   }
-  func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt {
+  func verify(_ accessToken: String) async throws -> GmailRegistrationReceipt {
     guard mailboxAvailable else { throw RegistrationError.gmailUnavailable }
     return GmailRegistrationReceipt(subject: subject, address: address, provider: .microsoftGraph)
   }
   func graph(
-    _ identity: MicrosoftMailIdentity, url: URL, method: String, body: Data?, contentType: String
+    _ accessToken: String, url: URL, method: String, body: Data?, contentType: String
   ) async throws -> (Int, Data) {
     let pause = beforeGraph
     beforeGraph = nil
@@ -603,7 +603,7 @@ extension PrivateInboxTests {
       }, session: session)
     let identity = try await provider.signIn(hint: nil, settings: nil)
     #expect(identity.scopes == ["User.Read", "Mail.Read"])
-    let mailbox = try await provider.verify(identity)
+    let mailbox = try await provider.verify(identity.accessToken)
     #expect(mailbox.subject == "synthetic-microsoft" && mailbox.mailProvider == .microsoftGraph)
     #expect(mailbox.address == "casey@example.invalid")
     let expired = MicrosoftTokens(
@@ -647,7 +647,8 @@ extension PrivateInboxTests {
     #expect(tokenRequests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
     // A write is sent with its own method, JSON body and immutable IDs.
     let written = try await provider.graph(
-      identity, url: #require(URL(string: GraphMailProvider.graph + "/me/messages/AAMk-id=")),
+      identity.accessToken,
+      url: #require(URL(string: GraphMailProvider.graph + "/me/messages/AAMk-id=")),
       method: "PATCH", body: Data(#"{"isRead":true}"#.utf8), contentType: "application/json")
     #expect(written.0 == 200)
     let write = try #require(ControlledMicrosoftHTTP.probe.requests().last)
@@ -656,7 +657,7 @@ extension PrivateInboxTests {
     #expect(write.value(forHTTPHeaderField: "Prefer")?.contains("ImmutableId") == true)
     // A send carries the base64 encoded message as text.
     _ = try await provider.graph(
-      identity, url: #require(URL(string: GraphMailProvider.graph + "/me/sendMail")),
+      identity.accessToken, url: #require(URL(string: GraphMailProvider.graph + "/me/sendMail")),
       method: "POST", body: Data("RnJvbTo=".utf8), contentType: "text/plain")
     let send = try #require(ControlledMicrosoftHTTP.probe.requests().last)
     #expect(send.httpMethod == "POST")
@@ -691,16 +692,12 @@ extension PrivateInboxTests {
     #expect(
       graph.allSatisfy { $0.value(forHTTPHeaderField: "Prefer")?.contains("ImmutableId") == true })
     await #expect(throws: RegistrationError.gmailUnavailable) {
-      _ = try await provider.verify(
-        MicrosoftMailIdentity(
-          credential: Data(), accessToken: "synthetic-denied", scopes: ["Mail.Read"]))
+      _ = try await provider.verify("synthetic-denied")
     }
     // Offline verification is transient, so the flow keeps the saved Inbox open instead of asking
     // for Microsoft again.
     do {
-      _ = try await provider.verify(
-        MicrosoftMailIdentity(
-          credential: Data(), accessToken: "synthetic-offline", scopes: ["Mail.Read"]))
+      _ = try await provider.verify("synthetic-offline")
       Issue.record("Offline verification succeeded")
     } catch {
       #expect(RegistrationStore.rejectionCode(error) == "offline")

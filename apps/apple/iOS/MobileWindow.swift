@@ -68,7 +68,7 @@
       private var waiting: [String: MailDestination] = [:]
       /// A mailbox removal that failed while the registration could not be read, which closes
       /// Settings. The next update that reads it tells whether the mailbox is still connected.
-      var uncheckedRemoval: (removal: MailboxRemoval, account: MailboxScope.Account)?
+      var uncheckedRemoval: (failures: MailboxRemoval.Failures, account: MailboxScope.Account)?
       var removalFailure: String?
 
       func lock() {
@@ -111,14 +111,14 @@
           }
         }
         if access == .locked { lock(); return }
-        if let (removal, account) = uncheckedRemoval, let state {
+        if let (failures, account) = uncheckedRemoval, let state {
           uncheckedRemoval = nil
           if case .account(let current) = state, current.account == account,
-            let mailbox = current.mailboxes.first(where: { $0.id == removal.id })
+            let mailbox = current.mailboxes.first(where: { $0.id == failures.id })
           {
             // A later restoration can still finish it, so only a settled failure says that it stays.
             let unfinished = session.adapter?.unfinishedRemovals.contains { $0.names(mailbox) }
-            removalFailure = removal.failure(
+            removalFailure = failures.text(
               unfinished == false ? SessionFailure.unavailable : SessionFailure.invalidIdentity)
           }
         }

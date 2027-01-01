@@ -33,11 +33,11 @@ enum MailboxSettingsAccess: String {
   // The authorization with a current access token; Microsoft refusing it is gmailUnavailable.
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity
   // The account and its mail through Graph; no Outlook mailbox or a refusal is gmailUnavailable.
-  func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt
+  func verify(_ accessToken: String) async throws -> GmailRegistrationReceipt
   // One Graph request: a read, or with `body` of `contentType` a write by `method`. HTTP failures
-  // are returned, not thrown.
+  // are returned, not thrown. It can outlive the connection, so it never holds the archived tokens.
   func graph(
-    _ identity: MicrosoftMailIdentity, url: URL, method: String, body: Data?, contentType: String
+    _ accessToken: String, url: URL, method: String, body: Data?, contentType: String
   ) async throws -> (Int, Data)
   // One byte `range` of a file to an attachment upload session's URL, which carries its own
   // authorization, so no token is sent. HTTP failures are returned, not thrown.
@@ -210,7 +210,7 @@ struct MicrosoftTokens: Codable {
     ).identity
   }
 
-  func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt {
+  func verify(_ accessToken: String) async throws -> GmailRegistrationReceipt {
     struct Account: Decodable {
       let id: String
       let mail: String?
@@ -218,9 +218,9 @@ struct MicrosoftTokens: Codable {
     }
     let account = try JSONDecoder().decode(
       Account.self,
-      from: try await verified(identity, Self.graph + "/me?$select=id,mail,userPrincipalName"))
+      from: try await verified(accessToken, Self.graph + "/me?$select=id,mail,userPrincipalName"))
     // An account without Exchange Online, or a tenant refusing Graph mail, has no Inbox here.
-    _ = try await verified(identity, Self.graph + "/me/mailFolders/inbox?$select=id")
+    _ = try await verified(accessToken, Self.graph + "/me/mailFolders/inbox?$select=id")
     let address = [account.mail, account.userPrincipalName].compactMap { $0 }.first {
       $0.contains("@")
     }
@@ -230,11 +230,11 @@ struct MicrosoftTokens: Codable {
   }
 
   func graph(
-    _ identity: MicrosoftMailIdentity, url: URL, method: String, body: Data?, contentType: String
+    _ accessToken: String, url: URL, method: String, body: Data?, contentType: String
   ) async throws -> (Int, Data) {
     // Immutable IDs keep a message's ID when it moves, so a moved message is still recognized.
     try await GmailTransport.send(
-      token: identity.accessToken, url: url, body: body, session: session,
+      token: accessToken, url: url, body: body, session: session,
       contentType: contentType, method: method,
       headers: ["Prefer": #"IdType="ImmutableId", odata.maxpagesize=50"#])
   }
@@ -247,12 +247,12 @@ struct MicrosoftTokens: Codable {
 
   // A Graph read during verification: a refusal or missing mailbox is gmailUnavailable; a busy
   // or unreachable service is a transient failure.
-  private func verified(_ identity: MicrosoftMailIdentity, _ value: String) async throws -> Data {
+  private func verified(_ accessToken: String, _ value: String) async throws -> Data {
     guard let url = URL(string: value) else { throw RegistrationError.unavailable }
     let (status, data): (Int, Data)
     do {
       (status, data) = try await graph(
-        identity, url: url, method: "GET", body: nil, contentType: "application/json")
+        accessToken, url: url, method: "GET", body: nil, contentType: "application/json")
     } catch {
       throw Self.transportFailure(error)
     }

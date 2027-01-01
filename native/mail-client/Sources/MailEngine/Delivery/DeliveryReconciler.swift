@@ -30,14 +30,14 @@ import MailDomain
     }
   }
 
-  // SMTP ambiguity permits a lookup only. APPEND requires a durable acceptance.
+  // SMTP ambiguity permits a lookup only. APPEND requires a durable acceptance, and then `message`.
   func sentCopy(
-    _ entry: OutboxEntry, from mailbox: DeliveryMailbox,
+    _ id: String, filing message: FrozenMessage? = nil, from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool
   ) async throws -> String? {
-    guard let smtp = vault as? any SMTPDelivery, let id = entry.messageId,
-      mailbox.provider == .imap
-    else { throw DraftFailure.invalid }
+    guard let smtp = vault as? any SMTPDelivery, mailbox.provider == .imap else {
+      throw DraftFailure.invalid
+    }
     let reader = IMAPReader(transport: try smtp.imap(mailbox))
     return try await reader.session { session in
       guard let folder = try await session.listing().folders.unique("sent") else {
@@ -48,9 +48,9 @@ import MailDomain
       guard permitted(), try vault.sender(mailbox.connection) == mailbox else {
         throw DraftFailure.stale
       }
-      if entry.state != .filing { return matches.total == 1 ? id : nil }
+      guard let message else { return matches.total == 1 ? id : nil }
       if matches.total == 0 {
-        try await smtp.append(entry.message, folder: folder, session: session.id, from: mailbox) {
+        try await smtp.append(message, folder: folder, session: session.id, from: mailbox) {
           permitted() && (try? vault.sender(mailbox.connection)) == mailbox
         }
       }
@@ -70,19 +70,13 @@ import MailDomain
   }
 
   func find(
-    _ entry: OutboxEntry, from mailbox: DeliveryMailbox, permitted: @escaping @MainActor () -> Bool
-  ) async throws -> String? {
-    if mailbox.provider == .imap {
-      return try await sentCopy(entry, from: mailbox, permitted: permitted)
-    }
-    return try await find(
-      boundary: entry.boundary, messageId: entry.messageId, from: mailbox, permitted: permitted)
-  }
-
-  func find(
     boundary: String?, messageId: String?, from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool
   ) async throws -> String? {
+    if mailbox.provider == .imap {
+      guard let messageId else { throw DraftFailure.invalid }
+      return try await sentCopy(messageId, from: mailbox, permitted: permitted)
+    }
     guard permitted(), try vault.sender(mailbox.connection) == mailbox else {
       throw DraftFailure.stale
     }

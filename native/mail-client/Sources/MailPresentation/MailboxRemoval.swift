@@ -10,7 +10,18 @@ public struct MailboxRemoval: Identifiable {
   public let title, message, action: String
   /// Whether the person can review the messages in the Outbox first.
   public let offersReview: Bool
-  private let failed, unconfirmed: String
+  public let failures: Failures
+
+  /// What to say when it fails. It names no message, so it can be kept after the question.
+  public struct Failures {
+    public let id: MailboxScope.Connection.ID
+    fileprivate let failed, unconfirmed: String
+
+    public func text(_ error: any Error) -> String {
+      // These also end a removal whose outcome could not be read back.
+      [.locked, .invalidIdentity].contains(error as? SessionFailure) ? unconfirmed : failed
+    }
+  }
 
   /// `device` is the product's name. `opensOutbox` tells whether the Outbox of the mailbox's Profile
   /// can be shown now.
@@ -63,15 +74,14 @@ public struct MailboxRemoval: Identifiable {
     paragraphs.append(text(mailbox.consent == nil ? "confirm_imap" : "confirm"))
     message = paragraphs.joined(separator: "\n\n")
     action = text(discards ? "removal.discard" : "removal.remove")
-    failed = text(discards ? "removal.failedDiscarded" : "removal.failed")
-    unconfirmed = text("removeUnconfirmed")
+    failures = Failures(
+      id: mailbox.id, failed: text(discards ? "removal.failedDiscarded" : "removal.failed"),
+      unconfirmed: text("removeUnconfirmed"))
   }
 
   /// Nil when its messages changed since the question, which must then be asked again.
   public func failure(_ error: any Error) -> String? {
-    if error as? DraftFailure == .stale { return nil }
-    // These also end a removal whose outcome could not be read back.
-    return [.locked, .invalidIdentity].contains(error as? SessionFailure) ? unconfirmed : failed
+    error as? DraftFailure == .stale ? nil : failures.text(error)
   }
 
   /// Why nothing was asked: the Outbox could not be read.

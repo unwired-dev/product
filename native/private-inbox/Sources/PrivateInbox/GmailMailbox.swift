@@ -494,7 +494,7 @@ extension RegistrationStore {
     }
     _ = try mailboxAccount(id)
     guard verifiedMailboxes.contains(id) else { throw RegistrationError.unavailable }
-    let (credential, mailbox) = try connectedMailbox(id)
+    let mailbox = try connectedMailbox(id).1
     // A Microsoft token or an IMAP password never reaches Gmail.
     guard mailbox.mailProvider == .gmail else { throw RegistrationError.unavailable }
     guard mailbox.address == address, generation.uuidString == expectedGeneration else {
@@ -513,31 +513,8 @@ extension RegistrationStore {
       try await requireTrustedDevice(product)
       guard current() else { throw PrivateInboxError.mailboxInvalidated }
     }
-    let identity: GoogleRegistrationIdentity
-    do {
-      identity = try await outside(gate) { try await self.provider.refresh(credential) }
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch  where !current() {
-      // The connection changed while its old credential renewed.
-      throw PrivateInboxError.mailboxInvalidated
-    } catch is RegistrationError {
-      throw RegistrationError.gmailUnavailable
-    } catch  where (error as NSError).domain == "org.openid.appauth.oauth_token" {
-      throw RegistrationError.gmailUnavailable
-    } catch {
-      throw RegistrationError.unavailable
-    }
-    try Task.checkCancellation()
-    guard identity.subject == mailbox.subject else { throw RegistrationError.gmailUnavailable }
-    guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
-    // Keep a renewed access token unless the connection changed while it was renewed.
-    if identity.credential != credential, var latest = try load(),
-      latest.connection(id)?.credential == credential
-    {
-      latest.update(id) { $0.credential = identity.credential }
-      try save(latest)
-    }
+    let access = try await gmailAccess(id, subject: mailbox.subject, gate: gate, current: current)
+    guard sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     let status: Int
     let data: Data
     if sending {
@@ -556,7 +533,7 @@ extension RegistrationStore {
         try await GmailTransport.$progress.withValue(progress) {
           try await GmailTransport.$source.withValue(source) {
             try await self.provider.gmail(
-              identity, url: url, body: body, contentType: contentType, method: method)
+              access, url: url, body: body, contentType: contentType, method: method)
           }
         }
       }
@@ -579,6 +556,40 @@ extension RegistrationStore {
     }
     guard sending || current() else { throw PrivateInboxError.mailboxInvalidated }
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]
+  }
+
+  // Renews the connection's access token. Separate, so that the request that follows, which can
+  // outlive the connection, does not keep its saved credential.
+  private func gmailAccess(
+    _ id: String, subject: String, gate: RegistrationOperationGate?, current: () -> Bool
+  ) async throws -> GoogleAccess {
+    let credential = try connectedMailbox(id).0
+    let identity: GoogleRegistrationIdentity
+    do {
+      identity = try await outside(gate) { try await self.provider.refresh(credential) }
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch  where !current() {
+      // The connection changed while its old credential renewed.
+      throw PrivateInboxError.mailboxInvalidated
+    } catch is RegistrationError {
+      throw RegistrationError.gmailUnavailable
+    } catch  where (error as NSError).domain == "org.openid.appauth.oauth_token" {
+      throw RegistrationError.gmailUnavailable
+    } catch {
+      throw RegistrationError.unavailable
+    }
+    try Task.checkCancellation()
+    guard identity.subject == subject else { throw RegistrationError.gmailUnavailable }
+    guard current() else { throw PrivateInboxError.mailboxInvalidated }
+    // Keep a renewed access token unless the connection changed while it was renewed.
+    if identity.credential != credential, var latest = try load(),
+      latest.connection(id)?.credential == credential
+    {
+      latest.update(id) { $0.credential = identity.credential }
+      try save(latest)
+    }
+    return identity.access
   }
 
   func openMailbox(_ id: String) async throws -> [String: Any] {
