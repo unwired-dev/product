@@ -20,11 +20,10 @@ public enum MacRegistration: Equatable {
     } catch { self = .unavailable }
   }
 
-  /// The account with a removed mailbox that has not left this Mac or the other devices yet. It can
-  /// have been the last one.
-  public var unfinishedRemoval: MailboxScope.Account? {
-    if case .inbox(let account) = self, account.mailboxRemovalPending {
-      account.account
+  /// The account whose Settings show a `removalNotice`. The mailbox can have been the last one.
+  public var unfinishedRemoval: AccountSession? {
+    if case .inbox(let account) = self, account.removalNotice != nil {
+      account
     } else {
       nil
     }

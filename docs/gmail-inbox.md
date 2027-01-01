@@ -162,7 +162,8 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   first. An Outbox that cannot be read removes nothing. Its Drafts stay. Offline, the
   mailbox leaves this device at once and the other devices after a later
   synchronization. Until then, and while its saved mail could not be deleted, the
-  page says that the removal has not finished and offers **Try Again**.
+  page says that the removal has not finished and offers **Try Again**. It offers that too
+  while this device cannot read whether an earlier removal has finished.
 
 Gmail message IDs are unique only within a mailbox, so the Inbox addresses a
 message by its mailbox and ID. Only one recent-body prefetch lane runs per mailbox;

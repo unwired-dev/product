@@ -2320,9 +2320,9 @@
         isPresented: Binding(
           get: { removalFailure != nil }, set: { if !$0 { removalFailure = nil } })
       ) {}
-      if account.mailboxRemovalPending {
+      if let notice = account.removalNotice {
         group {
-          Text(text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
+          Text(text(notice)).foregroundStyle(colors.warning)
             .settingsRow(detail: true, regular: regular)
           colors.separator.frame(height: 1)
           finishRemoval(account).foregroundStyle(colors.ink).settingsRow(regular: regular)
@@ -2458,8 +2458,8 @@
           Text(detail == key ? text("registration.setupFailed") : detail).font(.callout)
         }
         // The last mailbox leaves no Email Accounts page to say it.
-        if first && account.mailboxRemovalPending {
-          Text(text("mailboxes.removal.pending")).font(.callout).foregroundStyle(colors.warning)
+        if first, let notice = account.removalNotice {
+          Text(text(notice)).font(.callout).foregroundStyle(colors.warning)
           finishRemoval(account).frame(minHeight: 44)
         }
         VStack(spacing: 0) {

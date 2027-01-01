@@ -348,10 +348,10 @@
                   perform { try await $0.signIn(account.provider) }
                 }.buttonStyle(SetupButton(width: 420))
               }
-              if account.mailboxRemovalPending {
-                Text(text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
+              if let notice = account.removalNotice {
+                Text(text(notice)).foregroundStyle(colors.warning)
                 Button(text("common.retry")) {
-                  perform { try await $0.synchronize(for: account.account) }
+                  perform { try await $0.finishRemoval(for: account.account) }
                 }.buttonStyle(SetupButton(width: 420))
               }
               if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }

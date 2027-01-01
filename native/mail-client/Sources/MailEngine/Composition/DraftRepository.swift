@@ -84,6 +84,12 @@ struct Recovery: Codable {
     return (opened.revision, try DraftDocument(opened.document))
   }
 
+  /// The confirmed mailbox removals, whether or not the Drafts can be read. `DraftFailure.invalid`
+  /// means that the stored record is damaged.
+  func removals() async throws -> [ConfirmedRemoval] {
+    try DraftDocument.removals(in: await vault.read().document)
+  }
+
   // The closure may be replayed once, so it only changes the supplied document. Each attempt asks
   // again which record to consume, because another window can save meanwhile.
   func update<T>(

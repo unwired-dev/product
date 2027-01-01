@@ -1651,7 +1651,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
           setupReason: nil))
     }
   }
-  #expect(registration(pending: true).unfinishedRemoval?.id == "account")
+  #expect(registration(pending: true).unfinishedRemoval?.account.id == "account")
   #expect(registration(pending: false).unfinishedRemoval == nil)
 }
 
@@ -1747,7 +1747,10 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(!closed.offersReview && closed.message.contains("sign in to from@example.org again"))
 
   #expect(plain.failure(DraftFailure.stale) == nil)
-  #expect(plain.failure(SessionFailure.unavailable)?.contains("still connected") == true)
+  // Only this device's own connection is known.
+  #expect(
+    plain.failure(SessionFailure.unavailable)
+      == "Couldn’t remove from@example.org. It is still connected on this Mac. Try again.")
   #expect(plain.failure(SessionFailure.locked)?.contains("may already be removed") == true)
 }
 

@@ -805,7 +805,7 @@ extension PrivateInboxTests {
     let id = try #require(try await store.verifyMailbox()["connection"] as? String)
     try await store.retryMailboxCleanup()
     try store.storeMailbox()
-    let generation = store.mailboxGeneration(id).uuidString
+    var generation = store.mailboxGeneration(id).uuidString
     let address = microsoft.address
 
     func imported(_ asset: String, _ bytes: Data) async throws -> [String: Any] {
@@ -1049,8 +1049,21 @@ extension PrivateInboxTests {
     let replaced = try await prepare([])
     #expect(replaced["status"] as? Int == 201 && remaining.isEmpty)
 
-    // A positive revocation between ranges purges local authorization before any later PUT.
+    // The mailbox's access ends while the gate is released, before a range starts.
     microsoft.graphReply = reply
+    let started = microsoft.uploads.count
+    var reached = 0
+    microsoft.beforeUpload = {
+      reached += 1
+      store.forgetMailboxAccess()
+    }
+    await #expect(throws: (any Error).self) { _ = try await prepare(files) }
+    #expect(reached == 1 && microsoft.uploads.count == started)
+    microsoft.beforeUpload = nil
+    _ = try await store.verifyMailbox()
+    generation = store.mailboxGeneration(id).uuidString
+
+    // A positive revocation between ranges purges local authorization before any later PUT.
     let beforeRevoked = microsoft.uploads.count
     microsoft.uploadReply = {
       revoked = true
@@ -1059,13 +1072,6 @@ extension PrivateInboxTests {
     await #expect(throws: RegistrationError.revoked) { _ = try await prepare(files) }
     #expect(microsoft.uploads.count == beforeRevoked + 1)
     #expect(try store.load() == nil)
-
-    // The mailbox goes while the gate is released, before a range starts.
-    microsoft.graphReply = reply
-    microsoft.beforeUpload = { store.forgetMailboxAccess() }
-    let started = microsoft.uploads.count
-    await #expect(throws: (any Error).self) { _ = try await prepare(files) }
-    #expect(microsoft.uploads.count == started)
   }
 
   // A personal account never asks for Graph's import grant. A work or school account asks once

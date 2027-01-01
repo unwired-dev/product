@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MailPresentation
 import Synchronization
 import Testing
 
@@ -1487,6 +1488,84 @@ extension PrivateInboxTests {
   #expect(try mailboxes().isEmpty)
 }
 
+/// Connects a mailbox and ends the app between the confirmation and the removal.
+@MainActor private func interruptedRemoval(
+  in fixture: SyncFixture, cache: PrivateInboxStore, signIn: ProductProvider = .google
+) async throws -> (RegistrationStore, AppleSession, MailboxScope.Account) {
+  let (store, adapter, session) = fixture.device(
+    cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(signIn) else {
+    throw SessionFailure.unavailable
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
+    for: account)
+  guard case .account(let connected) = try adapter.state() else {
+    throw SessionFailure.unavailable
+  }
+  let mailbox = try #require(connected.mailboxes.first)
+  _ = try await DraftRepository(adapter.drafts(account: account)).update {
+    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
+  }
+  return (store, adapter, account)
+}
+
+/// A new launch cannot read the confirmation at first, and a newer version wrote a Draft beside it.
+@Test(arguments: [false, true]) @MainActor
+func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, _, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let opened = try cache.openDraftDocument(owner: account.id)
+  var fields = try #require(
+    JSONSerialization.jsonObject(with: Data(#require(opened.document).utf8)) as? [String: Any])
+  fields["drafts"] = [["newer": true]]
+  _ = try cache.commitDraftDocument(
+    owner: account.id, expectedRevision: opened.revision,
+    document: String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self))
+  let file = folder.appending(path: "drafts.enc")
+  let stored = try Data(contentsOf: file)
+
+  try Data("unreadable".utf8).write(to: file)
+  let (_, adapter, relaunched) = fixture.device(
+    reopening: store, cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let unread) = try await relaunched.restore() else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(unread.mailboxes.count == 1 && !unread.mailboxRemovalPending)
+  #expect(unread.removalNotice == "mailboxes.removal.unread")
+
+  try stored.write(to: file)
+  var left: SavedRegistration?
+  fixture.onRequest = { path in
+    if path == "productAccount:unregisterTrustedDevice" { left = try? store.saved() }
+  }
+  if signsOut {
+    #expect(try await relaunched.signOut() == .signedOut(.signOut))
+    let registration = try #require(left)
+    #expect(registration.connections.isEmpty && !registration.mailboxRemovalPending)
+  } else {
+    _ = try await relaunched.finishRemoval(for: account)
+    guard case .account(let finished) = try adapter.state() else {
+      Issue.record("Missing account")
+      return
+    }
+    #expect(finished.mailboxes.isEmpty && finished.removalNotice == nil)
+  }
+}
+
 /// The app ended between the confirmation and the removal, and the person signs out.
 @Test @MainActor func signingOutFinishesAConfirmedRemovalFirst() async throws {
   let fixture = SyncFixture()
@@ -1500,23 +1579,7 @@ extension PrivateInboxTests {
   let unlocked = Mutex(true)
   let cache = PrivateInboxStore(
     directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
-  let (store, adapter, session) = fixture.device(
-    cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
-  guard case .account(let signedIn) = try await session.signIn(.google) else {
-    Issue.record("Missing account")
-    return
-  }
-  let account = signedIn.account
-  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
-  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
-  _ = try await session.connectIMAP(
-    AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
-    for: account)
-  guard case .account(let connected) = try adapter.state() else { return }
-  let mailbox = try #require(connected.mailboxes.first)
-  _ = try await DraftRepository(adapter.drafts(account: account)).update {
-    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
-  }
+  let (store, adapter, _) = try await interruptedRemoval(in: fixture, cache: cache)
 
   var left: SavedRegistration?
   fixture.onRequest = { path in
@@ -1551,23 +1614,7 @@ extension PrivateInboxTests {
   }
   let cache = PrivateInboxStore(
     directory: folder, service: service, protectedDataAvailable: { true })
-  let (store, first, session) = fixture.device(
-    cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
-  guard case .account(let signedIn) = try await session.signIn(.apple) else {
-    Issue.record("Missing account")
-    return
-  }
-  let account = signedIn.account
-  let recovery = try #require(first.backupPrompt(account: account).recovery)
-  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
-  _ = try await session.connectIMAP(
-    AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
-    for: account)
-  guard case .account(let connected) = try first.state() else { return }
-  let mailbox = try #require(connected.mailboxes.first)
-  _ = try await DraftRepository(first.drafts(account: account)).update {
-    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
-  }
+  let (store, _, account) = try await interruptedRemoval(in: fixture, cache: cache, signIn: .apple)
 
   let (_, _, relaunched) = fixture.device(
     reopening: store, cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())

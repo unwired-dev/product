@@ -64,6 +64,7 @@ extension IMAPLogin {
     refusals.clear()
     outbox = nil
     vault.unfinishedRemovals = []
+    vault.removalsUnread = false
   }
 
   private func perform(
@@ -103,7 +104,7 @@ extension IMAPLogin {
   public func restore(routed: MailboxScope.Connection.ID? = nil, resuming: Bool = false)
     async throws -> SessionState
   {
-    // One that cannot be read now is found by the next restoration or refresh.
+    // While they cannot be read, Settings says so and offers to try again.
     let confirmed = (try? await readRemovals()) ?? []
     let restored = try await perform(queued: true) { state in
       if !resuming { try vault.forgetAccess() }
@@ -397,10 +398,19 @@ extension IMAPLogin {
   private func readRemovals() async throws -> [ConfirmedRemoval] {
     guard case .account(let account) = try vault.state(), !account.pendingDevice,
       !account.mailboxes.isEmpty
-    else { return [] }
-    let removals = try await deliveries(of: account.account).read().document.removals
-    vault.unfinishedRemovals = removals
-    return removals
+    else {
+      vault.removalsUnread = false
+      return []
+    }
+    do {
+      let removals = try await deliveries(of: account.account).removals()
+      vault.unfinishedRemovals = removals
+      vault.removalsUnread = false
+      return removals
+    } catch {
+      vault.removalsUnread = true
+      throw error
+    }
   }
 
   private func finish(_ removals: [ConfirmedRemoval]) async throws {
@@ -443,7 +453,7 @@ extension IMAPLogin {
       try $0.setRemovals($0.removals.filter { $0 != removal })
     }
     // Also when the write was refused, as what it was to delete may never have been saved.
-    return (try? await deliveries.read().document.removals.contains(removal)) == false
+    return (try? await deliveries.removals().contains(removal)) == false
   }
 
   /// Removes a mailbox from this device, then from the account's other devices. Its Drafts stay.

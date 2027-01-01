@@ -140,12 +140,22 @@ extension DraftDocument {
       values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
   }
 
-  var removals: [ConfirmedRemoval] {
-    get throws {
-      guard let values = delivery["mailboxRemovals"] else { return [] }
-      return try decodeDraftValue(
-        [ConfirmedRemoval].self, JSONSerialization.data(withJSONObject: values))
-    }
+  var removals: [ConfirmedRemoval] { get throws { try Self.removals(delivery) } }
+
+  /// Reads them beside a Draft or message that this version cannot read. What is stored is intact,
+  /// so a refusal is never `DraftFailure.invalid`: a later version may read it.
+  static func removals(in text: String?) throws -> [ConfirmedRemoval] {
+    guard let text else { return [] }
+    guard let fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      fields["version"] as? Int == 1, let removals = try? removals(fields)
+    else { throw DraftFailure.unavailable }
+    return removals
+  }
+
+  private static func removals(_ fields: [String: Any]) throws -> [ConfirmedRemoval] {
+    guard let values = fields["mailboxRemovals"] else { return [] }
+    return try decodeDraftValue(
+      [ConfirmedRemoval].self, JSONSerialization.data(withJSONObject: values))
   }
 
   mutating func setRemovals(_ values: [ConfirmedRemoval]) throws {

@@ -61,7 +61,7 @@ public struct MailboxRemoval: Identifiable {
     paragraphs.append(text(mailbox.consent == nil ? "confirm_imap" : "confirm"))
     message = paragraphs.joined(separator: "\n\n")
     action = text(discards ? "removal.discard" : "removal.remove")
-    failed = text(discards ? "removal.failedDiscarded" : "removeFailed")
+    failed = text(discards ? "removal.failedDiscarded" : "removal.failed")
     unconfirmed = text("removeUnconfirmed")
   }
 
@@ -76,5 +76,13 @@ public struct MailboxRemoval: Identifiable {
   public static func unchecked(address: String, device: String, catalog: InterfaceCatalog) -> String
   {
     catalog.text("mailboxes.removal.unchecked", values: ["address": address, "device": device])
+  }
+}
+
+extension AccountSession {
+  /// The catalog key of what Settings says, beside Try Again, of a removal that has not finished.
+  public var removalNotice: String? {
+    if mailboxRemovalPending { return "mailboxes.removal.pending" }
+    return mailboxRemovalsUnread ? "mailboxes.removal.unread" : nil
   }
 }

@@ -17,7 +17,7 @@ extension DesktopWindow {
             MailboxRemoval.unchecked(address: account.address, device: "Mac", catalog: catalog))
         }
       #else
-        let gmail = account.id == "personal"
+        let gmail = account.id.rawValue == "personal"
         let unsent = UnsentMail(gmail ? .sample : [], reviewable: gmail)
       #endif
       guard !blocked else { return }
@@ -69,15 +69,14 @@ extension DesktopWindow {
     }
   }
 
-  var unfinishedRemoval: MailboxScope.Account? {
+  var unfinishedRemoval: AccountSession? {
     #if REGISTRATION
       MacRuntime.shared.registration.unfinishedRemoval
     #else
       ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "removal-pending"
         ? AccountSession(
           id: "pilot", provider: .google, providers: [], pendingDevice: false, mailboxes: [],
-          setupReason: nil
-        ).account : nil
+          mailboxRemovalPending: true, setupReason: nil) : nil
     #endif
   }
 

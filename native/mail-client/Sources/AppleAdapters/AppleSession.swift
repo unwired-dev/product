@@ -7,6 +7,7 @@ import PrivateInbox
 @MainActor public final class AppleSession: SessionOperations {
   let vault: SessionVault
   public var unfinishedRemovals = [ConfirmedRemoval]()
+  public var removalsUnread = false
 
   public init(_ vault: SessionVault) { self.vault = vault }
 
@@ -154,6 +155,7 @@ import PrivateInbox
           mailboxes: mailboxes, lastMailboxRemoved: value.lastMailboxRemoved,
           mailboxRemovalPending: value.mailboxRemovalPending
             || unfinishedRemovals.contains { mailboxes.contains(where: $0.names) },
+          mailboxRemovalsUnread: removalsUnread && !mailboxes.isEmpty,
           setupReason: value.setupReason))
     }
   }

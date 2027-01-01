@@ -65,12 +65,15 @@ public struct AccountSession: Sendable, Equatable {
   /// Whether a removed mailbox is still connected or has mail on this device, or the other devices
   /// still list it.
   public let mailboxRemovalPending: Bool
+  /// Whether this device could not check for a confirmed removal of one of its mailboxes.
+  public let mailboxRemovalsUnread: Bool
   public let setupReason: String?
 
   public init(
     id: String, provider: ProductProvider, providers: Set<ProductProvider>,
     pendingDevice: Bool, mailboxes: [SessionMailbox], lastMailboxRemoved: Bool = false,
-    mailboxRemovalPending: Bool = false, setupReason: String?
+    mailboxRemovalPending: Bool = false, mailboxRemovalsUnread: Bool = false,
+    setupReason: String?
   ) {
     account = .init(id: id)
     self.provider = provider
@@ -79,6 +82,7 @@ public struct AccountSession: Sendable, Equatable {
     self.mailboxes = mailboxes
     self.lastMailboxRemoved = lastMailboxRemoved
     self.mailboxRemovalPending = mailboxRemovalPending
+    self.mailboxRemovalsUnread = mailboxRemovalsUnread
     self.setupReason = setupReason
   }
 }
@@ -97,6 +101,8 @@ public enum SessionState: Sendable, Equatable {
   /// The confirmed removals that did not finish. `state` reports them as pending while their
   /// mailboxes are connected.
   var unfinishedRemovals: [ConfirmedRemoval] { get set }
+  /// Whether the last attempt to read the confirmed removals failed.
+  var removalsUnread: Bool { get set }
   func drafts(account: MailboxScope.Account) throws -> any DraftOperations
   func checkRevocation() async throws
   func beginRestoration() async
