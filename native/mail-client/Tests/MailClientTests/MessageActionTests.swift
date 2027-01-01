@@ -2921,6 +2921,38 @@ func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?, folder
   await worker.close(inbox)
 }
 
+// Nothing else wakes an idle Outbox while the app stays open.
+@Test(.hangLimit) @MainActor func aResponseSavedUnseenIsSentOnce() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  await outbox.resume()
+  // The reply to the write is lost, and storage cannot be read right after it.
+  vault.lostWrite = true
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    vault.time += 10_000
+    return true
+  }
+  await #expect(throws: DraftFailure.unavailable) {
+    try await outbox.respond(.accepted, to: reader)
+  }
+  #expect(vault.submissions.isEmpty)
+  try await waitUntil { vault.submissions.count == 1 }
+  await outbox.finishPass()
+  await outbox.resume()
+  #expect(vault.submissions.count == 1)
+  outbox.pause()
+  await worker.close(inbox)
+}
+
 /// How the mail server's acceptance reaches the saved answer.
 enum AcceptedAnswer: CaseIterable { case filedLater, storedLater, foundInSent }
 

@@ -318,8 +318,11 @@ extension OutboxProcessor {
         return admitted
       }
     } catch {
-      // The write may have committed even if the acknowledgement was lost.
-      guard let attempted, let entries = try? await repository.read().document.entries,
+      // The write may have committed even if the acknowledgement was lost. Then it is sent on time,
+      // also when storage cannot be read now.
+      guard let attempted else { throw error }
+      schedule(at: attempted.sendAt)
+      guard let entries = try? await repository.read().document.entries,
         let saved = entries.first(where: attempted.matches)
       else { throw error }
       admitted = saved
