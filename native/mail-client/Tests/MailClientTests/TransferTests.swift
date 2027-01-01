@@ -724,7 +724,10 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
   }
   func closeIMAP(_ session: IMAPSession.ID) async { await server.closeIMAP(session) }
 
-  func source() -> any MessageSource { self }
+  func source() async throws -> any MessageSource {
+    guard await !server.read().cacheOnly else { throw MailboxFailure.invalidated }
+    return self
+  }
   func failValidations(_ count: Int) { validationFailures = count }
   func validate() throws(MailboxFailure) {
     if validationFailures > 0 {

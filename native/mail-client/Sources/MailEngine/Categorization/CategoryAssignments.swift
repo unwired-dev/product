@@ -407,7 +407,7 @@ extension MailboxWorker {
         messages += box.cache.messages.received(since: since)
       }
       for pass in imap.history ?? []
-      where !excluded.contains(pass.folder) && imap.pass(pass.folder) != nil {
+      where !excluded.contains(pass.folder) && imap.isCurrent(pass) {
         for (index, segment) in pass.segments.enumerated()
         where !read.contains(segment.name) && segment.newest.map({ $0 >= since }) != false {
           try Task.checkCancellation()

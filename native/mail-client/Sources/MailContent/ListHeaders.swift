@@ -10,6 +10,8 @@ package struct ActionHeaders: Codable, Equatable, Sendable {
   // Older Swift v2 entries retained From and Message-ID only. A complete parse
   // can legitimately have no To, Cc or Reply-To, so record the distinction.
   private var correspondenceRead: Bool?
+  /// The React Native app, which can read a repeated header differently, does not say this.
+  package var isComplete: Bool { correspondenceRead == true }
 
   package var correspondence: [String: String]? {
     guard

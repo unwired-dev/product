@@ -252,7 +252,9 @@ iPad.
 - When the mail server can't be reached, the Swift apps check the saved folder list
   for a Sent folder instead, and the response waits in the Outbox. An invitation that
   was opened once is [saved on the device](private-inbox-storage.md#message-body-cache),
-  so it can also be opened and answered after an offline relaunch.
+  so it can also be opened and answered after an offline relaunch. An answer to an
+  earlier revision does not hold this up when its own message, which names its
+  organizer, can't be read.
 - A response under way ignores further choices, the confirmed choice is not sent
   twice, and an older revision cannot respond. A mailbox without an outgoing
   server or a Sent folder refuses the choice; no other address sends it.

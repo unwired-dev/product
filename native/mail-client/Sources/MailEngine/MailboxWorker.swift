@@ -2949,6 +2949,9 @@ extension MailboxWorker {
         try Task.checkCancellation()
         // The folder read longest ago gives up its place, but not while a window lists it.
         if next.mailboxes.count > 9 {
+          // Without its window, a history that an older app kept from before the folder was
+          // renumbered would count again.
+          next.history = next.history?.filter(next.isCurrent)
           let kept = shownFolders(imap, next).union(["INBOX", folder ?? "INBOX"])
           let hidden = next.mailboxes.lastIndex { !kept.contains($0.name) }
           next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)

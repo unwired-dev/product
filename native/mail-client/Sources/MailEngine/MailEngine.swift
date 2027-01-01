@@ -313,7 +313,7 @@ extension MailboxWorker {
   func text(_ row: Row, in inbox: Inbox, keeping shown: ReaderBody? = nil) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
-    let read = try await readIMAP(row, in: inbox) { id, source, access in
+    let (read, whole) = try await readIMAP(row, in: inbox) { id, source, access in
       let (body, copy) = try await MessageReader.read(id, from: source).shown(as: row.message.id)
       try await self.keep(copy, of: row, in: inbox, access.admission)
       guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
@@ -326,7 +326,7 @@ extension MailboxWorker {
     }
     if let read { return read }
     let (body, files, failure, _, headers) = try await content(
-      row, in: inbox, keeping: shown)
+      row, in: inbox, copy: whole, keeping: shown)
     let listFailure = files == nil ? failure ?? .unavailable : nil
     if let shown, shown.stays(insteadOf: body, listed: files != nil) {
       adoptPreview(shown, of: row.message)
@@ -336,23 +336,29 @@ extension MailboxWorker {
     return (body.naming(headers), listFailure)
   }
 
-  /// Reads an IMAP message from its server. Nil when only the saved copy can be read.
+  /// Reads an IMAP message from its server, unless this device has a `copy` of all of it: the
+  /// message never changes. Neither when only what is saved can be read.
   private func readIMAP<Value: Sendable>(
     _ row: Row, in inbox: Inbox,
     _ read:
       @Sendable (
         IMAPMessageID, any MessageSource, (cacheOnly: Bool, admission: BodyAdmission?)
       ) async throws -> Value
-  ) async throws -> Value? {
-    guard imap != nil, let store = mailbox as? any IMAPBodyStore else { return nil }
+  ) async throws -> (value: Value?, copy: CachedBody?) {
+    guard imap != nil, let store = mailbox as? any IMAPBodyStore else { return (nil, nil) }
     let access = try await bodyAccess(row, in: inbox)
-    guard !access.cacheOnly else { return nil }
+    guard !access.cacheOnly else { return (nil, nil) }
+    if let copy = try await cachedBody(row.message.id), copy.attachments != nil,
+      copy.headers?.isComplete == true
+    {
+      return (nil, copy)
+    }
     let id = try imapID(row, in: inbox)
     do {
       let source = try await store.source()
-      return try await BodyReads.shared.load(scope) { try await read(id, source, access) }
+      return (try await BodyReads.shared.load(scope) { try await read(id, source, access) }, nil)
     } catch MailboxFailure.unavailable {
-      return nil
+      return (nil, nil)
     }
   }
 
@@ -430,8 +436,8 @@ extension MailboxWorker {
   }
 
   private func content(
-    _ row: Row, in inbox: Inbox, actions: Bool = false, calendar shown: String? = nil,
-    keeping text: ReaderBody? = nil
+    _ row: Row, in inbox: Inbox, copy: CachedBody? = nil, actions: Bool = false,
+    calendar shown: String? = nil, keeping text: ReaderBody? = nil
   ) async throws -> ReaderContent {
     try validate(row, in: inbox)
     let id = row.message.id
@@ -453,7 +459,10 @@ extension MailboxWorker {
     }
     let downloads = await reads.endedDownloads
     // An open that reads nothing more must fail, not show an empty message.
-    let copy = try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
+    let copy =
+      if let copy { copy } else {
+        try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
+      }
     // The copy of a draft can be older than the text on the screen, so it does not answer a retry.
     let cached = graph != nil && text != nil && copy?.draft != false ? nil : copy
     try Task.checkCancellation()
@@ -679,7 +688,7 @@ extension MailboxWorker {
   ) async throws -> MessageReader {
     let context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
-    let read = try await readIMAP(row, in: inbox) { id, source, access in
+    let (read, whole) = try await readIMAP(row, in: inbox) { id, source, access in
       try await MessageReader.open(
         id, from: source, context: context, keeping: text, transfer: transfer
       ) {
@@ -692,7 +701,7 @@ extension MailboxWorker {
     }
     if let read { return read }
     let (body, files, failure, calendar, headers) = try await content(
-      row, in: inbox, actions: actions, calendar: shown, keeping: text)
+      row, in: inbox, copy: whole, actions: actions, calendar: shown, keeping: text)
     try validate(row, in: inbox)
     let kept = text.flatMap { $0.stays(insteadOf: body, listed: files != nil) ? $0 : nil }
     let reader = MessageReader(

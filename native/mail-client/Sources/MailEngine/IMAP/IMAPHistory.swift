@@ -54,8 +54,9 @@ extension IMAPState {
     /// Whether it has read this message's place, and so can list the message.
     func lists(_ message: Message) -> Bool {
       uidValidity == message.uidValidity && folder.utf8.elementsEqual(message.folder.utf8)
-        && (message.uid < above || (below..<top).contains(message.uid))
+        && lists(message.uid)
     }
+    func lists(_ uid: UInt32) -> Bool { uid < above || (below..<top).contains(uid) }
 
     /// Names a folder under one UIDVALIDITY, by the exact bytes of its name.
     static func place(_ folder: String, _ validity: UInt32) -> Data {
@@ -137,12 +138,14 @@ extension IMAPState {
   {
     var named = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
     var unknown = Set<String>()
-    let places = Dictionary(grouping: ids.subtracting(named)) { id in
-      Self.place(of: id).map { History.place($0.folder, $0.validity) }
+    let places = Dictionary(grouping: ids.subtracting(named).compactMap { Self.place(of: $0) }) {
+      History.place($0.folder, $0.validity)
     }
     for pass in history ?? [] {
-      guard let ids = places[pass.place] else { continue }
-      var sought = Set(ids).subtracting(pass.departedIDs)
+      guard let places = places[pass.place] else { continue }
+      var sought = Set(
+        places.filter { pass.lists($0.uid) }.map { "\($0.validity).\($0.uid).\($0.folder)" }
+      ).subtracting(pass.departedIDs)
       var damaged = false
       // First the parts in memory: the rows of a part that changed are most likely there.
       let (new, saved) = pass.segments.indices.reduce(into: ([Int](), [Int]())) {
