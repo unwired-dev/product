@@ -2599,9 +2599,10 @@ extension MailboxWorker {
     var bodies = [String: Bool]()
     let ids = rows.map(\.message.id)
     let saved = try await savedBodies(ids)
-    // Without the list of the saved bodies, reading every one tells which they are.
+    if let saved { keepTexts(of: saved, among: ids) }
+    // Without the list of the saved bodies, reading those that are not known tells which they are.
+    // What is known stays, because other windows can show it or still be reading it.
     if saved != nil || readingBodies {
-      keepTexts(of: saved ?? [], among: ids)
       let saved = saved ?? Set(ids)
       if readingBodies { try await readTexts(ids.filter(saved.contains)) }
       for id in ids { bodies[id] = hasBody(id, in: saved) }

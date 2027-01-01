@@ -1656,7 +1656,7 @@ private final class TypingPause: Sendable {
   }
 
   @Test func aFailedBodyListHidesNoSavedServerMatch() async throws {
-    let gmail = Gmail(count: 2)
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find(["1", "2"])
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -1671,9 +1671,14 @@ private final class TypingPause: Sendable {
     try await waitUntil { model.snapshot?.coverage.first?.searchPending == false }
     await gmail.failBodyLists(2)
     reply.open()
-    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    try await waitUntil {
+      model.snapshot?.coverage.first?.server == .complete
+        && model.snapshot?.coverage.first?.searchPending == false
+    }
     let saved = model.snapshot?.online.map { [$0.message.id: $0.savedBody] }
     #expect(Set(saved ?? []) == [["1": false], ["2": true]])
+    // Another window can show what is known, so it is neither forgotten nor read again.
+    #expect(await gmail.bodyBatches == [["2"], ["1"]])
   }
 
   @Test func aSearchForgetsABodyThatTheCacheNoLongerHolds() async throws {
