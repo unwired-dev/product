@@ -206,7 +206,7 @@ public struct UnsavedDraft {
         if !ended { throw error }
       }
       // A retry that removed nothing would repeat itself.
-      if !self.changed, !retrying || records != before { repository.resumeAutosaves() }
+      if records != before || !retrying && !self.changed { repository.resumeAutosaves() }
     }
   }
 

@@ -1373,6 +1373,68 @@ func anEditWithoutNewTextSurvivesARelaunch(signature: Bool, other action: OtherW
   #expect(!second.closed && !third.closed)
 }
 
+// The first window undid its text, and may show Bcc instead, but its record still has that text when a
+// mailbox is removed.
+@Test(arguments: [false, true]) @MainActor
+func undoneTextDoesNotReplaceAnEditOfAnotherWindow(copies: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  (draft.subject, draft.signature) = ("Saved", Draft.paragraphs("Regards"))
+  draft.signatureEdit = .unedited
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  draft = first.value
+  var edit = draft
+  (edit.subject, edit.updatedAt) = ("New", 2)
+  try first.edit(edit)
+  try await first.checkpoint()
+  edit = draft
+  (edit.copies, edit.updatedAt) = (copies ? true : nil, 3)
+  try first.edit(edit)
+  (draft.signature, draft.signatureEdit, draft.updatedAt) = (nil, .edited, 4)
+  try second.edit(draft)
+  repository.adopt(try [first, second].map { try #require($0.retire()) })
+  #expect(await repository.finishAdopting())
+  #expect(try await repository.recovered(profile: "personal") == [draft])
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == [draft])
+}
+
+// Storage refused the second window's text, whose retry then left the record to the first window.
+@Test(arguments: [false, true]) @MainActor
+func newTextIsRecordedOnceAnotherWindowUndoesItsText(copies: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  var (edit, new) = (draft, draft)
+  edit.subject = "First"
+  try first.edit(edit)
+  try await first.checkpoint()
+  new.subject = "Second"
+  try second.edit(new)
+  vault.refuseJournal = true
+  await #expect(throws: (any Error).self) { try await second.checkpoint() }
+  vault.refuseJournal = false
+  repository.retryAutosaves()
+  try await waitUntil { second.gaveWay }
+  edit = draft
+  edit.copies = copies ? true : nil
+  try first.edit(edit)
+  try await first.checkpoint()
+  let kept = new
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal") == [kept]
+  }
+  #expect(!first.closed && !second.closed)
+}
+
 // The first window undid its text, and the second one has the same text, so the record stays.
 @Test @MainActor func aRetryThatRemovesNothingDoesNotRepeat() async throws {
   let vault = DraftFixture()

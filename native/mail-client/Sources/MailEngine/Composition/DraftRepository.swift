@@ -74,7 +74,8 @@ struct Recovery: Codable {
     var wasSaved = false
     /// The Draft ended while this was being stored, so what was read before is outdated.
     var outdated = false
-    /// The tokens of the records that its window wrote or was given. This text replaces them.
+    /// The tokens of the records that its window, or one that closed with it, wrote or was given. This
+    /// text replaces them.
     var records = Set<String>()
     init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
   }
@@ -411,17 +412,21 @@ struct Recovery: Codable {
         replaced.unstored = []
         replaced.previous = nil
       }
+      // The records of all these windows, which an edit of any of them replaces.
+      var own = Set<String>()
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
         let base = draft.session.base
         guard let edit = draft.edit else { await offerCheckpoint(of: base.id); continue }
         // A completed Save moved the base to this edit or to its conflict copy.
-        guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
-        else { continue }
+        guard base.id == edit.id else { continue }
+        let undone = base.sameContent(as: edit)
+        guard undone || (try? edit.validate()) != nil else { continue }
+        own.formUnion(draft.session.records)
+        guard !undone else { continue }
         let kept = Unsaved(edit, base: base)
         let holders = draft.session.repository.holders
         kept.wasSaved = holders.hasText(edit)
-        kept.records = draft.session.records
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: kept))
         storing.append(kept)
@@ -429,6 +434,7 @@ struct Recovery: Codable {
       // A Discard meanwhile can have left the text of an older record to store.
       storing += unstored
       unstored = []
+      for text in storing { text.records.formUnion(own) }
       while let id = storing.first?.edit.id {
         let texts = storing.filter { $0.edit.id == id }
         if await !store(texts) { refused += texts }
@@ -854,7 +860,7 @@ struct Recovery: Codable {
     }
   }
 
-  /// A window that needed the record of its Draft no longer has unsaved text.
+  /// A window no longer needs the record of its Draft.
   func resumeAutosaves() {
     if editors.contains(where: { $0.value?.closed == false && $0.value?.gaveWay == true }) {
       retryAutosaves()
