@@ -92,7 +92,8 @@ struct Recovery: Codable {
     /// The texts that each stored Draft no longer has, known only by their fingerprints. A window can
     /// still have one of them, also where only its editor knows.
     var replaced = [Draft.ID: Set<Data>]()
-    /// The Drafts that a commit without an answer was to change or remove. The next read tells.
+    /// The Drafts that a commit without an answer was to change or remove. The next read tells. Also
+    /// those that are gone while storage refused to remove their recovery record.
     var unconfirmed = [Draft]()
 
     func replaced(_ draft: Draft) -> Bool {
@@ -160,9 +161,9 @@ struct Recovery: Codable {
     processor?.accountEnded()
   }
 
-  /// Learns what a commit took out of the stored Drafts.
-  private func settle(_ before: [Draft], in document: DraftDocument) {
-    guard !holders.accountEnded else { return }
+  /// Learns what a commit took out of the stored Drafts. Returns the ones that ended.
+  private func settle(_ before: [Draft], in document: DraftDocument) -> [Draft] {
+    guard !holders.accountEnded else { return [] }
     let changed = before.filter { !document.drafts.contains($0) }
     for draft in changed {
       if let text = draft.fingerprint { holders.replaced[draft.id, default: []].insert(text) }
@@ -171,6 +172,23 @@ struct Recovery: Codable {
       !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
     }
     for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
+    return gone
+  }
+
+  /// Removes the records that would offer the text of an ended Draft after a relaunch. An Undo can have
+  /// brought that Draft back after its first end, and another window then saved the same text.
+  private func removeRecords(of gone: [Draft]) async {
+    guard !gone.isEmpty else { return }
+    do {
+      for (id, record) in try await records()
+      where record.orphaned == true && gone.contains(where: { $0.id == id })
+        && holders.replaced(record.version)
+      {
+        if let token = record.token { try await vault.forget(id: id, token: token) }
+      }
+    } catch {
+      if !holders.accountEnded { holders.unconfirmed += gone }
+    }
   }
 
   /// The text that a Draft had ends with it. Text that it never had stays, to be offered.
@@ -210,7 +228,7 @@ struct Recovery: Codable {
     if !holders.unconfirmed.isEmpty {
       let before = holders.unconfirmed
       holders.unconfirmed = []
-      settle(before, in: document)
+      await removeRecords(of: settle(before, in: document))
     }
     if unacknowledged {
       unacknowledged = false
@@ -265,8 +283,9 @@ struct Recovery: Codable {
           consuming: consumed, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
-        settle(opened.document.drafts, in: document)
+        let gone = settle(opened.document.drafts, in: document)
         committed?(revision, document, document.drafts != opened.document.drafts)
+        await removeRecords(of: gone)
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 {
         continue
@@ -476,7 +495,7 @@ struct Recovery: Codable {
   }
 
   private func recovery(_ edit: Draft, base: Draft, token: String? = nil) -> Recovery {
-    let orphaned = orphans.contains(edit.id) ? true : nil
+    let orphaned = orphans.contains(edit.id) && !holders.replaced(edit) ? true : nil
     return Recovery(version: edit, base: base, orphaned: orphaned, token: token)
   }
 
@@ -544,7 +563,10 @@ struct Recovery: Codable {
     if let stored {
       guard !record.version.sameContent(as: stored) else { return nil }
     } else {
-      guard record.orphaned == true || document.removedElsewhere(id) else { return nil }
+      guard
+        document.removedElsewhere(id)
+          || record.orphaned == true && !holders.replaced(record.version)
+      else { return nil }
     }
     // Another window can have saved a sender that the edit and its base do not have.
     guard let home = stored ?? record.base, (try? vault.profile(home.connection)) == profile
@@ -597,6 +619,8 @@ struct Recovery: Codable {
       (value, base) = found
       checkpoint = recovery.token.map { (recovery.stored ?? value, $0) }
       if recovery.orphaned == true { orphans.insert(id) }
+      // The person chose this text, so it is new again, also if the Draft had it before.
+      if let text = value.fingerprint { holders.replaced[id]?.remove(text) }
       previous?[id] = nil
       unstored.removeAll { $0.edit.id == id }
     } else {

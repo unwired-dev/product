@@ -1136,6 +1136,40 @@ func sentTextDoesNotReturnFromAnotherWindowAfterALostReply(unreadable: Bool) asy
   }
 }
 
+// A window's text outlived a Send and was restored. Undo brings the Draft back, and another window
+// sends the same text. Storage may refuse at first to remove the record of the restored text.
+@Test(arguments: [false, true]) @MainActor
+func textSentAfterAnUndoDoesNotReturnFromARestoredWindow(refused: Bool) async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { outbox.pause() }
+  let saved = try vault.draft()
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Sent later"
+  try first.edit(edit)
+  let listed = try #require(try await repository.list(profile: "personal").first)
+  let waiting = try await outbox.admit(listed, profile: "personal")
+  repository.adopt([try #require(first.retire())])
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  let restored = try await repository.open(id: saved.id, profile: "personal", restoring: true)
+  #expect(try await outbox.undo(waiting, profile: "personal").id == saved.id)
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  try second.edit(edit)
+  let revision = try await second.save()
+  vault.refuseForget = refused
+  _ = try await outbox.admit(revision, profile: "personal")
+  vault.refuseForget = false
+  #expect(try await repository.list(profile: "personal").isEmpty)
+  for _ in 1...2 {
+    let relaunched = DraftRepository(vault, automaticSync: false)
+    #expect(try await relaunched.recovered(profile: "personal").isEmpty)
+    try await restored.checkpoint()
+  }
+}
+
 @Test @MainActor func undoAfterLostClaimAndBackgroundSyncDoesNotResurrectTheClaimedID() async throws
 {
   let vault = DeliveryFixture()

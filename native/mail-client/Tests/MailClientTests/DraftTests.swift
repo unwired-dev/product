@@ -1086,8 +1086,11 @@ func aDiscardWhileTextIsStoredKeepsOnlyWhatTheDraftNeverHad(hadText: Bool, refus
 
 // Two windows have the same text. One saves and discards it while the other one is still open, or
 // closed but not stored yet. Its editor may not have reported the text, or the other window saved more
-// before it discarded the Draft, or has the same characters in other bytes. Typing after that is new text.
-enum SameText: CaseIterable { case open, closed, unreported, savedOver, otherBytes, typedOn }
+// before it discarded the Draft, or has the same characters in other bytes or another sender, which is
+// then removed. Typing after that is new text.
+enum SameText: CaseIterable {
+  case open, closed, unreported, savedOver, otherBytes, removedSender, typedOn
+}
 
 @Test(arguments: SameText.allCases) @MainActor
 func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws {
@@ -1101,7 +1104,9 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
   var edit = saved
   edit.subject = "Discarded"
   if other == .otherBytes { edit.subject = "Cafe\u{301}" }
+  if other == .removedSender { (edit.connection, edit.from) = ("two", "b@example.org") }
   if other != .unreported { try first.edit(edit) }
+  (edit.connection, edit.from) = (saved.connection, saved.from)
   if other == .otherBytes { edit.subject = "Caf\u{e9}" }
   try second.edit(edit)
   var last = try await second.save().draft
@@ -1110,7 +1115,8 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
     try second.edit(last)
     _ = try await second.save()
   }
-  let closed = [.closed, .otherBytes].contains(other) ? first.retire() : nil
+  let closed = [.closed, .otherBytes, .removedSender].contains(other) ? first.retire() : nil
+  if other == .removedSender { vault.removedMailboxes = ["two"] }
   try await second.close(discard: true)
   if other == .typedOn {
     edit.subject = "New"
@@ -1122,6 +1128,35 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
   for opened in [next, DraftRepository(vault, automaticSync: false)] {
     #expect(
       try await opened.recovered(profile: "personal") == (other == .typedOn ? [edit] : []))
+  }
+}
+
+// Another window had saved the text and then other text. The person restores the earlier text, so it
+// is theirs again when that window discards the Draft.
+@Test @MainActor func restoredTextOutlivesALaterDiscardInAnotherWindow() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Earlier"
+  try first.edit(edit)
+  for subject in ["Earlier", "Later"] {
+    var typed = second.value
+    typed.subject = subject
+    try second.edit(typed)
+    _ = try await second.save()
+  }
+  repository.adopt([try #require(first.retire())])
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  let restored = try await repository.open(id: saved.id, profile: "personal", restoring: true)
+  try await second.close(discard: true)
+  repository.adopt([try #require(restored.retire())])
+  #expect(await repository.finishAdopting())
+  for opened in [repository, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await opened.recovered(profile: "personal") == [edit])
   }
 }
 

@@ -22,10 +22,16 @@ extension Draft {
   }
 
   /// Tells the same content without keeping it. Strings with the same characters are equal in Swift
-  /// whatever their bytes, so it takes one form of them.
+  /// whatever their bytes, so it takes one form of them. It leaves out the sender, because unsaved
+  /// text goes back to its Draft's saved one when its own is removed.
   var fingerprint: Data? {
     var same = self
     same.updatedAt = 0
+    same.connection = .init(rawValue: "any") ?? connection
+    same.from = ""
+    if signatureEdit == .unedited {
+      (same.signature, same.signatureEdit, same.signaturePending) = (nil, nil, nil)
+    }
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     guard let encoded = try? encoder.encode(same) else { return nil }
