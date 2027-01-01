@@ -1958,8 +1958,14 @@ private final class TypingPause: Sendable {
     )
   }
 
+  private struct NoDisk: MailExportDestination {
+    let format = MailExportFormat.eml
+    func beginMailbox(_ number: Int) -> String { "" }
+    func write(_ bytes: Data, as file: MailExportFile) {}
+  }
+
   enum Operation: CaseIterable {
-    case list, search, imapSearch, imapBody, readAhead, category, pull, push, file, response
+    case list, search, imapSearch, imapBody, readAhead, category, pull, push, file, response, export
   }
   // Any of them can be the first to find it. The mailbox may be readable again before another looks.
   @Test(
@@ -2013,6 +2019,12 @@ private final class TypingPause: Sendable {
       let files = try #require(await worker.downloads(for: row, in: inbox)).store
       _ = try? await files.save(name: "a.pdf", bytes: Data(), message: "1", protecting: [])
     case .response: try? await worker.publishing { throw failure }
+    case .export:
+      await gmail.failExports(failure)
+      let folders = try await CachedMailExport.mailboxes(in: [worker])
+      _ = try? await CachedMailExport.write(
+        account: worker.scope.account, workers: [worker], selected: Set(folders.map(\.id)),
+        to: NoDisk())
     }
     #expect(worker.texts.isEmpty)
   }

@@ -955,7 +955,10 @@ public actor MailboxWorker {
         let result = try change(&state)
         var files: [String: String]?
         if let settling, let store = mailbox as? any GmailHistoryStore {
-          files = try await state.imap?.settleHistory(settling, store: store)
+          do { files = try await state.imap?.settleHistory(settling, store: store) } catch {
+            savedTexts.forget(after: error)
+            throw error
+          }
         }
         try await commit(
           state, over: base, files: files, rejection: rejection(), absent: settling?.absent == true)
