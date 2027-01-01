@@ -837,7 +837,9 @@ struct EventDetails: View {
   {
     #if os(macOS)
       HStack(spacing: 6) {
-        Circle().fill(calendar.tint).frame(width: 10, height: 10).accessibilityHidden(true)
+        // As in the frames, a little below the middle of the text.
+        Circle().fill(calendar.tint).frame(width: 10, height: 10).offset(y: 2)
+          .accessibilityHidden(true)
         Text(
           page.catalog.text(
             "calendar.eventCalendar",
@@ -845,7 +847,7 @@ struct EventDetails: View {
         )
         .font(line)
       }
-      .padding(.top, 5).padding(.bottom, 9)
+      .padding(.top, 6).padding(.bottom, 8)
     #else
       HStack(spacing: MailSpacing.m) {
         Circle().fill(calendar.tint).frame(width: 12, height: 12).accessibilityHidden(true)

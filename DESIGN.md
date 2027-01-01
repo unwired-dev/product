@@ -1655,7 +1655,9 @@ app follows under the issue named:
   - The system places that context menu (1164:3087 and 1164:3707) at the pointer. It is as wide as
     its longest item, about 182pt for the frames' 220pt, with 24pt rows for 28pt and its text 5pt
     further left. Calendar Settings' symbol takes the menu's text color, as in the Profile menu, and
-    the highlighted item looks slightly heavier. SwiftUI's `contextMenu` offers no way to change these.
+    the highlighted item looks slightly heavier. The menu's glass takes its color from what is behind
+    it, about #FAFAFA and #48484A for the frames' #F8F8F8 and #1C1C1D, and its shadow is darker and
+    longer, as in the From menu. SwiftUI's `contextMenu` offers no way to change these.
   - In a day, an event's popover opens above or below the event, which is as wide as the day,
     without an arrow on iPad. In the Mac week it opens beside the event, with the system's arrow.
     The Mac's has `surface/panel` at 75% over the system's glass, so that events show through it as in
@@ -1685,7 +1687,8 @@ app follows under the issue named:
     in `text/secondary` 10pt below, and dims the page behind to #CCCCCC and #101010 for #C7C7C7 and
     #121212. It scales iPhone's inset sheets, and what they hold, to 386/402 of their size.
   - The Mac's toolbar places its buttons 4pt higher and 9pt further right than the frames, on its
-    own glass, which is #3B3B3B in Dark. The Mac popover's shadow is the system's, which is fainter.
+    own glass, which is #3B3B3B in Dark. The system draws the Mac popover's shadow,
+    which is fainter, and its corners, about 20pt for the frames' 12pt.
     The Mac consent sheet has no Close, because Not Now and Escape cancel it.
   - After the last mailbox is removed, iPhone and iPad have no Settings to open, so Add a Mailbox
     adds a plain Calendar link with Privacy & Data. It opens the Settings page as Privacy & Data
