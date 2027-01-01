@@ -943,11 +943,11 @@ nonisolated struct DayBlock: Identifiable, Equatable {
       // An event that runs while clocks go back takes up all of the hour that they repeat.
       if let clock,
         let change = clock.timeZone.nextDaylightSavingTimeTransition(
-          after: max(start, day.start)), change < min(end, day.end)
+          after: max(start, day.start)), change <= min(end, day.end)
       {
         let zone = clock.timeZone
         let repeated = zone.secondsFromGMT(for: change - 1) - zone.secondsFromGMT(for: change)
-        from = min(from, offset(change))
+        if change < end { from = min(from, offset(change)) }
         to = max(to, offset(change) + TimeInterval(repeated))
       }
       from = max(0, from)
@@ -1062,6 +1062,15 @@ nonisolated struct CalendarWeek {
       }.map(\.start)
     }
     return min(8, ((starts.min() ?? .infinity) / 3_600).rounded(.down))
+  }
+
+  /// The first time from another that no event on these days takes up for a while, or else that one.
+  func free(on days: [CalendarDate], from: TimeInterval, for length: TimeInterval) -> TimeInterval {
+    var time = from
+    let blocks = zip(self.days, blocks).filter { days.contains($0.0) }.flatMap(\.1)
+    for block in blocks.sorted(by: { $0.start < $1.start })
+    where block.start < time + length && block.end > time { time = block.end }
+    return time + length <= 86_400 ? time : from
   }
 
   func start(of slot: Slot) -> TimeInterval? {

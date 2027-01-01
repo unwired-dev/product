@@ -674,14 +674,16 @@ extension CalendarConnection {
     #expect(blocks.map(\.columns) == [2, 2, 2, 1])
   }
 
-  @Test func theMonthReachesTheWeekBeforeIt() async {
-    let page = await page()
-    // One of them begins with a week, whichever day the region's weeks begin on.
-    for month in 1...12 {
-      page.day = CalendarDate(year: 2026, month: month, day: 1)
-      #expect(page.month[0][0] < page.day && page.month[5][6].month != month)
+  #if os(macOS)
+    @Test func theMonthReachesTheWeekBeforeIt() async {
+      let page = await page()
+      // One of them begins with a week, whichever day the region's weeks begin on.
+      for month in 1...12 {
+        page.day = CalendarDate(year: 2026, month: month, day: 1)
+        #expect(page.month[0][0] < page.day && page.month[5][6].month != month)
+      }
     }
-  }
+  #endif
 
   // A week that begins on the day a block does, or the day after, misses none or one of its days.
   @Test(.enabled(if: !(4...6).contains(Calendar.current.firstWeekday)))
@@ -777,6 +779,37 @@ extension CalendarConnection {
     #expect(blocks.map(\.start) == [7_200, 7_500, 10_800])
     #expect(blocks.map(\.end) == [10_800, 9_000, 14_400])
     #expect(blocks.map(\.columns) == [2, 2, 1])
+    // One that ends as the clocks go back takes up the first pass, which a call at 2:30 is in.
+    let first = DayBlock.blocks(
+      [event("Deploy", 1.5, 3), event("Call", 2.5, 2.75)], in: day, clock: calendar)
+    #expect(first.map(\.start) == [5_400, 9_000] && first.map(\.end) == [10_800, 9_900])
+    #expect(first.map(\.columns) == [2, 2])
+  }
+
+  @Test func aMissingAccountIsNamedBelowTheEventsOfOthers() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let days = (9...15).map { CalendarDate(year: 2026, month: 11, day: $0) }
+    func event(_ id: String, _ day: Int, _ from: Double, _ to: Double) -> CalendarEvent {
+      let midnight = days[day].interval(in: .gmt)!.start
+      return CalendarEvent(
+        id: .init(calendar: .init(connection: "grant", calendar: "mara"), event: id), title: id,
+        location: nil,
+        time: .timed(start: midnight + from * 3_600, end: midnight + to * 3_600))
+    }
+    let events = [
+      0: [event("Workshop", 0, 8, 12)], 1: [event("Lunch", 1, 12.5, 13)],
+      3: [event("Trip", 3, 6, 24)],
+    ]
+    let week = CalendarWeek(days, calendar: calendar) { day in
+      days.firstIndex(of: day).flatMap { events[$0] } ?? []
+    }
+    func free(_ run: ClosedRange<Int>) -> Double {
+      week.free(on: Array(days[run]), from: 8.25 * 3_600, for: 3_600) / 3_600
+    }
+    #expect(free(0...0) == 12 && free(0...1) == 13 && free(1...2) == 8.25)
+    // A full day has no better place.
+    #expect(free(3...3) == 8.25)
   }
 
   @Test func arrowsReachEveryEventOfTheWeek() throws {

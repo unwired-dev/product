@@ -1651,7 +1651,7 @@ app follows under the issue named:
   - The Mac offers Day and Week (#1745). Month has no approved frame of its own, so it is not
     offered. The Calendar row's context menu leaves out Remove from Favorites, which waits for
     #2106. An account whose refresh failed “hasn’t loaded” for its missing days, where the frame
-    says “is still loading” beside the failure.
+    says “is still loading” beside the failure. That line moves below events that would cover it.
   - The system places that context menu (1164:3087 and 1164:3707) at the pointer. It is as wide as
     its longest item, about 182pt for the frames' 220pt, with 24pt rows for 28pt and its text 5pt
     further left. Calendar Settings' symbol takes the menu's text color, as in the Profile menu, and

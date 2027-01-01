@@ -100,13 +100,13 @@ as the window's Profile.
 - **All-day events** stand above the hours and run over the days they cover.
 - **Overlapping events** share the width of their day.
 - **Clock changes:** every event is where clocks show its time, because the seven days
-  share one column of hours. A skipped hour stays empty, and the two passes of a repeated hour
-  share one place, all of which an event from one pass into the other takes up. The one-day
-  view counts the hours that really pass instead.
+  share one column of hours. No event begins in a skipped hour, though one can run through
+  it. The two passes of a repeated hour share one place, all of which an event from one pass
+  into the other takes up. The one-day view counts the hours that really pass instead.
 - **Incomplete weeks:** the days that an account has not read are shaded and name that
-  account, and the events of other calendars stay visible on them. The line below
-  the calendars that says how old the events are leaves out accounts that could not refresh:
-  they have their own, with the time of what they show.
+  account, below any event that would cover the name. The events of other calendars stay
+  visible on them. The line below the calendars that says how old the events are leaves out
+  accounts that could not refresh: they have their own, with the time of what they show.
 - **Keyboard:** Tab reaches the events. Up and Down move through a day, and Left and
   Right to the nearest time on the next day that has an event. Return or Space opens
   the details beside the event, and Escape closes them.

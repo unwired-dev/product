@@ -79,6 +79,23 @@
     }
   }
 
+  /// Names the account that is missing from some days, where its height leaves it readable.
+  private struct Gap: View {
+    let text: String
+    let top: (CGFloat) -> CGFloat
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+      Text(text).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          height = $0
+        }
+        .padding(.horizontal, MailSpacing.l).padding(.top, top(height))
+    }
+  }
+
   /// A week by the hour. Its days stand beside each other, so each hour is where clocks show it.
   struct WeekGrid: View {
     typealias Slot = CalendarWeek.Slot
@@ -106,7 +123,7 @@
         ScrollView {
           hours(week, opening: opening)
             .padding(.top, 7).padding(.bottom, MailSpacing.s)
-            .background(alignment: .topLeading) { gaps(week.days, opening: opening) }
+            .background(alignment: .topLeading) { gaps(week, opening: opening) }
         }
         .scrollPosition($position).refreshable { await page.refresh() }
         .onChange(of: week.days, initial: true) { position.scrollTo(y: opening) }
@@ -275,16 +292,20 @@
     }
 
     /// The days that are not fully read, each run of them with the account that is missing.
-    private func gaps(_ days: [CalendarDate], opening: CGFloat) -> some View {
+    private func gaps(_ week: CalendarWeek, opening: CGFloat) -> some View {
       ZStack(alignment: .topLeading) {
         ForEach(page.gaps, id: \.first) { run in
-          let first = run.first.flatMap(days.firstIndex(of:)) ?? 0
+          let first = run.first.flatMap(week.days.firstIndex(of:)) ?? 0
           colors.quiet
             .overlay(alignment: .top) {
               if let missing = page.missing(on: run) {
-                Text(missing).font(small).foregroundStyle(colors.secondary)
-                  .multilineTextAlignment(.center).padding(.horizontal, MailSpacing.l)
-                  .padding(.top, opening + 24)
+                Gap(text: missing) { height in
+                  // Below the events that would cover it, with 4pt around it. The hours begin at 7pt.
+                  let time = week.free(
+                    on: run, from: (opening + 13) / hour * 3_600, for: (height + 8) / hour * 3_600)
+                  return time / 3_600 * hour + 11
+                }
+                .font(small).foregroundStyle(colors.secondary)
               }
             }
             .frame(width: max(0, CGFloat(run.count) * column - 1)).padding(.leading, x(first) + 1)
