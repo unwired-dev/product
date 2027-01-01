@@ -11,6 +11,9 @@ import Testing
 // Substitute SDK and network responses only. Each new vault reopens the same Keychain item.
 @MainActor private final class RegistrationFixture {
   let keys = DeviceKeychain(service: "dev.unwired.registration.tests.\(UUID().uuidString)")
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  private(set) lazy var cache = PrivateInboxStore(
+    directory: folder, service: keys.service, protectedDataAvailable: { true })
   let google = SyntheticGoogleRegistrationProvider()
   let apple = SyntheticAppleRegistrationProvider()
   var connections = 0
@@ -92,6 +95,7 @@ import Testing
         default: throw RegistrationError.unavailable
         }
       },
+      mailCache: cache,
       connect: { [self] identity, _, previous in
         connections += 1
         if identity.subject == "deleted-apple" { throw RegistrationError.deleted }
@@ -107,6 +111,12 @@ import Testing
   }
 
   func engine() -> SessionCoordinator { SessionCoordinator(AppleSession(SessionVault(store()))) }
+
+  func cleanup() {
+    try? keys.remove("registration")
+    try? DeviceKeychain(service: keys.service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
 
   func cancel(_ provider: ProductProvider, _ enabled: Bool) {
     if provider == .apple {
@@ -384,7 +394,7 @@ extension PrivateInboxTests {
   @Test(arguments: [ProductProvider.google, .apple]) @MainActor
   func sessionRestoresWithoutGrantingOrLinkingByAddress(_ provider: ProductProvider) async throws {
     let fixture = RegistrationFixture()
-    defer { try? fixture.keys.remove("registration") }
+    defer { fixture.cleanup() }
     let engine = fixture.engine()
     fixture.cancel(provider, true)
     await #expect(throws: SessionFailure.cancelled) { try await engine.signIn(provider) }
@@ -458,6 +468,10 @@ extension PrivateInboxTests {
       (projection["mailboxes"] as? [[String: Any]])?.first?["access"] as? String == "unverified")
     #expect(try await reopened.restore()["kind"] == "connected")
     #expect(try fixture.store().saved().connections.count == 1)
+    // Damaged Drafts can name no confirmed removal, and must not keep the person signed in.
+    _ = try fixture.cache.commitDraftDocument(
+      owner: "account", expectedRevision: 0, document: "{}")
+    try Data("damaged".utf8).write(to: fixture.folder.appending(path: "drafts.enc"))
     #expect(try await restored.signOut() == .signedOut(.signOut))
     #expect(try fixture.store().load() == nil)
   }
@@ -465,7 +479,7 @@ extension PrivateInboxTests {
   @Test(arguments: [ProductProvider.apple, .google]) @MainActor
   func unansweredDeletionFencesEveryNewCommand(_ provider: ProductProvider) async throws {
     let fixture = RegistrationFixture()
-    defer { try? fixture.keys.remove("registration") }
+    defer { fixture.cleanup() }
     fixture.pending = true
     let engine = fixture.engine()
     _ = try await engine.signIn(provider)
@@ -497,7 +511,7 @@ extension PrivateInboxTests {
 
   @Test @MainActor func deletionDuringLinkRequiresTheSavedAccount() async throws {
     let fixture = RegistrationFixture()
-    defer { try? fixture.keys.remove("registration") }
+    defer { fixture.cleanup() }
     let engine = fixture.engine()
     _ = try await engine.signIn(.apple)
     let original = try fixture.keys.read("registration")
@@ -512,7 +526,7 @@ extension PrivateInboxTests {
 
   @Test @MainActor func anotherAccountsDeletionCannotPurgeThisDevice() async throws {
     let fixture = RegistrationFixture()
-    defer { try? fixture.keys.remove("registration") }
+    defer { fixture.cleanup() }
     let engine = fixture.engine()
     _ = try await engine.signIn(.google)
     let original = try fixture.keys.read("registration")
@@ -543,7 +557,7 @@ extension PrivateInboxTests {
   @Test(arguments: [ProductProvider.google, .apple]) @MainActor
   func unconfirmedSignInClosesExistingMailBeforeConsent(_ provider: ProductProvider) async throws {
     let fixture = RegistrationFixture()
-    defer { try? fixture.keys.remove("registration") }
+    defer { fixture.cleanup() }
     let adapter = AppleSession(SessionVault(fixture.store()))
     let engine = SessionCoordinator(adapter)
     _ = try await engine.signIn(provider)
@@ -569,7 +583,7 @@ extension PrivateInboxTests {
 
   @Test @MainActor func lostSignOutAndCompetingCommandsCannotReopenMail() async throws {
     let fixture = RegistrationFixture()
-    defer { try? fixture.keys.remove("registration") }
+    defer { fixture.cleanup() }
     let adapter = AppleSession(SessionVault(fixture.store()))
     let engine = SessionCoordinator(adapter)
     _ = try await engine.signIn(.google)
@@ -620,7 +634,7 @@ extension PrivateInboxTests {
 
   @Test @MainActor func revocationPrecedesEvenACancelledPrompt() async throws {
     let fixture = RegistrationFixture()
-    defer { try? fixture.keys.remove("registration") }
+    defer { fixture.cleanup() }
     let engine = fixture.engine()
     _ = try await engine.signIn(.google)
     fixture.revoked = true

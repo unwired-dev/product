@@ -2334,7 +2334,7 @@
     private func finishRemoval(_ account: AccountSession) -> some View {
       Button(text("common.retry")) {
         // The notice stays until the removal has finished.
-        perform({ try await $0.synchronize(for: account.account) }) { _ in false }
+        perform({ try await $0.finishRemoval(for: account.account) }) { _ in false }
       }
     }
 

@@ -375,20 +375,23 @@ extension RegistrationStore {
         try Task.checkCancellation()
         let product = try mailboxAccount(connection)
         try await requireTrustedDevice(product)
-        let current = try mailboxAccount(connection)
-        guard current.productAccountId == owner, verifiedMailboxes.contains(connection),
-          mailboxGeneration(connection).uuidString == generation
-        else {
-          throw PrivateInboxError.mailboxInvalidated
+        // The wait releases the gate, so the mailbox can go until the request starts.
+        let allowed: @MainActor @Sendable () -> Bool = { [self] in
+          (try? mailboxAccount(connection))?.productAccountId == owner
+            && verifiedMailboxes.contains(connection)
+            && mailboxGeneration(connection).uuidString == generation
         }
+        guard allowed() else { throw PrivateInboxError.mailboxInvalidated }
         let end = min(start + Self.graphUploadRange, bytes.count)
         let (status, data): (Int, Data)
         do {
           let microsoft = try microsoftProvider()
-          (status, data) = try await outside(gate) {
-            try await microsoft.upload(
-              url: url, body: bytes.subdata(in: start..<end),
-              range: "bytes \(start)-\(end - 1)/\(bytes.count)")
+          (status, data) = try await GmailTransport.$submissionAllowed.withValue(allowed) {
+            try await outside(gate) {
+              try await microsoft.upload(
+                url: url, body: bytes.subdata(in: start..<end),
+                range: "bytes \(start)-\(end - 1)/\(bytes.count)")
+            }
           }
         } catch is CancellationError {
           throw CancellationError()

@@ -90,7 +90,7 @@ extension DesktopWindow {
         defer { registering = false }
         do {
           _ = try await ApplicationSession.shared.perform(in: window) {
-            try await $0.synchronize(for: account)
+            try await $0.finishRemoval(for: account)
           }
         } catch { ApplicationSession.shared.reporting.record(error) }
       }

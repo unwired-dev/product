@@ -103,8 +103,8 @@ extension IMAPLogin {
   public func restore(routed: MailboxScope.Connection.ID? = nil, resuming: Bool = false)
     async throws -> SessionState
   {
-    await readRemovals()
-    let unfinished = !vault.unfinishedRemovals.isEmpty
+    // One that cannot be read now is found by the next restoration or refresh.
+    let confirmed = (try? await readRemovals()) ?? []
     let restored = try await perform(queued: true) { state in
       if !resuming { try vault.forgetAccess() }
       switch state {
@@ -114,7 +114,7 @@ extension IMAPLogin {
       case .account(let account):
         try await vault.retryCleanup()
         // One that fails stays confirmed. Settings tells of it and offers to try again.
-        try? await finishRemovals()
+        try? await finish(confirmed)
         do {
           try await reconfirm(account.provider)
         } catch SessionFailure.offline
@@ -138,7 +138,7 @@ extension IMAPLogin {
       }
       return try await verifyMailboxes(routed: routed)
     }
-    if unfinished { await settleRemovals() }
+    if !confirmed.isEmpty { await settleRemovals() }
     return restored
   }
 
@@ -394,20 +394,31 @@ extension IMAPLogin {
 
   /// Reads the confirmed removals that did not finish. Waits for the installation gate, so never
   /// call it inside a command.
-  private func readRemovals() async {
-    guard case .account(let account) = try? vault.state(), !account.pendingDevice,
-      let removals = try? await deliveries(of: account.account).read().document.removals
-    else { return }
+  private func readRemovals() async throws -> [ConfirmedRemoval] {
+    guard case .account(let account) = try vault.state(), !account.pendingDevice,
+      !account.mailboxes.isEmpty
+    else { return [] }
+    let removals = try await deliveries(of: account.account).read().document.removals
     vault.unfinishedRemovals = removals
+    return removals
   }
 
-  private func finishRemovals() async throws {
+  private func finish(_ removals: [ConfirmedRemoval]) async throws {
     guard case .account(let account) = try vault.state() else { return }
     var failure: (any Error)?
-    for removal in vault.unfinishedRemovals where account.mailboxes.contains(where: removal.names) {
+    for removal in removals where account.mailboxes.contains(where: removal.names) {
       do { try await vault.removeMailbox(removal.connection) } catch { failure = error }
     }
     if let failure { throw failure }
+  }
+
+  /// Tries the rest of a confirmed removal again. Publishing it needs a current Product Sign-In,
+  /// which Apple renews only with a prompt.
+  public func finishRemoval(for account: MailboxScope.Account) async throws -> SessionState {
+    do { return try await synchronize(for: account) } catch SessionFailure.staleAuthentication {
+      _ = try await renewSignIn(for: account)
+      return try await synchronize(for: account)
+    }
   }
 
   /// Forgets the confirmed removals that ended.
@@ -450,6 +461,9 @@ extension IMAPLogin {
       return state
     } catch {
       guard let mailbox = try? connected(connection, for: account) else {
+        // While the registration cannot be read, the confirmation may be saved. Settling forgets it
+        // when the mailbox is gone.
+        vault.unfinishedRemovals.append(.init(connection: connection, epoch: reviewed.epoch))
         await settleRemovals()
         throw SessionFailure.invalidIdentity
       }
@@ -508,7 +522,11 @@ extension IMAPLogin {
   }
 
   public func signOut() async throws -> SessionState {
-    await readRemovals()
+    let confirmed: [ConfirmedRemoval]
+    do { confirmed = try await readRemovals() } catch DraftFailure.invalid {
+      // A damaged record never opens again, and the purge below is what deletes it.
+      confirmed = vault.unfinishedRemovals
+    }
     return try await perform(removing: .signOut) { state in
       if case .signedOut = state { return state }
       if case .interrupted = state { return try await purge(.signOut) }
@@ -520,9 +538,13 @@ extension IMAPLogin {
       }
       if case .account = state, !identity.pending {
         // The purge deletes the only record of a removal that the other devices do not know of.
-        try await finishRemovals()
+        try await finish(confirmed)
         if case .account(let account) = try vault.state(), account.mailboxRemovalPending {
           try await SyncCoordinator(vault: vault).synchronize(.refresh)
+          // It also returns when another device's change won, or this version cannot read the record.
+          guard try vault.localMailboxes().removals.isEmpty else {
+            throw SessionFailure.unavailable
+          }
         }
         try await vault.prepareSignOut()
       }
@@ -621,13 +643,14 @@ extension SessionCoordinator {
   {
     // Confirming opens no prompt, so it waits for a running mailbox request instead of failing.
     let waits = if case .confirmBackup = command { true } else { false }
-    let unfinished = !vault.unfinishedRemovals.isEmpty
+    var confirmed = [ConfirmedRemoval]()
+    if case .refresh = command { confirmed = (try? await readRemovals()) ?? [] }
     let synchronized = try await perform(queued: waits) { state in
       guard case .account(let current) = state, current.account == account else {
         throw SessionFailure.invalidIdentity
       }
       try await vault.retryCleanup()
-      try? await finishRemovals()
+      try? await finish(confirmed)
       switch command {
       case .prepareRecoveryKey, .revoke:
         guard !current.pendingDevice else { throw SessionFailure.unavailable }
@@ -672,7 +695,7 @@ extension SessionCoordinator {
       }
       return try vault.state()
     }
-    if unfinished { await settleRemovals() }
+    if !confirmed.isEmpty { await settleRemovals() }
     return synchronized
   }
 

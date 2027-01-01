@@ -83,6 +83,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   // Upload session ranges as Microsoft receives them, and its answer to each.
   var uploads: [(url: URL, range: String, body: Data)] = []
   var uploadReply: () throws -> (Int, Data) = { (200, Data()) }
+  var beforeUpload: (() -> Void)?
 
   private func identity() -> MicrosoftMailIdentity {
     MicrosoftMailIdentity(
@@ -137,6 +138,9 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     return (200, Data(#"{"id":"AAMk-id=","parentFolderId":"AQMk-archive=","isRead":true}"#.utf8))
   }
   func upload(url: URL, body: Data, range: String) async throws -> (Int, Data) {
+    beforeUpload?()
+    // The real transport checks this as it starts the request.
+    if GmailTransport.submissionAllowed?() == false { throw RegistrationError.unavailable }
     uploads.append((url, range, body))
     return try uploadReply()
   }
@@ -1055,6 +1059,13 @@ extension PrivateInboxTests {
     await #expect(throws: RegistrationError.revoked) { _ = try await prepare(files) }
     #expect(microsoft.uploads.count == beforeRevoked + 1)
     #expect(try store.load() == nil)
+
+    // The mailbox goes while the gate is released, before a range starts.
+    microsoft.graphReply = reply
+    microsoft.beforeUpload = { store.forgetMailboxAccess() }
+    let started = microsoft.uploads.count
+    await #expect(throws: (any Error).self) { _ = try await prepare(files) }
+    #expect(microsoft.uploads.count == started)
   }
 
   // A personal account never asks for Graph's import grant. A work or school account asks once

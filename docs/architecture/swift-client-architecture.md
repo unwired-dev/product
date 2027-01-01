@@ -2160,7 +2160,7 @@ The write that discards them also saves a `ConfirmedRemoval`, which names the co
 While it is there, that connection admits no message, and restoration finishes the removal.
 A removal that fails while the app runs deletes it again, because the person is told that the mailbox stays.
 When it cannot be deleted, or restoration cannot finish the removal, `AccountSession.mailboxRemovalPending` is true,
-and **Try Again** or a sign-out finishes it.
+and **Try Again** or a sign-out finishes it. **Try Again** also renews an expired Product Sign-In.
 Before the vault removes the mailbox, it deletes their Outlook drafts, as [Outbox](../outbox.md) says. `mailboxRemovalPending`
 also stays true until the saved mail is deleted and the other devices can learn of the removal.
 [MailboxRemoval](../../native/mail-client/Sources/MailPresentation/MailboxRemoval.swift)

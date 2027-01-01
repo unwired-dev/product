@@ -112,9 +112,12 @@
         if let (removal, account) = uncheckedRemoval, let state {
           uncheckedRemoval = nil
           if case .account(let current) = state, current.account == account,
-            current.mailboxes.contains(where: { $0.id == removal.id })
+            let mailbox = current.mailboxes.first(where: { $0.id == removal.id })
           {
-            removalFailure = removal.failure(SessionFailure.unavailable)
+            // A later restoration can still finish it, so only a settled failure says that it stays.
+            let unfinished = session.adapter?.unfinishedRemovals.contains { $0.names(mailbox) }
+            removalFailure = removal.failure(
+              unfinished == false ? SessionFailure.unavailable : SessionFailure.invalidIdentity)
           }
         }
         if case .account(let current) = state {

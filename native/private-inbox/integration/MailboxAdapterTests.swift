@@ -1464,6 +1464,18 @@ extension PrivateInboxTests {
   _ = try await session.removeMailbox(stays, discarding: again, for: account)
   #expect(try mailboxes() == [kept])
 
+  // The Keychain refuses the removal and then answers nothing. Once it answers again, the mailbox is
+  // still there, but the confirmation is too, so nothing may say that it stays.
+  let unread = try await session.unsent(kept, for: account)
+  keychain.refusal.withLock { $0 = { keychain.stopped.withLock { $0 = true } } }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(kept, discarding: unread, for: account)
+  }
+  keychain.refusal.withLock { $0 = nil }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try current(adapter.state()).mailboxRemovalPending && mailboxes() == [kept])
+  #expect(try await removals().map(\.connection) == [kept])
+
   // The Keychain fails right after it stored the removal, so nothing may claim a connected mailbox.
   let last = try await session.unsent(kept, for: account)
   keychain.stopsAfterRemoval.withLock { $0 = true }
@@ -1485,8 +1497,9 @@ extension PrivateInboxTests {
     try? DeviceKeychain(service: service + ".database").remove("encryption-key")
     try? FileManager.default.removeItem(at: folder)
   }
+  let unlocked = Mutex(true)
   let cache = PrivateInboxStore(
-    directory: folder, service: service, protectedDataAvailable: { true })
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
   let (store, adapter, session) = fixture.device(
     cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
   guard case .account(let signedIn) = try await session.signIn(.google) else {
@@ -1509,10 +1522,66 @@ extension PrivateInboxTests {
   fixture.onRequest = { path in
     if path == "productAccount:unregisterTrustedDevice" { left = try? store.saved() }
   }
-  #expect(try await SessionCoordinator(adapter).signOut() == .signedOut(.signOut))
+  let relaunched = SessionCoordinator(adapter)
+  // Saved mail that cannot be read may hold a confirmed removal.
+  unlocked.withLock { $0 = false }
+  await #expect(throws: (any Error).self) { try await relaunched.signOut() }
+  unlocked.withLock { $0 = true }
+  #expect(try left == nil && store.saved().connections.count == 1)
+  // A newer version wrote the mailbox's record, so this one cannot tell the other devices.
+  fixture.fractionalSchemas = [try #require(adapter.localMailboxes().connections.first).record]
+  await #expect(throws: SessionFailure.unavailable) { try await relaunched.signOut() }
+  #expect(try left == nil && store.saved().mailboxRemovalPending)
+  fixture.fractionalSchemas = []
+  #expect(try await relaunched.signOut() == .signedOut(.signOut))
   // The synchronization read the removal back before this device left.
   let registration = try #require(left)
   #expect(registration.connections.isEmpty && !registration.mailboxRemovalPending)
+}
+
+/// Apple renews a Product Sign-In only with a prompt, so a relaunch holds none.
+@Test @MainActor func tryAgainRenewsAnAppleSignIn() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, first, session) = fixture.device(
+    cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(.apple) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(first.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
+    for: account)
+  guard case .account(let connected) = try first.state() else { return }
+  let mailbox = try #require(connected.mailboxes.first)
+  _ = try await DraftRepository(first.drafts(account: account)).update {
+    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
+  }
+
+  let (_, _, relaunched) = fixture.device(
+    reopening: store, cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let restored) = try await relaunched.restore() else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(restored.mailboxes.isEmpty && restored.mailboxRemovalPending)
+  let prompts = fixture.apple.signIns
+  guard case .account(let finished) = try await relaunched.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!finished.mailboxRemovalPending && fixture.apple.signIns == prompts + 1)
 }
 
 /// Microsoft keeps a request, even one that was cancelled, past the time a removal waits for it.
