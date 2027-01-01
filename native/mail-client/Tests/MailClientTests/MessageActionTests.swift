@@ -4625,6 +4625,33 @@ func aMailboxThatJoinsTheProfileBringsItsEvent() async throws {
   #expect(await device.events.count == 1)
 }
 
+/// It can also know that an event is back that this profile found gone.
+@Test(.hangLimit) @MainActor
+func aMailboxThatJoinsTheProfileKnowsThatItsEventIsBack() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let scope = try #require(copy.context).scope
+  let known = try #require(
+    await store.invitationEvents(beside: scope).values.compactMap(\.document).first)
+  let (event, saved) = try #require(await device.events.first)
+  try await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  await device.restore(event, as: saved)
+  await device.lose(event)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(reader, titled: "Project review", to: "home") {
+      _ = try await store.saveInvitationEvents(
+        known, of: scope.connection.id.rawValue, beside: scope, expected: 0)
+    }
+  }
+  #expect(await device.events.count == 1)
+}
+
 /// The card can be read before another device's answer to a newer version arrives. An answer that
 /// cannot be read can be one.
 @Test(

@@ -162,11 +162,11 @@ public actor InvitationCalendar {
         try await reader.requireCurrent()
         try await check()
         // A mailbox that added the meeting can have joined the Mail Profile.
-        let earlier = try await read(context).values.flatMap(\.records).filter {
-          $0.shares(invitation) && $0.event != event
+        let earlier = Self.shared(try await read(context), by: invitation, except: event)
+        let found = await look(for: invitation, in: earlier.values.flatMap(\.self))
+        guard found == told, earlier == Self.shared(records, by: invitation) else {
+          throw Changed(found: found)
         }
-        let found = await look(for: invitation, in: earlier)
-        guard found == told else { throw Changed(found: found) }
         try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
         return revision
@@ -213,6 +213,14 @@ public actor InvitationCalendar {
   }
 
   private typealias Saved = [String: (revision: Int, records: [InvitationEvent])]
+
+  /// What each mailbox recorded of the invitation.
+  private static func shared(
+    _ saved: Saved, by invitation: Invitation, except event: DeviceEvent.ID? = nil
+  ) -> [String: [InvitationEvent]] {
+    saved.mapValues { $0.records.filter { $0.shares(invitation) && $0.event != event } }
+      .filter { !$0.value.isEmpty }
+  }
 
   /// The records of the Mail Profile that has the message.
   private func read(_ context: MessageReader.Context) async throws -> Saved {
