@@ -21,18 +21,27 @@ extension MailColors {
   /// How much of a calendar's color lies over the day, which shows through its events.
   nonisolated var eventTint: Double { scheme == .light ? 0.16 : 0.3 }
 
-  /// An event of a calendar with this color, as it looks on the day.
-  nonisolated func eventFill(_ tint: Color) -> Color {
-    content.mix(with: tint, by: eventTint, in: .device)
+  /// An event of a calendar with this color, as it looks on the day. A day that is not fully read
+  /// has another color.
+  nonisolated func eventFill(_ tint: Color, incomplete: Bool) -> Color {
+    tint.opacity(eventTint).drawn(over: incomplete ? quiet.drawn(over: content) : content)
   }
 
   /// An event's time. Many of Google's colors leave the secondary color too faint in Dark.
-  nonisolated func eventTime(_ tint: Color) -> Color {
-    secondary.contrast(with: eventFill(tint)) >= 4.5 ? secondary : primary
+  nonisolated func eventTime(_ tint: Color, incomplete: Bool) -> Color {
+    secondary.contrast(with: eventFill(tint, incomplete: incomplete)) >= 4.5 ? secondary : primary
   }
 }
 
 extension Color {
+  /// The opaque color that a translucent one makes on another.
+  nonisolated func drawn(over base: Color) -> Color {
+    var color = resolve(in: EnvironmentValues())
+    let opacity = Double(color.opacity)
+    color.opacity = 1
+    return base.mix(with: Color(color), by: opacity, in: .device)
+  }
+
   /// The contrast ratio of two opaque colors.
   nonisolated func contrast(with other: Color) -> Double {
     func light(_ color: Color) -> Double {
@@ -661,7 +670,8 @@ struct DayGrid: View {
           if height != nil { Spacer(minLength: 0).frame(maxHeight: 3 * scale) }
           Text(page.title(event)).foregroundStyle(colors.primary)
           if size >= 34 * scale {
-            Text(page.time(event, on: page.day)).foregroundStyle(colors.eventTime(tint))
+            Text(page.time(event, on: page.day))
+              .foregroundStyle(colors.eventTime(tint, incomplete: page.isIncomplete))
           }
         }
         .font(small).lineLimit(1).padding(.leading, height == nil ? 6 * scale : 0)
