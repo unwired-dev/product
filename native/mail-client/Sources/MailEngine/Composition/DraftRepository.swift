@@ -131,7 +131,7 @@ struct Recovery: Codable {
   }
 
   /// Call it before the first commit, with the repository of the same account that opened the editors.
-  func keepAssets(of other: DraftRepository) {
+  public func keepAssets(of other: DraftRepository) {
     if other.vault.accountID == vault.accountID { other.keepingAssets(self) }
   }
 
@@ -185,10 +185,16 @@ struct Recovery: Codable {
         unsaved.wasSaved = ended(unsaved)
         unsaved.outdated = true
       }
-      guard let record = previous?[draft.id], record.orphaned != true,
+      guard let record = previous?[draft.id],
         !(refused + unstored + storing).contains(where: { $0.edit.id == draft.id })
       else { continue }
-      if isReplaced || recovery(of: draft.id) == nil || holders.replaced(record.version) {
+      if holders.replaced(record.version) {
+        // It can be marked as orphaned, when the Drafts could not be read.
+        previous?[draft.id] = nil
+        orphans.remove(draft.id)
+      } else if record.orphaned == true {
+        continue
+      } else if isReplaced || recovery(of: draft.id) == nil {
         previous?[draft.id] = nil
       } else {
         // Stored again, because a relaunch must know that its Draft is gone.
@@ -430,6 +436,7 @@ struct Recovery: Codable {
       } else {
         if unsaved.wasSaved, !document.removedElsewhere(edit.id) {
           previous?[edit.id] = nil
+          orphans.remove(edit.id)
           return true
         }
         orphans.insert(edit.id)

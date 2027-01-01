@@ -392,6 +392,7 @@ import Observation
         guard !session.pendingDevice,
           let next = try? DraftRepository(adapter.drafts(account: session.account))
         else { return false }
+        next.keepAssets(of: held)
         next.adopt(unsaved, replacing: held)
         unsaved = []
         drafts = next

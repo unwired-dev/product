@@ -1099,8 +1099,10 @@ func lostTombstoneCannotDeleteARestoredDraft(readmitDuringPush: Bool) async thro
   #expect(vault.claims.isEmpty && vault.submissions.isEmpty)
 }
 
-// Two windows have the same text. One sends it, but the device locks before storage answers.
-@Test @MainActor func sentTextDoesNotReturnFromAnotherWindowAfterALostReply() async throws {
+// Two windows have the same text. One sends it, but the device locks before storage answers. The Drafts
+// may still be unreadable when the other window's text is taken over.
+@Test(arguments: [false, true]) @MainActor
+func sentTextDoesNotReturnFromAnotherWindowAfterALostReply(unreadable: Bool) async throws {
   let vault = DeliveryFixture()
   let repository = DraftRepository(vault, automaticSync: false)
   let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
@@ -1125,11 +1127,12 @@ func lostTombstoneCannotDeleteARestoredDraft(readmitDuringPush: Bool) async thro
   vault.interrupt = nil
   let next = DraftRepository(vault, automaticSync: false)
   next.keepAssets(of: repository)
+  if unreadable { vault.beforeRead = { throw DraftFailure.unavailable } }
   next.adopt([try #require(first.retire(edit))], replacing: repository)
-  #expect(await next.finishAdopting())
+  if !unreadable { #expect(await next.finishAdopting()) }
   for opened in [next, DraftRepository(vault, automaticSync: false)] {
-    #expect(try await opened.list(profile: "personal").isEmpty)
     #expect(try await opened.recovered(profile: "personal").isEmpty)
+    #expect(try await opened.list(profile: "personal").isEmpty)
   }
 }
 

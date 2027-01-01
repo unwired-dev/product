@@ -21,13 +21,16 @@ extension Draft {
     return self == other
   }
 
-  /// Tells the same content without keeping it.
+  /// Tells the same content without keeping it. Strings with the same characters are equal in Swift
+  /// whatever their bytes, so it takes one form of them.
   var fingerprint: Data? {
     var same = self
     same.updatedAt = 0
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    return (try? encoder.encode(same)).map { Data(SHA256.hash(data: $0)) }
+    guard let encoded = try? encoder.encode(same) else { return nil }
+    let text = String(decoding: encoded, as: UTF8.self).precomposedStringWithCanonicalMapping
+    return Data(SHA256.hash(data: Data(text.utf8)))
   }
 
   /// The same content, also after a move to a conflict copy.
