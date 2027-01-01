@@ -4003,6 +4003,44 @@ func aFailedAdditionForgetsNoEarlierEvent() async throws {
   #expect(try await calendar.place(of: reader) == added)
 }
 
+/// A calendar account can bring an event back while the person adds the meeting again.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anEventThatReturnsDuringAnAdditionIsNotDoubled(series: Bool) async throws {
+  let (reader, _, _, observing) = try await openInvitation(
+    !series
+      ? invitation
+      : invitation.replacing(
+        "DURATION:PT1H",
+        with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261103T120000"))
+  let (whole, _, _, watching) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let added = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  func addAgain(_ message: MessageReader) async throws -> InvitationCalendar.Place {
+    try await calendar.add(message, titled: "Project review", to: "home") {
+      await device.restore(event, as: saved)
+    }
+  }
+  guard series else {
+    #expect(try await addAgain(reader) == added)
+    #expect(await device.events.count == 1)
+    return
+  }
+  await #expect(throws: DeviceCalendarFailure.notSaved) { try await addAgain(whole) }
+  #expect(await device.events.count == 1)
+  // Trying again leaves out the meeting that returned.
+  _ = try await addAgain(whole)
+  #expect(
+    await device.events.values.map(\.event.skipped).contains([
+      try #require(reader.invitation?.recurrence)
+    ]))
+}
+
 /// A calendar account tells nothing of its events once it is turned off.
 @Test(.hangLimit) @MainActor
 func aDeletedEventCanBeAddedAgainAfterItsAccountIsOff() async throws {
