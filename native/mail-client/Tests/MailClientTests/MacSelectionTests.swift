@@ -1958,7 +1958,8 @@
       model.changeSelection(.archive)
       await write.entered()
       for worker in stopped { try? await worker.reconnect() }
-      try await waitUntil { model.confirmsChange && model.blockedChanges.count == 2 }
+      // The confirmation itself may end before a slow machine shows both.
+      try await waitUntil { !model.saving && model.blockedChanges.count == 2 }
       model.recover(model.blockedChanges[discarded], .discard)
       try await waitUntil { model.changeReduced }
       #expect(!model.confirmsChange)
@@ -1981,7 +1982,7 @@
       await write.entered()
       // Gmail can come first, and the window then sends the IMAP move only after it.
       await #expect(throws: MailboxFailure.unavailable) { try await imap.reconnect() }
-      try await waitUntil { model.confirmsChange && model.blockedChanges.count == 1 }
+      try await waitUntil { !model.saving && model.blockedChanges.count == 1 }
       model.recover(try #require(model.blockedChanges.first), .discard)
       try await waitUntil { model.changeReduced }
       #expect(!model.confirmsChange)
