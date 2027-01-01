@@ -664,7 +664,7 @@ func aSendWithoutAnAnswerFromStorageIsSentOnlyIfItWasSaved(saved: Bool) async th
     vault.beforeRead = { throw DraftFailure.unavailable }
     return true
   }
-  await #expect(throws: DraftFailure.unavailable) {
+  await #expect(throws: UnconfirmedSend.self) {
     try await processor.admit(revision, profile: "personal")
   }
   if saved {
@@ -701,7 +701,7 @@ func aSendWithoutAnAnswerFromStorageIsSentOnlyIfItWasSaved(saved: Bool) async th
     }
     let retried = try await processor.retry(
       unknown, profile: "personal", acknowledgingUnknown: true)
-    #expect(throws: DraftFailure.unavailable) { try retried.entry.get() }
+    #expect(throws: UnconfirmedSend.self) { try retried.entry.get() }
     vault.evidence = [try #require(unknown.boundary)]
   }
   await processor.resume()

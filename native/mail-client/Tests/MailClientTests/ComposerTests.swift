@@ -934,6 +934,40 @@ private let sender = Draft.Sender(
     #expect(model.closed)
   }
 
+  @Test(arguments: [true, false]) @MainActor
+  func aSendWithoutAnAnswerFromStorageSaysItMayHaveBeenSent(saved: Bool) async throws {
+    let vault = DeliveryFixture()
+    let draft = try vault.draft()
+    let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+    let outbox = vault.reopen()
+    defer { outbox.pause() }
+    await outbox.resume()
+    var silent = true
+    let model = try await openComposer(vault, draft: draft, senders: [sender]) {
+      if silent {
+        silent = false
+        vault.lostWrite = saved
+        vault.interrupt = { _ in
+          vault.interrupt = nil
+          vault.beforeRead = { throw DraftFailure.unavailable }
+          return true
+        }
+      }
+      _ = try await outbox.admit(
+        DraftRevision(
+          source: outbox.repository.source, matchesEdit: true, number: $0.number, draft: $0.draft),
+        profile: "personal")
+    }
+    await model.perform(.send)
+    #expect(model.notice == .moved && !model.closed && model.canSend)
+    // Sending again sends a message that was not saved, and never repeats one that was.
+    await model.perform(.send)
+    #expect(model.closed == !saved && model.notice == (saved ? .moved : nil))
+    vault.time += 10_000
+    await outbox.processDue()
+    #expect(vault.submissions.count == 1)
+  }
+
   @Test @MainActor func sendReadsFinalInputOnlyOnceAndRejectsLateAcknowledgements() async throws {
     let vault = DraftFixture()
     let international = Draft.Sender(connection: "home", address: "josé@example.org")

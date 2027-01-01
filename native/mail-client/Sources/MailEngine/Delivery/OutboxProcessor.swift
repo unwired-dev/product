@@ -9,6 +9,9 @@ package enum UncarriedAddress: Error, Equatable {
   case recipients(Set<String>)
 }
 
+/// Storage did not say whether the Outbox has the message. If it does, the message is sent on time.
+package struct UnconfirmedSend: Error {}
+
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
 @MainActor public final class OutboxProcessor {
@@ -231,9 +234,10 @@ package enum UncarriedAddress: Error, Equatable {
       // also when storage cannot be read now.
       guard attempted else { throw error }
       admitted(entry, retrying: key)
-      guard let entries = try? await repository.read().document.entries,
-        entries.contains(where: { entry.matches($0) })
-      else { throw error }
+      guard let entries = try? await repository.read().document.entries else {
+        throw UnconfirmedSend()
+      }
+      guard entries.contains(where: { entry.matches($0) }) else { throw error }
       return entry
     }
     admitted(entry, retrying: key)
