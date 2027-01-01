@@ -382,7 +382,8 @@ struct InboxFilter: Equatable {
         showsMailboxes = false
         showsCalendar = false
         if !oldValue {
-          reopening?.cancel()
+          // The list stays the place, so a saved one must not open once the search closes.
+          keepPlace()
           recents.read()
           coverReader()
         }
