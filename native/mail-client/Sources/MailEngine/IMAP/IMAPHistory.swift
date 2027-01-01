@@ -51,6 +51,12 @@ extension IMAPState {
         && segments.allSatisfy { (1...500).contains($0.count) }
     }
 
+    /// Whether it has read this message's place, and so lists the message while its folder does.
+    func lists(_ message: Message) -> Bool {
+      uidValidity == message.uidValidity && folder.utf8.elementsEqual(message.folder.utf8)
+        && (message.uid < above || (below..<top).contains(message.uid))
+    }
+
     var saved: Int { segments.reduce(0) { $0 + $1.count } }
 
     func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [Message] {
@@ -82,6 +88,30 @@ extension IMAPState {
         return row
       }
     }
+  }
+
+  /// The messages of `earlier` that neither a folder's list nor its history names any more.
+  func left(since earlier: Self, store: (any GmailHistoryStore)?) async -> Set<String> {
+    var ids = Set<String>()
+    for box in earlier.mailboxes {
+      let cache = cache(box.name), pass = pass(box.name)
+      let listed =
+        cache?.uidValidity == box.cache.uidValidity ? Set(cache?.messages.map(\.uid) ?? []) : []
+      ids.formUnion(
+        box.cache.messages.filter { !listed.contains($0.uid) && pass?.lists($0) != true }
+          .map(\.id))
+    }
+    for old in earlier.history ?? [] {
+      if let pass = pass(old.folder), pass.uidValidity == old.uidValidity {
+        let gone = Set(pass.departed ?? []).subtracting(old.departed ?? [])
+        ids.formUnion(gone.map { "\(old.uidValidity).\($0).\(old.folder)" })
+      } else if let store {
+        for index in old.segments.indices {
+          ids.formUnion((try? await old.page(index, from: store))?.map(\.id) ?? [])
+        }
+      }
+    }
+    return ids
   }
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }

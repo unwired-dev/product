@@ -548,8 +548,7 @@ extension GmailMailboxAccess {
   public func cache(
     _ document: String, id: String, preflight: Bool, protectedIDs: [String], revision: Int
   ) async throws -> Bool {
-    guard isMicrosoft || provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
-    return try await perform(preflight: preflight) {
+    try await perform(preflight: preflight) {
       try await store.commitMessageBody(
         connection: connection, address: owner.address,
         generation: generation, id: id,
@@ -558,6 +557,13 @@ extension GmailMailboxAccess {
           "tier": protectedIDs.contains(id) ? "prefetched" : "opened",
           "protectedIds": protectedIDs, "expectedRevision": Double(revision),
         ])["admitted"] as? Bool == true
+    }
+  }
+
+  public func removeBodies(_ ids: Set<String>) async throws {
+    try await perform(preflight: false) {
+      try await store.removeMessageBodies(
+        connection: connection, address: owner.address, generation: generation, ids: ids)
     }
   }
 }

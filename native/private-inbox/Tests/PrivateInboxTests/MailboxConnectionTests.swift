@@ -372,6 +372,49 @@ extension PrivateInboxTests {
     #expect(!FileManager.default.fileExists(atPath: saved.path))
   }
 
+  // #4936: an IMAP body keeps to the device's limit, and leaves with its message or connection only.
+  @Test func anOpenedIMAPBodyIsEvictedAndRemovedOnItsOwn() throws {
+    let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer {
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let cache = PrivateInboxStore(
+      directory: directory, service: service, protectedDataAvailable: { true }, bodyLimit: 300)
+    let subjects = ["imap:one.example.invalid:993:alex", "imap:two.example.invalid:993:alex"]
+    func open(_ id: String, of subject: String) throws -> String? {
+      try cache.openMessageBody(
+        connection: MailboxConnection.id(subject: subject), address: "alex@example.invalid",
+        subject: subject, id: id)
+    }
+    func save(_ id: String, of subject: String) throws {
+      #expect(
+        try cache.commitMessageBody(
+          connection: MailboxConnection.id(subject: subject), address: "alex@example.invalid",
+          subject: subject, id: id, document: String(repeating: "x", count: 120), tier: .opened,
+          protectedIds: []))
+    }
+    for subject in subjects {
+      _ = try cache.commitMailbox(
+        connection: MailboxConnection.id(subject: subject), address: "alex@example.invalid",
+        subject: subject, expectedRevision: 0, document: "{}")
+      try save("7.3.INBOX", of: subject)
+    }
+    try cache.removeMessageBodies(
+      connection: MailboxConnection.id(subject: subjects[0]), address: "alex@example.invalid",
+      subject: subjects[0], ids: ["7.3.INBOX", "7.4.INBOX"])
+    #expect(try open("7.3.INBOX", of: subjects[0]) == nil)
+    #expect(try open("7.3.INBOX", of: subjects[1]) != nil)
+    // The limit has room for two, so the one read longest ago gives way.
+    try save("7.4.INBOX", of: subjects[0])
+    #expect(try open("7.3.INBOX", of: subjects[1]) != nil)
+    try save("7.5.INBOX", of: subjects[0])
+    #expect(try open("7.4.INBOX", of: subjects[0]) == nil)
+    #expect(try open("7.3.INBOX", of: subjects[1]) != nil)
+    #expect(try open("7.5.INBOX", of: subjects[0]) != nil)
+  }
+
   // Bodies written before Mailbox Connections count toward the device-wide limit until adopted or
   // removed. How concurrent additions converge on one epoch moved to TypeScript: "converges
   // concurrent additions on the compare-and-set winner" in packages/mail-core/test/product-sync.test.ts.

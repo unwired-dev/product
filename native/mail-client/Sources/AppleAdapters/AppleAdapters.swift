@@ -210,7 +210,11 @@ extension AppleMailbox: GmailSource, AttachmentExport {
   }
 }
 
-extension AppleMailbox: WritableBodyStore {
+extension AppleMailbox: IMAPBodyCache {
+  public func removeBodies(_ ids: Set<String>) async throws(MailboxFailure) {
+    do { try await access.removeBodies(ids) } catch { throw failure(error) }
+  }
+
   public func body(id: String, readOnly: Bool) async throws(MailboxFailure) -> String? {
     do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
   }

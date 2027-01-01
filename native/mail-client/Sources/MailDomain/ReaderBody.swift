@@ -125,6 +125,11 @@ public protocol WritableBodyStore: CachedBodyStore {
   ) async throws(MailboxFailure) -> Bool
 }
 
+/// IMAP names every message that left, so its body can leave this device too.
+public protocol IMAPBodyCache: WritableBodyStore {
+  func removeBodies(_ ids: Set<String>) async throws(MailboxFailure)
+}
+
 /// Local data for an app-issued placeholder. Never a sender-supplied URL.
 public struct ReaderImage: Sendable {
   public let source: String

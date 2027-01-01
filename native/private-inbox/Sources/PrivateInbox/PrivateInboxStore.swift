@@ -1416,6 +1416,17 @@ public final class PrivateInboxStore: Sendable {
     }
   }
 
+  public func removeMessageBodies(
+    connection: String, address: String, subject: String, ids: Set<String>
+  ) throws {
+    try transaction {
+      let gone = Set(ids.map { Self.bodyName(address: address, subject: subject, id: $0).0 })
+      for entry in try bodies(connection) where gone.contains(entry.name) {
+        try FileManager.default.removeItem(at: entry.file)
+      }
+    }
+  }
+
   // Removes the bodies of every message not named, such as those that left the cached Inbox,
   // and reconciles a cache an interrupted writer left over the limit. As in admission, only the
   // protected bodies that fit, in working-set order, keep their protection, so the limit holds.

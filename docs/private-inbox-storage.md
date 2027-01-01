@@ -536,7 +536,10 @@ completes without listing it
 ([#1385](https://github.com/unwired-dev/product/issues/1385)), or, for Microsoft mail, leaves
 the folder whose history revealed it
 ([#3961](https://github.com/unwired-dev/product/issues/3961)); the mailbox document
-names those bodies, so pruning keeps them and they reopen offline. Bodies are bound to
+names those bodies, so pruning keeps them and they reopen offline. The Swift apps also keep
+each opened IMAP body until neither its folder's list nor its downloaded history names the
+message, which includes a new UIDVALIDITY
+([#4936](https://github.com/unwired-dev/product/issues/4936)). Bodies are bound to
 their mail account, mailbox and message, so a saved body moved to another
 message or mailbox fails to open. A damaged or mismatched body reads as absent and is removed only when writes
 are authorized. Cache-only reads preserve files and access times. Opening is

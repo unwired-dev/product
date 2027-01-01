@@ -422,6 +422,16 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: url) == Data([0, 255]))
     try await access.discard(file)
     #expect(!FileManager.default.fileExists(atPath: url.path))
+    // An opened body stays on this device until its message leaves.
+    let mail = try vault.mailbox(account: owner, connection: id, profile: "default")
+    let revision = try await mail.commit(
+      document: "{}", expectedRevision: 0, generation: mail.generation)
+    for body in ["7.11.INBOX", "7.12.INBOX"] {
+      #expect(
+        try await mail.cache(body, id: body, preflight: true, protectedIDs: [], revision: revision))
+    }
+    try await mail.removeBodies(["7.11.INBOX", "6.12.INBOX"])
+    #expect(try await mail.bodies(["7.11.INBOX", "7.12.INBOX"]) == [nil, "7.12.INBOX"])
     // A fetch names a folder without control characters and positive identifiers.
     for (folder, uidValidity, uid) in [
       ("INBOX\r\nA1 LOGOUT", UInt32(7), UInt32(11)), ("INBOX\u{0}", 7, 11), ("", 7, 11),

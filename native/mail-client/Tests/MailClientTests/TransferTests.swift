@@ -639,8 +639,26 @@ func anotherConnectionAloneDoesNotOfferMove() async throws {
 }
 
 // An iCloud connection that also serves its messages' original bytes, as the vault's IMAP source
-// does. The bytes of every message are `original`.
-actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {
+// does, and keeps the bodies saved on this device. The bytes of every message are `original`.
+actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource,
+  IMAPBodyCache
+{
+  private(set) var saved = [String: String]()
+  func body(id: String, readOnly: Bool) -> String? { saved[id] }
+  func cache(
+    _ document: String, id: String, preflight: Bool, protectedIDs: [String],
+    revision: MailboxRevision
+  ) async throws(MailboxFailure) -> Bool {
+    guard await server.read().revision == revision else { throw .conflict }
+    saved[id] = document
+    return true
+  }
+  func removeBodies(_ ids: Set<String>) { for id in ids { saved[id] = nil } }
+  private var unreachable = false
+  func disconnect() { unreachable = true }
+  private var onRead: (@Sendable () async -> Void)?
+  func duringRead(_ action: @escaping @Sendable () async -> Void) { onRead = action }
+
   let server: IMAPFixture
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
@@ -691,8 +709,10 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
       throw .invalidated
     }
   }
-  func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput {
+  func read(_ message: IMAPMessageID) async throws(MailboxFailure) -> MIMEInput {
     reads.append(message)
+    await onRead?()
+    if unreachable { throw .unavailable }
     if let firstFailure, reads.count == 1 { throw firstFailure }
     do { return try MIMEInput(message: message, bytes: bytes) } catch { throw .unavailable }
   }

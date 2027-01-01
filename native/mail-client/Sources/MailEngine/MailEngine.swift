@@ -16,6 +16,14 @@ struct CachedBody: Codable {
   struct Images: Codable {
     var admitted = [Image]()
     var refused = [String]()
+
+    mutating func add(_ id: String, _ result: (image: ReaderImage, mimeType: String, data: Data)?) {
+      guard let result else { refused.append(id); return }
+      admitted.append(
+        .init(
+          contentId: id, mimeType: result.mimeType, data: result.data.base64EncodedString(),
+          width: result.image.width, height: result.image.height))
+    }
   }
   let version: Int
   let id: String
@@ -102,6 +110,26 @@ struct CachedBody: Codable {
     }
     body.came(fromHTML: html, text: text, draft: draft)
     return (body, complete)
+  }
+}
+
+extension MIMEMessage {
+  /// What a reader shows, and the copy of it that opens without the server. A file that cannot be
+  /// decoded leaves the list missing beside the text.
+  nonisolated(nonsending) func shown(as id: String) async throws
+    -> (body: ReaderBody, copy: CachedBody)
+  {
+    let files: [ReceivedAttachment]?
+    do { files = try attachments() } catch is MIMEFailure { files = nil }
+    let (html, text, _) = try alternatives()
+    var images = CachedBody.Images()
+    let body = try await presentation { images.add($0, $1) }
+    return (
+      body,
+      CachedBody(
+        version: 2, id: id, text: text, html: html, excluded: nil, images: images,
+        attachments: files, calendar: try? calendar(), headers: headers)
+    )
   }
 }
 
@@ -285,24 +313,18 @@ extension MailboxWorker {
   func text(_ row: Row, in inbox: Inbox, keeping shown: ReaderBody? = nil) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
-    if imap != nil, let store = mailbox as? any IMAPBodyStore,
-      try await !bodyAccess(row, in: inbox).cacheOnly
-    {
-      let id = try imapID(row, in: inbox)
-      let source = try await store.source()
-      let result = try await BodyReads.shared.load(scope) {
-        let mime = try await MessageReader.read(id, from: source)
-        let listed = (try? mime.attachments()) != nil
-        return (
-          body: try await mime.presentation().naming(mime.headers),
-          listFailure: listed ? nil : MailboxFailure.unavailable
-        )
-      }
-      guard try await !bodyAccess(row, in: inbox).cacheOnly else {
+    let read = try await readIMAP(row, in: inbox) { id, source, access in
+      let (body, copy) = try await MessageReader.read(id, from: source).shown(as: row.message.id)
+      try await self.keep(copy, of: row, in: inbox, access.admission)
+      guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
       }
-      return result
+      return (
+        body: body.naming(copy.headers),
+        listFailure: copy.attachments == nil ? MailboxFailure.unavailable : nil
+      )
     }
+    if let read { return read }
     let (body, files, failure, _, headers) = try await content(
       row, in: inbox, keeping: shown)
     let listFailure = files == nil ? failure ?? .unavailable : nil
@@ -312,6 +334,50 @@ extension MailboxWorker {
     }
     adoptPreview(body, of: row.message)
     return (body.naming(headers), listFailure)
+  }
+
+  /// Reads an IMAP message from its server. Nil when only the saved copy can be read.
+  private func readIMAP<Value: Sendable>(
+    _ row: Row, in inbox: Inbox,
+    _ read:
+      @Sendable (
+        IMAPMessageID, any MessageSource, (cacheOnly: Bool, admission: BodyAdmission?)
+      ) async throws -> Value
+  ) async throws -> Value? {
+    guard imap != nil, let store = mailbox as? any IMAPBodyStore else { return nil }
+    let access = try await bodyAccess(row, in: inbox)
+    guard !access.cacheOnly else { return nil }
+    let id = try imapID(row, in: inbox)
+    do {
+      let source = try await store.source()
+      return try await BodyReads.shared.load(scope) { try await read(id, source, access) }
+    } catch MailboxFailure.unavailable {
+      return nil
+    }
+  }
+
+  /// Saves a body that its provider has just sent. The text opens even if it cannot be saved.
+  private func keep(
+    _ body: CachedBody, whole: Bool = true, files: Bool? = nil, of row: Row, in inbox: Inbox,
+    _ admission: BodyAdmission?
+  ) async throws {
+    guard let store = mailbox as? any WritableBodyStore else { return }
+    var admission = admission
+    do {
+      // An IMAP message never changes, so its copy is saved once. This read already has one of the
+      // connection's slots: waiting for another could hold up two opens forever.
+      if imap != nil, admission != nil,
+        let saved = try await CachedBody.read(
+          mailbox, id: body.id, readOnly: false),
+        saved.headers != nil, saved.html == body.html, saved.text == body.text,
+        saved.calendar == body.calendar, saved.attachments == body.attachments
+      {
+        return
+      }
+      while let current = admission,
+        try await !current.save(body, whole: whole, files: files, in: store)
+      { admission = try await bodyAccess(row, in: inbox).admission }
+    } catch MailboxFailure.unavailable {}
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
@@ -471,13 +537,7 @@ extension MailboxWorker {
         let files = try mime.attachments(), calendar = try? mime.calendar()
         var images: CachedBody.Images? =
           saved?.complete == false && access.admission != nil ? .init() : nil
-        let body = try await mime.presentation { cid, result in
-          guard let result else { images?.refused.append(cid); return }
-          images?.admitted.append(
-            .init(
-              contentId: cid, mimeType: result.mimeType, data: result.data.base64EncodedString(),
-              width: result.image.width, height: result.image.height))
-        }
+        let body = try await mime.presentation { images?.add($0, $1) }
         guard try await !bodyAccess(row, in: inbox).cacheOnly else {
           throw MailboxFailure.invalidated
         }
@@ -553,14 +613,9 @@ extension MailboxWorker {
         do {
           return try await graph.body(received, preserveCompleteBody: complete) { body, whole in
             answer.withLock { $0 = body }
-            guard let store = self.mailbox as? any WritableBodyStore else { return }
-            var admission = access.admission
-            do {
-              while let current = admission,
-                try await !current.save(
-                  body, whole: whole, files: received.0.hasAttachments, in: store)
-              { admission = try await self.bodyAccess(row, in: inbox).admission }
-            } catch MailboxFailure.unavailable {}  // The text opens even if it cannot be saved.
+            try await self.keep(
+              body, whole: whole, files: received.0.hasAttachments, of: row, in: inbox,
+              access.admission)
           }
         } catch let failure as MailboxFailure
           where failure == .unavailable || failure == .authorizationRequired
@@ -623,21 +678,18 @@ extension MailboxWorker {
   ) async throws -> MessageReader {
     let context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
-    if imap != nil, let store = mailbox as? any IMAPBodyStore,
-      try await !bodyAccess(row, in: inbox).cacheOnly
-    {
-      let id = try imapID(row, in: inbox)
-      let source = try await store.source()
-      return try await BodyReads.shared.load(scope) {
-        try await MessageReader.open(
-          id, from: source, context: context, keeping: text, transfer: transfer
-        ) {
-          guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
-            throw MailboxFailure.invalidated
-          }
+    let read = try await readIMAP(row, in: inbox) { id, source, access in
+      try await MessageReader.open(
+        id, from: source, context: context, keeping: text, transfer: transfer
+      ) {
+        try await self.keep($0, of: row, in: inbox, access.admission)
+      } validate: {
+        guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
+          throw MailboxFailure.invalidated
         }
       }
     }
+    if let read { return read }
     let (body, files, failure, calendar, headers) = try await content(
       row, in: inbox, actions: actions, calendar: shown, keeping: text)
     try validate(row, in: inbox)
@@ -658,18 +710,51 @@ extension MailboxWorker {
       return .init(store: graph.transport) {
         try await graph.download($0, message: row.message.id)
       }
-    } else if imap == nil, mailbox is any GmailTransport,
-      let store = mailbox as? any AttachmentStore
-    {
+    } else if imap != nil, let store = mailbox as? any IMAPBodyStore {
+      // Opened from this device. Only a download asks the server for the message.
+      return .init(store: IMAPFiles(mailbox: store)) { descriptor in
+        guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
+          throw MailboxFailure.unavailable
+        }
+        let id = try await self.imapID(row, in: inbox)
+        return try await MessageReader.read(id, from: store.source()).download(descriptor)
+      }
+    } else if mailbox is any GmailTransport, let store = mailbox as? any AttachmentStore {
       return .init(store: store) { descriptor in
         try await self.downloadGmail(descriptor, row: row, in: inbox)
       }
-    } else if imap == nil, let source = mailbox as? any GmailSource {
+    } else if let source = mailbox as? any GmailSource {
       return .init(store: source) { descriptor in
         let mime = try await MIMEMessage(bytes: source.source(id: row.message.id))
         return try mime.download(descriptor)
       }
     }
     return nil
+  }
+}
+
+/// Where the files of an IMAP message go that opened without its server.
+private struct IMAPFiles: AttachmentExport {
+  let mailbox: any IMAPBodyStore
+
+  func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
+    async throws(MailboxFailure) -> String
+  {
+    try await source().save(name: name, bytes: bytes, message: message, protecting: files)
+  }
+
+  func discard(_ file: String) async throws(MailboxFailure) { try await source().discard(file) }
+
+  func exportURL(_ file: String) async throws -> URL {
+    guard let source = try await source() as? any AttachmentExport else {
+      throw MailboxFailure.unavailable
+    }
+    return try await source.exportURL(file)
+  }
+
+  private func source() async throws(MailboxFailure) -> any MessageSource {
+    do { return try await mailbox.source() } catch {
+      throw error as? MailboxFailure ?? .unavailable
+    }
   }
 }

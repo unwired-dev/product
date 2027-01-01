@@ -3313,6 +3313,123 @@ func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
   await worker.close(inbox)
 }
 
+private let invitationMail = Data(
+  """
+  Message-ID: <review@example.org>
+  From: Pat <pat@example.org>
+  To: Sam <from@example.org>
+  Subject: Project review
+  Content-Type: multipart/mixed; boundary=b
+
+  --b
+  Content-Type: text/plain
+
+  See you there.
+  --b
+  Content-Type: text/calendar; method=REQUEST
+
+  \(invitation)
+  --b
+  Content-Type: application/pdf
+  Content-Disposition: attachment; filename=plan.pdf
+
+  plan
+  --b--
+  """.replacing("\n", with: "\r\n").utf8)
+
+private func inboxRow(_ worker: MailboxWorker) async throws -> (
+  MailboxWorker.Row, MailboxWorker.Inbox
+) {
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  return (try #require(await snapshots.next()?.rows.first), inbox)
+}
+
+// #4936: what was opened once opens from this device after a relaunch, and can be answered there.
+// The saved mail is all there is, or the mailbox is verified but its server cannot be reached.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anOpenedIMAPInvitationIsAnsweredOfflineAfterARelaunch(verified: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let source = ICloudSource(vault.server, bytes: invitationMail)
+  func open() async throws -> MessageReader {
+    let worker = MailboxWorker(mailbox: source, profile: "personal")
+    let (row, inbox) = try await inboxRow(worker)
+    return try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  try await MailboxWorker(mailbox: source, profile: "personal").refresh(allowBackfill: { false })
+  let online = try await open()
+
+  await source.disconnect()
+  if !verified { await vault.server.useCache(true) }
+  await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  let reader = try await open()
+  #expect(reader.body.plainText == "See you there.")
+  #expect(reader.invitation != nil && reader.invitation == online.invitation)
+  #expect(reader.correspondence == online.correspondence)
+  #expect(reader.attachments == online.attachments && reader.attachmentListFailure == nil)
+  guard case .pending = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("No response in the Outbox"); return
+  }
+  #expect(try await vault.reopen().list(profile: "personal").first?.invitation?.choice == .accepted)
+}
+
+// #4936: saving a body must not wait for a second of the connection's two slots.
+@Test(.hangLimit) func twoIMAPMessagesOpenedAtOnceAreBothSaved() async throws {
+  let source = ICloudSource(IMAPFixture(account: UUID().uuidString))
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, inbox) = try await inboxRow(worker)
+  let server = Gate()
+  defer { server.open() }
+  await source.duringRead { try? await server.hold() }
+  async let first = worker.presentation(row, in: inbox) { Letters() }
+  async let second = worker.reader(row, in: inbox)
+  for _ in 0..<2 { await server.entered() }
+  server.open()
+  #expect(try await first.body.plainText == second.plainText)
+  #expect(await source.saved.keys.contains(row.message.id))
+  await worker.close(inbox)
+}
+
+enum IMAPDeparture: CaseIterable { case expunged, archived, renumbered, downloadedThenRenumbered }
+
+// #4936: nothing of a message stays on this device once its folder no longer has it.
+@Test(.hangLimit, arguments: IMAPDeparture.allCases)
+func aSavedIMAPBodyLeavesWithItsMessage(_ departure: IMAPDeparture) async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  await server.allowMoves()
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  if departure == .downloadedThenRenumbered { try await worker.backfillStep() }
+  let (row, inbox) = try await inboxRow(worker)
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(await source.saved.keys.elementsEqual([row.message.id]))
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await source.saved.count == 1)
+  switch departure {
+  case .expunged: await server.expungeSource()
+  case .archived:
+    _ = try await worker.archive(row, in: inbox)
+    try await worker.reconnect()
+  case .renumbered, .downloadedThenRenumbered: await server.reset()
+  }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  await worker.close(inbox)
+  guard departure == .renumbered else { return }
+  // The same UID now names another message, which was never opened.
+  await source.disconnect()
+  let reopened = MailboxWorker(mailbox: source, profile: "personal")
+  let (renumbered, window) = try await inboxRow(reopened)
+  #expect(renumbered.message.id != row.message.id)
+  await #expect(throws: MailboxFailure.unavailable) {
+    try await reopened.presentation(renumbered, in: window) { Letters() }
+  }
+  await reopened.close(window)
+}
+
 // #1279: the response goes out once, from the invited mailbox, or not at all.
 @Test(arguments: [false, true]) @MainActor
 func removingTheMailboxNeverSendsItsResponseAgain(handedOver: Bool) async throws {

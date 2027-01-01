@@ -836,6 +836,16 @@ extension RegistrationStore {
     return ["stored": listed.stored, "excluded": listed.excluded]
   }
 
+  func removeMessageBodies(
+    connection: String, address: String, generation: String, ids: Set<String>
+  ) async throws {
+    try await bodyWork(
+      connection: connection, address: address, generation: generation, verified: true
+    ) {
+      try $0.removeMessageBodies(connection: connection, address: address, subject: $1, ids: ids)
+    }
+  }
+
   func retainMessageBodies(
     connection: String, address: String, generation: String, expectedRevision: Int,
     ids: [String], protectedIds: [String]

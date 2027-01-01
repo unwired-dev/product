@@ -184,11 +184,10 @@ public actor MessageReader {
     else { throw MailboxFailure.invalidated }
     let worker = context.worker
     let next: Binding
-    if let original = context.row.imap {
+    if let source = current.downloads?.store as? any MessageSource {
       let id = try await worker.imapID(row, in: inbox)
-      guard id.folder.utf8.elementsEqual(original.folder.utf8), id.uid == original.uid,
-        id.uidValidity == original.uidValidity,
-        let source = current.downloads?.store as? any MessageSource, source.scope == id.scope
+      guard let original = context.row.imap, id.folder.utf8.elementsEqual(original.folder.utf8),
+        id.uid == original.uid, id.uidValidity == original.uidValidity, source.scope == id.scope
       else { throw MailboxFailure.invalidated }
       next = Binding(
         context: context.at(row, in: inbox), downloads: current.downloads,
@@ -226,13 +225,14 @@ public actor MessageReader {
   static func open(
     _ message: IMAPMessageID, from source: any MessageSource, context: Context? = nil,
     keeping text: ReaderBody? = nil, transfer: @escaping @Sendable () -> any RemoteImages,
+    save: @Sendable (CachedBody) async throws -> Void = { _ in },
     validate: @escaping @Sendable () async throws -> Void
   ) async throws -> MessageReader {
     let mime = try await read(message, from: source)
-    // A file that cannot be decoded leaves the list missing beside the text.
-    let files: [ReceivedAttachment]?
-    do { files = try mime.attachments() } catch is MIMEFailure { files = nil }
-    let body = try await mime.presentation()
+    let (body, copy) = try await mime.shown(
+      as: "\(message.uidValidity).\(message.uid).\(message.folder)")
+    let files = copy.attachments
+    try await save(copy)
     let kept = text.flatMap { $0.stays(insteadOf: body, listed: files != nil) ? $0 : nil }
     let reader = MessageReader(
       body: kept ?? body, sender: mime.sender, attachments: files,
@@ -241,7 +241,7 @@ public actor MessageReader {
         let mime = try await Self.read(message, from: source)
         return try mime.download(descriptor)
       },
-      context: context, calendar: try? mime.calendar(), headers: mime.headers, transfer: transfer,
+      context: context, calendar: copy.calendar, headers: copy.headers, transfer: transfer,
       validate: {
         try await validate()
         try await source.validate()

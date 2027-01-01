@@ -151,6 +151,8 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
+  // IMAP messages that left, whose bodies are still to be removed from this device.
+  private var leftBodies = Set<String>()
   // Searches read the saved bodies in turn, so that no two decrypt the same one.
   nonisolated let textReads = WaitLine()
   // The bodies that are read now, without those that changed or left meanwhile.
@@ -609,6 +611,18 @@ public actor MailboxWorker {
     for changed in bodyObservers.values { changed(ids) }
   }
 
+  /// Before the commit that forgets these messages, so that no interruption leaves a body that
+  /// nothing names. What could not be removed is tried again with the next of these commits.
+  private func removeBodies(of left: Set<String>) async {
+    guard let store = mailbox as? any IMAPBodyCache else { return }
+    leftBodies.formUnion(left)
+    let ids = leftBodies
+    guard !ids.isEmpty, (try? await store.removeBodies(ids)) != nil else { return }
+    leftBodies.subtract(ids)
+    for id in ids { forgetText(of: id) }
+    bodiesGone(ids)
+  }
+
   /// The body was saved again. A read that is still running does not keep its earlier text.
   func forgetText(of id: String) {
     savedTexts.state.withLock { $0.texts[id] = nil }
@@ -960,6 +974,7 @@ public actor MailboxWorker {
         if let settling, let store = mailbox as? any GmailHistoryStore {
           files = try await state.imap?.settleHistory(settling, store: store)
         }
+        if let settling, settling.departed { await removeBodies(of: [settling.item.message.id]) }
         try await commit(
           state, over: base, files: files, rejection: rejection(), absent: settling?.absent == true)
         return result
@@ -991,15 +1006,18 @@ public actor MailboxWorker {
     return (
       base.cacheOnly,
       admission(
-        for: row.searchRevision == nil ? nil : row.message, in: state, revision: base.revision)
+        for: row.searchRevision == nil ? nil : row.message, imap: row.imap, in: state,
+        revision: base.revision)
     )
   }
 
-  private func admission(for match: InboxMessage?, in state: InboxState, revision: MailboxRevision)
-    -> BodyAdmission?
-  {
+  private func admission(
+    for match: InboxMessage?, imap original: IMAPState.Message? = nil, in state: InboxState,
+    revision: MailboxRevision
+  ) -> BodyAdmission? {
     if let match, !state.messages.contains(where: match.identifies),
-      state.views?.contains(where: { $0.messages.contains(where: match.identifies) }) != true
+      state.views?.contains(where: { $0.messages.contains(where: match.identifies) }) != true,
+      original.flatMap({ row in state.imap?.history?.contains { $0.lists(row) } }) != true
     {
       return nil
     }
@@ -1905,7 +1923,8 @@ public actor MailboxWorker {
           }
           return false
         }
-        if let imap, var current = state.imap {
+        if let imap, let earlier = state.imap {
+          var current = earlier
           let folders = current.folders.filter {
             $0.selectable && !failedFolders.contains($0.name)
           }.sorted { $0.priority < $1.priority }
@@ -1958,8 +1977,10 @@ public actor MailboxWorker {
             identificationWait = 1 << identificationFailures
             return true
           }
+          let left = await current.left(since: earlier, store: store)
           try Task.checkCancellation()
           if wanted == nil { paused = false }
+          await removeBodies(of: left)
           try await commit(current.snapshot(), over: base, files: step.files)
           // Only now, so that a conflict above does not lose the answers for the other rows.
           unidentified = skipped
@@ -2903,6 +2924,12 @@ extension MailboxWorker {
           let hidden = next.mailboxes.lastIndex { !kept.contains($0.name) }
           next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)
         }
+        var left = await next.left(since: current, store: mailbox as? any GmailHistoryStore)
+        if let folder, let validity = next.cache(folder)?.uidValidity {
+          left.formUnion(
+            changes.filter { $0.value == .departed }.map { "\(validity).\($0.key).\(folder)" })
+        }
+        await removeBodies(of: left)
         try await commit(next.snapshot(), over: base, files: files)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.
         func readable(_ state: IMAPState) -> Set<Data> {
