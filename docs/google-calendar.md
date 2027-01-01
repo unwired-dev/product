@@ -106,7 +106,8 @@ as the window's Profile.
   view counts the hours that really pass instead.
 - **Incomplete weeks:** the days that an account has not read are shaded and name that
   account, below any event that would cover the name, or over the rest of a long one where
-  events leave it no place, but never over an event's title and time. An account that is
+  events leave it no place, but never over an event's title and time. Where titles fill
+  those days, only the shading, the day headings and any notice tell. An account that is
   loading is named before one that failed, which has a notice. The events of other
   calendars stay visible on them. The line below the calendars that says how old the
   events are leaves out accounts that could not refresh: they have their own, with the

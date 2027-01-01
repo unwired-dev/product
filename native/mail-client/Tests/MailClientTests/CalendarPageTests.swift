@@ -811,19 +811,25 @@ extension CalendarConnection {
     let events = [
       0: [event("Workshop", 0, 8, 12)], 1: [event("Lunch", 1, 12.5, 13)],
       3: [event("Trip", 3, 8, 24)], 5: [event("Meeting", 5, 8.5, 8.75)],
+      6: [event("Call", 6, 8, 10)],
     ]
     let week = CalendarWeek(days, calendar: calendar) { day in
       days.firstIndex(of: day).flatMap { events[$0] } ?? []
     }
-    func free(_ run: ClosedRange<Int>, besideTitles: Bool = false) -> Double? {
+    func free(_ run: ClosedRange<Int>, besideTitles: Bool = false, for hours: Double = 1)
+      -> Double?
+    {
       week.free(
-        on: Array(days[run]), from: 8.25 * 3_600, for: 3_600, besideTitles: besideTitles
+        on: Array(days[run]), from: 8.25 * 3_600, for: hours * 3_600, besideTitles: besideTitles
       ).map { $0 / 3_600 }
     }
     #expect(free(0...0) == 12 && free(0...1) == 13 && free(1...2) == 8.25)
     #expect(free(3...3) == nil && free(3...5) == nil)
     // Over the trip, below its title and the whole short meeting.
     #expect(free(3...5, besideTitles: true) == 8.75)
+    // And over no end of an event, where a selected one has its outline.
+    #expect(free(3...6, besideTitles: true) == 8.75)
+    #expect(free(3...6, besideTitles: true, for: 2) == 10)
   }
 
   @Test func aLoadingAccountIsNamedBeforeOneThatFailed() async throws {
