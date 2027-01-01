@@ -4155,17 +4155,28 @@ func aSavedEventThatALookupMissesIsNotCalledUnsaved() async throws {
   var spoken = [String]()
   let addition = InvitationAddition { spoken.append($0) }
   await addition.begin(reader, in: calendar, for: scene)
-  await device.answer([.absent, .absent, .absent])
+  // Two other windows are about to add it, and one of them failed before.
+  let other = InvitationAddition { spoken.append($0) }
+  await other.begin(reader, in: calendar, for: scene)
+  let failed = InvitationAddition { _ in }
+  await device.setWritable(false)
+  await failed.begin(reader, in: calendar, for: scene)
+  #expect(failed.state == .failed(.noCalendar))
+  await device.setWritable(true)
+  await device.answer(Array(repeating: .absent, count: 20))
   await addition.add(reader, in: calendar, for: scene)
-  #expect(spoken.isEmpty && addition.state == nil)
-  // Another window misses it too, and then its account is turned off.
-  let other = InvitationAddition { _ in }
-  await other.refresh(reader, in: calendar, for: scene)
-  #expect(other.state == nil)
+  #expect(addition.state == nil)
+  await other.add(reader, in: calendar, for: scene)
+  await failed.refresh(reader, in: calendar, for: scene)
+  #expect(other.state == nil && failed.state == nil)
+  // Then its account is turned off.
+  await device.answer([])
   let event = try #require(await device.events.first?.key)
   await device.lose(event)
   await other.begin(reader, in: calendar, for: scene)
-  #expect(other.choice == nil)
+  #expect(other.choice == nil && other.state == nil)
+  #expect(spoken.isEmpty)
+  #expect(await device.events.count == 1)
   await device.find(event)
   await addition.refresh(reader, in: calendar, for: scene)
   #expect(addition.state == .place(try await calendar.place(of: reader)))

@@ -76,7 +76,12 @@ extension EnvironmentValues {
     guard !busy else { return changed = true }
     reads += 1
     let read = reads
-    let place = try? await calendar.place(of: reader)
+    let place: InvitationCalendar.Place?
+    var unverified = false
+    do { place = try await calendar.place(of: reader) } catch {
+      place = nil
+      unverified = error is InvitationCalendar.Unverified
+    }
     // Also for a copy that someone forwarded, whose status says nothing about answers.
     let answered = try? await host.outbox?.answeredNewer(reader)
     guard !Task.isCancelled, read == reads else { return }
@@ -87,9 +92,10 @@ extension EnvironmentValues {
     if place != .nowhere || older { choice = nil }
     if older { return state = .older }
     // What cannot be read says nothing, neither that the meeting is in a calendar nor that it is
-    // in none.
+    // in none. Nor did a failure add nothing once another window saved the event.
     guard let place else {
       if case .place = state { state = nil }
+      if unverified { state = nil }
       return
     }
     if place == .nowhere {
@@ -153,11 +159,8 @@ extension EnvironmentValues {
         return .place(.accessOff)
       } catch DeviceCalendarFailure.calendarUnavailable {
         return .unavailable(calendar: chosen.title)
-      } catch is InvitationCalendar.Unverified {
-        // The card can neither claim the event nor say that nothing was added.
-        self.state = nil
-        self.changed = true
-        return nil
+      } catch let error as InvitationCalendar.Unverified {
+        throw error
       } catch {
         self.refused = chosen
         return .failed(error as? DeviceCalendarFailure == .notSaved ? .unsaved : .unfinished)
@@ -186,7 +189,12 @@ extension EnvironmentValues {
     busy = true
     changed = false
     let ended: State?
-    do { ended = try await action() } catch { ended = .failed(.unfinished) }
+    do { ended = try await action() } catch is InvitationCalendar.Unverified {
+      // The card can neither claim the event nor say that nothing was added.
+      state = nil
+      changed = true
+      ended = nil
+    } catch { ended = .failed(.unfinished) }
     busy = false
     // A read from before the action knows less.
     reads += 1

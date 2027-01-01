@@ -40,6 +40,7 @@ public actor InvitationCalendar {
   }
 
   /// The calendar saved the event, but nothing tells whether it is still there. Its record stays.
+  /// Thrown to every card of the meeting until the event is found.
   public struct Unverified: Error {}
 
   /// The calendars told something else of the earlier events just before another one was saved, such
@@ -294,7 +295,7 @@ public actor InvitationCalendar {
       saved[mailbox]?.revision = try await write(
         records, of: mailbox, at: context, expected: revision)
     }
-    let place = try Self.place(
+    let place = try place(
       of: invitation, named: Self.names(reader, at: context), in: open, among: saved, calendars)
     return (place, saved, calendars, (asked, found))
   }
@@ -317,12 +318,12 @@ public actor InvitationCalendar {
     return record
   }
 
-  private static func place(
+  private func place(
     of invitation: Invitation, named names: [String], in open: String, among saved: Saved,
     _ calendars: [DeviceEvent.ID: DeviceCalendar]
   ) throws -> Place? {
     var other: Place?
-    var unknown = false
+    var unknown: (any Error)?
     for (mailbox, records) in saved.mapValues(\.records) {
       for record in records where record.shares(invitation) && record.gone != true {
         // A series has this meeting, unless the meeting was left out or deleted.
@@ -331,7 +332,9 @@ public actor InvitationCalendar {
         guard whole || record.recurrence == invitation.recurrence else { continue }
         if let meeting, record.missing?.contains(meeting) == true { continue }
         guard let calendar = calendars[record.event] else {
-          unknown = true
+          unknown =
+            unverified.contains(record.event.local)
+            ? Unverified() : unknown ?? DeviceCalendarFailure.unknownPlace
           continue
         }
         if mailbox == open, !Set(record.message).isDisjoint(with: names) {
@@ -341,7 +344,7 @@ public actor InvitationCalendar {
       }
     }
     // Adding the meeting again could make two of it.
-    if other == nil, unknown { throw DeviceCalendarFailure.unknownPlace }
+    if other == nil, let unknown { throw unknown }
     return other
   }
 }
