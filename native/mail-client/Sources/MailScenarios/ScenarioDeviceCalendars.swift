@@ -21,6 +21,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   private var writable = calendars
   public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
   private var count = 0
+  private var keepsSkipped = false
   private var lost: Set<DeviceEvent.ID> = []
   private var lookups: [Lookup] = []
   private var moved: [DeviceEvent.ID: DeviceEvent.ID] = [:]
@@ -82,10 +83,16 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       state = .allowed
       throw DeviceCalendarFailure.notSaved
     }
-    events[id] = (event, calendar)
+    let whole = DeviceEvent(
+      title: event.title, location: event.location, start: event.start, end: event.end,
+      timeZone: event.timeZone, lastStart: event.lastStart)
+    events[id] = (keepsSkipped ? whole : event, calendar)
     changed()
     return (id, record)
   }
+
+  /// A series keeps the meetings that it was to leave out, as when its calendar became read-only.
+  public func keepSkipped() { keepsSkipped = true }
 
   private func requireWritable(_ calendar: DeviceCalendar.ID) throws(DeviceCalendarFailure) {
     guard permission == .on else { throw .accessOff }

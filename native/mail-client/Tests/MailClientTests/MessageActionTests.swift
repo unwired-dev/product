@@ -4357,6 +4357,31 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   #expect(await device.events.values.map(\.calendar).sorted() == ["home", "work"])
 }
 
+@Test(.hangLimit) @MainActor
+func aSeriesThatKeptAMeetingIsNotSaidToLackIt() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3"))
+  let (second, _, _, watching) = try await openInvitation(
+    invitation.replacing("20261103T120000", with: "20261110T120000").replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(second, titled: "Project review", to: "home")
+  let week = try #require(await device.events.keys.first)
+  await device.keepSkipped()
+  _ = try await calendar.add(whole, titled: "Project review", to: "work")
+  let weeks = try #require(await device.events.keys.first { $0 != week })
+  // The account of the series is turned off, and the person deletes the other event.
+  await device.lose(weeks)
+  try await device.remove(week)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(second, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
+}
+
 /// Waits before one of its writes. Before the second one, an addition cannot tell this from the end
 /// of the app.
 private actor EndingInvitationEvents: InvitationEventStore {

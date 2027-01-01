@@ -131,12 +131,13 @@ public actor InvitationCalendar {
     let mailbox = context.scope.connection.id.rawValue
     let own = records[mailbox] ?? (revision: 0, records: [])
     let names = Self.names(reader, at: context)
-    let missing = skipped.isEmpty ? nil : skipped.sorted()
-    @Sendable func record(_ event: DeviceEvent.ID, expected: Int) async throws -> Int {
+    @Sendable func record(
+      _ event: DeviceEvent.ID, without missing: [Double] = [], expected: Int
+    ) async throws -> Int {
       let record = InvitationEvent(
         uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
         recurrence: invitation.recurrence, message: names, event: event,
-        missing: missing)
+        missing: missing.isEmpty ? nil : missing)
       return try await write(own.records + [record], of: mailbox, at: context, expected: expected)
     }
     // No calendar has the event, so its record must not say later that one may have it.
@@ -172,8 +173,12 @@ public actor InvitationCalendar {
       if let place = try await held(invitation, in: reader, at: context).place { return place }
       throw DeviceCalendarFailure.notSaved
     }
+    // Only what the calendar did leave out. It can have kept a meeting that it was told to remove.
+    var missing: [Double] = []
+    for start in skipped.sorted()
+    where (try? await device.find(event, meeting: start))?.has == false { missing.append(start) }
     do {
-      _ = try await record(event, expected: revision)
+      _ = try await record(event, without: missing, expected: revision)
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
       if (try? await device.remove(event)) != nil {
