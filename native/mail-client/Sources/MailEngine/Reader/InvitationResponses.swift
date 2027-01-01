@@ -89,11 +89,12 @@ extension MailboxStore {
     return (base, records)
   }
 
-  // A stale answer cannot replace a newer choice. Unrelated mailbox commits can be retried.
+  // A stale answer cannot replace a newer choice. Unrelated mailbox commits can be retried. The
+  // answers in `others` stay beside this one.
   @discardableResult
   func saveResponse(
     _ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord,
-    expected: Int? = nil
+    beside others: [InvitationRecord] = [], expected: Int? = nil
   ) async throws -> (base: Int, saved: Int) {
     for attempt in 0...2 {
       let (base, records) = try await invitationHistory()
@@ -104,7 +105,7 @@ extension MailboxStore {
         var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
       else { throw MailboxFailure.unavailable }
       let series = records.filter { $0.sameMeeting(as: revision) }
-      let current = series.first { $0.sequence == revision.sequence }
+      let current = series.first { $0.sequence == revision.sequence && !others.contains($0) }
       guard current == previous,
         next?.kind != "unknown" || !series.contains(where: { $0.sequence > revision.sequence })
       else { throw DraftFailure.stale }
@@ -176,9 +177,8 @@ extension OutboxProcessor {
     _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
   ) async throws -> InvitationStatus {
     guard event.invites(sender.address) else { return .unavailable }
-    let (_, records) = try await context.worker.mailbox.invitationHistory()
     let message = context.row.message.id
-    let latest = records.filter { $0.matches(event, in: message) }.max { $0.sequence < $1.sequence }
+    let latest = try await latestAnswer(to: event, in: context)
     if let latest, latest.sequence > event.sequence { return .older(latest) }
     if sender.provider == .imap {
       let entries = try await list(profile: context.profile).filter {
@@ -210,6 +210,51 @@ extension OutboxProcessor {
       return .updated(latest)
     }
     return .unanswered
+  }
+
+  /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID.
+  private func latestAnswer(
+    to event: Invitation, in context: MessageReader.Context
+  ) async throws -> InvitationRecord? {
+    let message = context.row.message.id, mailbox = context.worker.mailbox
+    var left = try await mailbox.invitationHistory().1.filter { $0.matches(event, in: message) }
+    while let latest = left.max(by: { $0.sequence < $1.sequence }) {
+      if context.row.imap == nil || latest.message == message {
+        return latest
+      }
+      if try await isAnswer(latest, to: event.organizer, in: mailbox) { return latest }
+      left.removeAll { $0 == latest }
+    }
+    return nil
+  }
+
+  /// Whether a saved answer went to this organizer. The record names none, but the message it
+  /// answered does. One that left the mailbox cannot show another organizer, so its answer counts.
+  /// Throws when the message cannot be read now.
+  func isAnswer(
+    _ record: InvitationRecord, to organizer: String, in mailbox: any MailboxStore
+  ) async throws -> Bool {
+    guard let message = record.message else { return true }
+    let connection = mailbox.scope.connection
+    let key = [connection.id.rawValue, connection.epoch ?? "legacy", message]
+    if live.organizers[key] == nil {
+      var calendar = try await CachedBody.read(mailbox, id: message, readOnly: true)?.calendar
+      if calendar == nil, let store = mailbox as? any IMAPBodyStore,
+        let id = IMAPMessageID(message, scope: mailbox.scope)
+      {
+        let source = try await store.source()
+        do {
+          calendar = try await BodyReads.shared.load(mailbox.scope) {
+            try await MessageReader.read(id, from: source).calendar()
+          }
+        } catch is MIMEFailure {} catch MailboxFailure.invalidated {
+          try await source.validate()
+        }
+      }
+      live.organizers[key] = .some(calendar.flatMap { try? Invitation($0) }?.organizer)
+    }
+    guard case .some(.some(let answered)) = live.organizers[key] else { return true }
+    return answered.lowercased() == organizer.lowercased()
   }
 
   // The record names no organizer, but the message it answered does while this device keeps its
@@ -267,11 +312,9 @@ extension OutboxProcessor {
     case .unavailable, .receiveOnly, .older, .unknownElsewhere: return status
     case .pending(let entry) where entry.state != .failed: return status
     case .pending(let failed):
-      let (_, history) = try await context.worker.mailbox.invitationHistory()
-      if let confirmed = history.first(where: {
-        $0.matches(event, in: context.row.message.id) && $0.sequence == event.sequence
-          && $0.sent && $0.choice == choice
-      }), await answers(confirmed, event, in: context) {
+      if let confirmed = try await latestAnswer(to: event, in: context),
+        confirmed.sequence == event.sequence, confirmed.sent, confirmed.choice == choice
+      {
         try await reader.requireCurrent()
         _ = try await repository.update { document in
           guard try self.sender(for: context).epoch == failed.epoch else {

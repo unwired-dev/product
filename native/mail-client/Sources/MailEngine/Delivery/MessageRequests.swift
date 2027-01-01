@@ -431,18 +431,25 @@ extension OutboxProcessor {
       }
       let store = try smtp.imap(sender)
       let (_, history) = try await store.invitationHistory()
-      let previous = history.first {
-        $0.sequence == answer.sequence && $0.sameMeeting(as: answer)
+      let organizer = entry.draft.to.first?.address ?? ""
+      var previous: InvitationRecord?, others = [InvitationRecord]()
+      for record in history
+      where record.sequence == answer.sequence && record.sameMeeting(as: answer) {
+        var same = record.message == answer.message
+        if !same, previous == nil {
+          same = (try? await isAnswer(record, to: organizer, in: store)) == true
+        }
+        // An answer to another organizer stays, as does one that cannot be told apart now.
+        if same, previous == nil { previous = record } else { others.append(record) }
       }
-      // The record of another message may be about another organizer's meeting with the same UID.
       if previous?.choice != answer.choice || previous?.sent != true
         || previous?.message != answer.message
       {
         let accepted = try await repository.read().document.accepted[entry.id.rawValue]
-        let save = { @Sendable in
+        let save = { @Sendable [previous, others] in
           _ = try await store.saveResponse(
             answer.confirmed(accepted ?? at, accepted: accepted != nil), replacing: previous,
-            revision: answer)
+            revision: answer, beside: others)
         }
         if let worker = activeMailbox(store.scope) {
           try await worker.publishing(save)

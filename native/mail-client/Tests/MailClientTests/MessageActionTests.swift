@@ -2729,8 +2729,12 @@ func anotherOrganizersMeetingLeavesAResponseInTheOutbox(newerAfterRefusal: Bool)
 }
 
 // A saved record names no organizer, so only the message that it answered proves whose it is.
-@Test(.hangLimit, arguments: [false, true]) @MainActor
-func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(own: Bool) async throws {
+enum AnsweredMessage: CaseIterable { case own, copy, otherOrganizer }
+
+@Test(.hangLimit, arguments: AnsweredMessage.allCases) @MainActor
+func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(_ answered: AnsweredMessage)
+  async throws
+{
   let vault = DeliveryFixture()
   vault.provider = .imap
   let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
@@ -2746,26 +2750,34 @@ func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(own: Bool) async
   let refused = try #require(try await vault.run())
   #expect(refused.state == .failed)
   let event = try #require(reader.invitation)
-  let sent = event.answer(.accepted, in: own ? row.message.id : "another message")
+  let sent = event.answer(.accepted, in: answered == .own ? row.message.id : "another message")
     .confirmed(1_000, accepted: true)
   _ = try await vault.server.saveResponse(sent, replacing: nil, revision: sent)
   // The other message has the same UID from another organizer.
-  if !own { await vault.server.reviseInvitation(organizer: "sam@example.org") }
+  if answered == .otherOrganizer {
+    await vault.server.reviseInvitation(organizer: "sam@example.org")
+  }
   let status = try await outbox.respond(.accepted, to: reader)
   let held = try await outbox.list(profile: "personal")
-  if own {
+  if answered != .otherOrganizer {
     #expect(status == .sent(sent) && held.isEmpty)
   } else {
     #expect(held.map(\.state) == [.waiting] && status == held.first.map { .pending($0) })
-    // Its own record replaces the other one, so a refused change does not send it a third time.
+    // After Undo, the card does not show the answer to the other organizer as this one's.
+    try await outbox.undoRequest(try #require(held.first), profile: "personal")
+    #expect(try await outbox.invitationStatus(reader) == .unanswered)
+    _ = try await outbox.respond(.accepted, to: reader)
+    // Both answers are kept, so a refused change sends neither organizer theirs again.
     vault.answer = .response(.init(status: 200, body: ""))
     vault.time += 10_000
     let accepted = vault.time
     #expect(try await vault.run()?.state == .filing)
     vault.time += 3_600_000
     #expect(try await vault.run() == nil)
-    let record = try #require(try await vault.server.invitationHistory().1.first)
+    let records = try await vault.server.invitationHistory().1
+    let record = try #require(records.first)
     #expect(record.message == row.message.id && record.acceptedAt == accepted + 0.5)
+    #expect(records == [record, sent])
     _ = try await outbox.respond(.declined, to: reader)
     vault.answer = .response(.init(status: 400, body: ""))
     vault.time += 10_000
@@ -2774,6 +2786,30 @@ func aRefusedResponseIsSentAgainUnlessItsOwnRecordSaysItWasSent(own: Bool) async
     #expect(try await outbox.list(profile: "personal").isEmpty)
   }
   await worker.close(inbox)
+}
+
+// IMAP keeps no message bodies, so the message that an answer names is read from the server.
+@Test(.hangLimit, arguments: [nil, MailboxFailure.unavailable, .invalidated]) @MainActor
+func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?) async throws {
+  let mime = "From: pat@example.org\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n"
+  let source = ICloudSource(
+    IMAPFixture(), bytes: Data((mime + invitation.replacing("\n", with: "\r\n")).utf8),
+    firstFailure: failure)
+  let outbox = DeliveryFixture().reopen()
+  let answer = try Invitation(invitation).answer(.accepted, in: "7.3.INBOX.Old")
+  if failure == .unavailable {
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await outbox.isAnswer(answer, to: "pat@example.org", in: source)
+    }
+  }
+  #expect(try await outbox.isAnswer(answer, to: "Pat@example.org", in: source))
+  // A message that is gone shows no other organizer.
+  #expect(
+    try await outbox.isAnswer(answer, to: "sam@example.org", in: source)
+      == (failure == .invalidated))
+  let reads = await source.reads
+  #expect(reads.count == (failure == .unavailable ? 2 : 1))
+  #expect(reads.first?.folder == "INBOX.Old" && reads.first?.uid == 3)
 }
 
 // Each window lists the Outbox again only when it hears of a write.
