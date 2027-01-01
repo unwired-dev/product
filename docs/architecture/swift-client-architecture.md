@@ -757,8 +757,9 @@ bodies, newest first and beside the window's updates, so that a server's answer 
 them. The lists that follow use the same history and the same list of saved bodies again
 (`SavedScan`), until the mailbox commits a change or its bodies are checked again. When the saved
 bodies cannot be listed, the search reads the body of every message instead, and trusts no text that
-it read before that change or check. A match that is already listed for its text stays: when that
-text is forgotten, as after another save of the body, the list reads it again first. An answer that
+it read before that change or check. Another window that is reading bodies then reads them again. A
+match that is already listed for its text stays: when that text is forgotten, as after another save
+of the body, the list reads it again first. An answer that
 comes before the first list waits for it. `list` reads the bodies of the server's matches too, but
 while the search still reads the saved ones it leaves out those that are not known yet, and lists
 the answer again once they are. A body that could not be read is tried again by the next search, or

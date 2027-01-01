@@ -2604,7 +2604,7 @@ extension MailboxWorker {
     // What is known stays, because other windows can show it or still be reading it.
     if saved != nil || readingBodies {
       let saved = saved ?? Set(ids)
-      if readingBodies { try await readTexts(ids.filter(saved.contains)) }
+      if readingBodies { try await readAllTexts(ids.filter(saved.contains)) }
       for id in ids { bodies[id] = hasBody(id, in: saved) }
     }
     return (

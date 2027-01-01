@@ -1681,6 +1681,35 @@ private final class TypingPause: Sendable {
     #expect(await gmail.bodyBatches == [["2"], ["1"]])
   }
 
+  // Two windows can search one mailbox. The one without the list of the saved bodies trusts no text
+  // that the other reads, which then reads it again, for saved mail and for a server's match.
+  @Test(arguments: [false, true])
+  func aFailedBodyListInAnotherWindowHidesNoMatch(server: Bool) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    let found = try await worker.find("timetable", in: inbox)
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
+    let reading = Task {
+      if server { return try await worker.list(found, in: inbox).bodies }
+      let rows = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: []
+      ).rows
+      return Dictionary(uniqueKeysWithValues: rows.map { ($0.id.message, $0.savedBody == true) })
+    }
+    await batch.entered()
+    await gmail.failBodyLists(2)
+    _ = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("from:nobody timetable"), pins: [])
+    batch.open()
+    #expect(try await reading.value == ["1": true])
+  }
+
   @Test func aSearchForgetsABodyThatTheCacheNoLongerHolds() async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     let worker = await gmail.worker()

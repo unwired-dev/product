@@ -388,19 +388,17 @@ extension MailboxWorker {
         others.removeAll { !bodyIDs.contains($0.message.id) }
         // The bodies of what matches already come last, to learn whether they can be opened.
         let listed = matched.filter { bodyIDs.contains($0.message.id) }
-        let forgotten = textsForgotten
+        // What was listed for its text is read again when that text is forgotten, as after another
+        // save. A list without it would close its reader.
+        let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
+        var needed = others.map(\.message.id).filter(before.contains)
         // Without the list of them there can be many, which an open search reads beside its updates.
         if bodies == .all && (!coverage.bodyFailure || previous == nil) {
-          read = true
-          try await readTexts((others + listed).map(\.message.id))
+          needed = (others + listed).map(\.message.id)
         }
-        // What was listed for its text is read again when that text is forgotten, as after another
-        // save. A list without it would close its reader. Another search can forget it meanwhile.
-        let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
-        let shown = others.map(\.message.id).filter(before.contains)
-        while forgotten == textsForgotten, shown.contains(where: { savedText($0) == nil }) {
+        if needed.contains(where: { savedText($0) == nil }) {
           read = true
-          try await readTexts(shown)
+          try await readAllTexts(needed)
         }
         var unread = [InboxMessage]()
         for row in others {
@@ -504,6 +502,15 @@ extension MailboxWorker {
         matched = false
         next = 2 * (start + 50)
       }
+    }
+  }
+
+  /// Reads these bodies until each is known. Another search can forget some of them meanwhile, and
+  /// another save can replace them. Only a lock ends it early.
+  func readAllTexts(_ ids: [String]) async throws {
+    let forgotten = textsForgotten
+    while forgotten == textsForgotten, ids.contains(where: { savedText($0) == nil }) {
+      try await readTexts(ids)
     }
   }
 
