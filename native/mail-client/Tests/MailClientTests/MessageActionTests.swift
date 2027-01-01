@@ -77,6 +77,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func offline() { cacheOnly = true }
   private var writes = Int.max
   func allowWrites(_ count: Int) { writes = count }
+  private var lostReply: Int?
+  /// The write after `count` others is saved, but its acknowledgement is lost.
+  func loseReply(after count: Int) { lostReply = count }
   func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     Issue.record("Printing loaded a remote resource")
     return nil
@@ -144,6 +147,10 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     if lags { (lags, older) = (false, try current()) }
     text = document
     revision += 1
+    if let left = lostReply {
+      lostReply = left == 0 ? nil : left - 1
+      if left == 0 { throw .unavailable }
+    }
     return try current().revision
   }
   private var cached: String?
@@ -3163,11 +3170,15 @@ func aChoiceDuringAnotherWindowsFollowsIt(firstFails: Bool) async throws {
 }
 
 // Gmail and Outlook get an answer at once, so the later of two choices could follow it.
-@Test(.hangLimit, arguments: [false, true]) @MainActor
-func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(firstFails: Bool) async throws {
+@Test(.hangLimit, arguments: [(false, false), (false, true), (true, false)]) @MainActor
+func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(
+  firstFails: Bool, receiptUnseen: Bool
+) async throws {
   let vault = DeliveryFixture()
   let outbox = vault.reopen()
-  let reader = try await Letters(calendar: invitation).open()
+  let letters = Letters(calendar: invitation)
+  let reader = try await letters.open()
+  if receiptUnseen { await letters.loseReply(after: 1) }
   vault.onRequest = {
     let refused = firstFails && vault.submissions.count == 1
     vault.answer = .response(.init(status: refused ? 400 : 200, body: #"{"id":"sent"}"#))
@@ -3187,7 +3198,8 @@ func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(firstFails: Bool) async throws 
   let choices = answers.map { status -> InvitationChoice? in
     if case .sent(let answer) = status { answer.choice } else { nil }
   }
-  #expect(choices == (firstFails ? [nil, .declined] : [.accepted, .accepted]))
+  #expect(
+    choices == (firstFails ? [nil, .declined] : [receiptUnseen ? nil : .accepted, .accepted]))
 }
 
 // The connection can drop between opening the invitation and choosing, or before a relaunch.

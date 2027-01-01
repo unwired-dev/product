@@ -425,9 +425,10 @@ extension OutboxProcessor {
     }
     switch DeliveryAnswer(result, provider: mailbox.provider) {
     case .sent:
+      // Counted also when the receipt is saved but its acknowledgement is lost.
+      defer { live.responses[key, default: 0] += 1 }
       let receipt = answer.confirmed(now().rounded(.down))
       try await reader.saveResponse(receipt, replacing: answer, revision: answer)
-      live.responses[key, default: 0] += 1
       return .sent(receipt)
     case .unknown: return .unknown(answer)
     case .queued(let reason), .failed(let reason):
