@@ -109,7 +109,8 @@ public protocol CachedBodyStore: MailboxStore {
   /// Which of these messages have a saved body. It asks Unwired's server about this device once.
   func savedBodies(_ ids: [String]) async throws -> Set<String>
   /// The saved bodies in the order of `ids`, for a search that `savedBodies` began. It neither asks
-  /// about this device again nor changes which bodies eviction keeps.
+  /// about this device again nor changes which bodies eviction keeps. Ask for few at a time: a lock
+  /// cannot drop them before they are returned, and other operations wait.
   func bodies(_ ids: [String]) async throws -> [String?]
 }
 

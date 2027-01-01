@@ -1149,9 +1149,10 @@ extension PrivateInboxTests {
     try await store.connectIdentity(.establish)
   }
 
-  // A new search lists the saved mail while an earlier one waits for the server or reads bodies.
+  // A new search lists the saved mail while an earlier one waits for the server, which reading
+  // bodies does not ask again.
   @Test(.timeLimit(.minutes(1)))
-  @MainActor func theSavedMailWaitsForNoDeviceCheckAndFewBodies() async throws {
+  @MainActor func theSavedMailWaitsForNoDeviceCheck() async throws {
     let device = try await RemovedDevice()
     defer { device.clear() }
     var order = [String]()
@@ -1162,18 +1163,8 @@ extension PrivateInboxTests {
     }
     _ = try await device.handle.savedBodies(["1"])
     order.append("check")
-    let bodies = Task {
-      let read = try await device.handle.bodies((1...50).map(String.init))
-      #expect(read.count == 50)
-      order.append("bodies")
-    }
-    let list = Task {
-      _ = try await device.handle.exportSnapshot()
-      order.append("list")
-    }
-    try await bodies.value
-    try await list.value
-    #expect(order == ["list", "check", "list", "bodies"])
+    #expect(try await device.handle.bodies(["1", "2"]) == [nil, nil])
+    #expect(order == ["list", "check"])
   }
 
   // A Trusted Device's kind and last activity open only under the identifier of the device they

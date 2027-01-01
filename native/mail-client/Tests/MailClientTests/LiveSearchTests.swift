@@ -1513,20 +1513,21 @@ private final class TypingPause: Sendable {
     await gmail.find(["1", "2"])
     try await search("timetable 60", finds: 1)
     #expect(model.snapshot?.online.map(\.savedBody) == [true, true])
-    #expect(await gmail.bodyBatches.map(\.count) == [50, 10])
+    let fives = Array(repeating: 5, count: 12)
+    #expect(await gmail.bodyBatches.map(\.count) == fives)
     await gmail.find([])
     // A new body is read alone.
     await gmail.deliver("61", from: "a@example.org", subject: "New")
     try await worker.refresh()
     await gmail.saveBody("61", text: "The timetable 61")
     try await search("timetable", finds: 61)
-    #expect(await gmail.bodyBatches.map(\.count) == [50, 10, 1])
+    #expect(await gmail.bodyBatches.map(\.count) == fives + [1])
     await gmail.lock(true)
     _ = await worker.savedInbox()
     #expect(worker.texts.isEmpty)
     await gmail.lock(false)
     try await search("the timetable", finds: 61)
-    #expect(await gmail.bodyBatches.map(\.count) == [50, 10, 1, 50, 11])
+    #expect(await gmail.bodyBatches.map(\.count) == fives + [1] + fives + [1])
   }
 
   // Every change of the mailbox would read it again.
@@ -1691,7 +1692,8 @@ private final class TypingPause: Sendable {
   }
 
   // A list without it would close its reader.
-  @Test func aMatchStaysListedWhenTheSavedBodiesCannotBeListed() async throws {
+  @Test(arguments: [false, true], [0, 2])
+  func aMatchStaysListedWhileItsBodyIsReadAgain(resaved: Bool, failures: Int) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
@@ -1711,14 +1713,39 @@ private final class TypingPause: Sendable {
         && shown.last?.coverage.first?.server == .complete
     }
     let before = shown.count
-    await gmail.failBodyLists(2)
-    await window.recheckBodies(in: worker.scope)
+    await gmail.failBodyLists(failures)
+    if resaved {
+      await worker.bodiesChanged(replacing: "1")
+    } else {
+      await window.recheckBodies(in: worker.scope)
+    }
     try await waitUntil {
       shown.count > before && shown.last?.coverage.first?.searchPending == false
     }
     #expect(shown[before...].allSatisfy { $0.rows.map(\.id.message) == ["1"] })
-    #expect(shown.last?.coverage.first?.bodyFailure == true)
+    #expect(
+      shown[before...].contains { $0.coverage.first?.bodyFailure == true } == (failures > 0))
     await window.close()
+  }
+
+  // So does one whose body is saved again before the search has read all bodies.
+  @Test func aSearchThatStillReadsBodiesKeepsAListedMatch() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable is attached") }
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.readTexts(["1"])
+    func list(after previous: MailboxProjection?) async throws -> MailboxProjection {
+      try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous,
+        bodies: .known)
+    }
+    let first = try await list(after: nil)
+    #expect(first.rows.map(\.id.message) == ["1"] && first.unreadBodies == ["2"])
+    await worker.bodiesChanged(replacing: "1")
+    let next = try await list(after: first)
+    #expect(next.rows.map(\.id.message) == ["1"] && next.unreadBodies == ["2"])
   }
 
   // Bodies read ahead are announced together at the end, and a failed save is not announced, but
@@ -2095,10 +2122,10 @@ private final class TypingPause: Sendable {
     found.append(try await worker.find("timetable", after: found, in: inbox))
     let all = found
     #expect(try await worker.list(all, in: inbox).bodies.count == 90)
-    #expect(await gmail.bodyBatches.map(\.count) == [50, 40])
+    #expect(await gmail.bodyBatches.map(\.count) == Array(repeating: 5, count: 18))
     // A commit lists them again, without another read.
     #expect(try await worker.list(all, in: inbox).bodies.count == 90)
-    #expect(await gmail.bodyBatches.count == 2)
+    #expect(await gmail.bodyBatches.count == 18)
     worker.forgetTexts()
     let first = Gate()
     defer { first.open() }
@@ -2108,7 +2135,7 @@ private final class TypingPause: Sendable {
     listing.cancel()
     first.open()
     await #expect(throws: (any Error).self) { try await listing.value }
-    #expect(await gmail.bodyBatches.count == 3)
+    #expect(await gmail.bodyBatches.count == 19)
   }
 
   // Typing another letter stops a search between two bodies.
@@ -2179,7 +2206,7 @@ private final class TypingPause: Sendable {
     let found = try await worker.saved(
       .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
     #expect(found.rows.count == 120)
-    #expect(await gmail.bodyBatches.map(\.count) == [50, 50, 20])
+    #expect(await gmail.bodyBatches.map(\.count) == Array(repeating: 5, count: 24))
     #expect(await gmail.deviceChecks - checks - listing <= listing + 2)
   }
 

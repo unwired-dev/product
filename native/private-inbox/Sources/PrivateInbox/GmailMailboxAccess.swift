@@ -516,14 +516,9 @@ extension GmailMailboxAccess {
   }
 
   /// Saved bodies, in `ids` order. Another operation, such as the list of a new search, waits for
-  /// five of them at most.
+  /// all of them.
   public func bodies(_ ids: [String]) async throws -> [String?] {
-    var bodies = [String?]()
-    while bodies.count < ids.count {
-      let next = Array(ids.dropFirst(bodies.count).prefix(5))
-      bodies += try await perform(preflight: false) { try await readBodies(next) }
-    }
-    return bodies
+    try await perform(preflight: false) { try await readBodies(ids) }
   }
 
   public func body(id: String, readOnly: Bool = false) async throws -> String? {

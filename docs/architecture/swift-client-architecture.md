@@ -721,10 +721,11 @@ checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches
 readable text from both alternatives in memory. It asks Unwired's server about this device once to
 list the saved bodies, then `readTexts` reads those of the messages that do not match by sender,
-address or subject, 50 at a time and without asking again. Another operation on the mailbox, such as
-the first list of a new search, waits for five of them at most. The bodies of those that do match
-come last, because an entry can also say that the message has no saved body. Never read one body per
-message there: each separate read asks the server
+address or subject, without asking again. It reads five at a time and keeps only their searchable
+text before it reads the next, so that a lock can drop what it has, and another operation on the
+mailbox, such as the first list of a new search, waits for five at most. The bodies of those that do
+match come last, because an entry can also say that the message has no saved body. Never read one
+body per message there: each separate read asks the server
 ([#4927](https://github.com/unwired-dev/product/issues/4927)).
 The worker keeps the readable text in memory for the next search until the mailbox locks, the iPhone
 or iPad locks, this device is removed or its runtime retires, as when the person signs out or
@@ -756,38 +757,40 @@ bodies, newest first and beside the window's updates, so that a server's answer 
 them. The lists that follow use the same history and the same list of saved bodies again
 (`SavedScan`), until the mailbox commits a change or its bodies are checked again. When the saved
 bodies cannot be listed, the search reads the body of every message instead, and trusts no text that
-it read before that change or check. An answer that comes before the first list waits for it. `list`
-reads the bodies of the server's matches too, but while the search still reads the saved ones it
-leaves out those that are not known yet, and lists the answer again once they are. A body that could
-not be read is tried again by the next search, or once it is saved again. Two searches of one
-mailbox read bodies in turn, so that neither decrypts what the other has read. A mailbox that locks
-while its bodies are read withdraws, and is searched again once it can be read. What the bodies add
-waits until every mailbox has read its history, and moves no listed match: it joins below the other
-saved ones, in place of the same match from a server, or, once servers' matches show, below them
-under **Saved on this device** (`Row.belowServers`). Once every mailbox is read, a server match
-whose body gets saved, as when it is opened, joins the saved matches. Until all is read
-`Coverage.searchPending` keeps the search reading as Searching. Before the first matches,
-`InboxModel.displayed` stands in for the list, which then already reads as Searching.
-`MailboxProjection.online` holds the server's matches that saved mail does not list and the saved
-ones listed among them, and each connection's `server` coverage says whether its answer is still to
-come, complete, limited or failed. The answers stay in memory, follow each mailbox commit and leave
-with a query change, a closed search or a mailbox that locks. A reply to an earlier request is
-discarded. Such a match opens in the reader, but offers actions and automatic reading only through a
-saved copy. Show **No Results** only when `SearchStatus.noResults` is true: nothing saved matches,
-no history or saved body is still to be read, every server has answered that nothing does, and every
-mailbox has listed its mail once (`Coverage.listed`). Until that first listing arrives the search
-reads as Searching, and when it fails the mailbox offers Try Again, also while other servers have
-still to answer. `searchAgain` asks the servers that failed, and each one that ended its answer
-early without a next page while none of that mailbox's mail is shown. `searchMore`, behind **More
-from Mail Servers**, asks each server with another page for it, one request at a time per mailbox.
-The new matches join that server's answer, and a failed page keeps the answer and its place, so
-`searchMore` asks for that page again while `searchAgain` starts from the first page. A server that
-is asked again for another reason sends as many pages as it had, and one of them that fails leaves
-those before it ([#4574](https://github.com/unwired-dev/product/issues/4574)). `observe` asks a
-server again when its answer can have missed a change: the mailbox replaced its expired history,
-folded its saved changes, or changed before its first page of history downloaded. The search reads
-as Searching until that server answers. An IMAP match that another client removes leaves once the
-folder's cached window shows it gone, or with the next search. Pins never ask a server.
+it read before that change or check. A match that is already listed for its text stays: when that
+text is forgotten, as after another save of the body, the list reads it again first. An answer that
+comes before the first list waits for it. `list` reads the bodies of the server's matches too, but
+while the search still reads the saved ones it leaves out those that are not known yet, and lists
+the answer again once they are. A body that could not be read is tried again by the next search, or
+once it is saved again. Two searches of one mailbox read bodies in turn, so that neither decrypts
+what the other has read. A mailbox that locks while its bodies are read withdraws, and is searched
+again once it can be read. What the bodies add waits until every mailbox has read its history, and
+moves no listed match: it joins below the other saved ones, in place of the same match from a
+server, or, once servers' matches show, below them under **Saved on this device**
+(`Row.belowServers`). Once every mailbox is read, a server match whose body gets saved, as when it
+is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search
+reading as Searching. Before the first matches, `InboxModel.displayed` stands in for the list, which
+then already reads as Searching. `MailboxProjection.online` holds the server's matches that saved
+mail does not list and the saved ones listed among them, and each connection's `server` coverage
+says whether its answer is still to come, complete, limited or failed. The answers stay in memory,
+follow each mailbox commit and leave with a query change, a closed search or a mailbox that locks. A
+reply to an earlier request is discarded. Such a match opens in the reader, but offers actions and
+automatic reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults`
+is true: nothing saved matches, no history or saved body is still to be read, every server has
+answered that nothing does, and every mailbox has listed its mail once (`Coverage.listed`). Until
+that first listing arrives the search reads as Searching, and when it fails the mailbox offers Try
+Again, also while other servers have still to answer. `searchAgain` asks the servers that failed,
+and each one that ended its answer early without a next page while none of that mailbox's mail is
+shown. `searchMore`, behind **More from Mail Servers**, asks each server with another page for it,
+one request at a time per mailbox. The new matches join that server's answer, and a failed page
+keeps the answer and its place, so `searchMore` asks for that page again while `searchAgain` starts
+from the first page. A server that is asked again for another reason sends as many pages as it had,
+and one of them that fails leaves those before it
+([#4574](https://github.com/unwired-dev/product/issues/4574)). `observe` asks a server again when
+its answer can have missed a change: the mailbox replaced its expired history, folded its saved
+changes, or changed before its first page of history downloaded. The search reads as Searching until
+that server answers. An IMAP match that another client removes leaves once the folder's cached
+window shows it gone, or with the next search. Pins never ask a server.
 
 The server's answer decides which online matches are listed. For a Gmail search that requires
 `is:unread`, a match read since then leaves the list, except while it is open. If Gmail has to be

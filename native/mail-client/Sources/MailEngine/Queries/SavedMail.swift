@@ -378,13 +378,7 @@ extension MailboxWorker {
             if previous?.unreadBodies == nil || !unchanged
               || previous?.coverage.first?.revision != coverage.revision
             {
-              // What is listed for its text is read again first. A list without it would close its
-              // reader.
-              let listed = others.map(\.message.id).filter {
-                if case .read(let text, _) = texts[$0] { query.matches(text: text) } else { false }
-              }
               keepTexts(of: [], among: Array(asked))
-              try await readTexts(listed)
             }
           }
         }
@@ -392,6 +386,14 @@ extension MailboxWorker {
         let bodyIDs = (saved ?? Set(ids)).intersection(ids)
         saved = bodyIDs
         others.removeAll { !bodyIDs.contains($0.message.id) }
+        // What was listed for its text is read again first when that text is forgotten, as after
+        // another save. A list without it would close its reader.
+        let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
+        let again = others.map(\.message.id).filter { before.contains($0) && texts[$0] == nil }
+        if !again.isEmpty {
+          read = true
+          try await readTexts(again)
+        }
         // The bodies of what matches already come last, to learn whether they can be opened.
         let listed = matched.filter { bodyIDs.contains($0.message.id) }
         // Without the list of them there can be many, which an open search reads beside its updates.
@@ -444,6 +446,7 @@ extension MailboxWorker {
     /// the downloaded history, except for Microsoft's Pins.
     case none
     /// Searches the history too, and the bodies already read, and says which are still to be read.
+    /// Of these it reads only what the previous list showed.
     case known
     /// Reads every saved body first.
     case all
@@ -517,15 +520,22 @@ extension MailboxWorker {
       readingTexts = []
       hold([:], unlessForgottenSince: textsForgotten)
     }
-    let whole = try await holdBodies(batch, since: forgotten)
-    // Each text is kept at once, where a lock can drop it while the next one is read.
-    for id in batch {
-      // One unreadable body does not hide the others.
-      let body: CachedBody?? = if whole { takeBody(id) } else { try await readBodies([id])?.first }
-      try Task.checkCancellation()
-      let text: BodyText = if let body { try await text(of: body) } else { .unreadable }
-      let current = readingTexts.contains(id) && (saves == bodySaves || text.isFinal)
-      guard keep(current ? [id: text] : [:], unlessForgottenSince: forgotten) else { return false }
+    // Another operation on the mailbox, such as the list of a new search, waits for five at most.
+    for start in stride(from: 0, to: batch.count, by: 5) {
+      let group = Array(batch[start..<min(start + 5, batch.count)])
+      let whole = try await holdBodies(group, since: forgotten)
+      // Each text is kept at once, where a lock can drop it while the next one is read.
+      for id in group {
+        // One unreadable body does not hide the others.
+        let body: CachedBody?? =
+          if whole { takeBody(id) } else { try await readBodies([id])?.first }
+        try Task.checkCancellation()
+        let text: BodyText = if let body { try await text(of: body) } else { .unreadable }
+        let current = readingTexts.contains(id) && (saves == bodySaves || text.isFinal)
+        guard keep(current ? [id: text] : [:], unlessForgottenSince: forgotten) else {
+          return false
+        }
+      }
     }
     return true
   }
