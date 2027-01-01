@@ -119,9 +119,10 @@ final class PilotSignInTests: XCTestCase {
     XCTAssertTrue(empty.waitForNonExistence(timeout: 10), "Review Work leaves Settings")
     // Its rows read their subject, recipients and status.
     let kept = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Photos from Lisbon. ")
+      NSPredicate(format: "label BEGINSWITH %@", "Re: Invoice 2026-114. ")
     ).firstMatch
-    XCTAssertTrue(kept.waitForExistence(timeout: 10), "Review Work opens the Outbox")
+    XCTAssertTrue(
+      kept.waitForExistence(timeout: 10), "Review Work shows the message that the question named")
     XCTAssertTrue(kept.isHittable)
     attach("remove-review")
   }

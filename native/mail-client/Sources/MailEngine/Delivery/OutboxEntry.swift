@@ -219,6 +219,13 @@ extension DraftDocument {
     }
   }
 
+  /// Refuses a message from a mailbox whose removal is confirmed.
+  mutating func admit(_ entry: OutboxEntry, from mailbox: DeliveryMailbox) throws {
+    let removal = ConfirmedRemoval(connection: mailbox.connection, epoch: mailbox.firstEpoch)
+    guard try !removals.contains(removal) else { throw DraftFailure.stale }
+    try replace(nil, with: entry)
+  }
+
   mutating func replace(_ prior: OutboxEntry?, with next: OutboxEntry?, receipt: SentReceipt? = nil)
     throws
   {
@@ -230,9 +237,6 @@ extension DraftDocument {
       else { throw DraftFailure.stale }
       position = index
       values.remove(at: index)
-    } else if let next {
-      let removal = ConfirmedRemoval(connection: next.draft.connection, epoch: next.epoch)
-      guard try !removals.contains(removal) else { throw DraftFailure.stale }
     }
     if let next {
       guard

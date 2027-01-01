@@ -95,6 +95,7 @@ import Testing
   var duringDiscard: (() async -> Void)?
   var access = SessionMailbox.Access.verified
   var epoch = "original"
+  var firstEpoch: String?
   var removed = false
   var receiveOnly = false
   var verifications = 0
@@ -141,7 +142,7 @@ import Testing
   func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
-      connection: connection, address: primaryAddress, epoch: epoch,
+      connection: connection, address: primaryAddress, epoch: epoch, firstEpoch: firstEpoch,
       generation: generation, provider: provider, access: access)
   }
 
@@ -1609,13 +1610,19 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     var request = entry
     request.unsubscribe = ListRequest(
       account: vault.accountID, profile: "personal", list: "list", message: "1", identity: nil)
-    _ = try await repository.update { try $0.replace(nil, with: request) }
+    let mailbox = try #require(try vault.sender(removal.connection))
+    _ = try await repository.update { try $0.admit(request, from: mailbox) }
+  }
+  // Nor when Private Sync gives the mailbox another epoch meanwhile.
+  (vault.firstEpoch, vault.epoch) = (vault.epoch, "adopted")
+  await #expect(throws: DraftFailure.stale) {
+    try await outbox.admit(late, profile: "personal")
   }
   #expect(try await repository.read().document.entries.isEmpty)
   #expect(try await repository.list(profile: "personal").map(\.draft) == [late.draft])
 
   // The same mailbox, connected again.
-  vault.epoch = "again"
+  (vault.firstEpoch, vault.epoch) = (nil, "again")
   #expect(try await outbox.admit(late, profile: "personal").draft == late.draft)
 }
 

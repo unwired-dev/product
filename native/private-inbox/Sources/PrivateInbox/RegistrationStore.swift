@@ -1076,16 +1076,25 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     var saved = try saved()
     guard let connection = saved.connection(id) else { throw RegistrationError.unavailable }
     saved.connections = saved.connections.filter { $0.id != id }
+    // Synchronization gives an unpublished connection the epoch that this device had read, so the
+    // other devices can have that one.
+    var epochs = [connection.epoch]
+    if connection.published != true, connection.observed == true,
+      let observed = connection.observedEpoch, observed != connection.epoch
+    {
+      epochs.append(observed.isEmpty ? nil : observed)
+    }
     // An earlier removal of the same mailbox can still wait to be published. It names another epoch,
     // which may be the one that the other devices have.
     saved.mailboxRemovals =
       (saved.mailboxRemovals ?? []).filter {
-        $0.receipt.account != connection.receipt.account || $0.epoch != connection.epoch
-      } + [
+        $0.receipt.account != connection.receipt.account || !epochs.contains($0.epoch)
+      }
+      + epochs.map {
         MailboxRemoval(
-          subject: connection.receipt.subject, address: connection.receipt.address,
-          epoch: connection.epoch, provider: connection.receipt.provider)
-      ]
+          subject: connection.receipt.subject, address: connection.receipt.address, epoch: $0,
+          provider: connection.receipt.provider)
+      }
     saved.mailboxCacheRemovals = Array(Set((saved.mailboxCacheRemovals ?? []) + [id])).sorted()
     if let routeRemoval {
       saved.pushRouteRemovals = Array(Set((saved.pushRouteRemovals ?? []) + [routeRemoval]))

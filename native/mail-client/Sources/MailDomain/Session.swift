@@ -26,7 +26,8 @@ public struct SessionMailbox: Sendable, Equatable {
   // IMAP has no interactive OAuth consent here.
   public let consent: ConsentProvider?
   public let access: Access
-  /// A mailbox that is removed and connected again gets the same ID and another epoch.
+  /// The epoch it was connected with. A mailbox that is removed and connected again gets the same ID
+  /// and another epoch. Private Sync can give the connection a newer one, which changes nothing here.
   public let epoch: String?
 
   public init(

@@ -999,19 +999,30 @@ export function createSyntheticVault(
         );
         // Its descriptor is then marked removed through Product Sync.
         if (backend.productSync !== undefined) {
+          const { epoch: own, observed, observedEpoch } = removed;
+          // The other devices can have the epoch that an unpublished connection would have adopted.
+          const epochs = [
+            own,
+            ...(removed.published !== true &&
+            observed === true &&
+            observedEpoch !== undefined &&
+            observedEpoch !== own
+              ? [observedEpoch === '' ? undefined : observedEpoch]
+              : []),
+          ];
           record.removals = [
             ...(record.removals ?? []).filter(
               ({ subject, provider, epoch }) =>
                 subject !== removed.subject ||
                 provider !== removed.provider ||
-                epoch !== removed.epoch,
+                !epochs.includes(epoch),
             ),
-            {
+            ...epochs.map((epoch) => ({
               provider: removed.provider,
               subject: removed.subject,
               address: removed.address,
-              ...(removed.epoch === undefined ? {} : { epoch: removed.epoch }),
-            },
+              ...(epoch === undefined ? {} : { epoch }),
+            })),
           ];
         }
         verified.delete(id);

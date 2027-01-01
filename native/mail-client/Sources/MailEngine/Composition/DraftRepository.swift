@@ -48,10 +48,15 @@ struct Recovery: Codable {
   private static var discarded = Set<String>()
   private var adopting: Task<Void, Never>?
   // Edits that a changed or locked registration kept out of the journal.
-  private var refused = [(edit: Draft, base: Draft)]()
+  // Their sessions still hold the attachments.
+  private var refused = [(edit: Draft, base: Draft, session: DraftSession)]()
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
   private var isReplaced = false
   private var editors = [WeakEditor]()
+  /// Also the editors of the repositories that this one replaces, because a commit deletes each
+  /// attachment that nothing holds. A retired editor holds its own until its edit is journaled.
+  private final class Holders { var editors = [WeakEditor]() }
+  private var holders = Holders()
   private var writes = [Draft.ID: (started: Int, running: Int)]()
   /// The token of the last recovery record that a window wrote for a Draft.
   private(set) var newest = [Draft.ID: String]()
@@ -77,6 +82,11 @@ struct Recovery: Codable {
   public init(_ vault: any DraftOperations, automaticSync: Bool = true) {
     self.vault = vault
     self.automaticSync = automaticSync
+  }
+
+  /// Call it before the first commit, with the repository of the same account that opened the editors.
+  func keepAssets(of other: DraftRepository) {
+    if other.vault.accountID == vault.accountID { holders = other.holders }
   }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
@@ -113,7 +123,7 @@ struct Recovery: Codable {
       let encoded = try document.encode()
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
-      let active = editors.compactMap(\.value).filter { !$0.closed }
+      let active = holders.editors.compactMap(\.value).filter(\.holdsAssets)
       let openIDs = Set(active.map { $0.value.id }).union(readers.keys)
       var held = Set(active.flatMap(\.retainedAssets))
       for draft in opened.document.drafts where openIDs.contains(draft.id) {
@@ -208,7 +218,7 @@ struct Recovery: Codable {
         // A completed Save moved the base to this edit or to its conflict copy.
         guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
         else { continue }
-        edits.append((edit, base))
+        edits.append((edit, base, draft.session))
       }
       // A Draft has one recovery record, so journal only the newest of its edits. An older one
       // could replace newer text, now or in a retry.
@@ -216,7 +226,7 @@ struct Recovery: Codable {
         $1.edit.updatedAt < $0.edit.updatedAt ? $0 : $1
       }.values
       var ids = Set<Draft.ID>()
-      for (edit, base) in newest where await !adopt(edit, base: base) { ids.insert(edit.id) }
+      for (edit, base, _) in newest where await !adopt(edit, base: base) { ids.insert(edit.id) }
       refused = newest.filter { ids.contains($0.edit.id) }
     }
   }
@@ -373,6 +383,8 @@ struct Recovery: Codable {
     let editor = DraftSession(self, profile: profile, base: base, value: value, token: token)
     editors.removeAll { $0.value == nil }
     editors.append(WeakEditor(value: editor))
+    holders.editors.removeAll { $0.value == nil }
+    holders.editors.append(WeakEditor(value: editor))
     return editor
   }
 

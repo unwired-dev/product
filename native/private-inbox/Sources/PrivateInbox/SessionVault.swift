@@ -9,7 +9,8 @@ import Foundation
     public let authorizationNeeded: Bool
     public let verified: Bool
     public let cached: Bool
-    /// A new one for each connection, also when the same mailbox is connected again.
+    /// A new one for each connection, also when the same mailbox is connected again. It stays when
+    /// synchronization gives the connection another epoch.
     public let epoch: String
   }
 
@@ -109,7 +110,7 @@ import Foundation
       else { throw PrivateInboxError.unavailable }
       return (record.mailboxRemovals ?? []).map { ($0.connection, $0.epoch) }
     }
-    return try store.saved().connections.map { ($0.id, $0.epoch ?? "legacy") }.filter { saved in
+    return try store.saved().connections.map { ($0.id, $0.firstEpoch) }.filter { saved in
       removals.contains { $0.0 == saved.0 && $0.1 == saved.1 }
     }
   }
@@ -181,7 +182,7 @@ import Foundation
               authorizationNeeded: $0.authorizationNeeded == true,
               verified: store.verifiedMailboxes.contains($0.id),
               cached: store.cacheOnlyMailboxes.contains($0.id),
-              epoch: $0.epoch ?? "legacy")
+              epoch: $0.firstEpoch)
           },
         // The first grant creates the list. Removing its last connection persists an empty list.
         lastMailboxRemoved: saved.mailboxes?.isEmpty == true,

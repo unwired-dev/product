@@ -32,6 +32,9 @@ public struct UnsavedDraft {
   }
 
   public private(set) var closed = false
+  /// Closed by `retire`, so its edit may still have to be journaled.
+  private var retired = false
+  var holdsAssets: Bool { !closed || retired }
 
   // A restored Draft keeps its ID, so compare the saved version too.
   public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
@@ -145,6 +148,7 @@ public struct UnsavedDraft {
   package func retire(_ edit: Draft) -> UnsavedDraft? {
     guard !closed else { return nil }
     closed = true
+    retired = true
     timer?.cancel()
     return UnsavedDraft(session: self, edit: discarding ? nil : edit)
   }

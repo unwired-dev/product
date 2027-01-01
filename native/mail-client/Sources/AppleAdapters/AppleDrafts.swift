@@ -207,7 +207,8 @@ extension AppleDrafts: UnsubscribeOperations {
     else { return nil }
     return DeliveryMailbox(
       connection: connection, address: sender.address,
-      epoch: sender.epoch, generation: sender.generation, provider: provider,
+      epoch: sender.epoch, firstEpoch: sender.firstEpoch, generation: sender.generation,
+      provider: provider,
       access: sender.refused ? .authorizationRequired : sender.verified ? .verified : .cached)
   }
 

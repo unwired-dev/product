@@ -300,7 +300,7 @@ extension OutboxProcessor {
         }
         var admitted = entry
         admitted.sendAt = now().rounded(.down) + 10_000
-        try document.replace(nil, with: admitted)
+        try document.admit(admitted, from: mailbox)
         attempted = admitted
         return admitted
       }

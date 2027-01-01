@@ -44,7 +44,10 @@ extension IMAPLogin {
   public func outbox(_ open: () throws -> DraftRepository) throws -> OutboxProcessor {
     if let outbox, outbox.isCurrent { return outbox }
     let opened = try open().outbox()
-    if let outbox { opened.keepAnswers(of: outbox) }
+    if let outbox {
+      opened.keepAnswers(of: outbox)
+      opened.repository.keepAssets(of: outbox.repository)
+    }
     outbox = opened
     return opened
   }
@@ -381,7 +384,9 @@ extension IMAPLogin {
   // The running Outbox, where there is one, also tells its windows what changed.
   private func deliveries(of account: MailboxScope.Account) throws -> DraftRepository {
     if let outbox, outbox.isCurrent { return outbox.repository }
-    return try DraftRepository(vault.drafts(account: account))
+    let opened = try DraftRepository(vault.drafts(account: account))
+    if let outbox { opened.keepAssets(of: outbox.repository) }
+    return opened
   }
 
   /// The Outbox messages that removing a mailbox discards.
@@ -568,7 +573,11 @@ extension IMAPLogin {
     // next restoration finishes what was interrupted. It needs the installation gate, which the
     // command below holds.
     let outbox = try self.outbox { try DraftRepository(vault.drafts(account: account)) }
-    outbox.live.reopen = { [vault] in try DraftRepository(vault.drafts(account: account)) }
+    outbox.live.reopen = { [vault, drafts = outbox.repository] in
+      let opened = try DraftRepository(vault.drafts(account: account))
+      opened.keepAssets(of: drafts)
+      return opened
+    }
     _ = try await interruptingProviders {
       try await outbox.repository.update {
         // Another device's removal may have arrived while the person was asked. Settings then offers

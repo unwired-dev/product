@@ -1738,28 +1738,148 @@ func anAdmittedDeviceDoesNotReopenAConfirmedRemoval(locked: Bool) async throws {
   #expect(saved.connections.isEmpty && !saved.mailboxRemovalPending)
 }
 
-/// Offline, a device removes a mailbox, connects it again and removes it again. The other device still
-/// has the first one, or connected it anew meanwhile.
-@Test(arguments: [false, true]) @MainActor
-func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async throws {
+/// One account's two devices, which share its keys. The first one has the mailbox, and the second
+/// one has read that.
+@MainActor private final class PairedDevices {
+  typealias Device = (
+    store: RegistrationStore, adapter: AppleSession, session: SessionCoordinator
+  )
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let services = (1...2).map { _ in "dev.unwired.imap.tests.\(UUID().uuidString)" }
-  defer {
+  let caches: [PrivateInboxStore]
+  let first, second: Device
+  private(set) var account: MailboxScope.Account! = nil
+
+  init() {
+    caches = services.map { [folder] in
+      PrivateInboxStore(
+        directory: folder.appending(path: $0), service: $0, protectedDataAvailable: { true })
+    }
+    first = fixture.device(cache: caches[0], imap: ControlledImap(), smtp: ControlledSmtp())
+    second = fixture.device(cache: caches[1], imap: ControlledImap(), smtp: ControlledSmtp())
+  }
+
+  func pair() async throws {
+    guard case .account(let signedIn) = try await first.session.signIn(.google) else {
+      throw SessionFailure.unavailable
+    }
+    account = signedIn.account
+    let recovery = try #require(first.adapter.backupPrompt(account: account).recovery)
+    _ = try await first.session.synchronize(
+      .confirmBackup(String(recovery.suffix(4))), for: account)
+    try await connect(first)
+    _ = try await second.session.signIn(.google)
+    _ = try await second.session.synchronize(.recover(recovery), for: account)
+  }
+
+  func connect(_ device: Device) async throws {
+    _ = try await device.session.connectIMAP(
+      AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
+      for: account)
+  }
+
+  func remove(_ device: Device) async throws {
+    let id = try #require(
+      device.store.saved().connections.first.flatMap {
+        MailboxScope.Connection.ID(rawValue: $0.id)
+      })
+    let reviewed = try await device.session.unsent(id, for: account)
+    _ = try await device.session.removeMailbox(id, discarding: reviewed, for: account)
+  }
+
+  func cleanup() {
     fixture.cleanup()
     for service in services {
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
     }
     try? FileManager.default.removeItem(at: folder)
   }
-  let caches = services.map {
-    PrivateInboxStore(
-      directory: folder.appending(path: $0), service: $0, protectedDataAvailable: { true })
+}
+
+/// Offline, a device connects a mailbox that it had read from the other one, and removes it before
+/// the first synchronization. The other device still has it, or connected it anew meanwhile.
+@Test(arguments: [false, true]) @MainActor
+func removingAMailboxBeforeItSynchronizesReachesTheOtherDevice(superseded: Bool) async throws {
+  let devices = PairedDevices()
+  defer { devices.cleanup() }
+  try await devices.pair()
+  let (first, second) = (devices.first, devices.second)
+  devices.fixture.backend.offline = true
+  try await devices.connect(second)
+  try await devices.remove(second)
+  devices.fixture.backend.offline = false
+  if superseded {
+    try await devices.remove(first)
+    try await devices.connect(first)
   }
-  let (store, adapter, session) = fixture.device(
-    cache: caches[0], imap: ControlledImap(), smtp: ControlledSmtp())
-  let (otherStore, _, other) = fixture.device(
-    cache: caches[1], imap: ControlledImap(), smtp: ControlledSmtp())
+  _ = try await second.session.synchronize(for: devices.account)
+  #expect(try second.store.saved().mailboxRemovals == nil)
+  _ = try await first.session.synchronize(for: devices.account)
+  #expect(try first.store.saved().connections.count == (superseded ? 1 : 0))
+}
+
+/// The app ends between the confirmation and the removal. At the next launch the confirmation
+/// cannot be read, and the mailbox gets the epoch of the other device.
+@Test(arguments: [false, true]) @MainActor
+func aConfirmedRemovalOutlastsANewEpoch(signsOut: Bool) async throws {
+  let devices = PairedDevices()
+  defer { devices.cleanup() }
+  try await devices.pair()
+  let (account, store) = (try #require(devices.account), devices.second.store)
+  devices.fixture.backend.offline = true
+  try await devices.connect(devices.second)
+  guard case .account(let connected) = try devices.second.adapter.state() else {
+    Issue.record("Missing account")
+    return
+  }
+  let mailbox = try #require(connected.mailboxes.first)
+  _ = try await DraftRepository(devices.second.adapter.drafts(account: account)).update {
+    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
+  }
+  devices.fixture.backend.offline = false
+  let file = devices.folder.appending(path: devices.services[1] + "/drafts.enc")
+  let stored = try Data(contentsOf: file)
+  try Data("unreadable".utf8).write(to: file)
+
+  let (_, adapter, relaunched) = devices.fixture.device(
+    reopening: store, cache: devices.caches[1], imap: ControlledImap(), smtp: ControlledSmtp())
+  _ = try await relaunched.restore()
+  let adopted = try #require(try store.saved().connections.first?.epoch)
+  #expect(adopted != mailbox.epoch)
+  #expect(try devices.first.store.saved().connections.first?.epoch == adopted)
+  try stored.write(to: file)
+  if signsOut {
+    #expect(try await relaunched.signOut() == .signedOut(.signOut))
+  } else {
+    _ = try await relaunched.finishRemoval(for: account)
+    guard case .account(let finished) = try adapter.state() else {
+      Issue.record("Missing account")
+      return
+    }
+    #expect(finished.mailboxes.isEmpty && finished.removalNotice == nil)
+  }
+  _ = try await devices.first.session.synchronize(for: account)
+  #expect(try devices.first.store.saved().connections.isEmpty)
+}
+
+/// Two windows edit a Draft of the mailbox that stays. One saved it without its attachment, which
+/// only the unsaved edit of the other still has. The removal ends the access of both, and the app
+/// may close them before it finishes.
+@Test(arguments: [false, true]) @MainActor
+func removingAMailboxKeepsTheAttachmentOfAnUnsavedEdit(closesFirst: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (_, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: ControlledImap(), smtp: ControlledSmtp())
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
     return
@@ -1767,34 +1887,88 @@ func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async t
   let account = signedIn.account
   let recovery = try #require(adapter.backupPrompt(account: account).recovery)
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
-  func connect(_ session: SessionCoordinator) async throws {
+  for name in ["alex", "sam"] {
     _ = try await session.connectIMAP(
-      AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
+      AppleSession.imapLogin(.iCloud(address: name + "@icloud.com"), password: "synthetic"),
       for: account)
   }
-  func remove(_ session: SessionCoordinator, _ store: RegistrationStore) async throws {
-    let id = try #require(
-      store.saved().connections.first.flatMap { MailboxScope.Connection.ID(rawValue: $0.id) })
-    let reviewed = try await session.unsent(id, for: account)
-    _ = try await session.removeMailbox(id, discarding: reviewed, for: account)
+  guard case .account(let connected) = try adapter.state() else {
+    Issue.record("Missing account")
+    return
   }
-  try await connect(session)
-  _ = try await other.signIn(.google)
-  _ = try await other.synchronize(.recover(recovery), for: account)
-  try await connect(other)
+  let removed = try #require(connected.mailboxes.first?.id)
+  let kept = try #require(connected.mailboxes.last?.id)
+  func drafts() throws -> DraftRepository {
+    try session.outbox {
+      try DraftRepository(adapter.drafts(account: account), automaticSync: false)
+    }.repository
+  }
+  let repository = try drafts()
+  let bytes = Data("attached".utf8)
+  var file = DraftAsset(name: "private.bin", type: "application/octet-stream")
+  file.digest = try await repository.vault.store(id: file.id, bytes: bytes)
+  file.size = bytes.count
+  file.state = .complete
+  let digest = try #require(file.digest)
+  var draft = Draft(connection: kept, from: "sam@icloud.com", updatedAt: 1)
+  draft.attachments = [file]
+  _ = try await repository.create(draft, profile: "default")
+  let saving = try await repository.open(id: draft.id, profile: "default")
+  let editing = try await repository.open(id: draft.id, profile: "default")
+  var without = draft
+  without.attachments = []
+  try saving.edit(without)
+  _ = try await saving.save()
+  var edit = draft
+  edit.subject = "Unsaved"
+  try editing.edit(edit)
+
+  let reviewed = try await session.unsent(removed, for: account)
+  var unsaved = [UnsavedDraft]()
+  if closesFirst {
+    fixture.onRequest = { _ in
+      guard let retired = editing.retire(edit) else { return }
+      unsaved.append(retired)
+    }
+  }
+  _ = try await session.removeMailbox(removed, discarding: reviewed, for: account)
+  fixture.onRequest = nil
+  #expect(unsaved.count == (closesFirst ? 1 : 0))
+  if let retired = editing.retire(edit) { unsaved.append(retired) }
+
+  let next = try drafts()
+  #expect(next !== repository)
+  next.adopt(unsaved, replacing: repository)
+  #expect(try await next.recovered(profile: "default") == [edit])
+  let restored = try await next.open(id: draft.id, profile: "default", restoring: true)
+  #expect(try await next.vault.bytes(id: file.id, digest: digest) == bytes)
+  #expect(restored.value == edit)
+}
+
+/// Offline, a device removes a mailbox, connects it again and removes it again. The other device still
+/// has the first one, or connected it anew meanwhile.
+@Test(arguments: [false, true]) @MainActor
+func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async throws {
+  let devices = PairedDevices()
+  defer { devices.cleanup() }
+  try await devices.pair()
+  let (fixture, account) = (devices.fixture, try #require(devices.account))
+  let (store, adapter, session) = devices.first
+  let (otherStore, _, other) = devices.second
+  try await devices.connect(devices.second)
   let shared = try #require(store.saved().connections.first?.epoch)
   #expect(try otherStore.saved().connections.first?.epoch == shared)
 
   fixture.backend.offline = true
-  try await remove(session, store)
-  try await connect(session)
+  try await devices.remove(devices.first)
+  try await devices.connect(devices.first)
   #expect(try store.saved().connections.first?.epoch != shared)
-  try await remove(session, store)
+  try await devices.remove(devices.first)
   fixture.backend.offline = false
   #expect(try store.saved().mailboxRemovals?.count == 2)
   if superseded {
-    try await remove(other, otherStore)
-    try await connect(other)
+    try await devices.remove(devices.second)
+    try await devices.connect(devices.second)
   }
 
   _ = try await session.synchronize(for: account)
@@ -1804,9 +1978,9 @@ func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async t
 
   // The server has the epoch of the last removal, and its row changes just before that is published.
   // The earlier removal must not settle the one that is still live.
-  try await connect(session)
+  try await devices.connect(devices.first)
   fixture.backend.offline = true
-  try await remove(session, store)
+  try await devices.remove(devices.first)
   fixture.backend.offline = false
   var saved = try store.saved()
   let last = try #require(saved.mailboxRemovals?.first)

@@ -590,6 +590,31 @@ describe('product sync', () => {
     expect(device.record?.removals).toBeUndefined();
   });
 
+  it.each([
+    { later: [], epoch: 'on-another-device', removed: true },
+    { later: ['added-again'], epoch: 'added-again', removed: undefined },
+  ])(
+    'removes the incarnation this device had read when the mailbox never synchronized (then $later)',
+    async ({ later, epoch, removed }) => {
+      expect.hasAssertions();
+      const { flow, sync, put, descriptor, mailboxId, device } = setup();
+      await flow.signIn('google');
+      put({ epoch: 'on-another-device' });
+      await flow.refreshPrivateSync();
+      sync.offline = true;
+      await flow.addMailbox('gmail', false);
+      await flow.removeMailbox(await mailboxId());
+      sync.offline = false;
+      for (const added of later) {
+        put({ epoch: added });
+      }
+      await flow.refreshPrivateSync();
+      expect(descriptor()?.epoch).toBe(epoch);
+      expect(descriptor()?.removed).toBe(removed);
+      expect(device.record?.removals).toBeUndefined();
+    },
+  );
+
   it('converges concurrent additions on the compare-and-set winner', async () => {
     expect.hasAssertions();
     const {

@@ -652,15 +652,16 @@ extension DraftAccess {
   }
 
   public func sender(_ id: String) throws -> (
-    address: String, epoch: String, generation: String, verified: Bool, refused: Bool,
-    provider: MailProvider
+    address: String, epoch: String, firstEpoch: String, generation: String, verified: Bool,
+    refused: Bool, provider: MailProvider
   )? {
     try validate()
     guard let mailbox = try store.saved().connection(id) else { return nil }
     guard mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil else { return nil }
     return (
-      mailbox.receipt.address, mailbox.epoch ?? "legacy", store.mailboxGeneration(id).uuidString,
-      store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true,
+      mailbox.receipt.address, mailbox.epoch ?? "legacy", mailbox.firstEpoch,
+      store.mailboxGeneration(id).uuidString, store.verifiedMailboxes.contains(id),
+      mailbox.authorizationNeeded == true,
       mailbox.receipt.mailProvider
     )
   }

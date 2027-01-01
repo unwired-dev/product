@@ -182,7 +182,7 @@ import MailDomain
           let index = document.drafts.firstIndex(of: draft), try !document.hasDelivery(draft.id)
         else { throw DraftFailure.stale }
         document.drafts.remove(at: index)
-        try document.replace(nil, with: entry)
+        try document.admit(entry, from: mailbox)
       }
     } catch {
       // A replacement may be durable even if its acknowledgement was lost.

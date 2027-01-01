@@ -461,6 +461,10 @@ Removing a connection waits on this device until its synchronized removal is
 confirmed, or fresh authorization on another device has already superseded that
 removal. A mailbox removed, added and removed again before that keeps each removal,
 because the other devices may still have the earlier one, until none of them is live.
+A mailbox added and removed before it ever synchronized also removes the incarnation
+that this device had last read, because the other devices can still have that one.
+In the Swift clients a confirmed removal names the connection by the incarnation it was
+added with, so it still holds after synchronization gives the connection another one.
 Other Trusted Devices purge the removed connection's credential and
 cache before further Gmail access. Interrupted local cleanup remains visible as
 unfinished mailbox changes and retries after relaunch; it never reopens the
