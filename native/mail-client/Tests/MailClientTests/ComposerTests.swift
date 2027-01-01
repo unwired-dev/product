@@ -2573,7 +2573,7 @@ private let sender = Draft.Sender(
   }
 #endif
 
-@MainActor private func shippedCatalog() -> InterfaceCatalog {
+@MainActor func shippedCatalog() -> InterfaceCatalog {
   InterfaceCatalog(
     directory: URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL)

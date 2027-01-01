@@ -295,7 +295,7 @@ import Observation
           let identity = try adapter.identity(in: worker.scope)
           return InboxConnection(
             address: try windows.address(worker.scope), worker: worker,
-            canSend: identity.canSend, smtpHost: identity.smtpHost,
+            canSend: identity.canSend, imapHost: identity.imapHost, smtpHost: identity.smtpHost,
             assistance: session.assistance,
             readOnOpen: reading.readOnOpen
           ) { [weak self] in

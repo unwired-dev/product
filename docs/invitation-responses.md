@@ -52,7 +52,9 @@ separately.
 - When Gmail refuses the message the card says **Not sent** and the buttons
   stay available. Offline, it says **You’re offline** and keeps nothing to send
   later. When Gmail needs a new sign-in it says so with **Sign In…**; after
-  signing in, the card shows the earlier confirmed response again, if any.
+  signing in, the card shows the earlier confirmed response again, if any. The
+  Swift apps keep **Try Again** beside it, which reads the response again after
+  signing in.
 - When the mailbox is removed from Unwired while the response is sending, the
   card says **Not sent**, names the removed address and offers no buttons:
   Unwired never sends the response from another mailbox
@@ -276,9 +278,11 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - When the mail server refused the password, the card reads **{provider} needs
   you to sign in again** · _{address} can’t send responses until you sign in.
   Nothing has been sent._ and leaves every choice
-  ([#2463](https://github.com/unwired-dev/product/issues/2463)). **Mailbox
-  Settings…** below them opens Settings at the mailboxes, scrolled to that mailbox's
-  password entry, which opens in place beneath its row among the other mailboxes.
+  ([#2463](https://github.com/unwired-dev/product/issues/2463)). Either of the
+  mailbox's servers can refuse the password, so the Swift apps name iCloud or
+  Fastmail only when it runs both. **Mailbox Settings…** below them opens
+  Settings at the mailboxes, scrolled to that mailbox's password entry, which
+  opens in place beneath its row among the other mailboxes.
   This is the accepted reading of the owner's
   [decision](https://github.com/unwired-dev/product/issues/2463): no separate
   mailbox page exists.

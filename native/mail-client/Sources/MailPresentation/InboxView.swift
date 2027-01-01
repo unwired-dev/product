@@ -254,7 +254,7 @@ public struct InboxConnection: Identifiable {
   public let address: String
   let providerLabel: String?
   let previousAliases: [String]
-  let smtpHost: String?
+  let imapHost, smtpHost: String?
   public let workers: [MailboxWorker]
   let readOnly: Bool
   let canSend: Bool
@@ -264,13 +264,15 @@ public struct InboxConnection: Identifiable {
 
   public init(
     address: String, worker: MailboxWorker, canSend: Bool = true,
-    providerLabel: String? = nil, previousAliases: [String] = [], smtpHost: String? = nil,
+    providerLabel: String? = nil, previousAliases: [String] = [], imapHost: String? = nil,
+    smtpHost: String? = nil,
     assistance: AssistanceSettings? = nil, readOnOpen: ReadOnOpen? = nil,
     reconnect: @escaping () async -> Void
   ) {
     self.address = address
     self.providerLabel = providerLabel
     self.previousAliases = previousAliases
+    self.imapHost = imapHost
     self.smtpHost = smtpHost
     self.canSend = canSend
     workers = [worker]
@@ -284,6 +286,7 @@ public struct InboxConnection: Identifiable {
     address = ""
     providerLabel = nil
     previousAliases = []
+    imapHost = nil
     smtpHost = nil
     canSend = false
     readOnly = true

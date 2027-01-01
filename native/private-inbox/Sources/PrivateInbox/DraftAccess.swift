@@ -443,6 +443,11 @@ extension DraftAccess {
     }.sorted()
   }
 
+  public func imapHost(_ connection: String) throws -> String? {
+    try validate()
+    return try store.saved().connection(connection)?.imap?.host
+  }
+
   public func smtpHost(_ connection: String) throws -> String? {
     try validate()
     return try store.saved().connection(connection)?.smtp?.host

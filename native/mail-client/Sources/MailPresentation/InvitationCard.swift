@@ -248,6 +248,12 @@ extension InboxConnection {
     reviewedProvider.map { catalog.text("invitation.providers." + $0) }
       ?? providerLabel ?? providerName(catalog)
   }
+  /// The mailbox as a refused sign-in names it. Either of its servers can refuse the password, so
+  /// a reviewed provider is named only where both are its own.
+  func signInProvider(_ catalog: InterfaceCatalog) -> String {
+    let shared = smtpHost?.replacing("smtp.", with: "imap.", maxReplacements: 1) == imapHost
+    return shared ? invitationProvider(catalog) : providerLabel ?? providerName(catalog)
+  }
 }
 
 @Observable final class InvitationResponse {
@@ -524,13 +530,15 @@ extension InboxConnection {
     guard let mailbox = host.readerMailbox, let event = reader.invitation else { return nil }
     return notice(
       event, summary: InvitationSummary(event, catalog: host.catalog), mailbox: mailbox.address,
-      provider: mailbox.invitationProvider(host.catalog), reviewed: mailbox.reviewedProvider != nil,
+      provider: mailbox.invitationProvider(host.catalog),
+      signIn: mailbox.signInProvider(host.catalog), reviewed: mailbox.reviewedProvider != nil,
       outbox: host.outbox, catalog: host.catalog)
   }
 
   func notice(
     _ event: MessageReader.Event, summary: InvitationSummary, mailbox: String, provider: String,
-    reviewed: Bool = false, outbox: OutboxProcessor? = nil, catalog: InterfaceCatalog
+    signIn: String? = nil, reviewed: Bool = false, outbox: OutboxProcessor? = nil,
+    catalog: InterfaceCatalog
   ) -> InvitationNotice? {
     func text(_ key: String, _ values: [String: String] = [:]) -> String {
       catalog.text("invitation." + key, values: values)
@@ -551,7 +559,7 @@ extension InboxConnection {
     ]
     let variant = self.provider == .microsoft ? "_microsoft" : ""
     let authentication = InvitationNotice(
-      warning, .warning, text("authentication" + variant, ["provider": provider]),
+      warning, .warning, text("authentication" + variant, ["provider": signIn ?? provider]),
       text("authenticationDetail" + variant, ["address": mailbox]))
     let removed = InvitationNotice(
       warning, .destructive, text("refused"), text("removedDetail", ["address": mailbox]))
@@ -880,6 +888,12 @@ struct InvitationCard: View {
     switch (response.failure, response.status) {
     case (.mailbox, _) where response.choice != nil: EmptyView()
     case (.authorization, _) where imap && host.showsSignIn(to: mailbox): signInChoices
+    case (.authorization, _) where host.showsSignIn(to: mailbox):
+      // Signing in does not replace what a response came to, so Try Again stays.
+      row {
+        Button(title("signIn")) { host.startSignIn(to: mailbox) }
+        Button(catalog.text("common.retry")) { update() }
+      }
     case (.offline, _), (.authorization, _): retry
     case (.some, _) where response.choice != nil: choices(nil)
     case (.some, _): retry

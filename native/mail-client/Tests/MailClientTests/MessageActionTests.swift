@@ -6,7 +6,9 @@ import MailDomain
 import Synchronization
 import Testing
 #if os(macOS)
+  import AppKit
   import Observation
+  import SwiftUI
   @testable import MailPresentation
 #endif
 
@@ -698,6 +700,13 @@ func followedInvitationReportsARefusedMailbox() async throws {
     let mailbox = InboxConnection(address: address, worker: worker, smtpHost: host) {}
     #expect(mailbox.reviewedProvider == name)
   }
+  // Either server can refuse the password, so one provider's name needs both.
+  for (host, name) in [("imap.fastmail.com", "Fastmail"), ("imap.b.org", "IMAP")] {
+    let mailbox = InboxConnection(
+      address: "a@b.org", worker: worker, imapHost: host, smtpHost: "smtp.fastmail.com"
+    ) {}
+    #expect(mailbox.signInProvider(catalog) == name)
+  }
   let following = Task { await response.follow(reader: reader, in: scene) }
   vault.access = .authorizationRequired
   vault.time += 10_000
@@ -709,6 +718,47 @@ func followedInvitationReportsARefusedMailbox() async throws {
   #expect(!response.underWay && notice?.title == "IMAP needs you to sign in again")
   #expect(try spoken.last?.hasSuffix(#require(notice?.detail)) == true)
 }
+
+#if os(macOS)
+  @Test(.hangLimit) @MainActor func refusedGmailCardOffersSignIn() async throws {
+    let vault = DeliveryFixture()
+    vault.access = .authorizationRequired
+    let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+    let (scene, observing) = try await openFirst(worker, vault: vault, catalog: shippedCatalog())
+    defer { observing.cancel() }
+    var asked = [MailboxScope.Connection.ID]()
+    scene.authorize = { asked.append($0) }
+    let content = NSHostingView(
+      rootView: InvitationCard(
+        reader: try #require(scene.inbox.presentation), host: scene,
+        mailbox: try #require(scene.readerMailbox), compact: false
+      ).frame(width: 600))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = content
+    window.orderFront(nil)
+    // Only buttons take a click, and Sign In… leads the last row.
+    try await waitUntil {
+      content.layoutSubtreeIfNeeded()
+      for y in stride(from: 4, to: content.bounds.height, by: 12) where asked.isEmpty {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          window.sendEvent(
+            try #require(
+              NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: 40, y: y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: 1)))
+        }
+      }
+      return !asked.isEmpty
+    }
+    #expect(asked == [worker.scope.connection.id])
+  }
+#endif
 
 @Test(.hangLimit) @MainActor
 func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
