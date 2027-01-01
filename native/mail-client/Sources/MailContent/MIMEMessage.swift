@@ -48,9 +48,10 @@ package struct MIMEMessage {
   }
 
   package nonisolated(nonsending) func presentation(
+    of parts: (html: String?, text: String?, exceeded: Bool)? = nil,
     resolved: (String, (image: ReaderImage, mimeType: String, data: Data)?) -> Void = { _, _ in }
   ) async throws -> ReaderBody {
-    let (html, text, exceeded) = try alternatives()
+    let (html, text, exceeded) = try parts ?? alternatives()
     var budget = ImageBudget()
     let body = try await readerBody(html: html, text: text) { id in
       guard !Task.isCancelled, let part = images[id],

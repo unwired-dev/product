@@ -161,15 +161,6 @@ extension IMAPState {
     return (named, unknown)
   }
 
-  /// Whether the folder's list or its history was read under a newer UIDVALIDITY than this one.
-  func renumbered(_ folder: String, since validity: UInt32) -> Bool {
-    // `pass` leaves out a history that does not agree with the list.
-    (cache(folder)?.uidValidity ?? 0) > validity
-      || history?.contains {
-        $0.folder.utf8.elementsEqual(folder.utf8) && $0.uidValidity > validity
-      } == true
-  }
-
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
 
   enum Revision: Codable, Equatable {

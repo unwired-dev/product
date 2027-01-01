@@ -197,10 +197,16 @@ struct IMAPState: Codable, Sendable {
   var history: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
+  // The messages of the windows that `decode` left out. Their bodies go with the next commit.
+  var retired = Set<String>()
+  private enum CodingKeys: String, CodingKey {
+    case version, folders, listsAll, mailboxes, capabilities, pending, partialCopies, relocations
+    case arrivals, history, transfers
+  }
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }
-    guard let state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+    guard var state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
       state.version == 1,
       Set(state.mailboxes.map(\.name)).count == state.mailboxes.count,
       Set(state.folders.map(\.name)).count == state.folders.count,
@@ -220,6 +226,16 @@ struct IMAPState: Codable, Sendable {
       Set(transfers.map(\.message.id)).count == transfers.count,
       transfers.allSatisfy({ $0.valid && IMAPState.message($0.message) != nil })
     else { throw MailboxFailure.invalidated }
+    // The React Native app can download a folder again under a new UIDVALIDITY and keep its window
+    // from before. The folder no longer has that mail.
+    for pass in state.history ?? [] {
+      guard
+        let old = state.mailboxes.firstIndex(where: {
+          $0.name.utf8.elementsEqual(pass.folder.utf8) && $0.cache.uidValidity < pass.uidValidity
+        })
+      else { continue }
+      state.retired.formUnion(state.mailboxes.remove(at: old).cache.messages.map(\.id))
+    }
     return state
   }
 

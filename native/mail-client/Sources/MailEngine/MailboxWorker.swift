@@ -933,6 +933,8 @@ public actor MailboxWorker {
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
+    let left = left.union(folderState?.retired ?? [])
+    folderState?.retired = []
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let revision: MailboxRevision
     let history = try files.map { files in

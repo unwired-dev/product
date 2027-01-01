@@ -121,13 +121,13 @@ extension MIMEMessage {
   {
     let files: [ReceivedAttachment]?
     do { files = try attachments() } catch is MIMEFailure { files = nil }
-    let (html, text, _) = try alternatives()
+    let parts = try alternatives()
     var images = CachedBody.Images()
-    let body = try await presentation { images.add($0, $1) }
+    let body = try await presentation(of: parts) { images.add($0, $1) }
     return (
       body,
       CachedBody(
-        version: 2, id: id, text: text, html: html, excluded: nil, images: images,
+        version: 2, id: id, text: parts.text, html: parts.html, excluded: nil, images: images,
         attachments: files, calendar: try? calendar(), headers: headers)
     )
   }
@@ -435,10 +435,7 @@ extension MailboxWorker {
   ) async throws -> ReaderContent {
     try validate(row, in: inbox)
     let id = row.message.id
-    guard graph == nil || GraphReader.valid(id),
-      // One app can read a folder's new UIDVALIDITY and keep the list from before it.
-      row.imap.flatMap({ published?.imap?.renumbered($0.folder, since: $0.uidValidity) }) != true
-    else { throw MailboxFailure.invalidated }
+    guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
     opening[id, default: 0] += 1
     defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
     var ahead: BodyAhead?

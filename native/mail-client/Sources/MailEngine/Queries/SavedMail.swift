@@ -701,10 +701,7 @@ extension MailboxWorker {
     let store = mailbox as? any GmailHistoryStore
     if let current = state.imap {
       for folder in folders {
-        // The folder no longer has the mail of a list from before its new UIDVALIDITY.
-        let cache = current.cache(folder).flatMap {
-          current.renumbered(folder, since: $0.uidValidity) ? nil : $0
-        }
+        let cache = current.cache(folder)
         var saved = [String: IMAPState.Message]()
         if let pass = current.pass(folder) {
           for index in pass.segments.indices.prefix(coverage.revealed).dropFirst(start) {

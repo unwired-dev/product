@@ -3374,9 +3374,9 @@ func anOpenedIMAPInvitationIsAnsweredOfflineAfterARelaunch(verified: Bool) async
   #expect(try await vault.reopen().list(profile: "personal").first?.invitation?.choice == .accepted)
 }
 
-private func letter(_ uid: UInt32) -> IMAPState.Message {
+private func letter(_ uid: UInt32, validity: UInt32 = 7) -> IMAPState.Message {
   .init(
-    id: "7.\(uid).INBOX", folder: "INBOX", uidValidity: 7, uid: uid, sender: "Pat",
+    id: "\(validity).\(uid).INBOX", folder: "INBOX", uidValidity: validity, uid: uid, sender: "Pat",
     address: "pat@example.org", subject: "status", preview: "",
     receivedAt: "2026-01-01T00:00:00.000Z", unread: false)
 }
@@ -3423,7 +3423,7 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
         .init(
           name: "INBOX",
           cache: .init(
-            uidValidity: 7, uidNext: 10, messages: window.map(letter), whole: nil,
+            uidValidity: 7, uidNext: 10, messages: window.map { letter($0) }, whole: nil,
             synchronizedAt: nil))
       ],
       history: [
@@ -3489,38 +3489,40 @@ private func letter(_ uid: UInt32) -> IMAPState.Message {
 // #4936: the React Native app can download a folder again under a new UIDVALIDITY and keep the
 // list from before it.
 @Test(.hangLimit) func aSavedIMAPBodyIsNotReadOnceItsFolderWasRenumbered() async throws {
-  let source = ICloudSource(IMAPFixture(account: UUID().uuidString))
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
   let worker = MailboxWorker(mailbox: source, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
   let (row, inbox) = try await inboxRow(worker)
   _ = try await worker.presentation(row, in: inbox) { Letters() }
   await worker.close(inbox)
   // What a search and an export of this device read.
-  func saved(_ worker: MailboxWorker) async throws -> [Int] {
+  func listed(_ worker: MailboxWorker) async throws -> [[String]] {
     let window = try SearchCoordinator(
       account: source.scope.account, profile: "personal", workers: [worker])
     return [
-      try await window.savedMail(.inboxes).rows.count,
-      try await CachedMailExport.mailboxes(in: [worker]).count,
+      try await window.savedMail(.inboxes).rows.map(\.message.id),
+      try await CachedMailExport.mailboxes(in: [worker]).flatMap(\.messageIDs),
     ]
   }
-  #expect(try await saved(worker) == [1, 1])
+  #expect(try await listed(worker) == [["7.3.INBOX"], ["7.3.INBOX"]])
   let base = await source.read()
   var state = try IMAPState.decode(base.document)
+  var files = [String: String]()
+  let part = try IMAPState.History.segment([letter(3, validity: 8)], files: &files)
   state.history = [
-    .init(folder: "INBOX", uidValidity: 8, top: 4, above: 4, below: 4, total: 0)
+    .init(folder: "INBOX", uidValidity: 8, top: 4, above: 4, below: 4, total: 1, segments: [part])
   ]
   _ = try await source.commit(
-    document: state.encoded(over: base.document), expectedRevision: base.revision)
-  await source.disconnect()
+    document: state.encoded(over: base.document), expectedRevision: base.revision, segments: files,
+    keep: state.names)
+  await server.reset()
   let reopened = MailboxWorker(mailbox: source, profile: "personal")
-  let (old, window) = try await inboxRow(reopened)
-  #expect(await source.saved.keys.contains(old.message.id))
-  await #expect(throws: MailboxFailure.invalidated) {
-    try await reopened.presentation(old, in: window) { Letters() }
-  }
-  await reopened.close(window)
-  #expect(try await saved(reopened) == [0, 0])
+  #expect(try await listed(reopened) == [["8.3.INBOX"], ["8.3.INBOX"]])
+  #expect(await source.saved.keys.elementsEqual(["7.3.INBOX"]))
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  #expect(try await listed(reopened) == [["8.3.INBOX"], ["8.3.INBOX"]])
 }
 
 // #4936: a list of downloaded mail names its messages, so an open does not look for them again.
