@@ -170,6 +170,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var threadHeaders = true
   func omitThreadHeaders() { threadHeaders = false }
 
+  private var losesCommitReply = false
+  func loseCommitReply() { losesCommitReply = true }
   private var cacheOnly = false
   func useCache(_ value: Bool) { cacheOnly = value }
   // Runs once, when a read already holds its document.
@@ -198,6 +200,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     guard expectedRevision == saved().revision else { throw .conflict }
     revision += 1
     self.document = document
+    if losesCommitReply {
+      losesCommitReply = false
+      throw .unavailable
+    }
     // Fail the next read after the rejection is persisted, before the tail drains.
     interruptRead = rejectDeletion && changes.count == 2
     return .init(scope: scope, number: revision)
@@ -759,7 +765,7 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
 }
 
 // A list can still show the message as read. Mark as Read then has to ask the server again.
-@Test func imapRemembersARefusedReadUntilSomeoneSetsIt() async throws {
+@Test(.hangLimit) func imapRemembersARefusedReadUntilSomeoneSetsIt() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh(allowBackfill: { false })

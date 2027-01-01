@@ -1085,6 +1085,70 @@
       #expect(await store.changes == ["move"])
     }
 
+    // The discard or the refusal is saved, but the reply that says so is lost.
+    @Test(arguments: [false, true])
+    func aMoveThatEndsWithoutAReplyLeavesTheOthersTheirUndo(refused: Bool) async throws {
+      let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
+      let imap = MailboxWorker(mailbox: store, profile: "personal")
+      let workers = [await gmail.worker(), imap]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let model = InboxModel(workers: workers)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { Set(model.selectable.map(\.thread.scope)).count == 2 }
+      if refused {
+        await store.refuseMoves()
+        await store.beforeRequest { [store] in
+          if case .move = $0 { await store.loseCommitReply() }
+        }
+      }
+      model.runSelecting(.selectAll)
+      model.changeSelection(.archive)
+      if !refused {
+        try await waitUntil { !model.saving && model.blockedChanges.count == 1 }
+        await store.loseCommitReply()
+        model.recover(try #require(model.blockedChanges.first), .discard)
+      }
+      try await waitUntil { model.canUndo && model.changeReduced }
+      model.restore()
+      try await waitUntil {
+        await gmail.state("1").contains("INBOX") && !model.saving && model.snapshot?.pending == 0
+      }
+      #expect(await store.changes == (refused ? [] : ["move"]))
+    }
+
+    // Gmail has not answered yet when the person discards the move that the IMAP server stopped.
+    @Test func aDiscardedMoveEndsTheConfirmationWhileTheOthersAreSent() async throws {
+      let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
+      let imap = MailboxWorker(mailbox: store, profile: "personal")
+      let workers = [await gmail.worker(), imap], write = Gate()
+      defer { write.open() }
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let model = InboxModel(workers: workers)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { Set(model.selectable.map(\.thread.scope)).count == 2 }
+      await gmail.duringWrite { try? await write.hold() }
+      model.runSelecting(.selectAll)
+      model.changeSelection(.archive)
+      await write.entered()
+      // Gmail can come first, and the window then sends the IMAP move only after it.
+      await #expect(throws: MailboxFailure.unavailable) { try await imap.reconnect() }
+      try await waitUntil { model.confirmsChange && model.blockedChanges.count == 1 }
+      model.recover(try #require(model.blockedChanges.first), .discard)
+      try await waitUntil { model.changeReduced }
+      #expect(!model.confirmsChange)
+      write.open()
+      try await waitUntil { model.snapshot?.pending == 0 && model.canUndo }
+      model.restore()
+      try await waitUntil { model.snapshot?.rows.count == 2 && !model.saving }
+      // The next change is whole again.
+      model.runSelecting(.selectAll)
+      model.changeSelection(.toggleRead)
+      try await waitUntil { model.confirmsChange }
+      #expect(!model.changeReduced)
+    }
+
     @Test func aMoveDiscardedDuringTheUndoCheckStillReducesTheChange() async throws {
       let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
       let imap = MailboxWorker(mailbox: store, profile: "personal")
@@ -1738,6 +1802,15 @@
       #expect(window.questions[0].title == "Move 3 messages to Drafts?")
       #expect(window.questions[0].detail.contains("Gmail may already have sent “Unknown”."))
       #expect(outgoing.entries.count == 3 && outgoing.selecting?.chosen.count == 3)
+      for (state, detail) in [
+        (OutboxEntry.State.failed, "1 waiting · 1 delivery unknown"),
+        (.waiting, "1 failed · 1 delivery unknown"), (.unknown, "1 failed · 1 waiting"),
+      ] {
+        let left = try #require(outgoing.entries.first { $0.state == state }).id
+        outgoing.toggle(left, extending: false)
+        #expect(outgoing.selectedDetail == detail)
+        outgoing.toggle(left, extending: false)
+      }
       // Without the waiting one, the others can be deleted, but not sent again together.
       let waiting = try #require(outgoing.entries.first { $0.state == .waiting })
       outgoing.toggle(waiting.id, extending: false)

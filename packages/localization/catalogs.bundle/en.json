@@ -2197,7 +2197,12 @@
         "deliveryUnknown_one": "{{count}} delivery unknown",
         "deliveryUnknown_other": "{{count}} delivery unknown"
       },
-      "counts": "{{list}} · {{next}}",
+      "counts": {
+        "failed-waiting": "{{failed}} · {{waiting}}",
+        "failed-deliveryUnknown": "{{failed}} · {{deliveryUnknown}}",
+        "waiting-deliveryUnknown": "{{waiting}} · {{deliveryUnknown}}",
+        "failed-waiting-deliveryUnknown": "{{failed}} · {{waiting}} · {{deliveryUnknown}}"
+      },
       "provider": "Gmail",
       "provider_imap": "The mail server",
       "provider_microsoft": "Microsoft",

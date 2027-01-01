@@ -587,13 +587,16 @@ import SwiftUI
       let parts: [(String, Set<OutboxEntry.State>)] = [
         ("failed", [.failed]), ("waiting", [.waiting, .queued]), ("deliveryUnknown", [.unknown]),
       ]
-      let counts = parts.compactMap { key, states -> String? in
+      var shown = [String](), counts = [String: String]()
+      for (key, states) in parts {
         let count = chosen.filter { states.contains($0.state) }.count
-        return count == 0 ? nil : catalog.text("outbox.selected.count." + key, count: count)
+        guard count > 0 else { continue }
+        shown.append(key)
+        counts[key] = catalog.text("outbox.selected.count." + key, count: count)
       }
-      return counts.dropFirst().reduce(counts.first) { list, next in
-        list.map { catalog.text("outbox.selected.counts", values: ["list": $0, "next": next]) }
-      }
+      guard shown.count > 1 else { return counts.values.first }
+      return catalog.text(
+        "outbox.selected.counts." + shown.joined(separator: "-"), values: counts)
 
       func text(_ key: String, _ values: [String: String]) -> String {
         catalog.text("outbox.selected." + key, count: count, values: values)

@@ -112,7 +112,7 @@ import Observation
     fileprivate(set) var selection: (count: Int, unread: Bool)?
     fileprivate(set) var undoable = false
     /// Whether the person discarded part of it.
-    fileprivate private(set) var reduced = false
+    fileprivate var reduced = false
     fileprivate var command: Command?
     fileprivate var confirmation: Command?
     @ObservationIgnored private var expiry: Task<Void, Never>?
@@ -237,7 +237,9 @@ import Observation
   #endif
   /// Whether to say that mail moved or left Trash or Spam, or that its star changed. Without an
   /// Undo, the toast leaves on its own.
-  var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
+  var confirmsChange: Bool {
+    last.confirmation?.refused == false && !last.reduced && !failed
+  }
   /// Whether a provider refused part of the last change or the person discarded it. The change then
   /// did less than its toast says.
   var changeReduced: Bool { last.command?.refused == true || last.reduced }
@@ -1465,6 +1467,7 @@ import Observation
       if outcome.changed > 0, let action {
         last.action = action
         last.command = command
+        last.reduced = false
         last.selection = unread.map { (outcome.changed, $0) }
         // Before the next command can start. No list shows the star, where mail went or how many
         // messages changed, so a search does not end them.
