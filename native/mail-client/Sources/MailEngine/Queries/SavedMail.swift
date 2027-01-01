@@ -325,12 +325,12 @@ extension MailboxWorker {
       }
       matched.append(row)
     }
-    var saved: Set<String>?
+    var saved: Set<String>?, unreadable = Set<String>()
     if let query {
+      // A new search tries them again.
+      if bodies != .known { keepTexts { if case .read = $0 { true } else { false } } }
       if bodies == .none {
         coverage.searchPending = true
-        // A new search tries them again.
-        keepTexts { if case .read = $0 { true } else { false } }
       } else {
         let ids = (matched + others).map(\.message.id)
         saved = try await savedBodies(ids)
@@ -356,7 +356,7 @@ extension MailboxWorker {
           switch texts[row.message.id] {
           case nil: unread.append(row.message)
           case .missing: break
-          case .unreadable: coverage.bodyFailure = true
+          case .unreadable: unreadable.insert(row.message.id)
           case .read(let text, _): if query.matches(text: text) { inBodies.append(row) }
           }
         }
@@ -365,15 +365,20 @@ extension MailboxWorker {
         result.unreadBodies = [unread, unchecked].flatMap {
           $0.sorted { $0.receivedAt > $1.receivedAt }.map(\.id)
         }
+        for row in listed {
+          if case .unreadable = texts[row.message.id] { unreadable.insert(row.message.id) }
+        }
+        if !unreadable.isEmpty { coverage.bodyFailure = true }
         saved = saved?.filter { if case .missing = texts[$0] { false } else { true } }
-        coverage.savedBodies = saved?.count ?? 0
+        coverage.savedBodies = saved?.subtracting(unreadable).count ?? 0
       }
     }
     func list(_ rows: [Row], matchedBody: Bool) -> [MailboxProjection.Row] {
       rows.map { row in
         .init(
           listed(row), scope: scope, profile: owner.profile,
-          savedBody: saved?.contains(row.message.id), matchedBody: matchedBody)
+          savedBody: unreadable.contains(row.message.id) ? nil : saved?.contains(row.message.id),
+          matchedBody: matchedBody)
       }
     }
     result.rows = list(matched, matchedBody: false) + list(inBodies, matchedBody: true)

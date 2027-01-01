@@ -107,7 +107,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(Set(result.rows.map(\.message.id)) == ["old", "older", "new", "returned"])
   let coverage = try #require(result.coverage.first)
   #expect(!coverage.complete && coverage.total == 100 && coverage.downloaded == 1)
-  #expect(coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 2)
+  #expect(
+    coverage.bodyFailure && coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 1)
   let match = try await window.project(
     .folder(connection: "a", name: "INBOX"), query: "from:oliver invoice", online: true)
   #expect(match.rows.map(\.message.id) == ["returned"])

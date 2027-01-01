@@ -2461,10 +2461,13 @@ extension MailboxWorker {
     var bodies = [String: Bool]()
     if let saved = try await savedBodies(rows.map(\.message.id)) {
       for (message, _) in rows { bodies[message.id] = saved.contains(message.id) }
-      // An entry can also say that the message has no saved body.
+      // An entry can also say that the message has no saved body, or be unreadable.
       let ids = Array(saved)
-      for (id, body) in zip(ids, try await readBodies(ids) ?? []) where body == nil {
-        bodies[id] = false
+      let read = try await readBodies(ids)
+      for (index, id) in ids.enumerated() {
+        let body: CachedBody?? =
+          if let read { read[index] } else { try await readBodies([id])?.first }
+        bodies[id] = body.map { $0 != nil }
       }
     }
     return (

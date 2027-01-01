@@ -380,7 +380,6 @@ public actor SearchCoordinator {
     let start = ContinuousClock.now
     for worker in workers {
       guard includes(worker, in: view) else { continue }
-      let scope = worker.scope
       do {
         let source = try await open(worker, token: token)
         let local = try await localMail(
@@ -395,9 +394,7 @@ public actor SearchCoordinator {
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch {
-        var coverage = MailboxProjection.Coverage(scope: scope)
-        coverage.failure = error as? MailboxFailure ?? .unavailable
-        result.coverage.append(coverage)
+        result.coverage.append(await worker.unreadable(error))
       }
       try check(token)
     }
@@ -430,6 +427,7 @@ public actor SearchCoordinator {
         guard let index = result.coverage.firstIndex(where: { $0.scope == scope }) else { continue }
         result.coverage[index].server = status
         if case .failed(let reason) = status, [.invalidated, .locked].contains(reason) {
+          workers.first { $0.scope == scope }?.forgetTexts()
           result.rows.removeAll { $0.id.thread.scope == scope }
           result.coverage[index].failure = reason
           result.coverage[index].complete = false

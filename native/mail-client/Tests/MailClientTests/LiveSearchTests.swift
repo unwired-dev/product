@@ -1362,6 +1362,56 @@ extension MailboxWorker {
     #expect(model.snapshot?.coverage.first?.bodyFailure == false)
   }
 
+  @Test func aSavedBodyThatCannotBeReadIsNotPromisedAndIsTriedAgain() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    await gmail.saveBody("11", text: "Attached")
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    // The batch fails, and then the one body in it.
+    func failReads() async {
+      await gmail.beforeBody {
+        await gmail.beforeBody { throw MailboxFailure.unavailable }
+        throw MailboxFailure.unavailable
+      }
+    }
+    await failReads()
+    let failed = try await window.project(.inboxes, query: "timetable")
+    #expect(failed.rows.map(\.savedBody) == [nil])
+    #expect(failed.coverage.first?.bodyFailure == true && failed.coverage.first?.savedBodies == 0)
+    let again = try await window.project(.inboxes, query: "timetable")
+    #expect(again.rows.map(\.savedBody) == [true])
+    #expect(again.coverage.first?.bodyFailure == false)
+    // The same holds for a server's match.
+    await gmail.saveBody("2", text: "Attached")
+    await gmail.find(["2"])
+    let inbox = try await worker.open(profile: "personal")
+    let found = try await worker.find("timetable", in: inbox)
+    await failReads()
+    #expect(try await worker.list(found, in: inbox).bodies == [:])
+    #expect(try await worker.list(found, in: inbox).bodies == ["2": true])
+    await window.close()
+  }
+
+  @Test func aSearchThatFindsTheMailboxLockedKeepsNoBodyText() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    #expect(try await window.project(.inboxes, query: "timetable").rows.count == 1)
+    #expect(!worker.texts.isEmpty)
+    await gmail.lock(true)
+    let locked = try await window.project(.inboxes, query: "timetable")
+    #expect(locked.rows.isEmpty && locked.coverage.first?.failure == .locked)
+    #expect(worker.texts.isEmpty)
+    await window.close()
+  }
+
   // Typing another letter stops a search between two bodies.
   @Test func aStoppedSearchKeepsTheBodiesItHasRead() async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
