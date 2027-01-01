@@ -186,6 +186,8 @@ public actor MailboxWorker {
   private var undoInFlight = Set<UUID>()
   // Who hears of a second refusal, by the ID of the automatic read.
   private var claimedReads = [String: RefusalOrigin]()
+  // Messages whose automatic read was refused, until someone sets their read state again.
+  private var refusedReads = Set<String>()
   private(set) var published: InboxState?
   private(set) var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
@@ -1122,6 +1124,9 @@ public actor MailboxWorker {
       guard saved.isSuperset(of: queued.map(\.uuidString)) else { throw error }
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
     }
+    if [.read, .unread].contains(change.kind) {
+      refusedReads.subtract(rows.map { $0.message.id })
+    }
     if quiet { return nil }
     undoable[inbox.undo] = nil
     // Another window can have changed the messages while this change waited for a lost reply.
@@ -1160,12 +1165,15 @@ public actor MailboxWorker {
     return receipt
   }
 
+  /// What Mark as Read found of a message's automatic read. `refused` left the message unread, and
+  /// nobody has set its read state since.
+  enum ReadClaim { case claimed, refused, none }
+
   /// The person chose Mark as Read while the message's automatic read is still being sent. If the
   /// provider refuses that read, it is sent once more as the person's own, unless a later change
-  /// already sets the read state. `report` hears of a second refusal. Returns false when no
-  /// automatic read is waiting.
+  /// already sets the read state. `report` hears of a second refusal.
   func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil)
-    async throws -> Bool
+    async throws -> ReadClaim
   {
     func claim(_ state: inout InboxState) -> [String] {
       var ids = [String]()
@@ -1185,11 +1193,12 @@ public actor MailboxWorker {
       }
       return ids
     }
-    guard var published, !claim(&published).isEmpty else { return false }
+    var unclaimed: ReadClaim { refusedReads.contains(message) ? .refused : .none }
+    guard var published, !claim(&published).isEmpty else { return unclaimed }
     // The commit that settles the read sees the claim, or this one finds the read gone.
     let reads = try await update(claim)
     for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
-    return !reads.isEmpty
+    return reads.isEmpty ? unclaimed : .claimed
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
@@ -1575,15 +1584,17 @@ public actor MailboxWorker {
         if latest == nil && (changed || current.checkpoint != observed.checkpoint) { return false }
         let cached = latest?.message
         defer {
-          let claimed = current.pending?.removeFirst().claimed == true
+          let sent = current.pending?.removeFirst()
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
           }
-          if claimed, !discarding, head.refused == true, labels != nil,
-            current.pending?.contains(where: {
+          let lost =
+            !discarding && head.refused == true && labels != nil
+            && current.pending?.contains(where: {
               $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
             }) != true
-          {
+          if lost, sent?.quiet == true { refusedReads.insert(head.message.id) }
+          if lost, sent?.claimed == true {
             if head.count < 5 {
               // In the same commit, so no list shows the message unread meanwhile. It is the same
               // read, so the attempts so far count.
@@ -2913,11 +2924,13 @@ extension MailboxWorker {
             ]
         }
       }
-      let claimed = current.pending?.first?.claimed == true
+      let sent = current.pending?.first
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
-      if claimed, case .refused = outcome,
+      guard case .refused = outcome,
         current.pending?.contains(where: { $0.repeats(head) }) != true
-      {
+      else { return }
+      if sent?.quiet == true { refusedReads.insert(head.message.id) }
+      if sent?.claimed == true {
         current.pending?.insert(
           .init(
             id: repeated.uuidString, action: head.action, message: head.message, attempts: 0,

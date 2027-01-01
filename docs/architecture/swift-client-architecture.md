@@ -1969,10 +1969,11 @@ mail can push one off the first page. A
 provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
 except for a message that Delete finds already gone. Mark as Read skips messages already read and,
 like Pin, has no Undo; its toast says how many messages it changed. If the automatic read of a
-picked message is still being sent, Mark as Read takes it over, as it does for one message.
+picked message is still being sent, Mark as Read takes it over, as it does for one message. If that
+read was refused while the list still showed the message as read, Mark as Read sends it again.
 VoiceOver hears the count and what the picked messages take whenever either changes, and then what
-the change did or that it failed. A window that shows another Profile by then stays silent, because
-that text can name a message.
+the change did or that it failed. A window that shows another Profile by then, or is no longer the main
+window, stays silent, because that text can name a message.
 
 Deleting several Drafts asks once and removes only those still as they were when the person picked
 them, even if the list has shown a later edit since. The Outbox

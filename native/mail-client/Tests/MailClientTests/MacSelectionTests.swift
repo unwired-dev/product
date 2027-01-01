@@ -2,6 +2,7 @@
   import Foundation
   import MailDomain
   import SwiftUI
+  import Synchronization
   import Testing
 
   @testable import MailEngine
@@ -334,6 +335,82 @@
       try await waitUntil { model.snapshot?.rows.count == 3 }
     }
 
+    /// Set in the task of a command, so that a fixture can tell its reads from the list's own.
+    @TaskLocal nonisolated private static var commanding = false
+
+    // The list changes while the command reads saved mail for what the search lost. In the second
+    // case, the search has lost a message of each mailbox before the command starts.
+    @Test(arguments: [false, true])
+    func aListThatChangesDuringTheSavedReadLosesNoMessage(both: Bool) async throws {
+      let gmails = (0..<3).map { _ in Gmail(count: 2) }
+      var opened = [MailboxWorker]()
+      for gmail in gmails {
+        opened.append(await gmail.worker())
+        try await opened.last?.refresh()
+      }
+      let workers = opened
+      let model = InboxModel(workers: workers, readOnOpen: .immediately)
+      let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.count == 6 && model.loadedQuery == "is:unread" }
+      let ids = try gmails.map { gmail in
+        try #require(model.selectable.first { $0.thread.scope == gmail.scope })
+      }
+      // The automatic read of the third mailbox holds the command back.
+      let save = Gate()
+      defer { save.open() }
+      await gmails[2].duringCommit { try? await save.hold() }
+      model.select(ids[2])
+      await save.entered()
+      model.runSelecting(.selectMessages)
+      for id in ids[..<2] { model.toggle(id, extending: false) }
+      Self.$commanding.withValue(true) { model.changeSelection(.archive) }
+      // The list hides the picked messages already. New mail shows that it has read the mailbox.
+      @Sendable func deliver(_ index: Int) async throws {
+        await gmails[index].deliver("3", from: "Lena <lena@example.org>", subject: "New")
+        try await workers[index].refresh()
+        let scope = gmails[index].scope
+        try await waitUntil {
+          await model.snapshot?.rows.contains {
+            $0.id.thread.scope == scope && $0.message.id == "3"
+          } == true
+        }
+      }
+      @Sendable func lose(_ index: Int) async throws {
+        await gmails[index].change([ids[index].message], to: ["INBOX"], event: "labelsRemoved")
+        try await deliver(index)
+      }
+      @Sendable func duringCommandRead(
+        _ index: Int, _ action: @escaping @Sendable () async -> Void
+      ) async {
+        await gmails[index].duringRead {
+          if Self.commanding { await action() } else { await duringCommandRead(index, action) }
+        }
+      }
+      try await lose(0)
+      if both {
+        try await lose(1)
+        let reads = Mutex(0)
+        for index in 0..<2 {
+          await duringCommandRead(index) {
+            let second = reads.withLock { count in
+              count += 1
+              return count == 2
+            }
+            if second { try? await deliver(2) }
+          }
+        }
+      } else {
+        await duringCommandRead(0) { try? await lose(1) }
+      }
+      save.open()
+      try await waitUntil { !model.saving && model.canUndo }
+      #expect(model.lastSelection?.count == 2 && !model.actionFailed)
+      for index in 0..<2 {
+        try await waitUntil { await !gmails[index].state(ids[index].message).contains("INBOX") }
+      }
+    }
+
     // The edited search shows a new list, which says what the earlier one changed.
     @Test func anEditedSearchStillSaysHowManyWereMarkedAsRead() async throws {
       let window = try await Window(mailboxes: 1)
@@ -430,6 +507,31 @@
       if settled { _ = await list.send(opened) }
       let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
       #expect(outcome.changed == (settled ? 2 : 1) && outcome.failures.isEmpty)
+      _ = await list.send(outcome)
+      for id in ["1", "2"] { #expect(await !gmail.state(id).contains("UNREAD")) }
+      await list.close()
+    }
+
+    // The list showed the message as read. Its automatic read is then refused before the command
+    // asks for it, or while the command claims it.
+    @Test(arguments: [false, true])
+    func markAsReadIncludesAReadRefusedAfterItWasShown(claiming: Bool) async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let id = try #require(try await list.project(.inboxes).rows.first).id
+      let opened = try await list.readOpened(id)
+      let rows = try await list.project(.inboxes).rows
+      #expect(rows.map(\.message.unread) == [false, true])
+      await gmail.failWrite(GmailReply(status: 400, body: ""))
+      if claiming {
+        await gmail.duringRead { _ = await list.send(opened) }
+      } else {
+        _ = await list.send(opened)
+      }
+      let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
+      #expect(outcome.changed == 2 && outcome.failures.isEmpty)
       _ = await list.send(outcome)
       for id in ["1", "2"] { #expect(await !gmail.state(id).contains("UNREAD")) }
       await list.close()

@@ -728,7 +728,7 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
     }
     if restarting && count == 2 { throw IMAPFailure.rejected }
     guard count == 1 else { return }
-    #expect(try await worker.claimRead(row.message.id, in: inbox))
+    #expect(try await worker.claimRead(row.message.id, in: inbox) == .claimed)
     // The TypeScript client reads only `quiet`, and announces the refusal without it.
     let saved = try IMAPState.decode(await store.read().document).pending?.first
     #expect(saved?.quiet == nil && saved?.claimed == true)
@@ -744,6 +744,25 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   }
   #expect(marks.withLock { $0 } == (restarting ? [true] : []) + [true, !unreadSince])
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
+}
+
+// A list can still show the message as read. Mark as Read then has to ask the server again.
+@Test func imapRemembersARefusedReadUntilSomeoneSetsIt() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.organize(.read, rows: [row], in: inbox, quiet: true)
+  await store.beforeRequest { request in
+    if case .mark = request { throw IMAPFailure.rejected }
+  }
+  try await worker.reconnect()
+  #expect(try await worker.claimRead(row.message.id, in: inbox) == .refused)
+  try await worker.organize(.unread, row, in: inbox)
+  #expect(try await worker.claimRead(row.message.id, in: inbox) == .none)
   await worker.close(inbox)
 }
 

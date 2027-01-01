@@ -198,9 +198,9 @@ import SwiftUI
     }
     outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
     outgoing.announce = { [weak self, weak mail] in
-      // Signing out leaves the Profile as it was.
+      // Signing out leaves the Profile as it was. The sheet of a question can still be key.
       guard let self, let mail, self.mail === mail, mail === MacRuntime.shared.mail, !closed,
-        profile == id
+        profile == id, window.isMainWindow
       else { return }
       announce($0)
     }

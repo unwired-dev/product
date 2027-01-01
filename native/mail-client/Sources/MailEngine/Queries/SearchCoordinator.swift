@@ -806,9 +806,9 @@ public actor SearchCoordinator {
       if action == .toggleRead, let latest = current.row(row.id), latest.message.unread != offered {
         guard offered, let source = sources[row.id.thread.scope] else { return Outcome() }
         do {
-          let claimed = try await source.worker.claimRead(
+          let claim = try await source.worker.claimRead(
             row.id.message, in: source.inbox, report: reportSpamFailure)
-          if claimed { return Outcome() }
+          if claim == .claimed { return Outcome() }
         } catch MailboxFailure.deviceRevoked {
           throw await revoke()
         }
@@ -962,10 +962,17 @@ public actor SearchCoordinator {
   /// rows of one revision only, so its other messages follow their saved copies too.
   private func holdUnlisted(_ batch: inout Batch) async throws {
     batch.copies = [:]
-    guard !closed else { return }
-    let listed = Set(current.rows.map(\.id))
-    let parts = Dictionary(grouping: batch.left, by: \.id.thread.scope)
-    for (scope, rows) in parts where !rows.allSatisfy({ listed.contains($0.id) }) {
+    // The mailboxes read, each with what kept it from answering.
+    var read = [MailboxScope: MailboxFailure?]()
+    // The list can change during each read, so what it has lost is asked again.
+    func next() -> MailboxScope? {
+      let listed = Set(current.rows.map(\.id))
+      return batch.left.first {
+        !listed.contains($0.id) && !read.keys.contains($0.id.thread.scope)
+      }?.id.thread.scope
+    }
+    while !closed, let scope = next() {
+      let rows = batch.left.filter { $0.id.thread.scope == scope }
       var saved: MailboxProjection?, attempts = 0
       var failure = current.coverage.first { $0.scope == scope }?.failure ?? .unavailable
       // Only the list's observer opens a mailbox, because it also follows its changes.
@@ -982,22 +989,19 @@ public actor SearchCoordinator {
           if failure != .conflict { break }
         }
       }
-      guard !closed else { return }
-      for asked in rows {
-        if let row = saved?.row(asked.id) {
-          batch.copies[asked.id] = row
-          if savedRow(asked.id) == nil { current.held.append(row) }
-        } else if savedRow(asked.id) == nil {
-          // A mailbox or page that could not be read says nothing about its messages.
-          let status = saved?.coverage.first
-          if saved == nil {
-            batch.missed[scope] = failure
-          } else if let failure = status?.failure {
-            batch.missed[scope] = failure
-          } else if status?.failedFolders.isEmpty == false {
-            batch.missed[scope] = .unavailable
-          }
-        }
+      for asked in rows { batch.copies[asked.id] = saved?.row(asked.id) }
+      // A mailbox or page that could not be read says nothing about its messages.
+      let status = saved?.coverage.first
+      let unreadable = status?.failedFolders.isEmpty == false ? MailboxFailure.unavailable : nil
+      read.updateValue(saved == nil ? failure : status?.failure ?? unreadable, forKey: scope)
+    }
+    guard !closed else { return }
+    for asked in batch.left where savedRow(asked.id) == nil {
+      let scope = asked.id.thread.scope
+      if let row = batch.copies[asked.id] {
+        current.held.append(row)
+      } else if let failure = read[scope] ?? nil {
+        batch.missed[scope] = failure
       }
     }
   }
@@ -1018,9 +1022,9 @@ public actor SearchCoordinator {
       let scope = row.id.thread.scope
       guard let source = sources[scope] else { continue }
       do {
-        let claimed = try await source.worker.claimRead(
+        let claim = try await source.worker.claimRead(
           row.id.message, in: source.inbox, report: { report(scope) })
-        if claimed || !batch.unread.contains(row.id) {
+        if claim == .claimed || claim == .none && !batch.unread.contains(row.id) {
           batch.left.removeAll { $0.id == row.id }
         } else {
           settling = true
