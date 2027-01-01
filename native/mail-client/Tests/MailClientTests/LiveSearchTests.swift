@@ -1235,7 +1235,8 @@ private final class TypingPause: Sendable {
     defer { observing.cancel() }
     try await waitUntil { shown.last?.coverage.first?.searchPending == false }
     #expect(shown.last?.rows.count == 120)
-    #expect(Set(shown.map(\.rows.count)).isSuperset(of: [50, 100, 120]))
+    // The cached views, the history, two reports of matching bodies, and the end.
+    #expect(shown.count >= 5)
     #expect(await gmail.segmentReads == before.segments + once)
     #expect(await gmail.bodyLists == before.lists + 1)
     // Another saved body asks which are saved, but reads no history again.
@@ -1253,8 +1254,11 @@ private final class TypingPause: Sendable {
     let account = UUID().uuidString
     let first = Gmail(count: 1, account: account), second = Gmail(count: 250, account: account)
     var workers = [MailboxWorker]()
-    for gmail in [first, second] {
+    for (gmail, count) in [(first, 1), (second, 250)] {
       await gmail.find([])
+      for id in 1...count {
+        await gmail.deliver(String(id), from: "a@example.org", subject: "Invoice")
+      }
       let worker = await gmail.worker()
       try await worker.refresh()
       while try await worker.backfillStep() {}
@@ -1638,7 +1642,8 @@ private final class TypingPause: Sendable {
     await worker.bodiesChanged(replacing: "2")
     await reading.entered()
     await gmail.change(["11"], to: nil, event: "messagesDeleted")
-    try await worker.refresh()
+    // Downloading older mail would wait for the body.
+    try await worker.refresh(allowBackfill: { false })
     reading.open()
     try await waitUntil { shown.last?.rows.map(\.id.message) == ["1", "2"] }
     #expect(

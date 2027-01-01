@@ -140,19 +140,19 @@
         .pins, in: inbox, query: SavedQuery("Lisbon"), pins: ["trip"], byConversation: true,
         bodies: .none)
       #expect(Set(first.rows.map(\.id.message)) == ["1", "2"])
-      // Elsewhere it does not wait for the history, and offers Delete for no message yet.
+      // Elsewhere it does not wait for the history, and takes each message for a possible draft.
       for bodies in [MailboxWorker.BodySearch.none, .known] {
         let archive = try await worker.saved(
           .unified(.archive), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: bodies)
         let hidden = try #require(archive.rows.first { $0.id.message == "4" })
-        #expect(hidden.message.isDraft == (bodies == .known) && !archive.canTrash(hidden))
+        #expect(hidden.message.isDraft == (bodies == .known) && archive.mayBeDraft(hidden))
       }
       let early = try await worker.saved(
         .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .none)
       let known = try await worker.saved(
         .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .known)
       let mail = try #require(early.rows.first { $0.id.message == "2" })
-      #expect(!early.canTrash(mail) && known.canTrash(mail))
+      #expect(early.mayBeDraft(mail) && !known.mayBeDraft(mail))
     }
 
     // Years of Microsoft history can take long to read (#4927).
