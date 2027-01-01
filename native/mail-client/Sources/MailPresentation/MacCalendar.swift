@@ -83,21 +83,21 @@
   private struct Gap: View {
     let text: String
     let colors: MailColors
-    /// The free place for a height, if there is one.
-    let place: (CGFloat) -> CGFloat?
-    let fallback: CGFloat
+    /// The place for a height that no event takes up, or that hides no event's title.
+    let place: (_ height: CGFloat, _ besideTitles: Bool) -> CGFloat?
     @State private var height: CGFloat = 0
 
     var body: some View {
-      let top = place(height)
+      let free = place(height, false)
+      let top = free ?? place(height, true)
       Text(text).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
           height = $0
         }
-        .background { if top == nil { colors.content.overlay(colors.quiet).padding(-4) } }
-        .padding(.horizontal, MailSpacing.l).padding(.top, top ?? fallback)
+        .background { if free == nil { colors.content.overlay(colors.quiet).padding(-4) } }
+        .padding(.horizontal, MailSpacing.l).padding(.top, top ?? 0).opacity(top == nil ? 0 : 1)
     }
   }
 
@@ -343,7 +343,7 @@
     }
 
     /// The account that is missing from a run of days, below the events that would cover it, or over
-    /// events that leave no place.
+    /// the rest of long ones that leave no place.
     @ViewBuilder private func missing(
       _ run: [CalendarDate], in week: CalendarWeek, opening: CGFloat
     )
@@ -352,14 +352,13 @@
       if let missing = page.missing(on: run) {
         Gap(
           text: missing, colors: colors,
-          place: { height in
+          place: { height, besideTitles in
             // With 4pt around it. The hours begin at 7pt.
             week.free(
-              on: run, from: (opening + 13) / hour * 3_600, for: (height + 8) / hour * 3_600
+              on: run, from: (opening + 13) / hour * 3_600, for: (height + 8) / hour * 3_600,
+              besideTitles: besideTitles
             ).map { $0 / 3_600 * hour + 11 }
-          },
-          // Clear of the title and time of an event that begins at the opening.
-          fallback: opening + 42
+          }
         )
         .font(small).foregroundStyle(colors.secondary)
       }

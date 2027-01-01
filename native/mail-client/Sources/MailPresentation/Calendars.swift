@@ -1093,14 +1093,18 @@ nonisolated struct CalendarWeek {
     return min(8, ((starts.min() ?? .infinity) / 3_600).rounded(.down))
   }
 
-  /// The first time from another that no event on these days takes up for a while.
-  func free(on days: [CalendarDate], from: TimeInterval, for length: TimeInterval)
-    -> TimeInterval?
-  {
+  /// The first time from another that no event on these days takes up for a while, or none shows
+  /// its title and time in.
+  func free(
+    on days: [CalendarDate], from: TimeInterval, for length: TimeInterval,
+    besideTitles: Bool = false
+  ) -> TimeInterval? {
     var time = from
     let blocks = zip(self.days, blocks).filter { days.contains($0.0) }.flatMap(\.1)
-    for block in blocks.sorted(by: { $0.start < $1.start })
-    where block.start < time + length && block.end > time { time = block.end }
+    for block in blocks.sorted(by: { $0.start < $1.start }) where block.start < time + length {
+      // The title and time of an event take up to 40 minutes.
+      time = max(time, besideTitles ? min(block.end, block.start + 2_400) : block.end)
+    }
     return time + length <= 86_400 ? time : nil
   }
 

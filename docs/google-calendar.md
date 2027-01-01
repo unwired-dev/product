@@ -105,10 +105,12 @@ as the window's Profile.
   into the other takes up. Times in that hour name their zone, such as 2:15 CEST. The one-day
   view counts the hours that really pass instead.
 - **Incomplete weeks:** the days that an account has not read are shaded and name that
-  account, below any event that would cover the name, or over events that leave it no place.
-  An account that is loading is named before one that failed, which has a notice. The events of
-  other calendars stay visible on them. The line below the calendars that says how old the events are leaves out
-  accounts that could not refresh: they have their own, with the time of what they show.
+  account, below any event that would cover the name, or over the rest of a long one where
+  events leave it no place, but never over an event's title and time. An account that is
+  loading is named before one that failed, which has a notice. The events of other
+  calendars stay visible on them. The line below the calendars that says how old the
+  events are leaves out accounts that could not refresh: they have their own, with the
+  time of what they show.
 - **Keyboard:** Tab reaches the events. Up and Down move through a day, and Left and
   Right to the nearest time on the next day that has an event. Return or Space opens
   the details beside the event, and Escape closes them.
