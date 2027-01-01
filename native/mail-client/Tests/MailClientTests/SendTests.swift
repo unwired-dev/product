@@ -1612,6 +1612,7 @@ func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(write: LostAnswer) as
     vault.time += 9_900
     let close = {
       runtime.suspend()
+      #expect(held)
       throw DraftFailure.unavailable
     }
     vault.beforeRead = close
@@ -1627,7 +1628,7 @@ func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(write: LostAnswer) as
   await #expect(throws: UnconfirmedSend.self) {
     try await runtime.outbox.admit(revision, profile: "personal")
   }
-  #expect(held && !runtime.active)
+  #expect(!runtime.active)
   vault.time += 100
   try await waitUntil { !held }
   #expect(vault.submissions.count == (write == .saved ? 1 : 0))
