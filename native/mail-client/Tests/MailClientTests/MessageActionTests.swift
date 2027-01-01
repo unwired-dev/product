@@ -4985,6 +4985,38 @@ func aSeriesThatIsNotRecordedKeepsItsCopyInAnotherCalendar() async throws {
   #expect(try await calendar.place(of: whole) == place)
 }
 
+/// Another calendar has a copy of the series with the meeting that was deleted from this one.
+@Test(.hangLimit) @MainActor
+func aCopyOfASeriesIsNotSaidToLackTheMeetingsOfTheFirst() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3"))
+  let (second, _, _, watching) = try await openInvitation(
+    invitation.replacing("20261103T120000", with: "20261110T120000").replacing(
+      "DURATION:PT1H",
+      with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000"))
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(whole, titled: "Project review", to: "work")
+  let (weeks, saved) = try #require(await device.events.first)
+  let starts = try #require(whole.invitation?.weeklyStarts)
+  let event = saved.event
+  let without = DeviceEvent(
+    title: event.title, location: event.location, start: event.start, end: event.end,
+    timeZone: event.timeZone, lastStart: event.lastStart, skipped: [starts[1]])
+  await device.restore(weeks, as: (without, saved.calendar))
+  #expect(try await calendar.place(of: second) == .nowhere)
+  // The first series is deleted, so its name finds the copy.
+  let copy = await device.move(weeks, to: "shared")
+  await device.restore(copy, as: (event, "shared"))
+  #expect(try await calendar.place(of: whole) != .nowhere)
+  await device.lose(copy)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(second, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
+}
+
 /// A mailbox of another Mail Profile can join this one while an addition is checked.
 @Test(.hangLimit, arguments: [1, 2]) @MainActor
 func aMailboxThatJoinsTheProfileBringsItsEvent(during last: Int) async throws {

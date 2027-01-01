@@ -215,12 +215,10 @@ public actor InvitationCalendar {
     var added = new(event)
     unverified.insert(event.local)
     // Only what the calendar did leave out. It can have kept a meeting that it was told to remove.
-    var missing: [Double] = []
     for start in skipped.sorted()
     where await follow(&added, for: invitation, meeting: start)?.has == false {
-      missing.append(start)
+      added.missing = (added.missing ?? []) + [start]
     }
-    added.missing = missing.isEmpty ? nil : missing
     do {
       written = try await write(
         own.records + [added], of: mailbox, replacing: written, at: context)
@@ -448,6 +446,8 @@ public actor InvitationCalendar {
       record.gone = true
       return record
     }
+    // Another copy of a series can have the meetings that this one did not.
+    if found.event.local != record.event.local { record.missing = nil }
     (record.event, record.gone) = (found.event, nil)
     if record.recurrence == nil, let meeting = invitation.recurrence {
       var missing = Set(record.missing ?? [])

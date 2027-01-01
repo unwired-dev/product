@@ -392,7 +392,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   **Couldn’t add the event** means that the calendar did not save it, that every calendar is
   read-only, or that Unwired could not check or record it. **Try Again** uses the same calendar.
   Nothing was added in either case. Unwired also adds nothing while it cannot tell whether a newer
-  version of the invitation was answered. An event that Unwired cannot record is removed again. The
+  version of the invitation was answered. An answer that is given while the calendar saves the event
+  counts as given after it, so the event stays. An event that Unwired cannot record is removed again. The
   event's identifier is recorded before the calendar saves the event, so an addition that was
   interrupted is found and not repeated. A calendar saves a series before meetings can be left out of
   it, so if the app ends just then, those that were added on their own are there twice. Records that
