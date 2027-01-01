@@ -250,8 +250,12 @@ struct MailRules: ProfileRecord {
     return rule
   }
 
-  private static func text(_ rule: MailRule) throws -> String {
+  /// A conflict copy keeps the text of the rule that it came from, with that rule's ID.
+  private static func text(_ rule: MailRule, as written: String? = nil) throws -> String {
     var rule = rule
+    if let written, let old = try? JSONDecoder().decode(MailRule.self, from: Data(written.utf8)) {
+      rule.id = old.id
+    }
     rule.enabled = true
     return String(decoding: try encoder.encode(rule), as: UTF8.self)
   }
@@ -271,7 +275,7 @@ struct MailRules: ProfileRecord {
 
   // An edit here always follows the one it replaces, whatever the clocks say.
   mutating func set(_ rule: MailRule, over original: MailRule?, at: Double) throws {
-    let text = try Self.text(rule)
+    let text = try Self.text(rule, as: changes[rule.id]?.rule)
     guard var change = changes[rule.id] else {
       guard original == nil else { throw SyncFailure.changed }
       let last = ordered.last?.position ?? 0
@@ -283,7 +287,7 @@ struct MailRules: ProfileRecord {
     guard let current = change.rule else { throw SyncFailure.changed }
     guard current != text else { return }
     // Another device can have changed the rule while the editor was open.
-    let seen = try original.map { try current == Self.text($0) } ?? true
+    let seen = try original.map { try current == Self.text($0, as: current) } ?? true
     let replaced = change.version
     change.at = max(at, change.at + 1)
     change.rule = text

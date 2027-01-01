@@ -19,7 +19,7 @@ import Observation
         .filter { $0.value.count == 1 }.keys
         .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
       labels = coverage.takesLabels ? folders : []
-      archives = coverage.canArchive
+      archives = coverage.rulesArchive
       id = MailRule.Mailbox(worker.scope)
       address = connection.address
     }

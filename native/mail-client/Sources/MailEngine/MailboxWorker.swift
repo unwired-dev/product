@@ -481,6 +481,7 @@ public actor MailboxWorker {
     }
     result.categoryFailure = categoryFailure
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
+    result.rulesArchive = result.canArchive && state.movesAtOnce
     if let folders = state.imap?.folders.resolving(choices) {
       // Some servers give the Inbox itself one of these roles.
       for folder in folders where folder.name != "INBOX" && !folder.roles.contains("drafts") {
@@ -1551,13 +1552,14 @@ public actor MailboxWorker {
         restores && !labels.contains(head.action.remove[0])
       }
       let sent = !head.attempts.isEmpty
+      var confirmed = false
       func leaves(_ labels: [String]) -> Bool {
         // Undo of Not Spam leaves mail that has since been filed elsewhere.
         isRestored(labels)
           || undoesNotSpam && !labels.contains("INBOX") && !labels.contains("SPAM")
           || head.rule != nil && !labels.contains("INBOX")
           // The person read it before the rule's first change was sent.
-          || head.rule?.read == false && !sent && !labels.contains("UNREAD")
+          || head.rule?.read == .no && !sent && !labels.contains("UNREAD")
       }
       let alreadyRestored = labels.map(isRestored) == true
       let leaveInPlace = labels.map(leaves) == true
@@ -1605,6 +1607,7 @@ public actor MailboxWorker {
           }
           observed = prepared
           labels = try await membership(head, write: true)?.labels
+          confirmed = true
           if let labels, applied(head.action, to: labels) != labels {
             throw MailboxFailure.unavailable
           }
@@ -1659,11 +1662,11 @@ public actor MailboxWorker {
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
           }
-          if head.rule != nil, !claimed {
+          if head.rule != nil {
             if head.refused == true || discarding {
               current.abandonRule(after: head)
-            } else if head.action.kind == .read, !head.attempts.isEmpty {
-              current.ruleMarkedRead(head.message.id)
+            } else if head.action.kind == .read, !claimed, !head.attempts.isEmpty {
+              current.ruleMarkedRead(head.message.id, confirmed ? .yes : .maybe)
             }
           }
           if claimed, !discarding, head.refused == true, labels != nil,
@@ -1892,8 +1895,30 @@ public actor MailboxWorker {
       .ISO8601Format(.init(includingFractionalSeconds: true)) ?? refreshed
   }
 
-  /// A message moved here from another mailbox is not new, though the provider reports it so.
-  func settleImport(_ copy: Transfer.Copy, mark: Transfer.Mark, in folder: String) async throws {
+  /// A message moved here from another mailbox is not new, though the provider reports it so. Saved
+  /// before the copy is made. A move that never ends stops counting after a month.
+  func expectImport(of message: InboxMessage) async throws {
+    guard rules != nil else { return }
+    let until = Date(timeIntervalSince1970: Double(now()) / 1000).addingTimeInterval(30 * 86_400)
+      .ISO8601Format(.init(includingFractionalSeconds: true))
+    let key = RuleRun.Import.key(message)
+    try await update { state in
+      var run = state.ruleRun ?? RuleRun()
+      run.imports = (run.imports.filter { $0.key != key } + [.init(key: key, until: until)])
+        .suffix(50)
+      state.ruleRun = run
+    }
+  }
+
+  func forgetImport(of message: InboxMessage) async throws {
+    guard rules != nil else { return }
+    let key = RuleRun.Import.key(message)
+    try await update { $0.ruleRun?.imports.removeAll { $0.key == key } }
+  }
+
+  func settleImport(
+    _ copy: Transfer.Copy, of message: InboxMessage, mark: Transfer.Mark, in folder: String
+  ) async throws {
     guard rules != nil else { return }
     let id =
       switch copy {
@@ -1901,7 +1926,11 @@ public actor MailboxWorker {
       case .graph(let id): id
       case .uid(let uid): "\(mark.uidValidity ?? 0).\(uid).\(folder)"
       }
-    try await update { $0.settle([id], recent: "~") }
+    let key = RuleRun.Import.key(message)
+    try await update {
+      $0.settle([id], recent: "~")
+      $0.ruleRun?.imports.removeAll { $0.key == key }
+    }
   }
 
   // The commit already passed these arrivals, so no later refresh finds them again.
@@ -3110,10 +3139,11 @@ extension MailboxWorker {
       }
       let claimed = current.pending?.first?.claimed == true
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
-      if head.rule != nil, !claimed {
+      if head.rule != nil {
         switch outcome {
         case .refused, .partial: current.abandonRule(after: head)
-        case .applied where head.action.kind == .read: current.ruleMarkedRead(head.message.id)
+        case .applied where head.action.kind == .read && !claimed:
+          current.ruleMarkedRead(head.message.id, head.attempts == 0 ? .yes : .maybe)
         default: break
         }
       }

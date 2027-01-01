@@ -156,8 +156,12 @@ private final class Rules: Sendable {
 @Test func imapRuleMovesNothingWithoutMove() async throws {
   let store = IMAPFixture()
   await store.useCopy()
-  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
   var state = try IMAPState.decode(await store.read().document).snapshot()
+  // The person can archive there, but the editor offers no rule that would never run.
+  let coverage = await worker.coverage(state, cacheOnly: false)
+  #expect(coverage.canArchive && !coverage.rulesArchive)
   let message = try #require(state.messages.first)
   let rules = [rule("Status", from: "pat@example.org", .archive, .read)]
   let owner = MailboxOwner(store.scope, profile: "personal")
@@ -419,6 +423,13 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   #expect(mac.rules.first { $0.id == receipts.id }?.actions == [.read])
   let copy = try #require(mac.rules.first { $0.id != receipts.id })
   #expect(copy.name == "Shopping")
+  // An edit of the copy is no conflict of its own.
+  try mac.set(copy, over: copy, at: 21)
+  var shoes = copy
+  shoes.name = "Shoes"
+  try mac.set(shoes, over: copy, at: 22)
+  #expect(Set(mac.rules.map(\.name)) == ["Receipts", "Shoes"])
+  try meet(&mac, &phone)
   // Once deleted, it stays deleted.
   phone.remove(copy.id, at: 30)
   try meet(&mac, &phone)
@@ -538,9 +549,31 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   #expect(await gmail.state("10") == ["INBOX"])
 }
 
-@Test(arguments: [false, true]) func discardingARulesChangeDiscardsTheRest(offline: Bool)
+// An attempt that was not sent and one whose reply was lost look the same after a relaunch, and the
+// person can have read the message meanwhile.
+@Test(arguments: [false, true]) func aRuleNeverTakesBackAReadThatMayBeThePersons(sent: Bool)
   async throws
 {
+  let gmail = Gmail(count: 1)
+  let rules = Rules([rule("Receipts", .move(to: "Work"), .read)])
+  let first = rules.worker(gmail)
+  try await first.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await first.refresh(allowBackfill: { false })
+  if sent { await gmail.loseReply() } else { await gmail.failWrites(1) }
+  await #expect(throws: MailboxFailure.unavailable) { try await first.reconnect() }
+  #expect(await gmail.state("10").contains("UNREAD") == !sent)
+  await gmail.change(["10"], to: ["INBOX"], event: "labelsRemoved")
+  await gmail.failWrite(GmailReply(status: 400, body: ""))
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX"])
+  #expect(try await snapshot(inbox).pending == 0)
+}
+
+@Test(arguments: [false, true], [false, true])
+func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async throws {
   let gmail = Gmail(count: 1)
   let worker = Rules([rule("Receipts", .move(to: "Work"), .read)]).worker(gmail)
   let inbox = try await worker.open(profile: "personal")
@@ -551,6 +584,8 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   for _ in 0..<5 {
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
   }
+  // Mark as Read takes over the rule's own.
+  if claimed { #expect(try await worker.claimRead("10", in: inbox)) }
   let blocked = try #require(try await snapshot(inbox).blocked)
   if offline { await gmail.failRequests(.unavailable) }
   try await worker.recover(blocked, .discard)
@@ -577,7 +612,8 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
 }
 
-// More mail can come than the saved Inbox holds before the rules can be read.
+// More mail can come than the saved Inbox holds before the rules can be read. The newest in the
+// folder can be an import of old mail.
 @Test func imapWaitingMailOutlastsTheSavedInbox() async throws {
   let store = IMAPFixture()
   await store.allowMoves()
@@ -593,7 +629,10 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
       from: Data(
         text.replacing("\"uid\":\(old.uid)", with: "\"uid\":\(uid)")
           .replacing("\"\(old.id)\"", with: "\"7.\(uid).INBOX\"")
-          .replacing(old.receivedAt, with: "2099-01-01T00:00:00.000Z").utf8))
+          .replacing(
+            old.receivedAt,
+            with: uid == 299 ? "2000-01-01T00:00:00.000Z" : "2099-01-01T00:00:00.000Z"
+          ).utf8))
   }
   state = try #require(state.imap).snapshot()
   #expect(!state.messages.contains { $0.id == old.id })

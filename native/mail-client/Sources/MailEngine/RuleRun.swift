@@ -5,9 +5,23 @@ import MailDomain
 struct RuleRun: Codable, Equatable {
   /// What the change of a rule needs to know after it was queued.
   struct Origin: Codable, Equatable {
-    /// Whether the same rules marked the message as read. Otherwise the person read it, and it is
-    /// left alone.
-    var read = false
+    enum Read: String, Codable { case no, maybe, yes }
+
+    /// Whether the same rules marked the message as read. If not, the person read it, and it is
+    /// left alone. After a lost reply nobody knows who did: the rules finish their work, so that the
+    /// message does not stay in the Inbox as read, but never mark it as unread.
+    var read = Read.no
+  }
+
+  /// A message that is being moved here from another mailbox. The copy can arrive before the move
+  /// knows its ID, and a rule that moved it would hide it from the move, which then makes another.
+  struct Import: Codable, Equatable {
+    let key, until: String
+
+    static func key(_ message: InboxMessage) -> String {
+      message.address.lowercased() + " "
+        + message.subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
   }
 
   /// An arrival, whole because the Inbox window can drop it before the rules can be read.
@@ -23,6 +37,7 @@ struct RuleRun: Codable, Equatable {
   /// Arrivals that came while the rules could not be read, and the Profile whose rules they wait
   /// for.
   var waiting = [Arrival]()
+  var imports = [Import]()
   var profile: String?
 
   static let limit = 500
@@ -63,7 +78,12 @@ extension InboxState {
     if run.profile != owner.profile { run.waiting = [] }
     run.profile = owner.profile
     let arriving = Set(arrivals.map(\.id))
-    let new = arrivals.filter { $0.receivedAt >= cutoff && $0.draft != true }
+    let imports = Set(run.imports.filter { $0.until > cutoff }.map(\.key))
+    let (imported, received) = arrivals.reduce(into: ([InboxMessage](), [InboxMessage]())) {
+      if imports.contains(RuleRun.Import.key($1)) { $0.0.append($1) } else { $0.1.append($1) }
+    }
+    run.handle(imported.map(ruleKey))
+    let new = received.filter { $0.receivedAt >= cutoff && $0.draft != true }
       .map { RuleRun.Arrival(message: $0, original: inboxMessage($0.id)) }
     guard let rules else {
       run.waiting = Array(
@@ -94,11 +114,8 @@ extension InboxState {
   private func stillNew(_ waiting: [RuleRun.Arrival]) -> [RuleRun.Arrival] {
     guard !waiting.isEmpty else { return [] }
     let rows = Dictionary(projectedWindow.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-    let last = messages.count >= 200 ? messages.last?.receivedAt ?? "" : ""
     return waiting.compactMap { arrival in
-      guard let row = rows[arrival.message.id] else {
-        return arrival.message.receivedAt <= last ? arrival : nil
-      }
+      guard let row = rows[arrival.message.id] else { return messages.count >= 200 ? arrival : nil }
       guard row.unread, row.inView("INBOX") else { return nil }
       return .init(message: row, original: arrival.original)
     }
@@ -219,9 +236,9 @@ extension InboxState {
 
 extension InboxState {
   /// The rest of the rule's work is on a message that the rule itself marked as read.
-  mutating func ruleMarkedRead(_ id: String) {
+  mutating func ruleMarkedRead(_ id: String, _ read: RuleRun.Origin.Read) {
     for i in (pending ?? []).indices where pending?[i].message.id == id {
-      pending?[i].rule?.read = true
+      pending?[i].rule?.read = read
     }
   }
 
@@ -230,7 +247,7 @@ extension InboxState {
   /// stands.
   mutating func abandonRule(after head: Pending) {
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
-    guard head.rule?.read == true, head.action.kind != .unread,
+    guard head.rule?.read == .yes, head.action.kind != .unread,
       pending?.contains(where: { $0.message.id == head.message.id }) != true
     else { return }
     // Still a rule's change, so it leaves a Draft and mail that has left the Inbox alone.
@@ -243,15 +260,15 @@ extension InboxState {
 
 extension IMAPState {
   /// As for Gmail's and Microsoft's queue.
-  mutating func ruleMarkedRead(_ id: String) {
+  mutating func ruleMarkedRead(_ id: String, _ read: RuleRun.Origin.Read) {
     for i in (pending ?? []).indices where pending?[i].message.id == id {
-      pending?[i].rule?.read = true
+      pending?[i].rule?.read = read
     }
   }
 
   mutating func abandonRule(after head: Intent) {
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
-    guard head.rule?.read == true, head.action.kind != .unread,
+    guard head.rule?.read == .yes, head.action.kind != .unread,
       pending?.contains(where: { $0.message.id == head.message.id }) != true
     else { return }
     pending?.append(

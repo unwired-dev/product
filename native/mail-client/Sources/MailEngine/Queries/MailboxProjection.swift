@@ -139,6 +139,8 @@ public struct MailboxProjection: Sendable {
     package internal(set) var destinations = [GmailLabel]()
     /// The destinations that a Mail Rule can move mail to.
     package internal(set) var ruleFolders = [GmailLabel]()
+    /// Whether a Mail Rule can archive.
+    package internal(set) var rulesArchive = false
     /// Whether a message can have several of the destinations at once.
     package internal(set) var takesLabels = false
     /// The labels or folders the mailbox's own sidebar section lists: an IMAP server's selectable

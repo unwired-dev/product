@@ -508,7 +508,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let header = String(decoding: bytes, as: UTF8.self).firstMatch(of: #/Message-ID: <(.+?)>/#)
       messageIDs[id] = header.map { String($0.1) }
       if let subject = String(decoding: bytes, as: UTF8.self).firstMatch(of: #/Subject: (.+)/#) {
-        headers[id] = ["Subject": String(subject.1), "Message-Id": "<\(messageIDs[id] ?? "")>"]
+        let from = String(decoding: bytes, as: UTF8.self).firstMatch(of: #/From: (.+)/#)
+        headers[id] = [
+          "From": String(from?.1 ?? ""), "Subject": String(subject.1),
+          "Message-Id": "<\(messageIDs[id] ?? "")>",
+        ]
       }
       head += 1
       history[head] = ["id": String(head), "messagesAdded": [["message": ["id": id]]]]

@@ -757,13 +757,21 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 }
 
 // Gmail's history lists an imported message like new mail. The person chose where it goes.
-@Test func aMailRuleLeavesAnImportedMessage() async throws {
+@Test(arguments: [false, true]) func aMailRuleLeavesAnImportedMessage(lostReply: Bool)
+  async throws
+{
   let account = UUID().uuidString
-  let (_, _, source) = try await icloudSource(account: account)
+  let server = IMAPFixture(account: account)
+  await server.allowMoves()
+  let headers = ["Message-ID: <s@example.org>", "From: Pat <pat@example.org>", "Subject: status"]
+  let bytes = headers.joined(separator: "\r\n") + "\r\n\r\nHi"
+  let icloud = ICloudSource(server, bytes: Data(bytes.utf8))
+  let source = MailboxWorker(mailbox: icloud, profile: "personal")
+  try await source.refresh()
   let gmail = Gmail(count: 1, account: account)
   var rule = MailRule()
   rule.name = "All"
-  rule.conditions = [.init(field: .subject, value: "i")]
+  rule.conditions = [.init(field: .subject, value: "t")]
   rule.actions = [.archive]
   let rules = [rule]
   // Just before the time that the fixture gives an import.
@@ -776,9 +784,21 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     try await window.project(.inboxes).rows.first { $0.id.thread.scope == source.scope })
   try await window.select([row.id])
   let inbox = try #require(await window.moveTargets().first { $0.name == "INBOX" })
+  if lostReply { await gmail.loseImport() }
   _ = try await window.move(to: inbox)
-  _ = try await window.reconnect()
+  _ = try? await window.reconnect()
   #expect(await gmail.imported.count == 1)
+  if lostReply {
+    // The destination finds the copy before the move does.
+    try await target.refresh(allowBackfill: { false })
+    try await target.reconnect()
+    #expect(await gmail.state("900").contains("INBOX"))
+    let restarted = MailboxWorker(mailbox: icloud, profile: "personal")
+    let peers = try SearchCoordinator(
+      account: source.scope.account, profile: "personal", workers: [restarted, target])
+    _ = try await peers.reconnect()
+    #expect(await gmail.imported.count == 1)
+  }
   await gmail.deliver("950", from: "pat@example.org", subject: "Invitation")
   try await target.refresh(allowBackfill: { false })
   try await target.reconnect()

@@ -307,6 +307,12 @@
         if let mailbox = await RuleSettings.Mailbox(connection) { found.append(mailbox) }
       }
       mailboxes = found
+      // A new rule starts with an action that a mailbox can do.
+      if isNew, actions.count == 1, actions[0].value == .move(to: ""),
+        found.allSatisfy(\.folders.isEmpty)
+      {
+        actions[0].value = .read
+      }
     }
 
     func save() async -> Bool {
@@ -520,8 +526,10 @@
 
     private func field(_ label: String, text: Binding<String>, _ field: Field) -> some View {
       let focused = focus == field
-      return TextField(label, text: text).textFieldStyle(.plain).labelsHidden()
+      return TextField(label, text: text, axis: large ? .vertical : .horizontal)
+        .textFieldStyle(.plain).labelsHidden()
         .accessibilityLabel(label).focused($focus, equals: field)
+        .modifier(OneLine(text: text) { focus = nil })
         .padding(.horizontal, 9 * scale).frame(minHeight: 26 * scale)
         .background(colors.content, in: .rect(cornerRadius: MailRadius.control))
         .overlay {
@@ -562,6 +570,20 @@
       }
       .menuIndicator(.hidden).buttonStyle(.plain)
       .accessibilityLabel(title).accessibilityValue(value)
+    }
+  }
+
+  /// Return adds a line to a vertical field, but no name or condition has one.
+  private struct OneLine: ViewModifier {
+    @Binding var text: String
+    let end: () -> Void
+
+    func body(content: Content) -> some View {
+      content.onChange(of: text) {
+        guard text.contains(where: \.isNewline) else { return }
+        text.removeAll(where: \.isNewline)
+        end()
+      }
     }
   }
 
@@ -807,7 +829,8 @@
           .accessibilityLabel(catalog.text(remove)).accessibilityValue(spoken)
           Button(action: open) {
             SettingsRow(title: title, regular: false) {
-              Disclosure(value: value.isEmpty ? nil : value, regular: false).lineLimit(1)
+              Disclosure(value: value.isEmpty ? nil : value, regular: false)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             }
           }
         }.buttonStyle(.plain)
@@ -853,12 +876,7 @@
                 catalog.text("rules.value"), text: $editor.conditions[index].value.value,
                 axis: typeSize.isAccessibilitySize ? .vertical : .horizontal
               )
-              // Return adds a line to a vertical field. No condition has one.
-              .onChange(of: condition.value) {
-                guard condition.value.contains(where: \.isNewline) else { return }
-                editor.conditions[index].value.value.removeAll(where: \.isNewline)
-                focused = false
-              }
+              .modifier(OneLine(text: $editor.conditions[index].value.value) { focused = false })
               .multilineTextAlignment(.trailing).focused($focused)
               .textInputAutocapitalization(.never).autocorrectionDisabled()
             }

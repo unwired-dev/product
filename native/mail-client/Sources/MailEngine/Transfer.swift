@@ -610,6 +610,7 @@ extension MailboxWorker {
       }
       guard let mark = item.mark else { throw MailboxFailure.invalidated }
       if copy == nil {
+        try await target.expectImport(of: item.message)
         copy = try await target.appendCopy(
           bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
         if copy == nil {
@@ -622,11 +623,12 @@ extension MailboxWorker {
       return try await replace(renumbered, with: item)
     } catch IMAPFailure.missingFolder, IMAPFailure.rejected, TransferFailure.refused {
       // A definite refusal: the destination took nothing, and the source stays where it was.
+      try await target.forgetImport(of: item.message)
       return try await refuse(item)
     }
     guard let copy, let mark = item.mark else { throw MailboxFailure.unavailable }
     try await target.settleCopy(copy, of: item.message)
-    try await target.settleImport(copy, mark: mark, in: folder)
+    try await target.settleImport(copy, of: item.message, mark: mark, in: folder)
     let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {
