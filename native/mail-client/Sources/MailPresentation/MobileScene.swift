@@ -1468,10 +1468,7 @@ struct InboxFilter: Equatable {
           composer?.use(
             writing, profile: profile, connections: profileMailboxes, isAlias: { $0 == alias })
         }
-        if let refused {
-          composer?.explainRefusedSend(refused)
-          if let id { outgoing?.explained(id) }
-        }
+        if let refused { composer?.explainRefusedSend(refused) }
         composer?.mobileOwner = self
         composer?.onKeepEditing = { [weak self] in self?.pending = nil }
         if let forwarding, let composer, let assets = new?.attachments {

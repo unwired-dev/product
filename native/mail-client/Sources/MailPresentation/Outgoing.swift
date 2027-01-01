@@ -62,7 +62,7 @@ import SwiftUI
   @ObservationIgnored private var picks = 0
   /// The picked Drafts as the person saw them.
   @ObservationIgnored private var seen = [Draft.ID: Draft]()
-  /// The Drafts that Send refused with others, and why. Each one says so once it opens.
+  /// The Drafts that Send refused on the Mac, and why. Each one says so once it opens.
   @ObservationIgnored private var unexplained = [Draft.ID: (draft: Draft, reason: any Error)]()
   /// The action on the picked ones that left some of them as they were.
   private(set) var partial: Partial?
@@ -248,7 +248,9 @@ import SwiftUI
           if folder == .outbox, selection == entry.id { selection = next.id }
         case .failure(let reason):
           changed = false
-          unexplained[draft.id] = (draft, reason)
+          #if os(macOS)
+            unexplained[draft.id] = (draft, reason)
+          #endif
           openRefused(draft, reason)
         }
       case .delete:
