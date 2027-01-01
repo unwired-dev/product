@@ -2288,8 +2288,7 @@
             return
           }
         #else
-          let gmail = mailbox.id == "gmail"
-          let unsent = UnsentMail(gmail ? .sample : [], reviewable: gmail)
+          let unsent = (try? await MobileWindow.drafts.unsent(of: mailbox.id)) ?? UnsentMail([])
         #endif
         removing = MailboxRemoval(
           mailbox, address: data.address, provider: data.provider, unsent: unsent,

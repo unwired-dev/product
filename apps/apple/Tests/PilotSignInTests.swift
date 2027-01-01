@@ -108,12 +108,19 @@ final class PilotSignInTests: XCTestCase {
     XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
     XCTAssertTrue(empty.exists)
 
-    app.buttons["Remove mara.novak@gmail.com"].tap()
-    XCTAssertTrue(alert.waitForExistence(timeout: 10))
-    XCTAssertTrue(alert.buttons["Discard and Remove Gmail"].exists)
     let work = alert.staticTexts.matching(
       NSPredicate(format: "label CONTAINS %@", "“Re: Invoice 2026-114” may have been sent"))
+    // The Outbox sends its messages 10 seconds after launch. An open question keeps what it read.
+    let deadline = Date.now.addingTimeInterval(40)
+    while true {
+      app.buttons["Remove mara.novak@gmail.com"].tap()
+      XCTAssertTrue(alert.waitForExistence(timeout: 10))
+      if work.firstMatch.exists || Date.now > deadline { break }
+      alert.buttons["Cancel"].tap()
+      XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+    }
     XCTAssertTrue(work.firstMatch.exists)
+    XCTAssertTrue(alert.buttons["Discard and Remove Gmail"].exists)
     attach("remove-work")
     alert.buttons["Review Work"].tap()
     XCTAssertTrue(empty.waitForNonExistence(timeout: 10), "Review Work leaves Settings")

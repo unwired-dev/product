@@ -1940,7 +1940,9 @@ ownership from the SwiftUI pilot scene to AppKit. `UnwiredMac` owns Inbox window
 one Settings window and the independent editors. `MacRuntime` uses the process
 session’s workers and Outbox. Closing the last window ends its subscriptions
 while delivery continues. Dock reopen focuses the first Inbox or creates one.
-Quit checks each editor’s final native text before it retires the runtime.
+Quit checks each editor’s final native text before it retires the runtime. It also
+saves the text of composers that a mailbox removal closed. That save waits for the
+removal’s synchronization, whose requests give up after 30 seconds without an answer.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command

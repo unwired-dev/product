@@ -372,6 +372,28 @@ import Observation
     @ObservationIgnored private var unsaved = [UnsavedDraft]()
     @ObservationIgnored private var drafts: DraftRepository?
 
+    /// Saves that text before the app quits. Waits for a removal's synchronization, whose requests
+    /// have a time limit. False while the Drafts refuse the text.
+    func saveUnsaved() async -> Bool {
+      // The synchronization that a save waits for can end the access of its repository.
+      for _ in 1...3 {
+        guard let held = drafts else { return true }
+        let saved = await held.finishAdopting()
+        // The next runtime can have taken the text over meanwhile.
+        guard held === drafts else { continue }
+        if saved, unsaved.isEmpty { return true }
+        guard mail == nil else { return false }
+        guard let adapter = ApplicationSession.shared.adapter,
+          case .account(let session) = try? adapter.state(),
+          let next = try? DraftRepository(adapter.drafts(account: session.account))
+        else { return true }
+        next.adopt(unsaved, replacing: held)
+        unsaved = []
+        drafts = next
+      }
+      return false
+    }
+
     private func replaceMail(_ next: MacMail?) {
       unsaved += UnwiredMac.shared.windows.compactMap { $0.composer?.retire() }
       mail = next

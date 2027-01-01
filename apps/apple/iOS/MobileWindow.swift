@@ -292,7 +292,7 @@
       private let settings: Bool
       private let catalog = InterfaceCatalog()
       private static let store = ScenarioDrafts()
-      private static let drafts = DraftRepository(store)
+      static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
       private static let recents = RecentSearches(
         mode == "search"

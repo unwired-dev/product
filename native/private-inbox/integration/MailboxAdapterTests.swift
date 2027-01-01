@@ -1865,9 +1865,10 @@ func aConfirmedRemovalOutlastsANewEpoch(signsOut: Bool) async throws {
 
 /// Two windows edit a Draft of the mailbox that stays. One saved it without its attachment, which
 /// only the unsaved edit of the other still has. The removal ends the access of both, and the app
-/// may close them before it finishes.
-@Test(arguments: [false, true]) @MainActor
-func removingAMailboxKeepsTheAttachmentOfAnUnsavedEdit(closesFirst: Bool) async throws {
+/// may close them before it finishes, or quit while the synchronization still waits for an answer.
+@Test(arguments: [(false, false), (true, false), (true, true)]) @MainActor
+func removingAMailboxKeepsTheAttachmentOfAnUnsavedEdit(closesFirst: Bool, quits: Bool) async throws
+{
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
@@ -1876,7 +1877,7 @@ func removingAMailboxKeepsTheAttachmentOfAnUnsavedEdit(closesFirst: Bool) async 
     try? DeviceKeychain(service: service + ".database").remove("encryption-key")
     try? FileManager.default.removeItem(at: folder)
   }
-  let (_, adapter, session) = fixture.device(
+  let (store, adapter, session) = fixture.device(
     cache: PrivateInboxStore(
       directory: folder, service: service, protectedDataAvailable: { true }),
     imap: ControlledImap(), smtp: ControlledSmtp())
@@ -1931,14 +1932,30 @@ func removingAMailboxKeepsTheAttachmentOfAnUnsavedEdit(closesFirst: Bool) async 
       unsaved.append(retired)
     }
   }
+  var quit: DraftRepository?
+  if quits {
+    let close = fixture.onRequest
+    fixture.onRequest = { path in
+      close?(path)
+      guard quit == nil, (try? store.saved().connections.count) == 1 else { return }
+      quit = try? DraftRepository(adapter.drafts(account: account), automaticSync: false)
+      quit?.adopt(unsaved, replacing: repository)
+    }
+  }
   _ = try await session.removeMailbox(removed, discarding: reviewed, for: account)
   fixture.onRequest = nil
   #expect(unsaved.count == (closesFirst ? 1 : 0))
   if let retired = editing.retire(edit) { unsaved.append(retired) }
 
+  if quits {
+    #expect(try await #require(quit).finishAdopting())
+    let relaunched = try DraftRepository(adapter.drafts(account: account), automaticSync: false)
+    #expect(try await relaunched.recovered(profile: "default") == [edit])
+  }
   let next = try drafts()
   #expect(next !== repository)
-  next.adopt(unsaved, replacing: repository)
+  // The app can go on after it saved the edit, as another window can refuse Quit.
+  next.adopt(quits ? [] : unsaved, replacing: quit ?? repository)
   #expect(try await next.recovered(profile: "default") == [edit])
   let restored = try await next.open(id: draft.id, profile: "default", restoring: true)
   #expect(try await next.vault.bytes(id: file.id, digest: digest) == bytes)

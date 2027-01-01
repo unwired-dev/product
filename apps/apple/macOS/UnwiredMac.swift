@@ -95,7 +95,6 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       }
     }
     windows.forEach { $0.savePlace() }
-    guard windows.contains(where: { $0.composer != nil }) else { return .terminateNow }
     quitting = true
     Task {
       var ready = true
@@ -103,6 +102,9 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
         if !(await host.finishDraft()) { ready = false; break }
         if host.kind == .composer { host.window.close() }
       }
+      #if REGISTRATION
+        if ready { ready = await MacRuntime.shared.saveUnsaved() }
+      #endif
       quitting = false
       sender.reply(
         toApplicationShouldTerminate: ready

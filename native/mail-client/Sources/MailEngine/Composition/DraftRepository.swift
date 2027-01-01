@@ -231,6 +231,12 @@ struct Recovery: Codable {
     }
   }
 
+  /// Waits until the adopted edits are saved. False when the registration refused any of them.
+  public func finishAdopting() async -> Bool {
+    await adopting?.value
+    return refused.isEmpty
+  }
+
   // False when the registration refused the edit.
   private func adopt(_ edit: Draft, base: Draft) async -> Bool {
     do {
