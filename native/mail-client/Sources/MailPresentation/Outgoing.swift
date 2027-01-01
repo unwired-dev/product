@@ -337,10 +337,9 @@ import SwiftUI
     catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
   }
 
-  /// The address that SMTP cannot carry. A missing mailbox can fail the message before it is found.
+  /// The address that SMTP cannot carry, also when another problem failed the message first.
   private func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
-    entry.state == .failed && (entry.problem == .refused || entry.problem == .mailbox)
-      ? outbox.uncarried(entry) : nil
+    entry.state == .failed ? outbox.uncarried(entry) : nil
   }
 
   /// What its saved state says, whatever the last Undo or check found.

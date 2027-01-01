@@ -744,6 +744,18 @@ func mailWithAnAddressThatSMTPCannotCarryNeverWaitsAsOffline(
   #expect(try document.entries.isEmpty && document.drafts == [retried.draft])
 }
 
+@Test @MainActor func aPassPausedDuringTheAliasCheckRequestsNoClaim() async throws {
+  let vault = DeliveryFixture()
+  vault.primaryAddress = "primary@example.org"
+  vault.verifiedAliases = ["from@example.org"]
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  vault.onAliases = { processor.pause() }
+  await processor.resume()
+  let entry = try #require(try await processor.list(profile: "personal").first)
+  #expect(entry.state == .queued && entry.claim == nil && vault.claims.isEmpty)
+}
+
 // An alias is checked with the provider, which must not hide an address to correct while offline.
 @Test @MainActor func anOfflineAliasStillNamesTheAddressThatSMTPCannotCarry() async throws {
   let vault = DeliveryFixture()

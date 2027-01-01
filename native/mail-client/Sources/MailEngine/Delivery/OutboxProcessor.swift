@@ -647,6 +647,7 @@ package struct UnconfirmedSend: Error {}
     {
       return try await transition(entry, to: entry.moving(to: .failed, failure))
     }
+    guard permitted() else { return }
     if entry.claim != .held {
       if entry.claim == nil {
         var requested = entry

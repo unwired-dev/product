@@ -48,12 +48,12 @@
     }
 
     /// Sends one message into `answer` and shows the Outbox.
-    func outbox(_ answer: Submission, removed: Bool = false) async throws -> (
+    func outbox(_ answer: Submission, before delivery: () -> Void = {}) async throws -> (
       Outgoing, OutboxEntry
     ) {
       vault.answer = answer
       vault.time = try await vault.admit().sendAt + 1
-      vault.removed = removed
+      delivery()
       let entry = try #require(try await vault.run())
       let outgoing = try outgoing()
       outgoing.folder = .outbox
@@ -152,19 +152,25 @@
     #expect(outgoing.drafts.count == (saved ? 0 : 1))
   }
 
-  // The mailbox can go before the message's first delivery or after its refusal.
-  @Test(arguments: [true, false], [Outgoing.Action.edit, .retry]) @MainActor
-  func aRemovedMailboxDoesNotHideTheAddressToCorrect(before: Bool, action: Outgoing.Action)
-    async throws
-  {
+  // The mailbox can need a new sign-in or go before the first delivery, or go after the refusal.
+  @Test(
+    arguments: [DeliveryFailure.authorization, .mailbox, .refused], [Outgoing.Action.edit, .retry]
+  ) @MainActor
+  func anUnavailableMailboxDoesNotHideTheAddressToCorrect(
+    problem: DeliveryFailure, action: Outgoing.Action
+  ) async throws {
     let window = Window()
     defer { window.close() }
     window.vault.provider = .imap
     let (outgoing, entry) = try await window.outbox(
-      .response(GmailReply(status: 400, body: "")), removed: before)
-    #expect(entry.problem == (before ? .mailbox : .refused))
+      .response(GmailReply(status: 400, body: ""))
+    ) {
+      if problem == .authorization { window.vault.access = .authorizationRequired }
+      window.vault.removed = problem == .mailbox
+    }
+    #expect(entry.problem == problem)
     window.vault.uncarried = ["to@example.org"]
-    window.vault.removed = true
+    if problem == .refused { window.vault.removed = true }
     await outgoing.perform(action, on: entry)
     #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
     #expect(window.refused == outgoing.drafts && outgoing.entries.isEmpty)
