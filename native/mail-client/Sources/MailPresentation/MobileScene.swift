@@ -65,7 +65,7 @@ extension InboxConnection {
   var profile: String { worker.scope.profile ?? "personal" }
   var sender: Draft.Sender { .init(connection: worker.scope.connection.id, address: address) }
 
-  // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
+  // A window's place names its folder and message by digest, never by address, query or identifier.
   func bookmark(_ message: String? = nil) -> String { digest(place + [message]) }
   func bookmark(folder: String) -> String { digest(place + ["folder", folder]) }
   private var place: [String?] {
@@ -721,6 +721,14 @@ struct InboxFilter: Equatable {
   private var restoredFolder: String?
   private var restoredPages = 0
   private var reopened = false
+  /// This window's name among the saved places.
+  private let window: String
+  private let places: (any PlaceOperations)?
+  /// The window's last place, also from the account's last runtime. It may not be saved yet, and
+  /// it outlives the open message, which closes when the window hides its mail.
+  @ObservationIgnored private var kept: Place?
+  @ObservationIgnored private var unsaved: Data?
+  @ObservationIgnored private(set) var saving: Task<Void, Never>?
 
   public init(
     connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
@@ -729,7 +737,8 @@ struct InboxFilter: Equatable {
     pins: MobilePins = MobilePins(), recents: RecentSearches = RecentSearches(),
     calendars: Calendars? = nil, calendarSignIn: CalendarSignIn? = nil, settings: Bool = false,
     savePDF: SavePDF? = nil,
-    transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
+    transfer: (@Sendable () -> any RemoteImages)? = nil, window: String = "",
+    places: (any PlaceOperations)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
@@ -738,6 +747,9 @@ struct InboxFilter: Equatable {
     self.calendars = calendars
     self.calendarSignIn = calendarSignIn
     self.savePDF = savePDF
+    self.window = window
+    self.places = places
+    kept = previous?.kept
     self.preferences = preferences
     self.writing = writing
     self.drafts = drafts
@@ -882,13 +894,13 @@ struct InboxFilter: Equatable {
     return composer?.retire()
   }
 
-  /// What scene restoration keeps outside the vault: digests, a Unified Mailbox's role and a count.
+  /// Digests, a Unified Mailbox's role and a count.
   struct Place: Equatable {
     var mailbox, unifiedProfile, view, reader: String?
     var pages = 0
   }
 
-  /// Nil once the account's next runtime took over, whose window reads the saved place.
+  /// Nil once the account's next runtime took over, whose window continues from it.
   var place: Place? {
     guard !retired else { return nil }
     // A relaunch reopens the message that Search covers.
@@ -920,6 +932,65 @@ struct InboxFilter: Equatable {
   private var listedPages: Int { inbox.snapshot?.coverage.map(\.revealed).max() ?? 0 }
   /// How many of them it shows again once it lists what Search or a relaunch covers.
   private var pagesBehindSearch: Int { covered?.pages ?? restoredPages }
+
+  /// The saved form of a `Place`. It names the mailbox, so that removing the mailbox clears it. What
+  /// is left reopens the Profile.
+  private struct SavedPlace: Codable {
+    struct View: Codable { var mailbox, folder, unified: String? }
+    struct Selection: Codable {
+      let mailbox, id: String
+      let pages: Int
+    }
+    let profile: String
+    let view: View
+    let selected: Selection?
+  }
+
+  /// Saves the place at once, because iOS gives an app that it ends on screen no later chance.
+  func keepPlace() {
+    guard let place else { return }
+    kept = place
+    guard let places,
+      let owner = connections.first(where: { $0.bookmark() == place.mailbox })
+    else { return }
+    let mailbox = owner.worker.scope.connection.id.rawValue
+    let unified = place.unifiedProfile != nil
+    unsaved = try? JSONEncoder().encode(
+      SavedPlace(
+        profile: owner.profile,
+        view: .init(
+          mailbox: mailbox, folder: unified ? nil : place.view,
+          unified: unified ? place.view ?? "INBOXES" : nil),
+        selected: place.reader.map { .init(mailbox: mailbox, id: $0, pages: place.pages) }))
+    guard saving == nil else { return }
+    saving = Task {
+      while let next = unsaved {
+        unsaved = nil
+        try? await places.save(next, window: window)
+      }
+      saving = nil
+    }
+  }
+
+  /// Opens this window where it last was.
+  func reopen() {
+    defer { kept = place }
+    if let kept {
+      restore(kept)
+      if reopened { keepPlace() }
+    } else if let data = try? places?.place(window: window),
+      let saved = try? JSONDecoder().decode(SavedPlace.self, from: data)
+    {
+      let peers = connections(in: saved.profile)
+      let named = peers.first { $0.worker.scope.connection.id.rawValue == saved.view.mailbox }
+      let unified = saved.view.unified != nil || saved.view.mailbox == nil
+      restore(
+        Place(
+          mailbox: named?.bookmark(), unifiedProfile: unified ? peers.first?.profileBookmark : nil,
+          view: unified ? saved.view.unified : saved.view.folder, reader: saved.selected?.id,
+          pages: saved.selected?.pages ?? 0))
+    }
+  }
 
   func restore(_ place: Place) {
     guard !routed, composer == nil, !opening else { return }

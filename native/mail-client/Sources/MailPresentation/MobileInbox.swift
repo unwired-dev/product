@@ -98,11 +98,6 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @SceneStorage("mailbox") private var mailbox: String?
-    @SceneStorage("unifiedProfile") private var unifiedProfile: String?
-    @SceneStorage("view") private var view: String?
-    @SceneStorage("reader") private var reader: String?
-    @SceneStorage("pages") private var pages = 0
     private struct Recovery: Identifiable {
       let id: Draft.ID
       let profile: String
@@ -361,10 +356,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       .onAppear {
         guard !started else { return }
         started = true
-        scene.restore(
-          .init(
-            mailbox: mailbox, unifiedProfile: unifiedProfile, view: view, reader: reader,
-            pages: pages))
+        scene.reopen()
       }
       .onChange(of: scene.inbox.loadedQuery, initial: true) { scene.loaded() }
       .onChange(of: scene.inbox.snapshot?.coverage.map(\.scope)) {
@@ -372,11 +364,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           scene.reconcileFilter(visible: snapshot.coverage.map(\.scope))
         }
       }
-      .onChange(of: scene.place) {
-        guard let place = scene.place else { return }
-        (mailbox, unifiedProfile, view) = (place.mailbox, place.unifiedProfile, place.view)
-        (reader, pages) = (place.reader, place.pages)
-      }
+      .onChange(of: scene.place) { scene.keepPlace() }
       .onChange(of: scene.inbox.selection) {
         guard scene.inbox.selection != nil else { return }
         scene.keepSearch()

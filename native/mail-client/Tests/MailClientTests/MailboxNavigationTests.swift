@@ -34,14 +34,78 @@
 
     private func scene(
       _ workers: [MailboxWorker], preferences: PreferenceStore? = nil,
-      readOnOpen: ReadOnOpen? = nil
+      readOnOpen: ReadOnOpen? = nil, window: String = "", places: PlaceFile? = nil,
+      replacing previous: MobileScene? = nil
     ) -> MobileScene {
       MobileScene(
         connections: workers.map {
           InboxConnection(address: "a@example.org", worker: $0, readOnOpen: readOnOpen) {}
         },
         drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
-        preferences: preferences)
+        preferences: preferences, window: window, places: places, replacing: previous)
+    }
+
+    private final class PlaceFile: PlaceOperations {
+      var saved = [String: Data]()
+      func place(window: String) -> Data? { saved[window] }
+      func save(_ place: Data, window: String) { saved[window] = place }
+    }
+
+    /// #4930: iOS saves scene storage only when the app leaves the screen.
+    @Test func aWindowKilledOnScreenReopensItsLastPlace() async throws {
+      let store = Gmail(count: 2)
+      let workers = [await Gmail(count: 1).worker(), await store.worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let label = MailboxDestination.mailbox(store.scope, folder: "Label_2")
+      let file = PlaceFile()
+      let first = scene(workers, window: "one", places: file)
+      first.reopen()
+      first.navigate(.list(label))
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot?.rows.count == 2 }
+      first.keepPlace()
+      // A change during a save is saved after it.
+      first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
+      first.keepPlace()
+      await first.saving?.value
+      watch.cancel()
+      await watch.value
+      let bytes = try #require(file.saved["one"])
+      #expect(!String(decoding: bytes, as: UTF8.self).contains("Label"))
+
+      func opens(_ scene: MobileScene, at destination: MailboxDestination, _ message: String?)
+        async throws
+      {
+        scene.reopen()
+        let watch = Task { await scene.observe() }
+        try await waitUntil { scene.inbox.snapshot != nil }
+        scene.loaded()
+        #expect(scene.destination == destination && scene.inbox.selection?.message == message)
+        watch.cancel()
+        await watch.value
+      }
+      let second = scene(workers, window: "one", places: file)
+      try await opens(second, at: label, "2")
+      let inbox = MailboxDestination.mailbox(workers[0].scope, folder: nil)
+      try await opens(scene(workers, window: "two", places: file), at: inbox, nil)
+
+      // The account's next runtime continues from the window, also before its place is saved and
+      // after the window hid its mail, which closed the message.
+      file.saved = [:]
+      second.retire()
+      let third = scene(workers, window: "one", places: file, replacing: second)
+      try await opens(third, at: label, "2")
+      #expect(file.saved["one"] != nil)
+
+      // Without its mailbox, a place keeps a view of the whole Profile, but only of its own.
+      file.saved["one"] = Data(#"{"profile":"personal","view":{"unified":"PINS"}}"#.utf8)
+      let pins = scene(workers, window: "one", places: file)
+      pins.reopen()
+      #expect(pins.destination == .pins)
+      file.saved["one"] = Data(#"{"profile":"work","view":{"unified":"PINS"}}"#.utf8)
+      let other = scene(workers, window: "one", places: file)
+      other.reopen()
+      #expect(other.destination == inbox)
     }
 
     @Test func inboxHeadingNamesItsOldestUpdate() async throws {
@@ -234,7 +298,6 @@
       try await waitUntil { first.inbox.snapshot?.rows.count == 2 }
       first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
       let place = try #require(first.place)
-      // Scene storage is outside the vault.
       #expect(
         ![place.mailbox, place.view, place.reader].contains { $0?.contains("Label") == true })
       watch.cancel()

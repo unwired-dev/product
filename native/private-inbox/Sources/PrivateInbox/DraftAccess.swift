@@ -95,17 +95,24 @@ import Synchronization
     }
 
     // AppKit may request the last place synchronously during termination.
-    public func windowPlaces() throws -> (revision: Int, document: String?) {
-      try validate()
-      return try store.draftOwner().0.openWindowPlaceDocument(owner: account)
-    }
-
     public func saveWindowPlaces(_ document: String, expected: Int) throws {
       try validate()
       _ = try store.draftOwner().0.commitWindowPlaceDocument(
         owner: account, expectedRevision: expected, document: document)
     }
   #endif
+
+  // A window reads its place before it shows its first list.
+  public func windowPlaces() throws -> (revision: Int, document: String?) {
+    try validate()
+    return try store.draftOwner().0.openWindowPlaceDocument(owner: account)
+  }
+
+  public func editWindowPlaces(_ edit: @escaping @Sendable (String?) throws -> String?)
+    async throws
+  {
+    try await local { try $0.editWindowPlaceDocument(owner: $1, edit) }
+  }
 
   public func unsubscribeRequests() async throws -> (revision: Int, document: String?) {
     try await local { try $0.openUnsubscribeRequestDocument(owner: $1) }

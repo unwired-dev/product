@@ -178,26 +178,26 @@
         waiting.removeValue(forKey: identifier) ?? waiting.removeValue(forKey: "")
       }
     }
-
-    private struct WindowIdentity: UIViewRepresentable {
-      @Binding var identifier: String?
-      let view: Probe
-      final class Probe: UIView {
-        var identify: ((String?) -> Void)?
-        override func didMoveToWindow() {
-          super.didMoveToWindow()
-          identify?(window?.windowScene?.session.persistentIdentifier)
-        }
-      }
-
-      func makeUIView(context: Context) -> Probe {
-        let binding = $identifier
-        view.identify = { value in Task { binding.wrappedValue = value } }
-        return view
-      }
-      func updateUIView(_ uiView: Probe, context: Context) {}
-    }
   #endif
+
+  private struct WindowIdentity: UIViewRepresentable {
+    @Binding var identifier: String?
+    let view: Probe
+    final class Probe: UIView {
+      var identify: ((String?) -> Void)?
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        identify?(window?.windowScene?.session.persistentIdentifier)
+      }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+      let binding = $identifier
+      view.identify = { value in Task { binding.wrappedValue = value } }
+      return view
+    }
+    func updateUIView(_ uiView: Probe, context: Context) {}
+  }
 
   // A window override also updates an already-presented full-screen Settings cover.
   private struct WindowAppearance: UIViewRepresentable {
@@ -230,13 +230,13 @@
     @State private var scene: MobileScene?
     @State private var pending: URL?
     @Environment(\.scenePhase) private var phase
+    @State private var identifier: String?
+    @State private var anchor = WindowIdentity.Probe()
     #if REGISTRATION
       @State private var unavailable = false
       private let session = ApplicationSession.shared
       private var catalog: InterfaceCatalog { session.catalog }
       private var installation: MobileInstallation { session.mobile }
-      @State private var identifier: String?
-      @State private var anchor = WindowIdentity.Probe()
       @State private var repeatLink = false
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
@@ -269,6 +269,10 @@
             ]
           ] : [:])
       static let calendars = Calendars(ScenarioCalendars(profile: "personal"))
+      /// Only where a test asks for it, so that the others start in the Inbox.
+      private static let places =
+        UserDefaults.standard.bool(forKey: "MobilePlaces")
+        ? try? pilotPlaces(account: store.accountID) : nil
       private static let scenes = MobileScenes()
       /// Sends for the `outbox`, `unsubscribe` and `response` fixtures. The others cannot send.
       private static var runtime: RefreshCoordinator?
@@ -358,12 +362,13 @@
             {
               MobileAccount.fixture(signedIn ? "pending" : mode) { signedIn = mode == "signin" }
             } else {
-              ProgressView().task { load() }
+              ProgressView().task(id: placeName) { load() }
             }
           #endif
         }
       }
       .background(WindowAppearance())
+      .background(WindowIdentity(identifier: $identifier, view: anchor))
       .onOpenURL { url in
         if ["mailto", "unwired-mail"].contains(url.scheme?.lowercased() ?? "") {
           pending = url
@@ -396,8 +401,10 @@
         Text(catalog.text("notifications.firstMailbox.detail"))
       }
       #if REGISTRATION
-        .background(WindowIdentity(identifier: $identifier, view: anchor))
-        .onChange(of: identifier) { route() }
+        .onChange(of: identifier) {
+          if scene == nil { load() }
+          route()
+        }
         .onChange(of: installation.revision) { route() }
         .onChange(of: installation.replacements, initial: true) { load() }
         .onChange(of: installation.sending) {
@@ -531,13 +538,18 @@
       #endif
     }
 
+    /// What this window's place is saved under. Nil until the system names an iPad window.
+    private var placeName: String? {
+      UIApplication.shared.supportsMultipleScenes ? identifier : "scene"
+    }
+
     private func load() {
       #if REGISTRATION
         if scene != nil { pending = nil }
         let previous = scene
         scene = nil
         unavailable = false
-        guard let runtime = installation.runtime else { return }
+        guard let runtime = installation.runtime, let placeName else { return }
         do {
           guard let adapter = session.adapter, case .account(let active) = installation.state,
             let reading = session.markReadSettings(for: active.account)
@@ -567,7 +579,8 @@
             pins: try installation.pins(for: first.scope.account, using: adapter),
             recents: try installation.recents(for: first.scope.account, using: adapter),
             calendars: calendars, calendarSignIn: signInCalendar,
-            savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
+            savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, window: placeName,
+            places: try adapter.windowPlaces(account: first.scope.account), replacing: previous)
           next.authorize = authorize
           next.updateDefaults(
             sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
@@ -579,6 +592,7 @@
           unavailable = true
         }
       #else
+        guard let placeName else { return }
         Task {
           do {
             let mailboxes = try await pilotConnections()
@@ -587,7 +601,8 @@
               connections: mailboxes, drafts: Self.drafts, outbox: Self.runtime?.outbox,
               catalog: catalog, writing: sampleWriting, pins: Self.pins, recents: Self.recents,
               calendars: Self.calendars, calendarSignIn: { try await $0() }, settings: true,
-              savePDF: saveMessagePDF, transfer: { OfflineImages() })
+              savePDF: saveMessagePDF, transfer: { OfflineImages() }, window: placeName,
+              places: Self.places)
             Self.scenes.insert(next)
             scene = next
             if settings { scene?.account = true }
