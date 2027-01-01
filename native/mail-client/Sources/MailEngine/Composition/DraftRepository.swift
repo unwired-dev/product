@@ -59,7 +59,8 @@ struct Recovery: Codable {
   private var orphans = Set<Draft.ID>()
   private typealias Unsaved = (edit: Draft, base: Draft, session: DraftSession)
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
-  private var isReplaced = false
+  private var replacement: DraftRepository?
+  private var isReplaced: Bool { replacement != nil }
   private var editors = [WeakEditor]()
   /// Also the editors of the repositories that this one replaces, because a commit deletes each
   /// attachment that nothing holds. A retired editor holds its own until its edit is journaled.
@@ -214,8 +215,8 @@ struct Recovery: Codable {
     let replaced = replaced.flatMap {
       $0 !== self && $0.vault.accountID == vault.accountID ? $0 : nil
     }
-    isReplaced = false
-    replaced?.isReplaced = true
+    replacement = nil
+    replaced?.replacement = self
     let prior = adopting
     let earlier = replaced?.adopting
     adopting = Task {
@@ -246,6 +247,15 @@ struct Recovery: Codable {
       for edit in newest where await !adopt(edit) { refused.append(edit) }
       self.refused = refused
     }
+  }
+
+  /// Offers the text of an editor again that opened too late for its window. The repository that
+  /// replaced this one saves it.
+  public func takeBack(_ unsaved: UnsavedDraft?) {
+    guard let unsaved else { return }
+    var latest = self
+    while let next = latest.replacement { latest = next }
+    latest.adopt([unsaved])
   }
 
   /// Waits until the adopted edits are saved. False when any of them is only in memory.

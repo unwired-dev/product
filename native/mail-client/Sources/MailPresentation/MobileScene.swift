@@ -1508,7 +1508,7 @@ struct InboxFilter: Equatable {
           let value = try await drafts.create(signed, profile: profile)
           session = try await drafts.open(id: value.draft.id, profile: profile)
         }
-        guard !retired else { return }
+        guard !retired else { drafts.takeBack(session.retire()); return }
         composer = ComposerModel(
           session: session, senders: senders, assistance: connection.assistance,
           compact: compact

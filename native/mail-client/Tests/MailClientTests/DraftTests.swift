@@ -804,6 +804,41 @@ func textOutlivesADiscardInAnotherWindow(synced: Bool, refused: Bool) async thro
   #expect(vault.recovery.isEmpty)
 }
 
+// Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the
+// saved sender while the question is open, or the window is gone when the editor opens.
+@Test(arguments: [false, true]) @MainActor
+func restoredTextThatNoWindowShowsIsOfferedAgain(replaced: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = try sender("one").message()
+  _ = try await repository.create(saved, profile: "personal")
+  let window = try await repository.open(id: saved.id, profile: "personal")
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.changeSender(try sender("two"))
+  edit.subject = "Unsaved"
+  try editor.edit(edit)
+  vault.refuseJournal = true
+  vault.removedMailboxes = ["two"]
+  repository.adopt([try #require(editor.retire(edit))])
+  #expect(try await repository.recovered(profile: "personal").map(\.from) == ["one@example.org"])
+  var changed = saved
+  changed.changeSender(try sender("three"))
+  try window.edit(changed)
+  _ = try await window.save()
+  let restored = try await repository.open(id: saved.id, profile: "personal", restoring: true)
+  #expect(restored.value.subject == "Unsaved" && restored.value.from == "three@example.org")
+  let next = DraftRepository(vault, automaticSync: false)
+  if replaced { next.adopt([], replacing: repository) }
+  repository.takeBack(restored.retire())
+  let latest = replaced ? next : repository
+  #expect(try await latest.recovered(profile: "personal").map(\.subject) == ["Unsaved"])
+  vault.refuseJournal = false
+  #expect(await latest.finishAdopting())
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal").map(\.subject) == ["Unsaved"])
+}
+
 // A mailbox change can replace the repository while its recovery is being discarded, after the
 // next one has read the same checkpoint.
 @Test(arguments: [false, true]) @MainActor

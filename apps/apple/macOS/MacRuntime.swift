@@ -554,7 +554,11 @@ import Observation
       restoring = false
     }
     let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
-    guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }
+    // A sync while the question was open can change the sender that a recovered Draft returns to.
+    guard MacRuntime.shared.mail === self, restoring || editor.value == draft else {
+      refresh.drafts.takeBack(editor.retire())
+      throw DraftFailure.stale
+    }
     let composer = ComposerModel(
       session: editor, senders: senders.offered(in: owner), assistance: assistance, window: window,
       expand: expand

@@ -1017,12 +1017,13 @@
           case "alias": [.init(id: "offline", consent: nil, access: .verified)]
           default: []
           }
-        let pending = mode == "pending"
+        let pending = ["pending", "pending-removal"].contains(mode)
         let provider: ProductProvider = pending ? .google : .apple
         let account = AccountSession(
           id: "pilot", provider: provider, providers: [.apple, .google],
           pendingDevice: pending, mailboxes: mailboxes, lastMailboxRemoved: mode == "removed",
-          mailboxRemovalPending: mode == "removal-pending", setupReason: nil)
+          mailboxRemovalPending: ["removal-pending", "pending-removal"].contains(mode),
+          setupReason: nil)
         return MobileAccount(
           state: mode == "signin" ? .signedOut(nil) : .account(account),
           firstMailbox: { _ in }, retry: retry)
@@ -1131,6 +1132,7 @@
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
             .lineHeight(.multiple(factor: regular ? 18 / 15 : 16 / 13))
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
+          unfinishedRemoval(account)
           removal(plain: regular).font(bodyFont)
           setupPrivacy.font(bodyFont)
         }
@@ -2409,6 +2411,14 @@
       if let scene { Observed { sendingSettings(scene, account) } }
     }
 
+    /// For the setup pages, where no Email Accounts page can say it.
+    @ViewBuilder private func unfinishedRemoval(_ account: AccountSession) -> some View {
+      if let notice = account.removalNotice {
+        Text(text(notice)).font(.callout).foregroundStyle(colors.warning)
+        finishRemoval(account).foregroundStyle(colors.ink).frame(minHeight: 44)
+      }
+    }
+
     private func finishRemoval(_ account: AccountSession) -> some View {
       Button(text("common.retry")) {
         // The notice stays until the removal has finished.
@@ -2537,11 +2547,7 @@
           let detail = text(key, ["provider": text("providers." + account.provider.rawValue)])
           Text(detail == key ? text("registration.setupFailed") : detail).font(.callout)
         }
-        // The last mailbox leaves no Email Accounts page to say it.
-        if first, let notice = account.removalNotice {
-          Text(text(notice)).font(.callout).foregroundStyle(colors.warning)
-          finishRemoval(account).frame(minHeight: 44)
-        }
+        if first { unfinishedRemoval(account) }
         VStack(spacing: 0) {
           provider(.gmail)
           provider(.icloud)

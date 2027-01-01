@@ -153,6 +153,9 @@ public struct UnsavedDraft {
     return UnsavedDraft(session: self, edit: discarding ? nil : edit)
   }
 
+  /// For an editor that no window shows yet.
+  public func retire() -> UnsavedDraft? { retire(value) }
+
   // A Save or checkpoint that started before `retire` still decides what is left to keep.
   func settle() async {
     if busy { await withCheckedContinuation { waiting.append($0) } }

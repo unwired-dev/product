@@ -419,12 +419,14 @@ extension IMAPLogin {
   /// Reads the confirmed removals that did not finish. Waits for the installation gate, so never
   /// call it inside a command.
   private func readRemovals() async throws -> [ConfirmedRemoval] {
-    guard case .account(let account) = try vault.state(), !account.pendingDevice,
-      !account.mailboxes.isEmpty
+    guard case .account(let account) = try vault.state(),
+      !account.mailboxes.isEmpty || account.pendingDevice
     else {
       vault.removalsUnread = false
       return []
     }
+    // `readPendingRemovals` reads those.
+    guard !account.pendingDevice else { return [] }
     do {
       let removals = try await deliveries(of: account.account).removals()
       vault.unfinishedRemovals = removals

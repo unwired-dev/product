@@ -1659,6 +1659,10 @@ func aPendingDeviceKeepsARemovalTheOthersDoNotKnowOf(confirmedOnly: Bool) async 
   // A confirmed removal that can be read would finish first.
   unlocked.withLock { $0 = !confirmedOnly }
   _ = try? await session.synchronize(for: account)
+  guard case .account(let enrolling) = try adapter.state() else { throw SessionFailure.unavailable }
+  #expect(enrolling.pendingDevice && enrolling.mailboxes.isEmpty)
+  #expect(
+    enrolling.removalNotice == "mailboxes.removal." + (confirmedOnly ? "unread" : "pending"))
   unlocked.withLock { $0 = true }
   let pending = try store.saved()
   #expect(pending.product?.pending == true)

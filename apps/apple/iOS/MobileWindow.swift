@@ -401,7 +401,9 @@
             account
           #else
             if let mode = Self.mode,
-              ["signin", "pending", "connect", "removed", "signout", "deletion"].contains(mode)
+              [
+                "signin", "pending", "pending-removal", "connect", "removed", "signout", "deletion",
+              ].contains(mode)
             {
               MobileAccount.fixture(signedIn ? "pending" : mode) { signedIn = mode == "signin" }
             } else {

@@ -2431,6 +2431,31 @@ func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async 
   withExtendedLifetime(second) {}
 }
 
+// A full store keeps the text only in memory, and another mailbox change closes the window while
+// Restore opens it.
+@Test(.hangLimit) @MainActor func restoredTextOutlivesAWindowThatCloses() async throws {
+  let windows = WritingWindows()
+  let vault = windows.vault
+  let scene = try await windows.write("Typed")
+  let id = try #require(scene.composer).draft.id
+  vault.refuseJournal = true
+  let next = DraftRepository(vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").map(\.id) == [id])
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let window = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: next, outbox: vault.reopen(), catalog: InterfaceCatalog())
+  windows.scenes.insert(window)
+  vault.beforeRead = { windows.scenes.retire(for: nil) }
+  window.open(id: id, recovering: true)
+  try await waitUntil { vault.beforeRead == nil && !window.opening }
+  #expect(window.composer == nil)
+  let last = DraftRepository(vault)
+  windows.scenes.retire(for: last)
+  #expect(try await last.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+}
+
 // Another mailbox change can replace the next runtime before or while it journals the text.
 @Test(.hangLimit, arguments: [false, true]) @MainActor
 func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {

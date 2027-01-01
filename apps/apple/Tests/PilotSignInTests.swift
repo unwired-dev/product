@@ -153,6 +153,24 @@ final class PilotSignInTests: XCTestCase {
     attach("removal-pending")
   }
 
+  /// A device that has to enroll again opens no Settings, so its setup page says it.
+  @MainActor func testAnUnfinishedRemovalSaysSoDuringEnrollment() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "pending-removal",
+    ]
+    app.launch()
+    defer { app.terminate() }
+
+    let notice = app.staticTexts[
+      "A removed mailbox is still being removed from this device or your other devices."]
+    XCTAssertTrue(notice.waitForExistence(timeout: 30))
+    let retry = app.buttons["Try Again"]
+    for _ in 1...3 where !retry.isHittable { app.swipeUp() }
+    XCTAssertTrue(retry.isHittable)
+    attach("removal-enrollment")
+  }
+
   @MainActor private func attach(_ name: String) {
     let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     capture.name = name

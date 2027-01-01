@@ -420,7 +420,7 @@ import SwiftUI
       try await self.expand(saved)
     }
     guard self.mail === mail, mail === MacRuntime.shared.mail, !closed else {
-      editor.tearDown()
+      mail.refresh.drafts.takeBack(editor.retire())
       throw DraftFailure.stale
     }
     editor.commands = { [weak self] in self?.palette.toggle() }

@@ -132,6 +132,7 @@ import PrivateInbox
       guard let removal = Removal(rawValue: operation) else { throw SessionFailure.unavailable }
       return .removing(removal, acknowledged: acknowledged)
     case .account(let value):
+      // A Pending Device lists no mailboxes, but can still have removals to finish.
       let mailboxes = try value.mailboxes.map { mailbox in
         let access: SessionMailbox.Access
         if mailbox.authorizationNeeded {
@@ -154,8 +155,10 @@ import PrivateInbox
           providers: Set(value.providers.map(product)), pendingDevice: value.pending,
           mailboxes: mailboxes, lastMailboxRemoved: value.lastMailboxRemoved,
           mailboxRemovalPending: value.mailboxRemovalPending
-            || unfinishedRemovals.contains { mailboxes.contains(where: $0.names) },
-          mailboxRemovalsUnread: removalsUnread && !mailboxes.isEmpty,
+            || unfinishedRemovals.contains {
+              value.pending || mailboxes.contains(where: $0.names)
+            },
+          mailboxRemovalsUnread: removalsUnread && (value.pending || !mailboxes.isEmpty),
           setupReason: value.setupReason))
     }
   }
