@@ -76,7 +76,9 @@ struct OutboxResponseRow: View {
           values: [
             "subject": model.title(entry), "recipients": model.purpose(entry),
             "status": model.status(entry),
-          ]))
+          ])
+      )
+      .accessibilityValue(model.answered(entry))
       if !actions.isEmpty {
         FlowLayout(spacing: MailSpacing.s, lineSpacing: MailSpacing.s) {
           ForEach(actions, id: \.self) { action in

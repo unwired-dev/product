@@ -79,6 +79,11 @@ final class PilotInvitationTests: XCTestCase {
     view.tap()
     XCTAssertTrue(open.waitForExistence(timeout: 5))
     capture("Outbox")
+    // Only the time tells two responses to meetings with one title apart.
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label CONTAINS %@ AND value CONTAINS %@", "Q4 roadmap review", ":")
+      ).firstMatch.exists)
     undo.tap()
     XCTAssertTrue(open.waitForNonExistence(timeout: 5))
     // The emptied Outbox gives way to the list, beside the message on iPad.

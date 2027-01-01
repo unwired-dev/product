@@ -608,7 +608,9 @@ extension InboxConnection {
       return .init(
         "info.circle", .quiet, text("older"), text("olderDetail"))
     case .sent(let answer):
-      let time = answer.acceptedAt.map { catalog.clock(Date(timeIntervalSince1970: $0 / 1000)) }
+      let time = (imap ? answer.acceptedAt : answer.at).map {
+        catalog.clock(Date(timeIntervalSince1970: $0 / 1000))
+      }
       let detail =
         switch (imap, time) {
         case (true, nil): text("sentDetailUntimed_imap", server)

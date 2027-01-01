@@ -2570,6 +2570,20 @@ func anotherOrganizersMeetingLeavesAResponseInTheOutbox(newerAfterRefusal: Bool)
   #expect(listed == [entry.id])
   try await outbox.undoRequest(entry, profile: "personal")
   #expect(listed == [])
+
+  // Check Again finds the copy, and only the reply to removing the row is lost.
+  vault.interrupt = nil
+  vault.answer = .unknown
+  _ = try await outbox.respond(.accepted, to: reader)
+  vault.time += 10_000
+  await outbox.resume()
+  let unknown = try #require(try await outbox.list(profile: "personal").first)
+  #expect(unknown.state == .unknown && listed == [unknown.id])
+  await vault.server.copies(1)
+  vault.interrupt = { !$0.contains("\"unknown\"") }
+  #expect(await outbox.check(unknown) == .confirmed)
+  #expect(listed == [])
+  outbox.pause()
   await worker.close(inbox)
 }
 
@@ -2617,9 +2631,9 @@ func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async 
   let answer = try #require(try await vault.server.invitationHistory().1.first)
   // The Expo and React Native apps refuse a mailbox with a sent record that has no time.
   #expect(
-    answer.sent && answer.at == (path == .foundInSent ? vault.time - 3_600_000 + 0.5 : accepted))
+    answer.sent && answer.at == (path == .foundInSent ? vault.time - 3_600_000 : accepted + 0.5))
   #expect(try DraftDocument(vault.document).accepted.isEmpty)
-  #expect(answer.acceptedAt == (path == .foundInSent ? nil : accepted))
+  #expect(answer.acceptedAt == (path == .foundInSent ? nil : accepted + 0.5))
   let status = try await later.invitationStatus(reader)
   #expect(status == .sent(answer))
   let event = try #require(reader.invitation)

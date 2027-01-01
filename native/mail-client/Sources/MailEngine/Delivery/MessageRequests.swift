@@ -317,11 +317,10 @@ extension OutboxProcessor {
       }
     } catch {
       // The write may have committed even if the acknowledgement was lost.
-      guard let attempted, let stored = try? await repository.read(),
-        let saved = try? stored.document.entries.first(where: attempted.matches)
+      guard let attempted, let entries = try? await repository.read().document.entries,
+        let saved = entries.first(where: attempted.matches)
       else { throw error }
       admitted = saved
-      repository.committed?(stored.revision, stored.document, false)
     }
     if let admitted { schedule(at: admitted.sendAt) }
     return admitted
@@ -349,14 +348,12 @@ extension OutboxProcessor {
       }
     } catch {
       // The write may have committed even if the acknowledgement was lost.
-      guard let stored = try? await repository.read(),
-        (try? stored.document.hasDelivery(entry.id)) == false
+      guard let document = try? await repository.read().document,
+        (try? document.hasDelivery(entry.id)) == false
       else {
         live.handled.remove(entry.id)
         throw error
       }
-      // Other windows still list the response until they hear of the write.
-      repository.committed?(stored.revision, stored.document, false)
     }
   }
 
@@ -430,7 +427,7 @@ extension OutboxProcessor {
         let accepted = try await repository.read().document.accepted[entry.id.rawValue]
         let save = { @Sendable in
           _ = try await store.saveResponse(
-            answer.confirmed(accepted ?? at, found: accepted == nil), replacing: previous,
+            answer.confirmed(accepted ?? at, accepted: accepted != nil), replacing: previous,
             revision: answer)
         }
         if let worker = activeMailbox(store.scope) {
