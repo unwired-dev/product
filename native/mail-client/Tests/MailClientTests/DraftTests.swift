@@ -1420,6 +1420,14 @@ func undoneTextDoesNotReturnAfterARemoval(copies: Bool, record: UndoneRecord) as
   var edit = draft
   edit.subject = "New"
   try first.edit(edit)
+  // The old repository cannot read the records any more, also not for a retry of the other window.
+  func refuseRecords() {
+    vault.afterRecoveries = {
+      refuseRecords()
+      throw DraftFailure.stale
+    }
+  }
+  refuseRecords()
   vault.loseJournalReply = record == .unconfirmed
   try? await first.checkpoint()
   #expect(vault.recovery.count == 1)
@@ -1429,7 +1437,6 @@ func undoneTextDoesNotReturnAfterARemoval(copies: Bool, record: UndoneRecord) as
   // The registration change ends the old repository's access to the same storage.
   let next = DraftFixture()
   (next.revision, next.document, next.recovery) = (vault.revision, vault.document, vault.recovery)
-  vault.afterRecoveries = { throw DraftFailure.stale }
   next.refuseForget = record == .refused
   let replacement = DraftRepository(next, automaticSync: false)
   replacement.adopt([try #require(first.retire())], replacing: repository)
