@@ -784,6 +784,39 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   await worker.close(inbox)
 }
 
+// The save that sends the refused read once more gets no reply, and storage cannot be read then.
+@Test func imapReportsARepeatedReadThatWasSavedWithoutAReply() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.organize(.read, rows: [row], in: inbox, quiet: true)
+  let reports = Mutex([0, 0])
+  for window in 0...1 {
+    let claim = try await worker.claimRead(row.message.id, in: inbox) {
+      reports.withLock { $0[window] += 1 }
+    }
+    #expect(claim == .claimed)
+  }
+  let marks = Mutex(0)
+  await store.beforeRequest { [store] request in
+    guard case .mark = request else { return }
+    let first = marks.withLock { marks in
+      marks += 1
+      return marks == 1
+    }
+    if first { await store.loseCommitReply(unreadable: true) }
+    throw IMAPFailure.rejected
+  }
+  try? await worker.reconnect()
+  #expect(reports.withLock { $0 } == [0, 0] && marks.withLock { $0 } == 1)
+  try await worker.reconnect()
+  #expect(reports.withLock { $0 } == [1, 1] && marks.withLock { $0 } == 2)
+  await worker.close(inbox)
+}
+
 // A list can still show the message as read. Mark as Read then has to ask the server again.
 @Test(.hangLimit) func imapRemembersARefusedReadUntilSomeoneSetsIt() async throws {
   let store = IMAPFixture()

@@ -518,6 +518,12 @@ struct Recovery: Codable {
     for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
   }
 
+  /// Whether a window has the Draft open, or opens it now.
+  func isOpen(_ id: Draft.ID) -> Bool {
+    readers[id] != nil
+      || editors.lazy.compactMap(\.value).contains { !$0.closed && $0.value.id == id }
+  }
+
   /// Another open window with the unsaved text of this version, also after a move.
   func sharingEditor(of version: Draft, besides editor: DraftSession) -> DraftSession? {
     editors.lazy.compactMap(\.value).first {
@@ -570,9 +576,7 @@ struct Recovery: Codable {
       // everything. Remove that Draft with the record unless another window still has it.
       if let base = record.base, base.isBlank {
         _ = try await update(consuming: { token }, closingEmpty: (id, [token])) { document in
-          guard readers[id] == nil,
-            !editors.lazy.compactMap(\.value).contains(where: { !$0.closed && $0.value.id == id })
-          else { return }
+          guard !isOpen(id) else { return }
           document.drafts.removeAll { $0.sameContent(as: base) }
         }
         scheduleSync()

@@ -1443,6 +1443,43 @@
       await other.close()
     }
 
+    // Gmail refuses the automatic read that two windows took over. The save that sends it once more
+    // gets no reply, and the mailbox cannot be read until later. Then Gmail refuses it again.
+    @Test func aRepeatedReadSavedWithoutAReplyStillReportsItsRefusal() async throws {
+      let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex([0, 0])
+      _ = try await list.readOpened(rows[0].id)
+      let shown = try await list.project(.inboxes)
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      _ = try await other.project(.inboxes)
+      let outcome = try await list.apply(
+        .toggleRead, to: Array(shown.rows.prefix(2)), reads: shown.reads
+      ) { _ in reports.withLock { $0[0] += 1 } }
+      _ = try await other.apply(
+        .toggleRead, to: [shown.rows[0], shown.rows[2]], reads: shown.reads
+      ) { _ in reports.withLock { $0[1] += 1 } }
+      await gmail.duringWrite {
+        await gmail.failWrite(GmailReply(status: 400, body: ""))
+        // The first save only records the refusal.
+        await gmail.duringCommit {
+          await gmail.duringCommit {
+            await gmail.loseCommitReply()
+            await gmail.failReads(true)
+          }
+        }
+      }
+      _ = await list.send(outcome)
+      #expect(reports.withLock { $0 } == [0, 0])
+      await gmail.failReads(false)
+      await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+      try await worker.reconnect()
+      #expect(reports.withLock { $0 } == [1, 1])
+      #expect(await gmail.state(rows[0].message.id).contains("UNREAD"))
+      await list.close()
+      await other.close()
+    }
+
     // The reply to the first window's claim is lost, and the second one claims the read before the
     // mailbox looks for the first claim. By then Gmail can also have accepted the read.
     @Test(arguments: [false, true])
@@ -2309,6 +2346,34 @@
       #expect(window.refused.isEmpty)
     }
 
+    // The first Send is not confirmed before another window edits its Draft. Send refuses the second.
+    @Test func anUncertainSendDoesNotHideWhyTheNextWasRefused() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault
+      let subjects = outgoing.entries.map(\.draft.subject)
+      var said = [String]()
+      outgoing.announce = { said.append($0) }
+      vault.interrupt = { text in
+        guard text.contains("\"waiting\"") else { return false }
+        vault.interrupt = nil
+        vault.beforeRead = {
+          vault.document = vault.document?.replacing("\"\(subjects[0])\"", with: "\"Edited\"")
+          vault.revision += 1
+          vault.access = .authorizationRequired
+          throw DraftFailure.unavailable
+        }
+        return true
+      }
+      window.pickAll(.sendAgain)
+      try await waitUntil { !window.refused.isEmpty }
+      #expect(said == [outgoing.catalog.text("drafts.sendRefused.conflict")])
+      #expect(window.refused.map(\.subject) == [subjects[1]] && window.opened.isEmpty)
+      #expect(Set(outgoing.drafts.map(\.subject)) == ["Edited", subjects[1]])
+    }
+
     // Storage first does not say whether it saved them, and then still has both Drafts. It can take
     // until the list is read again to say so.
     @Test(arguments: [false, true])
@@ -2400,9 +2465,12 @@
       #expect(window.refused.count == 3 && window.opened == [other])
     }
 
-    // Another window edits the first one, or says why, while the last is still being checked.
-    @Test(arguments: [false, true])
-    func theComposerSkipsARefusedDraftThatAnotherWindowTook(edited: Bool) async throws {
+    private enum Taken: CaseIterable { case edited, explained, open }
+
+    // Another window edits the first one, says why, or already had it open when Send refused it,
+    // while the last is still being checked.
+    @Test(arguments: Taken.allCases)
+    private func theComposerSkipsARefusedDraftThatAnotherWindowTook(_ taken: Taken) async throws {
       let window = try await Window()
       defer { window.close() }
       try await window.send(["One", "Two", "Three"], .tooLarge)
@@ -2422,14 +2490,18 @@
       await check.entered()
       await outgoing.reload()
       let first = try #require(outgoing.drafts.first { $0.subject == subjects[0] })
-      if edited {
+      var editor: DraftSession?
+      switch taken {
+      case .edited:
         vault.document = vault.document?.replacing("\"\(first.subject)\"", with: "\"Edited\"")
         vault.revision += 1
-      } else {
-        outgoing.explained(first.id)
+      case .explained: outgoing.explained(first.id)
+      case .open:
+        editor = try await window.runtime.outbox.repository.open(id: first.id, profile: "personal")
       }
       check.open()
       try await waitUntil { !window.refused.isEmpty }
+      #expect((editor != nil) == (taken == .open))
       #expect(window.refused.map(\.subject) == [subjects[1]])
       #expect(window.opened.isEmpty && outgoing.drafts.count == 3)
     }
@@ -2463,8 +2535,13 @@
       #expect(outgoing.selecting == nil)
     }
 
-    // Its ten seconds run while the next message is still being checked.
-    @Test func aMessageSentAgainCanBeUndoneBeforeTheOthersAreSent() async throws {
+    private enum AfterUndo: CaseIterable { case nothing, sent, refused, lost }
+
+    // Its ten seconds run while the next message is still being checked. Its Draft can then be sent
+    // from the composer, or storage does not say that it saved the Undo until the list is read.
+    @Test(arguments: AfterUndo.allCases)
+    private func aMessageSentAgainCanBeUndoneBeforeTheOthersAreSent(_ next: AfterUndo) async throws
+    {
       let window = try await Window()
       defer { window.close() }
       let vault = window.vault, outgoing = window.outgoing
@@ -2486,20 +2563,38 @@
         writes += 1
         // The first message is back in the Outbox, and the second has just left it.
         if writes == 3 { vault.beforeRead = { try await check.hold() } }
-        return false
+        if writes == 4, next == .lost { failReads() }
+        return writes == 4 && next == .lost || writes == 5 && next == .refused
       }
+      func failReads() {
+        vault.beforeRead = {
+          failReads()
+          throw DraftFailure.unavailable
+        }
+      }
+      vault.lostWrite = next == .lost
       window.pickAll(.sendAgain)
       await check.entered()
       await outgoing.reload()
       let first = try #require(outgoing.entries.first)
       #expect(outgoing.entries.count == 1 && first.state == .waiting && ids.contains(first.id))
       await outgoing.perform(.edit, on: first)
-      #expect(window.opened.map(\.id) == [first.id] && !outgoing.working.isEmpty)
+      #expect(window.opened.map(\.id) == (next == .lost ? [] : [first.id]))
+      #expect(!outgoing.working.isEmpty)
+      vault.beforeRead = nil
+      if next == .sent || next == .refused {
+        let outbox = window.runtime.outbox
+        let drafts = try await outbox.repository.list(profile: "personal")
+        let undone = try #require(drafts.first { $0.draft.id == first.id })
+        let sent = try? await outbox.admit(undone, profile: "personal")
+        #expect((sent != nil) == (next == .sent))
+      }
       check.open()
       try await waitUntil { !window.announced.isEmpty }
       #expect(window.announced == ["Sending 1 of 2 messages again"])
-      #expect(outgoing.entries.count == 1 && outgoing.drafts.map(\.id) == [first.id])
-      #expect(outgoing.entries[0].state == .waiting && outgoing.entries[0].id != first.id)
+      #expect(outgoing.drafts.map(\.id) == (next == .sent ? [] : [first.id]))
+      #expect(outgoing.entries.count == (next == .sent ? 2 : 1))
+      #expect(outgoing.entries.allSatisfy { $0.state == .waiting })
     }
 
     // The deletion is saved, but its reply is lost.

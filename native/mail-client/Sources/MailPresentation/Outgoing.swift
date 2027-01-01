@@ -461,7 +461,7 @@ import SwiftUI
         return
       }
       var left = Set<Draft.ID>(), changed = 0, unconfirmed = [UnconfirmedSave]()
-      var refused = [(draft: Draft, reason: any Error)](), sent = [Draft.ID]()
+      var refused = [(draft: Draft, reason: any Error)](), sent = [OutboxEntry]()
       for entry in chosen {
         // A message sent again can keep its ID, and its Undo cannot wait for the others.
         defer { working.remove(entry.id) }
@@ -473,10 +473,14 @@ import SwiftUI
           case .retry:
             let (draft, next) = try await outbox.retry(
               entry, profile: profile, acknowledgingUnknown: uncertain)
-            if case .failure(let reason) = next, let reason = await outbox.outcome(of: reason) {
-              refused.append((draft, reason))
-            } else {
-              sent.append(draft.id)
+            switch next {
+            case .success(let attempt): sent.append(attempt)
+            case .failure(let reason):
+              if let left = await outbox.outcome(of: reason) {
+                refused.append((draft, left))
+              } else if let send = reason as? UnconfirmedSend {
+                sent.append(send.entry)
+              }
             }
             continue
           case .delete:
@@ -537,28 +541,31 @@ import SwiftUI
     private func settle(
       _ action: Action, changed: Int, of count: Int, left: Set<Draft.ID>, in folder: Folder,
       picked: Int, unconfirmed: [UnconfirmedSave] = [],
-      refused: [(draft: Draft, reason: any Error)] = [], sent: [Draft.ID] = []
+      refused: [(draft: Draft, reason: any Error)] = [], sent: [OutboxEntry] = []
     ) async {
       await reload()
-      var changed = changed, left = left, sent = sent
+      var changed = changed, left = left, sent = sent, uncertain = false
       var unsent = [(draft: Draft, reason: any Error)]()
       for save in unconfirmed where await outbox.confirms(save) {
         changed += save.removed.count
         left.subtract(save.removed)
       }
       for (draft, reason) in refused {
+        let attempt = (reason as? UnconfirmedSend)?.entry
         guard let reason = await outbox.outcome(of: reason) else {
-          sent.append(draft.id)
+          if let attempt { sent.append(attempt) }
           continue
         }
         if let save = reason as? UnconfirmedSave {
           left.formUnion(save.removed)
+        } else if let attempt, reason is UnconfirmedSend {
+          if await !outbox.undid(attempt) { uncertain = true }
         } else {
           unsent.append((draft, reason))
         }
       }
       // Each can be undone while the others are still being checked.
-      changed += sent.filter { !outbox.returned($0) }.count
+      for attempt in sent where await !outbox.undid(attempt) { changed += 1 }
       left = picks == picked ? leave(left) : []
       // The pane says that these stayed, so the next Delete is for what they are now.
       for id in left { seen[id] = drafts.first { $0.id == id } }
@@ -569,11 +576,11 @@ import SwiftUI
       if changed == count || partialText != nil {
         announceSelected(result(of: action, in: folder, changed: changed, of: count))
       }
+      if uncertain { say(catalog.text("drafts.sendRefused.conflict")) }
       // The composer says why Send refused the first one that no window has opened or edited since.
       // Any other one waits in Drafts and says so there.
-      for (draft, reason) in unsent {
-        if !(reason is UnconfirmedSend), await !outbox.refuses(draft) { continue }
-        return explain(reason, draft)
+      for (draft, reason) in unsent where await outbox.refuses(draft) {
+        return openRefused(draft, reason)
       }
     }
 

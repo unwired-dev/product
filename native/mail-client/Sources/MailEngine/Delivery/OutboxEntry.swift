@@ -51,6 +51,9 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
     return first[..<end.lowerBound].components(separatedBy: "\r\n")
   }
 
+  /// Tells one Send of a Draft from another, which can have the same ID and time.
+  var attempt: String { messageId ?? boundary ?? id.rawValue }
+
   var messageId: String? {
     let ids = headers.filter { $0.hasPrefix("Message-ID:") }
     guard ids.count == 1,

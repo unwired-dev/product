@@ -1431,17 +1431,13 @@ public actor MailboxWorker {
     }
   }
 
+  /// Who hears if the read that a person made theirs is refused again. This is known before the save
+  /// that sends it once more, because the reply to that save can be lost.
   private func claimOrigin(_ read: String, saved: [UUID]?) -> RefusalOrigin? {
     let claims = (saved ?? []).compactMap { claimedReads[read]?[$0] }
     guard var origin = claims.first else { return nil }
     origin.others = Array(claims.dropFirst())
     return origin
-  }
-
-  /// The read has settled. If it is sent once more as the person's own, its claims follow it.
-  private func moveClaims(_ saved: [UUID]?, of read: String, to repeated: UUID) {
-    changeOrigins[repeated] = claimOrigin(read, saved: saved)
-    claimedReads[read] = nil
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
@@ -1844,7 +1840,6 @@ public actor MailboxWorker {
       var followed = true
       let repeated = UUID()
       var removed = false
-      var claims: [UUID]?
       let settled = try await update(
         rejection: refusal ? head.id : nil, absent: gone,
         excluded: removed && (discarding || movedElsewhere) ? (head.id, discarding) : nil
@@ -1871,7 +1866,6 @@ public actor MailboxWorker {
         let cached = latest?.message
         defer {
           let sent = current.pending?.removeFirst()
-          claims = sent?.claims
           removed = true
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
@@ -1892,6 +1886,7 @@ public actor MailboxWorker {
                 Pending(
                   id: repeated, owner: owner, message: head.message, action: head.action,
                   attempts: head.attempts, retryFrom: head.retryFrom), at: 0)
+              changeOrigins[repeated] = claimOrigin(head.id.uuidString, saved: sent?.claims)
             } else {
               // It has used all its attempts, and Discard may be waiting for it. Report it instead.
               refusal = true
@@ -1919,7 +1914,7 @@ public actor MailboxWorker {
       if !settled { continue }
       if !followed { followable = latest.revision }
       recovery = nil
-      moveClaims(claims, of: head.id.uuidString, to: repeated)
+      claimedReads[head.id.uuidString] = nil
     }
   }
 
@@ -3242,7 +3237,6 @@ extension MailboxWorker {
       }
     if case .absent = outcome, let rejection { forgetGone(rejection) }
     let repeated = UUID()
-    var claims: [UUID]?
     try await changeIMAP(settling: settling, rejection: rejection) { current in
       var expected = head
       if head.action.destination != nil && current.pending?.first?.attempts == 1 {
@@ -3270,7 +3264,6 @@ extension MailboxWorker {
         }
       }
       let sent = current.pending?.first
-      claims = sent?.claims
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
       guard case .refused = outcome,
         current.pending?.contains(where: { $0.repeats(head) }) != true
@@ -3281,13 +3274,14 @@ extension MailboxWorker {
           .init(
             id: repeated.uuidString, action: head.action, message: head.message, attempts: 0,
             owner: owner), at: 0)
+        changeOrigins[repeated] = claimOrigin(head.id, saved: sent?.claims)
       }
     }
     if let settling, settling.departed, !settling.absent, let destination = head.action.destination
     {
       movedInto.insert(destination)
     }
-    moveClaims(claims, of: head.id, to: repeated)
+    claimedReads[head.id] = nil
   }
 
   /// One active connection watch. Its owner cancels this call on background or removal.
