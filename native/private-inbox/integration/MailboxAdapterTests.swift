@@ -2171,7 +2171,7 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
       directory: folder, service: service, protectedDataAvailable: { true }),
     imap: imap, smtp: ControlledSmtp())
   let (account, connections) = try await connected(["alex", "sam", "kim"], adapter, session)
-  session.verificationLimit = .milliseconds(200)
+  adapter.vault.verificationLimit = .milliseconds(200)
   var held = [CheckedContinuation<Void, Never>]()
   imap.duringVerify = {
     guard imap.requests().last?.1 == "sam-secret" else { return }
@@ -2207,7 +2207,25 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
   guard case .account(let current) = try await next.value else { throw SessionFailure.unavailable }
   #expect(current.mailboxes.first { $0.id == healthy }?.access == .verified)
   #expect(current.mailboxes.first { $0.id != healthy }?.access == .cached)
+
+  // A message that is due asks the silent server again.
+  let silent = try named("sam")
+  let runtime = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: silent, profile: "default"),
+    mailbox)
+  defer { runtime.retire() }
+  var draft = Draft(connection: silent, from: "sam@example.invalid", updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await runtime.drafts.create(draft, profile: "default")
+  _ = try await runtime.outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+  let sending = Task { await runtime.resumeDelivery(foreground: true) }
+  while held.count == asked + 1 { await Task.yield() }
+  _ = try await mailbox.read()
+  #expect(held.count == asked + 2)
   for answer in held { answer.resume() }
+  _ = await sending.value
 }
 
 @MainActor private func syntheticLogin(_ name: String) -> IMAPLogin {

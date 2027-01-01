@@ -204,7 +204,9 @@ import PrivateInbox
     return (id, granted.sends)
   }
   public func verify(_ mailbox: SessionMailbox) async throws {
-    try await run { try await vault.verify(mailbox.id.rawValue) }
+    try await run {
+      try await vault.verify(mailbox.id.rawValue, bounded: mailbox.access != .unverified)
+    }
   }
   public func mark(_ mailbox: SessionMailbox, offline: Bool) throws {
     try read {

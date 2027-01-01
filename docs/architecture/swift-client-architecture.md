@@ -166,8 +166,9 @@ rechecks the saved session, including after unlocking. An activation during
 another command waits for it to finish. A mailbox's removal waits for an activation
 too, but [ends its provider requests](../outbox.md) as if offline. The other mailboxes
 then open from their saved access, before their providers are asked again. A mailbox that
-already opens and whose provider takes over ten seconds to confirm its access counts as
-offline until the next attempt, so that it does not hold up the others. A command that
+already opens and whose provider takes over ten seconds to confirm its access, then or
+before a message is sent, counts as offline until the next attempt, so that it does not
+hold up the others. A command that
 changes the mailboxes during an activation [starts it
 again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
 once the messages being sent have their answers, or after five seconds without them,
@@ -661,8 +662,9 @@ and refuses a revision bound to another owner before projecting its queue.
 
 The [Outbox](#gmail-outbox) freezes the Message-ID and all recipients.
 Admission can use the cached listing offline. A verified sender needs a
-unique selectable Sent folder at handoff. Removing the connection retires
-an accepted copy and leaves unsent mail editable.
+unique selectable Sent folder at handoff. When another device removes the connection, its
+accepted copy is retired and unsent mail stays editable. [Removing it on this
+device](../outbox.md) discards both after asking.
 SMTP receives To, Cc and Bcc in the envelope and no Bcc header.
 Acceptance commits `filing` before a Sent lookup and optional APPEND of the
 original MIME. If APPEND loses its reply, the next pass searches first.

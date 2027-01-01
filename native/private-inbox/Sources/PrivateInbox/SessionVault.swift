@@ -33,6 +33,8 @@ import Foundation
 
   let store: RegistrationStore
   let gate = RegistrationOperationGate()
+  /// How long a mailbox that already opens here may keep the others waiting for its server.
+  var verificationLimit = Duration.seconds(10)
   var link: (ticket: String, provider: SignInProvider, account: String)?
 
   init(_ store: RegistrationStore) {
@@ -261,7 +263,14 @@ import Foundation
     )
   }
 
-  public func verify(_ id: String) async throws {
+  /// Holds the gate that opening any mailbox and removing a device need. A `bounded` verification
+  /// that takes too long counts as offline, so its mailbox stays open until the next attempt.
+  public func verify(_ id: String, bounded: Bool = false) async throws {
+    guard bounded else { return try await confirm(id) }
+    try await gate.answering(within: verificationLimit) { try await confirm(id) }
+  }
+
+  private func confirm(_ id: String) async throws {
     try Task.checkCancellation()
     guard let connection = try store.saved().connection(id) else {
       throw RegistrationError.unavailable

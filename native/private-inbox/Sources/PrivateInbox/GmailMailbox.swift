@@ -5,6 +5,7 @@ import Foundation
   private var active = false
   private(set) var waiting: [CheckedContinuation<Void, Never>] = []
   private var interrupting = 0
+  private var deadline: ContinuousClock.Instant?
   private var answers = [UUID: AsyncStream<Void>.Continuation]()
   public init() {}
 
@@ -53,14 +54,32 @@ import Foundation
     return try await work()
   }
 
+  // Inside `perform`: gives all the providers' answers in `work` this long together.
+  func answering<Value>(within limit: Duration, _ work: () async throws -> Value) async rethrows
+    -> Value
+  {
+    deadline = .now + limit
+    defer { deadline = nil }
+    return try await work()
+  }
+
   // Inside `perform`: a provider's answer, which the operation waits for without releasing custody.
-  // An interrupted one counts as offline, and its late answer changes nothing.
+  // An interrupted or overdue one counts as offline, and its late answer changes nothing.
   func answer<Value>(_ work: @escaping @MainActor () async throws -> Value) async throws -> Value {
     guard interrupting == 0 else { throw URLError(.timedOut) }
     let id = UUID()
     let (interrupted, interrupt) = AsyncStream.makeStream(of: Void.self)
     answers[id] = interrupt
-    defer { answers[id] = nil }
+    let overdue = deadline.map { deadline in
+      Task {
+        do { try await Task.sleep(until: deadline) } catch { return }
+        interrupt.finish()
+      }
+    }
+    defer {
+      overdue?.cancel()
+      answers[id] = nil
+    }
     return try await limited(by: { for await _ in interrupted {} }, work)
   }
 }
