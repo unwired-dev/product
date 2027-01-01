@@ -2152,10 +2152,10 @@ A mailbox's removal deletes its credential and its mail from the device's storag
 not wait for a provider that does not answer. Work that waits for such an answer keeps what
 it was working on in memory until the request ends: a refresh its saved mail, a delivery
 check or a submission its message, and each request the credential it was sent with. For
-Gmail and Graph that is an access token, never the saved credential that renews it. The
-removal cancels refreshes, which ends their HTTP requests at once. Any other HTTP request
-ends after 30 seconds without data, and an IMAP command at its own timeout. The result is
-dropped.
+Gmail and Graph, a renewal of access is sent with the saved credential, and every other
+request with an access token only. The removal cancels refreshes, which ends their HTTP
+requests at once. Any other HTTP request ends after 30 seconds without data, and an IMAP
+command at its own timeout. The result is dropped.
 
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

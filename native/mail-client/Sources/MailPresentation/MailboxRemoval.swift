@@ -42,23 +42,24 @@ public struct MailboxRemoval: Identifiable {
 
     var paragraphs = [String]()
     if discards {
-      func line(_ outcome: UnsentMail.Outcome, _ key: String, unnamed: String? = nil) -> String? {
+      // A message whose subject is withheld has its own line, so that the others keep theirs.
+      func lines(_ outcome: UnsentMail.Outcome, _ key: String, unnamed: String? = nil) -> [String] {
         let messages = unsent.messages.filter { $0.outcome == outcome }
-        guard !messages.isEmpty else { return nil }
         let subjects = messages.compactMap(\.subject).map {
           text(
             "removal.subject", ["subject": $0.isEmpty ? catalog.text("drafts.noSubject") : $0])
         }
-        return text(
-          subjects.count == messages.count ? key : unnamed ?? key, count: messages.count,
-          ["subjects": subjects.formatted(.list(type: .and).locale(catalog.locale))])
+        let named = unnamed == nil ? messages.count : subjects.count
+        let list = subjects.formatted(.list(type: .and).locale(catalog.locale))
+        return [(key, named), (unnamed ?? key, messages.count - named)].filter { $0.1 > 0 }.map {
+          text($0.0, count: $0.1, ["subjects": list])
+        }
       }
-      let work = [
-        line(.waiting, "removal.waiting"),
-        line(.uncertain, "removal.uncertain", unnamed: "removal.uncertainUnnamed"),
-        line(.unfiled, "removal.unfiled", unnamed: "removal.unfiledUnnamed"),
-        line(.unreadable, "removal.unreadable"),
-      ]
+      let work =
+        lines(.waiting, "removal.waiting")
+        + lines(.uncertain, "removal.uncertain", unnamed: "removal.uncertainUnnamed")
+        + lines(.unfiled, "removal.unfiled", unnamed: "removal.unfiledUnnamed")
+        + lines(.unreadable, "removal.unreadable")
       let uncertain = unsent.messages.contains {
         [.uncertain, .unreadable].contains($0.outcome)
       }
@@ -69,7 +70,7 @@ public struct MailboxRemoval: Identifiable {
         case (false, true): "removal.discardsSignIn"
         case (true, true): "removal.discardsCheckSentSignIn"
         }
-      paragraphs = [work.compactMap(\.self).joined(separator: "\n"), text(note)]
+      paragraphs = [work.joined(separator: "\n"), text(note)]
     }
     paragraphs.append(text(mailbox.consent == nil ? "confirm_imap" : "confirm"))
     message = paragraphs.joined(separator: "\n\n")

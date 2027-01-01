@@ -1951,6 +1951,23 @@ func aRefusalDuringTheRemovalsWriteStillDeletesTheOutlookDraft(startsOver: Bool)
   let withheld = removal([sent, .init(id: "3", subject: nil, outcome: .uncertain)])
   #expect(withheld.message.contains("missing from Sent: “Plan”"))
   #expect(withheld.message.contains("1 send with an unknown outcome. It may have been sent."))
+  // One withheld subject hides no other, also of the same outcome.
+  let mixed = removal(
+    [UnsentMail.Outcome.uncertain, .unfiled].flatMap {
+      [
+        .init(id: "named", subject: "Plan", outcome: $0),
+        .init(id: "other", subject: nil, outcome: $0),
+      ]
+    })
+  #expect(
+    mixed.message.hasPrefix(
+      """
+      1 send with an unknown outcome: “Plan” may have been sent.
+      1 send with an unknown outcome. It may have been sent.
+      1 message that was sent but may be missing from Sent: “Plan”.
+      1 message that was sent but may be missing from Sent.
+
+      """))
 
   #expect(plain.failure(DraftFailure.stale) == nil)
   // Only this device's own connection is known.
