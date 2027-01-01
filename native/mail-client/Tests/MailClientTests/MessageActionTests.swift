@@ -3124,6 +3124,43 @@ func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async 
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
+// Two windows can choose before the Outbox has either response.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aChoiceDuringAnotherWindowsFollowsIt(firstFails: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: shippedCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outbox = try #require(scene.outbox)
+  let (held, release) = AsyncStream<Void>.makeStream()
+  let (asked, ask) = AsyncStream<Void>.makeStream()
+  await vault.server.beforeRequest { request in
+    guard case .list = request else { return }
+    ask.yield()
+    for await _ in held {}
+    if firstFails { throw MailboxFailure.invalidated }
+  }
+  let first = Task { try await outbox.respond(.accepted, to: reader) }
+  for await _ in asked { break }
+  var spoken = [String]()
+  let window = InvitationResponse { spoken.append($0) }
+  let second = Task { await window.update(reader: reader, in: scene, choice: .accepted) }
+  try await waitUntil { window.choice != nil }
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(window.busy && window.failure == nil && spoken.isEmpty)
+  await vault.server.beforeRequest { _ in }
+  release.finish()
+  let answer = await first.result
+  await second.value
+  let entries = try await outbox.list(profile: "personal")
+  #expect(entries.count == 1 && window.status == entries.first.map { .pending($0) })
+  #expect((try? answer.get()) == (firstFails ? nil : window.status))
+  #expect(window.failure == nil && window.choice == nil && spoken.count == 1)
+}
+
 // The connection can drop between opening the invitation and choosing.
 @Test(arguments: [false, true]) @MainActor
 func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {

@@ -387,6 +387,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   any later change that the card shows, but not the status that the card opens with.
   When two windows show the same invitation, only one of them announces each change,
   but the end of each window's own action is heard.
+- In the Swift client, a choice made while another window's response is still being
+  saved waits for that one and shows how it stands. If that one fails, the choice is
+  sent on its own.
 
 ## Validation
 

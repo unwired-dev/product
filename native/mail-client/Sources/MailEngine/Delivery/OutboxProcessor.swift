@@ -22,7 +22,7 @@ import Observation
   @Observable @MainActor final class LiveRequests {
     @ObservationIgnored var confirming = Set<[String]>()
     @ObservationIgnored var confirmedMessages = Set<[String]>()
-    @ObservationIgnored var responding = Set<[String]>()
+    var responding = Set<[String]>()
     /// The messages being handed to their provider, each until its answer is saved or held.
     @ObservationIgnored var submitting = [UUID: OutboxEntry]()
     /// The answers that are not saved yet.

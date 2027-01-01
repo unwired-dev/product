@@ -329,7 +329,21 @@ extension OutboxProcessor {
   ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
     let key = key(event, in: context)
-    guard live.responding.insert(key).inserted else { throw DraftFailure.busy }
+    while !live.responding.insert(key).inserted {
+      // Another window's response is on its way. Once it is saved, its status says how it stands.
+      // Until then this one waits, because that one can still fail.
+      if let status = try? await invitationStatus(reader) {
+        switch status {
+        case .pending(let entry) where entry.state != .failed: return status
+        case .unknown, .unknownElsewhere, .older: return status
+        default: break
+        }
+      }
+      for await free in Observations({ [live] in !live.responding.contains(key) }) where free {
+        break
+      }
+      try Task.checkCancellation()
+    }
     defer { live.responding.remove(key) }
     let status = try await invitationStatus(reader)
     if let again, status != .unknown(again) || again.choice != choice { return status }
