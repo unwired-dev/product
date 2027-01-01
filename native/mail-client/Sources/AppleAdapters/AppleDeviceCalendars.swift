@@ -212,14 +212,14 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
   private func event(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) -> EKEvent? {
     if let event = store.calendarItem(withIdentifier: id.local) as? EKEvent { return event }
     let copies = id.shared.map { store.calendarItems(withExternalIdentifier: $0) } ?? []
-    let own = copies.first { $0.calendar?.calendarIdentifier == id.calendar }
-    guard own != nil || Set(copies.map(\.calendar?.calendarIdentifier)).count < 2 else {
-      throw .unknownPlace
+    if let own = copies.first(where: { $0.calendar?.calendarIdentifier == id.calendar }) {
+      return own as? EKEvent
     }
-    if let event = (own ?? copies.first) as? EKEvent { return event }
-    // An account that is turned off takes its events along, and brings them back later.
+    guard Set(copies.map(\.calendar?.calendarIdentifier)).count < 2 else { throw .unknownPlace }
+    // An account that is turned off takes its events along, and brings them back later. Meanwhile a
+    // copy in another account does not tell whether the event was moved there.
     guard store.source(withIdentifier: id.account) != nil else { throw .unknownPlace }
-    return nil
+    return copies.first as? EKEvent
   }
 
   public func changes() -> AsyncStream<Void> {

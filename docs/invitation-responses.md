@@ -396,10 +396,12 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   counts as given after it, so the event stays. An event that Unwired cannot record is removed again. The
   event's identifier is recorded before the calendar saves the event, so an addition that was
   interrupted is found and not repeated. A calendar saves a series before meetings can be left out of
-  it, so if the app ends just then, those that were added on their own are there twice. Records that
+  it, so if the app ends or the calendar becomes read-only just then, those that were added on their
+  own are there twice. Records that
   cannot be read, such as those of a newer
   version, show no section and add nothing. The same holds while the calendar account that has the
-  event is turned off or removed from the device, also right after the event was saved. An
+  event is turned off or removed from the device, also right after the event was saved, or when
+  another account has a copy of it. An
   event that was saved but not found since counts as deleted once the app starts again, because a
   meeting whose event never appears could otherwise never be added. No section is shown either
   when a calendar server replaced the event's identifier, the calendar it was added to no longer has
