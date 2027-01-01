@@ -827,7 +827,7 @@ public actor MailboxWorker {
   ) async throws -> Value {
     commits += 1
     defer { endCommit() }
-    let value = try await save()
+    let value = try await forgettingTextsOnceLocked(save)
     _ = await savedInbox()
     return value
   }

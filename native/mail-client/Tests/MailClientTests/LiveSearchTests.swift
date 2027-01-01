@@ -1958,7 +1958,9 @@ private final class TypingPause: Sendable {
     )
   }
 
-  enum Operation: CaseIterable { case list, search, imapSearch, readAhead, category, pull, push }
+  enum Operation: CaseIterable {
+    case list, search, imapSearch, imapBody, readAhead, category, pull, push, file, response
+  }
   // Any of them can be the first to find it. The mailbox may be readable again before another looks.
   @Test(
     arguments: Operation.allCases,
@@ -1969,8 +1971,12 @@ private final class TypingPause: Sendable {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     let imap = IMAPFixture()
     let worker =
-      operation == .imapSearch
-      ? MailboxWorker(mailbox: imap, profile: "personal") : await gmail.worker()
+      switch operation {
+      case .imapSearch: MailboxWorker(mailbox: imap, profile: "personal")
+      case .imapBody:
+        MailboxWorker(mailbox: ICloudSource(imap, firstFailure: failure), profile: "personal")
+      default: await gmail.worker()
+      }
     try await worker.refresh(allowBackfill: { false })
     let inbox = try await worker.open(profile: "personal")
     let row = try #require(try await snapshot(inbox).rows.first)
@@ -1986,6 +1992,7 @@ private final class TypingPause: Sendable {
     case .imapSearch:
       await imap.beforeRequest { _ in throw failure }
       _ = try? await worker.find("timetable", in: inbox)
+    case .imapBody: _ = try? await worker.text(row, in: inbox)
     case .readAhead:
       await gmail.failExports(failure)
       _ = try? await worker.prefetchStep()
@@ -2001,6 +2008,11 @@ private final class TypingPause: Sendable {
       await records.beforeNextPush { throw failure }
       try await worker.correct(row, to: [.promotions], in: inbox)
       try await waitUntil { worker.texts.isEmpty }
+    case .file:
+      await gmail.refuseSource(failure)
+      let files = try #require(await worker.downloads(for: row, in: inbox)).store
+      _ = try? await files.save(name: "a.pdf", bytes: Data(), message: "1", protecting: [])
+    case .response: try? await worker.publishing { throw failure }
     }
     #expect(worker.texts.isEmpty)
   }

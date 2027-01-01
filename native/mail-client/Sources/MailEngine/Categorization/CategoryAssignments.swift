@@ -274,6 +274,7 @@ extension MailboxWorker {
       if bodies == bodySaves { awaitingBody.formUnion(waiting.union(open)) }
       try await pushCategories(over: shared, in: store)
     } catch MailboxFailure.deviceRevoked {
+      savedTexts.forget(after: MailboxFailure.deviceRevoked)
       await SearchCoordinator.revokeWindows(of: scope.account)
     } catch { report(categories: error) }
   }

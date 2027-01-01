@@ -57,7 +57,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var rawSources = [String: Data]()
   func supplyRaw(_ id: String, _ bytes: Data) { rawSources[id] = bytes }
   private(set) var sourceReads = 0
-  private var sourceFailure: MailboxFailure?
+  private(set) var sourceFailure: MailboxFailure?
   func refuseSource(_ failure: MailboxFailure?) { sourceFailure = failure }
   func readSource(_ id: String) throws -> Data {
     sourceReads += 1

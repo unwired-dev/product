@@ -289,7 +289,7 @@ extension MailboxWorker {
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
       let id = try imapID(row, in: inbox)
-      let source = try await store.source()
+      let source = try await source(from: store)
       let result = try await BodyReads.shared.load(scope) {
         let mime = try await MessageReader.read(id, from: source)
         let listed = (try? mime.attachments()) != nil
@@ -635,7 +635,7 @@ extension MailboxWorker {
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
       let id = try imapID(row, in: inbox)
-      let source = try await store.source()
+      let source = try await source(from: store)
       return try await BodyReads.shared.load(scope) {
         try await MessageReader.open(
           id, from: source, context: context, keeping: text, transfer: transfer
@@ -663,18 +663,19 @@ extension MailboxWorker {
 
   func downloads(for row: Row, in inbox: Inbox) -> MessageReader.Downloads? {
     if let graph {
-      return .init(store: graph.transport) {
+      return .init(store: checked(graph.transport)) {
         try await graph.download($0, message: row.message.id)
       }
     } else if imap == nil, mailbox is any GmailTransport,
       let store = mailbox as? any AttachmentStore
     {
-      return .init(store: store) { descriptor in
+      return .init(store: checked(store)) { descriptor in
         try await self.downloadGmail(descriptor, row: row, in: inbox)
       }
     } else if imap == nil, let source = mailbox as? any GmailSource {
-      return .init(store: source) { descriptor in
-        let mime = try await MIMEMessage(bytes: source.source(id: row.message.id))
+      return .init(store: checked(source)) { [savedTexts] descriptor in
+        let mime = try await MIMEMessage(
+          bytes: savedTexts.forgettingOnceLocked { try await source.source(id: row.message.id) })
         return try mime.download(descriptor)
       }
     }

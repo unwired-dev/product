@@ -390,7 +390,12 @@ extension OutboxProcessor {
         throw DeliveryFailure.mailbox
       }
       let store = try smtp.imap(sender)
-      let (_, history) = try await store.invitationHistory()
+      let worker = activeMailbox(store.scope)
+      let history: [InvitationRecord]
+      do { history = try await store.invitationHistory().1 } catch {
+        worker?.savedTexts.forget(after: error)
+        throw error
+      }
       let previous = history.first {
         $0.sequence == answer.sequence && $0.sameMeeting(as: answer)
       }
@@ -399,7 +404,7 @@ extension OutboxProcessor {
           _ = try await store.saveResponse(
             answer.confirmed(at), replacing: previous, revision: answer)
         }
-        if let worker = activeMailbox(store.scope) {
+        if let worker {
           try await worker.publishing(save)
         } else {
           try await save()
