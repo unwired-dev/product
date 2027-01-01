@@ -631,7 +631,7 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
           .replacing("\"\(old.id)\"", with: "\"7.\(uid).INBOX\"")
           .replacing(
             old.receivedAt,
-            with: uid == 299 ? "2000-01-01T00:00:00.000Z" : "2099-01-01T00:00:00.000Z"
+            with: uid == 299 ? "1970-01-01T00:00:01.000Z" : "2099-01-01T00:00:00.000Z"
           ).utf8))
   }
   state = try #require(state.imap).snapshot()
