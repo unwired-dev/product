@@ -497,6 +497,12 @@ struct DayGrid: View {
           // The day's events can arrive after it opened, and leave alone what the person scrolled.
           if !position.isPositionedByUser { position.scrollTo(y: page.opening * hour) }
         }
+        .onScrollGeometryChange(for: CGFloat.self) {
+          $0.containerSize.height
+        } action: { _, _ in
+          // A notice that slides in moves the hours by a few points on the Mac.
+          if !position.isPositionedByUser { position.scrollTo(y: page.opening * hour) }
+        }
       }
     }
     .background(alignment: .leading) {
