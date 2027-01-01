@@ -188,12 +188,10 @@ import Synchronization
       store.mailboxGeneration(connection).uuidString == generation,
       try store.profile(of: mailbox, saved: saved) == profile
     else { throw PrivateInboxError.mailboxInvalidated }
-    // Rules need a current sign-in from this process and published keys. Going without either is
-    // expected, such as after an Apple relaunch, so it posts no alert and isn't a failure.
-    if delivery, try !store.hasCurrentSession || store.loadVault(account)?.published != true {
-      return nil
-    }
-    return try await remote { sync in
+    // Rules need published keys. Going without them is expected, so it posts no alert and isn't a
+    // failure. They need no sign-in: a push can arrive after it expired or after an Apple relaunch.
+    if delivery, try store.loadVault(account)?.published != true { return nil }
+    return try await remote(signedIn: !delivery) { sync in
       try await sync.notificationChoice(
         mailbox: mailbox, epoch: epoch, profile: profile,
         saved: saved.profiles, delivery: delivery, change: change
@@ -952,6 +950,19 @@ extension DraftAccess {
         try await sync.writeRecord(
           PinsRecord(id: id, version: version, content: content), expected: expected)
       }
+    }
+  }
+}
+
+// The recent searches share the same rules, but no record type, so nothing can synchronize them.
+extension DraftAccess {
+  public func recentSearches() async throws -> (revision: Int, document: String?) {
+    try await local { try $0.openRecentSearchDocument(owner: $1) }
+  }
+
+  public func saveRecentSearches(_ document: String, expected: Int) async throws -> Int {
+    try await local {
+      try $0.commitRecentSearchDocument(owner: $1, expectedRevision: expected, document: document)
     }
   }
 }

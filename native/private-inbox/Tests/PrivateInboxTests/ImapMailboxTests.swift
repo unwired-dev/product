@@ -998,6 +998,7 @@ extension PrivateInboxTests {
       ("wrong-source", ImapFailure.missing), ("wrong-section", .rejected),
       ("duplicate-source", .rejected), ("split-source", .tooLarge),
       ("repeated-group", .rejected), ("short-source", .rejected),
+      ("endless-source", .tooLarge),
     ] {
       await #expect(throws: failure) {
         _ = try await provider.message(
@@ -1020,6 +1021,16 @@ extension PrivateInboxTests {
     for window in 0..<40 {
       #expect(fullSource[window * 1024 * 1024] == UInt8(window))
     }
+    // Seznam Email reports a few bytes too few for a message with nested multipart sections (#4902).
+    // The whole source is read, also when the extra bytes cross into the next range.
+    let understated = try await provider.message(
+      try fixtureAccount("understated-source"), password: hostedImapPassword, folder: "INBOX",
+      uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+    #expect(understated == raw)
+    let crossing = try await provider.message(
+      try fixtureAccount("understated-window"), password: hostedImapPassword, folder: "INBOX",
+      uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+    #expect(crossing == Data(repeating: 0, count: 1024 * 1024) + Data([1, 1]))
     // The server sends a source's first bytes and then nothing. Cancelling the read closes its
     // session at once, long before SwiftMail's command timeout; the fixture records the close.
     let read = Task {

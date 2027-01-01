@@ -206,7 +206,8 @@ windows' lists and the unread counts leave them out, and once the query is clear
 [searching Gmail online](#searching-gmail-online), which follows once typing pauses.
 
 - **Search mode.** On iPhone and iPad, focusing the field opens search: the Inbox's
-  heading and rows give way to an empty list until a query is typed, and **Close Search**
+  heading and rows give way to an empty list until a query is typed. The Swift client shows
+  **Recent Searches** there, or **Search Mail** while there are none. **Close Search**
   beside the field replaces Filter and New Message, which return with the Inbox when
   Close clears the query. On iPhone the system's close button takes that place and
   the navigation bar hides while search is open. Editing or clearing the query keeps search open, so the list

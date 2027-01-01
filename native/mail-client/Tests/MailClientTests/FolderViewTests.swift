@@ -1,8 +1,9 @@
 #if os(macOS)
-  import Foundation
+  import AppKit
   import MailDomain
   @testable import MailEngine
   @testable import MailPresentation
+  import SwiftUI
   import Testing
 
   // Opening a label in a window saves its view and reads it, as React Native's `openView` does,
@@ -115,11 +116,11 @@
       #expect(Set(inbox.model.snapshot?.rows.map(\.message.id) ?? []) == ["1", "2"])
       #expect(inbox.model.snapshot?.coverage.first?.syncFailure == nil)
 
-      // The saved view waits for the next synchronization.
+      // The saved view waits for the next synchronization. A refresh can join the one that failed.
       await store.failListing(nil)
-      try await worker.refresh(allowBackfill: { false })
       try await waitUntil {
-        inbox.unread[id]?["Label_2"] == 3 && inbox.failedFolders[id]?.isEmpty == true
+        try await worker.refresh(allowBackfill: { false })
+        return inbox.unread[id]?["Label_2"] == 3 && inbox.failedFolders[id]?.isEmpty == true
       }
       #expect(Set(inbox.model.snapshot?.rows.map(\.message.id) ?? []) == ["1", "2", "3"])
 
@@ -329,6 +330,22 @@
       #expect(
         await worker.published?.views?.map(\.label) == (2...9).reversed().map { "Label_\($0)" })
       for inbox in windows.dropFirst() { await worker.close(inbox) }
+    }
+
+    // #4906: the list has no rows until it asks for this mail, and only its view asks.
+    @Test func anIMAPFolderListsMailThatOnlyHistoryHolds() async throws {
+      let worker = MailboxWorker(mailbox: IMAPFixture(), profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      while try await worker.backfillStep() {}
+      let inbox = try window(worker, folder: "Saved")
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      window.contentView = NSHostingView(rootView: inbox.view { _, _ in EmptyView() })
+      window.orderFront(nil)
+      try await waitUntil { inbox.model.snapshot?.rows.map(\.message.subject) == ["status"] }
     }
 
     @Test func microsoftFolderSavesItsViewAndCountsIt() async throws {

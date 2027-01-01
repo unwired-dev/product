@@ -44,8 +44,10 @@ An unreadable or incompatible registration never counts as absent.
 An update from Expo reuses the same registration, database key and encrypted
 mail. If opening that store fails, first check that the build uses the same
 backend and Google client as the previous build. **Try Again** retries the
-original store. Do not delete the app. Deleting its files can destroy unsent
-mail without clearing the Keychain registration.
+original store. Do not delete the app. That removes the local mail, Drafts and
+Outbox, but the app's Keychain items can remain, including the registration with
+its credentials and the database keys. The next install can then find them. If a
+build for another backend or Google client saved them, it opens with R1.
 
 **Use Separate Storage** is available after a failed open and before a writer is
 admitted. Confirming starts sign-in in a separate directory with separate
@@ -686,6 +688,12 @@ document. The document also keeps each Saved Search's last synchronized record a
 the writes this device sent, so they synchronize as `profile-saved-search.` records
 ([#3884](https://github.com/unwired-dev/product/issues/3884)); see
 [Saved Searches](gmail-inbox.md#saved-searches).
+
+The Swift client keeps the account's **Recent Searches**
+([#4891](https://github.com/unwired-dev/product/issues/4891)) the same way, in their
+own sealed `recent-searches.enc` document: the newest 50 of each Mail Profile. They stay
+on the device ([#1738](https://github.com/unwired-dev/product/issues/1738) plans to
+share them), and every account purge removes the document.
 
 The account's **Send Reminders**
 ([#2074](https://github.com/unwired-dev/product/issues/2074)) are kept like its

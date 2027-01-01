@@ -151,6 +151,14 @@ import Foundation
           args: payloadProof(product).merging(["payloadIdentifier": identifier]) { $1 },
           function: "query")
       },
+      getForNotification: { product, identifier in
+        try await optionalResult(
+          base: base, identity: nil, path: "productSync:getNotificationPayload",
+          args: payloadProof(product).merging([
+            "productAccountId": product.productAccountId, "payloadIdentifier": identifier,
+          ]) { $1 },
+          function: "query")
+      },
       getAll: { identity, product, identifiers in
         try await mutation(
           base: base, identity: identity, path: "productSync:getEncryptedPayloadsForTrustedDevice",

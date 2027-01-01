@@ -32,7 +32,7 @@ const { sources, sourcesContent } = Schema.decodeSync(sourceMap)(
 for (const pattern of [
   /react@19\.2\.0[/+]/u,
   /react-native-macos@0\.83\.1[/+]/u,
-  /effect@4\.2\.1[/+]/u,
+  /effect@4\.2\.3[/+]/u,
   /fast-text-encoding@1\.0\.6[/+]/u,
 ]) {
   assert.ok(

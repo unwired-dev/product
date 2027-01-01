@@ -3,6 +3,7 @@ import MailDomain
 
 struct IMAPReader: Sendable {
   let transport: any IMAPTransport
+  let segments = SegmentIndex()
 
   struct Session: Sendable {
     let transport: any IMAPTransport
@@ -223,7 +224,19 @@ struct IMAPReader: Sendable {
           }
         }
       }
-      if merged.count < count {
+      // Mail that kept its UID when it moved here can be below the last UIDNEXT. This device moved it,
+      // or the folder holds more than was saved of it.
+      let arrived = Set(
+        state.arrivals?.lazy.filter { $0.folder.utf8.elementsEqual(folder.utf8) }
+          .compactMap { $0.uid(at: selected.uidValidity) } ?? [])
+      let missing =
+        !arrived.isSubset(of: merged.keys)
+        || state.pass(folder).map { pass in
+          pass.complete == true
+            && pass.saved + (pass.unlisted ?? 0) + merged.keys.count { $0 >= pass.top }
+              < selected.messages
+        } == true
+      if merged.count < count || count > 0 && missing {
         let newest: Envelopes = try await session.read(
           .newest(count: count, total: selected.messages))
         for row in try IMAPState.rows(
@@ -269,11 +282,18 @@ struct IMAPReader: Sendable {
         messages: messages, whole: whole ? true : nil,
         synchronizedAt: max(started, priorTime ?? started))
       cache.flagsRead = true
+      state.returned(messages)
       if folder == "INBOX", let previous, previous.uidValidity == selected.uidValidity {
         cache.departures = previous.departures
         cache.remember(departures)
+        cache.departures?.removeAll { merged[$0.uid] != nil }
       }
-      state.arrivals?.removeAll { $0.folder.utf8.elementsEqual(folder.utf8) }
+      // History still has to read one that is below what it read before.
+      let top = state.pass(folder)?.top ?? 0
+      state.arrivals?.removeAll {
+        $0.folder.utf8.elementsEqual(folder.utf8)
+          && $0.uid(at: selected.uidValidity).map { $0 >= top } != false
+      }
       // The window can be evicted before history has downloaded what it lists.
       for i in (state.history ?? []).indices
       where state.history?[i].folder.utf8.elementsEqual(folder.utf8) == true {
@@ -282,7 +302,6 @@ struct IMAPReader: Sendable {
       state.mailboxes.insert(
         .init(name: folder, cache: cache),
         at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)
-      if state.mailboxes.count > 9 { state.mailboxes.removeLast() }
       guard folder == "INBOX", let previous, previous.uidValidity == cache.uidValidity,
         previous.uidNext > 0, let since = previous.synchronizedAt
       else { return (state, [], changes) }

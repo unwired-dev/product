@@ -166,7 +166,7 @@ extension OutboxProcessor {
     let messageKey = request.messageKey(
       connection: connection, epoch: context.scope.connection.epoch)
     func alreadySent() async throws -> Bool {
-      if confirmedMessages.contains(messageKey) { return true }
+      if live.confirmedMessages.contains(messageKey) { return true }
       guard request.identity != nil else { return false }
       let history = try await storage.requests()
       guard let receipt = try? Requests(history.document).latest(request) else { return false }
@@ -197,11 +197,11 @@ extension OutboxProcessor {
     try await reader.requireCurrent()
     let recipient = try storage.receivingAddress(context.scope)
     if case .mail = offer.method, try vault.sender(connection) == nil { return .receiveOnly }
-    if confirmedMessages.contains(messageKey) { return .sent }
+    if live.confirmedMessages.contains(messageKey) { return .sent }
     guard await confirm(offer, recipient) else { return .cancelled }
     let key = request.key(connection: context.scope.connection.id)
-    guard confirming.insert(key).inserted else { throw DraftFailure.busy }
-    defer { confirming.remove(key) }
+    guard live.confirming.insert(key).inserted else { throw DraftFailure.busy }
+    defer { live.confirming.remove(key) }
     // A second window can queue mail while the native confirmation is open.
     if case .oneClick = offer.method,
       let match = try await pendingRequest(
@@ -212,12 +212,12 @@ extension OutboxProcessor {
     if try await alreadySent() { return .sent }
     try await reader.requireCurrent()
     guard try storage.receivingAddress(context.scope) == recipient else { throw DraftFailure.stale }
-    if confirmedMessages.contains(messageKey) { return .sent }
+    if live.confirmedMessages.contains(messageKey) { return .sent }
     switch offer.method {
     case .oneClick(let url):
       switch await storage.oneClick(url, scope: context.scope) {
       case .sent:
-        confirmedMessages.insert(messageKey)
+        live.confirmedMessages.insert(messageKey)
         try? await remember(request, at: now().rounded(.down), recipient: nil)
         return .sent
       case .failed: return .failed
@@ -278,7 +278,7 @@ extension OutboxProcessor {
         }
         let existing: OutboxEntry?
         if let request = entry.unsubscribe {
-          if confirmedMessages.contains(
+          if live.confirmedMessages.contains(
             request.messageKey(connection: mailbox.connection, epoch: mailbox.epoch))
           {
             return nil
@@ -332,7 +332,7 @@ extension OutboxProcessor {
   func completeRequest(_ entry: OutboxEntry, at: Double) async throws {
     var current = entry
     if let request = entry.unsubscribe {
-      confirmedMessages.insert(
+      live.confirmedMessages.insert(
         request.messageKey(connection: entry.draft.connection, epoch: entry.epoch))
       if request.answered == nil {
         if request.sentAt == nil {

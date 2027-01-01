@@ -1607,12 +1607,43 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
       Issue.record("Asked twice"); return true
     } == .sent)
   #expect(vault.submissions.count + vault.clicks.count == 1 && vault.requestsDocument == nil)
+  // A mailbox change replaces the Outbox within the session.
+  let next = vault.reopen()
+  next.keepAnswers(of: outbox)
+  #expect(try await next.unsubscribe(reader) { _, _ in false } == .sent)
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in false } == .cancelled)
   await letters.newerMessage()
   #expect(try await outbox.unsubscribe(letters.open()) { _, _ in false } == .cancelled)
   vault.epoch = "replacement"
   let replacement = try await Letters(header: header, listID: "invalid", epoch: vault.epoch).open()
   #expect(try await outbox.unsubscribe(replacement) { _, _ in false } == .cancelled)
+}
+
+// A mailbox change replaces the Outbox before the first request has its answer.
+@Test @MainActor func aReplacedOutboxStillGuardsAnUnansweredRequest() async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen(), next = vault.reopen()
+  let click = try await Letters(header: "<https://list.example/leave>", listID: nil).open()
+  vault.duringClick = {
+    next.keepAnswers(of: outbox)
+    await #expect(throws: DraftFailure.busy) {
+      _ = try await next.unsubscribe(click) { _, _ in true }
+    }
+  }
+  #expect(try await outbox.unsubscribe(click) { _, _ in true } == .sent)
+  #expect(try await next.unsubscribe(click) { _, _ in true } == .sent)
+  #expect(vault.clicks.count == 1)
+
+  let letters = Letters(calendar: invitation)
+  let reader = try await letters.open()
+  vault.duringSubmit = {
+    await #expect(throws: DraftFailure.busy) {
+      let record = try #require(try await letters.invitationHistory().1.first)
+      _ = try await next.respond(.accepted, to: letters.open(), again: record)
+    }
+  }
+  _ = try await outbox.respond(.accepted, to: reader)
+  #expect(vault.duringSubmit == nil && vault.submissions.count == 1)
 }
 
 @Test @MainActor func pendingEmailWinsDuringOneClickConfirmation() async throws {
@@ -2260,6 +2291,23 @@ func aNotifiedMessageLeavesTrashAndSpam(
   #expect(!offers(gmail, canSend: true, settings: false, .authorizationRequired))
   #expect(!offers(gmail, canSend: true, settings: true, .unavailable))
 }
+
+#if os(macOS)
+  // #4859: a mailbox that signing in cannot repair, such as one without a server for sending, and
+  // other failures keep Try Again.
+  @Test(arguments: [true, false]) @MainActor
+  func theMacOffersSignInOnlyWhereItCanHelp(repairable: Bool) async throws {
+    let worker = await Gmail(count: 1).worker()
+    let mailbox = InboxConnection(address: "a@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
+    let refused = worker.scope.connection.id
+    #expect(!inbox.offersSignIn(after: .authorizationRequired, to: mailbox))
+    inbox.signIn = MacSignIn(
+      offers: { repairable && $0 == refused }, running: { nil }, start: { _ in })
+    #expect(inbox.offersSignIn(after: .authorizationRequired, to: mailbox) == repairable)
+    #expect(!inbox.offersSignIn(after: .unavailable, to: mailbox))
+  }
+#endif
 
 @Test(.hangLimit) @MainActor func refusedFilesLoadOnceSettingsCloses() async throws {
   let store = Gmail(count: 1)

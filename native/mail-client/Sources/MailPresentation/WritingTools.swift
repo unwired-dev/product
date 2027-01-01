@@ -118,11 +118,13 @@ extension ComposerModel {
             Image(systemName: "sparkles").font(.system(size: 15.5))
               .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
               .frame(width: 52, height: 52).contentShape(.circle)
-              .glassEffect(.regular.interactive(), in: .circle)
+              .glassEffect(.regular.tint(colors.glassTint).interactive(), in: .circle)
               .accessibilityLabel(catalog.text("drafts.writingTools"))
           }
         }
         .menuOrder(.fixed)
+        // A menu draws its label without the label's own shadow.
+        .shadow(color: regular ? .clear : colors.smallGlassShadow, radius: 4, y: 2)
         .background(alignment: .trailing) {
           // Align the popover's trailing edge with the Writing tools button.
           Color.clear.frame(width: regular ? 420 : nil, height: regular ? 20 : nil)

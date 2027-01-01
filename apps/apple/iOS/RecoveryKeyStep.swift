@@ -271,6 +271,7 @@
           ToolbarItem(placement: .principal) { MobileAccountTitle(title) }
           ToolbarItem(placement: .topBarLeading) {
             Button(catalog.text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
+              .topBarGlass()
           }
         }
       }.foregroundStyle(colors.primary).tint(colors.ink)
