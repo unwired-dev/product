@@ -523,6 +523,7 @@
     @Environment(\.scenePhase) private var phase
     @State private var busy = false
     @State private var failed = false
+    @State private var failureKey = "registration.setupFailed"
     @State private var signingOut = false
     // The new account's Recovery Key, which must be confirmed before this device signs out.
     @State private var unconfirmedKey: UnconfirmedKey?
@@ -732,6 +733,7 @@
           retry()
         }
       }
+      status.failureMessage = text(failureKey)
       #if REGISTRATION
         if let failure = session.mobile.startupFailure {
           status.failureMessage = text("native.startup." + failure.rawValue)
@@ -2745,6 +2747,7 @@
     ) {
       #if REGISTRATION
         guard !busy else { return }
+        failureKey = "registration.setupFailed"
         guard let window = anchor.window else { failed = true; return }
         busy = true
         Task {
@@ -2799,6 +2802,9 @@
             {
               retry()
             } else {
+              if case SessionFailure.removalUnpublished = error {
+                failureKey = "accountRemoval.unpublished"
+              }
               failed = true
             }
           }

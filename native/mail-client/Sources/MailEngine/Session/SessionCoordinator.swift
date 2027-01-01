@@ -537,6 +537,9 @@ extension IMAPLogin {
     _ connection: MailboxScope.Connection.ID, _ reviewed: UnsentMail,
     for account: MailboxScope.Account
   ) async throws -> SessionState {
+    // A device that another one removed ends here, before its messages or its access are used.
+    let current = try await perform(interrupting: true) { $0 }
+    guard case .account = current else { return current }
     // Before the removal, so an interruption leaves a mailbox to remove again and not messages
     // without one. The same write confirms the removal, so no window can send meanwhile and the
     // next restoration finishes what was interrupted. It needs the installation gate, which the
@@ -591,6 +594,12 @@ extension IMAPLogin {
       // Only now, as a removed device ends above whether or not they can be read.
       let confirmed = try confirmed.get()
       let identity = try vault.removalIdentity()
+      // The purge deletes the only record of it, which only a Trusted Device can publish.
+      if case .account = state, identity.pending,
+        identity.unpublished || !vault.unfinishedRemovals.isEmpty
+      {
+        throw SessionFailure.removalUnpublished
+      }
       if identity.provider == .google {
         try await vault.renewGoogle()
       } else if try await !vault.authenticate(.apple, hint: false) {

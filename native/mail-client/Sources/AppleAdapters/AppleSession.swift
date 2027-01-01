@@ -221,10 +221,10 @@ import PrivateInbox
   }
 
   public func removalIdentity() throws -> (
-    provider: ProductProvider, appleLinked: Bool, pending: Bool
+    provider: ProductProvider, appleLinked: Bool, pending: Bool, unpublished: Bool
   ) {
-    let (provider, linked, pending) = try read(vault.removalIdentity)
-    return (product(provider), linked, pending)
+    let (provider, linked, pending, unpublished) = try read(vault.removalIdentity)
+    return (product(provider), linked, pending, unpublished)
   }
 
   public func prepareSignOut() async throws {

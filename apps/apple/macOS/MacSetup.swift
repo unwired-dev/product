@@ -120,6 +120,8 @@
           } else {
             failure = "recoveryKeyConfirmation.mismatch"
           }
+        } catch SessionFailure.removalUnpublished {
+          failure = "accountRemoval.unpublished"
         } catch {
           failure = "registration.setupFailed"
         }

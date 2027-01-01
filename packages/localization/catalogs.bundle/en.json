@@ -574,6 +574,7 @@
     "deletePermanently": "Delete Permanently",
     "cancel": "Cancel",
     "sign-out": "Sign-out could not be confirmed. Retry sign-out when you are online to finish removing this device and its local account data. Save and confirm any Recovery Key shown before signing out.",
+    "unpublished": "Finish setting up this device before you sign out. Your other devices still list a mailbox that you removed here.",
     "deletion-refused": "Your Unwired account was not deleted, and nothing was removed. Try again and sign in with the Apple or Google account that opens it.",
     "deletion": "Deletion could not be confirmed. Your Unwired account may already be deleted. Retry deletion when you are online to confirm it and finish removing local account data.",
     "mailboxesSeparate": "Accounts are managed separately in Email Accounts."

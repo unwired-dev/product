@@ -1603,6 +1603,64 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
   #expect(try store.load() == nil)
 }
 
+/// Another device removed this one while the person was asked, and the Outbox cannot be written.
+@Test @MainActor func removingAMailboxOnARemovedDeviceEndsItFirst() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let session = SessionCoordinator(adapter)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let reviewed = try await session.unsent(connection, for: account)
+
+  unlocked.withLock { $0 = false }
+  fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
+  #expect(
+    try await session.removeMailbox(connection, discarding: reviewed, for: account)
+      == .signedOut(.revoked))
+  #expect(try store.load() == nil)
+}
+
+/// Offline, the device removes a mailbox and then loses its key, so it has to enroll again.
+@Test @MainActor func aPendingDeviceKeepsARemovalTheOthersDoNotKnowOf() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let recovery = try #require(store.publishedVault().recoveryKey.map { try RecoveryKey(bytes: $0) })
+  let session = SessionCoordinator(adapter)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let reviewed = try await session.unsent(connection, for: account)
+  fixture.backend.offline = true
+  _ = try await session.removeMailbox(connection, discarding: reviewed, for: account)
+  fixture.backend.offline = false
+  try store.keys.remove(store.deviceKeyAccount(account.id))
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().product?.pending == true)
+
+  await #expect(throws: SessionFailure.removalUnpublished) { try await session.signOut() }
+  #expect(try store.saved().mailboxRemovals?.count == 1)
+
+  _ = try await session.synchronize(.recover(recovery.display), for: account)
+  #expect(try store.saved().mailboxRemovalPending == false)
+  #expect(try await session.signOut() == .signedOut(.signOut))
+}
+
 /// The Keychain is read again in the background after an unlock. Until then a read on the main
 /// actor could block it (#4357).
 @Test @MainActor func restorationAfterAnUnlockReadsNoKeychainItemOnTheMainThread() async throws {

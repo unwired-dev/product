@@ -285,6 +285,13 @@ extension PrivateInboxTests {
         try await gate.answer { try await Task.sleep(for: .seconds(600)) }
       }
     }
+    // Each of these is in time alone, and both together are not.
+    try await gate.answering(within: .seconds(2)) {
+      try await gate.answer { try await Task.sleep(for: .seconds(1)) }
+      await #expect(throws: URLError.self) {
+        try await gate.answer { try await Task.sleep(for: .milliseconds(1_800)) }
+      }
+    }
     #expect(try await gate.answer { true })
   }
 

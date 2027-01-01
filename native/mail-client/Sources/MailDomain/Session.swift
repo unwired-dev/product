@@ -17,6 +17,7 @@ public enum SessionFailure: String, Error {
   case staleAuthentication = "stale-authentication"
   case mailboxUnavailable = "gmail-unavailable"
   case revoked, deleted, removalRefused, deletionAborted, appleRequired, backupRequired
+  case removalUnpublished = "removal-unpublished"
 }
 
 public struct SessionMailbox: Sendable, Equatable {
@@ -129,7 +130,10 @@ public enum SessionState: Sendable, Equatable {
   /// Deletes the mailbox's credential and saved mail here, and records its removal for the other
   /// devices until a synchronization publishes it.
   func removeMailbox(_ id: MailboxScope.Connection.ID) async throws
-  func removalIdentity() throws -> (provider: ProductProvider, appleLinked: Bool, pending: Bool)
+  /// `unpublished`: the other devices do not know yet that a mailbox was removed here.
+  func removalIdentity() throws -> (
+    provider: ProductProvider, appleLinked: Bool, pending: Bool, unpublished: Bool
+  )
   func prepareSignOut() async throws
   func renewMissingProof() async throws
   func beginRemoval(_ operation: Removal) async throws
