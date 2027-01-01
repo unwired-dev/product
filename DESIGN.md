@@ -1390,7 +1390,10 @@ decides for what cannot be customized in a provided control:
   and its arrow, centered above the button, so it can reach past the window's trailing edge, where
   the frame ends it with the button and draws no arrow. The system also draws its rim and shadow,
   which are fainter, and places the open menu with the chosen calendar over the pop-up,
-  whose closed button keeps the system's padding and is 81pt wide for 55pt. On iPhone
+  whose closed button keeps the system's padding and is 81pt wide for 55pt, with the system's fill.
+  The names in that menu and on its button keep the system's label color, because a menu item with a
+  color of its own also keeps it on the highlighted row, where black on the accent is hard to read.
+  On iPhone
   and iPad the system places the open calendar menu and draws its headings, widths and leading
   checkmark. iPad's popover has the system's glass and shadow. iPhone's sheet has the system's
   height, scale, dimming and grabber, as the Swift Calendar sheets below. Where a second line would

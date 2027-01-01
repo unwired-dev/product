@@ -226,17 +226,42 @@ struct CalendarGrant: Codable {
     }
   }
 
+  /// A mailbox as an open message knew it.
+  public struct Mailbox: Sendable {
+    let id: String
+    let epoch: String?
+    let generation: String
+    let profile: String?
+
+    public init(id: String, epoch: String?, generation: String, profile: String?) {
+      self.id = id
+      self.epoch = epoch
+      self.generation = generation
+      self.profile = profile
+    }
+  }
+
+  /// Throws once the mailbox was removed, connected again or given to another Mail Profile.
+  private func connection(_ mailbox: Mailbox, in saved: SavedRegistration) throws
+    -> MailboxConnection
+  {
+    guard let connection = saved.connection(mailbox.id), connection.epoch == mailbox.epoch,
+      store.mailboxGeneration(mailbox.id).uuidString == mailbox.generation,
+      try store.profile(of: connection, saved: saved) == mailbox.profile
+    else { throw PrivateInboxError.mailboxInvalidated }
+    return connection
+  }
+
   /// What this device recorded of the events added from invitations, for each mailbox of the Mail
   /// Profile that has this one.
-  public func invitationEvents(beside mailbox: String) async throws
+  public func invitationEvents(beside mailbox: Mailbox) async throws
     -> [String: (revision: Int, document: String?)]
   {
     try await gate.perform {
       let saved = try saved()
-      guard let mailbox = saved.connection(mailbox) else { throw Failure.removed }
-      let profile = try store.profile(of: mailbox, saved: saved)
+      _ = try connection(mailbox, in: saved)
       let mailboxes = try saved.connections.filter {
-        try store.ownership(of: $0, saved: saved).profile == profile
+        try store.ownership(of: $0, saved: saved).profile == mailbox.profile
       }.map { ($0.id, $0.receipt.address, $0.receipt.subject) }
       return try await store.draftWork { store, _ in
         try Dictionary(
@@ -250,14 +275,14 @@ struct CalendarGrant: Codable {
     }
   }
 
-  public func saveInvitationEvents(_ document: String, mailbox id: String, expected: Int)
+  public func saveInvitationEvents(_ document: String, in mailbox: Mailbox, expected: Int)
     async throws -> Int
   {
     try await gate.perform {
-      guard let mailbox = try saved().connection(id)?.receipt else { throw Failure.removed }
+      let receipt = try connection(mailbox, in: saved()).receipt
       return try await store.draftWork { store, _ in
         try store.writeInvitationEvents(
-          connection: id, address: mailbox.address, subject: mailbox.subject,
+          connection: mailbox.id, address: receipt.address, subject: receipt.subject,
           expectedRevision: expected, document: document)
       }.1
     }

@@ -44,8 +44,12 @@ extension EnvironmentValues {
   /// A failure stays until the meeting is in a calendar or the person acts again.
   func refresh(_ reader: MessageReader, in calendar: InvitationCalendar) async {
     guard !busy else { return }
-    // What cannot be read says nothing, not that the meeting is in no calendar.
-    guard let place = try? await calendar.place(of: reader), !busy, !Task.isCancelled else {
+    let place = try? await calendar.place(of: reader)
+    guard !busy, !Task.isCancelled else { return }
+    // What cannot be read says nothing, neither that the meeting is in a calendar nor that it is
+    // in none.
+    guard let place else {
+      if case .place = state { state = nil }
       return
     }
     if place == .nowhere, state == .failed { return }
@@ -130,11 +134,11 @@ extension EnvironmentValues {
       .init("calendar.badge.plus", .accent, text("absent"), text("absentDetail"))
     case .place(.accessOff):
       .init("lock.fill", .quiet, text("accessOff"), text("accessOffDetail"))
-    case .place(.added(let calendar, _, here: true)):
+    case .place(.added(let calendar, _, _, here: true)):
       .init(
         "calendar", .accent, text("added", ["calendar": calendar.title]),
         text("addedDetail", ["name": organizer]))
-    case .place(.added(let calendar, _, here: false)):
+    case .place(.added(let calendar, _, _, here: false)):
       .init(
         "calendar", .accent, text("already", ["calendar": calendar.title]), text("alreadyDetail"))
     case .unavailable(let calendar):
@@ -173,7 +177,9 @@ struct InvitationCalendarPrompt: View {
 
   var body: some View {
     #if os(macOS)
-      popover.padding(MailSpacing.l).frame(width: 300).presentationBackground(colors.panel)
+      // In Light the system's glass shows through the panel.
+      popover.padding(MailSpacing.l).frame(width: 300)
+        .presentationBackground(colors.panel.opacity(scheme == .dark ? 1 : 0.8))
     #else
       if sheet {
         ScrollView {
@@ -197,7 +203,8 @@ struct InvitationCalendarPrompt: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .foregroundStyle(colors.primary)
-        .presentationDetents([.medium, .large]).calendarSheet(colors)
+        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .modifier(SheetPanel(colors: colors))
       } else {
         ViewThatFits(in: .vertical) {
           popover.padding(MailSpacing.l)
@@ -311,9 +318,24 @@ struct InvitationCalendarPrompt: View {
   }
 }
 
+#if os(iOS)
+  /// The frames' sheet is the system's glass in Light, and opaque in Dark.
+  private struct SheetPanel: ViewModifier {
+    let colors: MailColors
+
+    func body(content: Content) -> some View {
+      if colors.scheme == .dark {
+        content.presentationBackground(colors.panel)
+      } else {
+        content
+      }
+    }
+  }
+#endif
+
 #if os(macOS)
-  /// SwiftUI's pop-up is as wide as its longest calendar, and takes no menu width, title weight or
-  /// heading color.
+  /// SwiftUI's pop-up is as wide as its longest calendar, and takes no shape, menu width, title
+  /// weight or heading color.
   private struct CalendarPopUp: NSViewRepresentable {
     let accounts: [(name: String, calendars: [DeviceCalendar])]
     let label: String
@@ -340,13 +362,14 @@ struct InvitationCalendarPrompt: View {
     }
 
     func makeNSView(context: Context) -> NSPopUpButton {
+      let scheme = context.environment.colorScheme
       let items = accounts.flatMap { account in
         let heading = NSMenuItem.sectionHeader(title: account.name)
         heading.attributedTitle = NSAttributedString(
           string: account.name,
           attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .foregroundColor: NSColor(MailColors(scheme: scheme).menuHeading),
           ])
         return [heading]
           + account.calendars.map {
@@ -357,6 +380,9 @@ struct InvitationCalendarPrompt: View {
       }
       let button = button(items)
       button.menu?.minimumWidth = 220
+      button.borderShape = .capsule
+      // The popover's own appearance is vibrant, which dims the title.
+      button.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
       button.target = context.coordinator
       button.action = #selector(Coordinator.choose)
       button.setAccessibilityLabel(label)

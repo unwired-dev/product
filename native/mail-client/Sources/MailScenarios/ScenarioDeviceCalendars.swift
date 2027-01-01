@@ -61,22 +61,24 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     (Self.calendars, "work")
   }
 
-  public func add(_ event: DeviceEvent, to calendar: DeviceCalendar.ID)
-    throws(DeviceCalendarFailure) -> DeviceEvent.ID
-  {
-    guard permission == .on else { throw .accessOff }
+  public func add<Record: Sendable>(
+    _ event: DeviceEvent, to calendar: DeviceCalendar.ID,
+    record: @Sendable (DeviceEvent.ID) async throws -> Record
+  ) async throws -> (event: DeviceEvent.ID, record: Record) {
+    guard permission == .on else { throw DeviceCalendarFailure.accessOff }
     guard state != .readOnly, Self.calendars.contains(where: { $0.id == calendar }) else {
-      throw .calendarUnavailable
-    }
-    guard state != .unsaved else {
-      state = .allowed
-      throw .notSaved
+      throw DeviceCalendarFailure.calendarUnavailable
     }
     count += 1
     let id = DeviceEvent.ID(local: "event-\(count)", shared: nil)
+    let record = try await record(id)
+    guard state != .unsaved else {
+      state = .allowed
+      throw DeviceCalendarFailure.notSaved
+    }
     events[id] = (event, calendar)
     changed()
-    return id
+    return (id, record)
   }
 
   public func remove(_ event: DeviceEvent.ID) {
@@ -94,16 +96,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     return Self.calendars.first { $0.id == saved.calendar }
   }
 
-  public func event(titled title: String, at start: MeetingTime, in calendar: DeviceCalendar.ID)
-    -> DeviceEvent.ID?
-  {
-    events.first {
-      $0.value.calendar == calendar && $0.value.event.title == title
-        && $0.value.event.start == start
-    }?.key
-  }
-
-  public func link(to event: DeviceEvent.ID) -> URL? { nil }
+  public func link(to event: DeviceEvent.ID, meeting: Double?) -> URL? { nil }
 
   public func changes() -> AsyncStream<Void> {
     let (stream, continuation) = AsyncStream<Void>.makeStream()
@@ -129,17 +122,21 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
   public static let copied = ScenarioInvitationEvents([
     "copy": (
       1,
-      #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"calendar":"work","title":"","start":{"at":0,"allDay":false},"event":{"local":"copy"}}]"#
+      #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"event":{"local":"copy"}}]"#
     )
   ])
 
-  public func invitationEvents(beside mailbox: String) -> [String: StoredPreferences] { documents }
+  public func invitationEvents(beside mailbox: MailboxScope) -> [String: StoredPreferences] {
+    documents
+  }
 
   /// Refuses one write after this many more, as for a mailbox that was just removed.
   public func refuse(after writes: Int) { left = writes }
 
-  public func saveInvitationEvents(_ document: String, mailbox: String, expected: Int) throws -> Int
+  public func saveInvitationEvents(_ document: String, in scope: MailboxScope, expected: Int)
+    throws -> Int
   {
+    let mailbox = scope.connection.id.rawValue
     let refused = left == 0
     left = left.flatMap { $0 == 0 ? nil : $0 - 1 }
     guard !refused, documents[mailbox]?.revision ?? 0 == expected else {

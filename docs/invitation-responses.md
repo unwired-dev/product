@@ -354,7 +354,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - The Expo and React Native macOS cards do not offer **Add to Calendar…**.
 - The card and the prompt say that Unwired keeps an added event up to date, as the approved frames
   do. That holds only once [#1281](https://github.com/unwired-dev/product/issues/1281) ships. Until
-  then an update or a cancellation leaves the event as it was added.
+  then an update or a cancellation leaves the event as it was added, so a release must not offer
+  **Add to Calendar…** before #1281 is in it.
 
 ## Add to Calendar
 
@@ -372,14 +373,16 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   calendar** when another copy of the invitation was added, such as one in another mailbox of the
   Mail Profile. Both offer **Show in Calendar**. Unwired adds a meeting once in a Mail Profile: it
   matches the UID, the organizer and the `RECURRENCE-ID`. A weekly series holds each of its meetings
-  that was not deleted from it, and leaves out those that were added on their own.
+  that was not deleted from it, also one that was moved by up to two years, and leaves out those
+  that were added on their own. **Show in Calendar** opens the meeting that the invitation is for.
 - Another Mail Profile learns nothing of what was added, so its copy can add the meeting again.
 - **Couldn’t add to “{calendar}”** means that the calendar was removed or became read-only.
   **Couldn’t add the event** means that it was not saved, and **Try Again** uses the same calendar.
-  Nothing was added in either case. An event that Unwired cannot record is removed again. What is
-  about to be added is recorded first, so an addition that was interrupted is found by its title,
-  start and calendar, and is not repeated. Records that cannot be read, such as those of a newer
-  version, show no section and add nothing.
+  Nothing was added in either case. An event that Unwired cannot record is removed again. The
+  event's identifier is recorded before the calendar saves the event, so an addition that was
+  interrupted is found and not repeated. Records that cannot be read, such as those of a newer
+  version, show no section and add nothing. A message that stayed open while its mailbox was removed,
+  connected again or moved to another Mail Profile adds nothing.
 - An event that is deleted in the Calendar app can be added again.
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
   removing the mailbox removes the record but keeps the event. Nothing about calendars or events

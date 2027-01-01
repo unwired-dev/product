@@ -975,9 +975,11 @@ struct InvitationCard: View {
       Button(title("calendar.openSettings" + Self.platform)) {
         if let url = URL(string: Self.settings) { openURL(url) }
       }
-    case .place(.added(_, let event, _)):
+    case .place(.added(_, let event, let meeting, _)):
       Button(title("calendar.show")) {
-        Task { if let url = await calendar.link(to: event) { openURL(url) } }
+        Task {
+          if let url = await calendar.link(to: event, meeting: meeting) { openURL(url) }
+        }
       }
     case .failed:
       Button(catalog.text("common.retry")) {

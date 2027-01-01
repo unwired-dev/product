@@ -12,17 +12,25 @@ extension AppleSession {
 @MainActor private struct AppleInvitationEvents: InvitationEventStore {
   let access: CalendarAccess
 
-  func invitationEvents(beside mailbox: String) async throws -> [String: StoredPreferences] {
-    do { return try await access.invitationEvents(beside: mailbox) } catch {
+  func invitationEvents(beside mailbox: MailboxScope) async throws -> [String: StoredPreferences] {
+    do { return try await access.invitationEvents(beside: Self.mailbox(mailbox)) } catch {
       throw AppleSession.sessionFailure(error)
     }
   }
 
-  func saveInvitationEvents(_ document: String, mailbox: String, expected: Int) async throws -> Int
+  func saveInvitationEvents(_ document: String, in mailbox: MailboxScope, expected: Int)
+    async throws -> Int
   {
     do {
-      return try await access.saveInvitationEvents(document, mailbox: mailbox, expected: expected)
+      return try await access.saveInvitationEvents(
+        document, in: Self.mailbox(mailbox), expected: expected)
     } catch { throw AppleSession.sessionFailure(error) }
+  }
+
+  private static func mailbox(_ scope: MailboxScope) -> CalendarAccess.Mailbox {
+    .init(
+      id: scope.connection.id.rawValue, epoch: scope.connection.epoch,
+      generation: scope.generation, profile: scope.profile)
   }
 }
 
@@ -42,9 +50,11 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
   }
 
   public func requestAccess() async -> DeviceCalendarAccess {
-    _ = try? await store.requestFullAccessToEvents()
-    // A store from before the answer keeps no calendars.
-    store.reset()
+    if access() == .undecided {
+      _ = try? await store.requestFullAccessToEvents()
+      // A store from before the answer keeps no calendars.
+      store.reset()
+    }
     return access()
   }
 
@@ -58,12 +68,13 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       id: calendar.calendarIdentifier, title: calendar.title, account: calendar.source?.title ?? "")
   }
 
-  public func add(_ meeting: DeviceEvent, to id: DeviceCalendar.ID)
-    throws(DeviceCalendarFailure) -> DeviceEvent.ID
-  {
-    guard access() == .on else { throw .accessOff }
+  public func add<Record: Sendable>(
+    _ meeting: DeviceEvent, to id: DeviceCalendar.ID,
+    record: @Sendable (DeviceEvent.ID) async throws -> Record
+  ) async throws -> (event: DeviceEvent.ID, record: Record) {
+    guard access() == .on else { throw DeviceCalendarFailure.accessOff }
     guard let calendar = store.calendar(withIdentifier: id), calendar.allowsContentModifications
-    else { throw .calendarUnavailable }
+    else { throw DeviceCalendarFailure.calendarUnavailable }
     let event = EKEvent(eventStore: store)
     event.calendar = calendar
     event.title = meeting.title
@@ -83,44 +94,47 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         EKRecurrenceRule(
           recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(end: Self.date(last))))
     }
-    do { try store.save(event, span: .futureEvents, commit: true) } catch {
-      store.reset()
-      throw .notSaved
-    }
-    guard let saved = Self.name(event) else { throw .notSaved }
+    let record = try await record(DeviceEvent.ID(local: event.calendarItemIdentifier, shared: nil))
     do {
+      // One commit, so the calendar never has a meeting both in the series and on its own.
+      try store.save(event, span: .futureEvents, commit: false)
       for start in meeting.skipped {
-        guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
-        try store.remove(meeting, span: .thisEvent, commit: true)
+        guard let meeting = self.meeting(Self.date(start), of: event) else {
+          throw DeviceCalendarFailure.notSaved
+        }
+        try store.remove(meeting, span: .thisEvent, commit: false)
       }
+      try store.commit()
     } catch {
-      try remove(saved)
-      throw .notSaved
+      store.reset()
+      throw DeviceCalendarFailure.notSaved
     }
-    return saved
+    // Saving gives the event the name that its copies share.
+    let saved = DeviceEvent.ID(
+      local: event.calendarItemIdentifier, shared: event.calendarItemExternalIdentifier)
+    return (saved, record)
   }
 
-  /// One meeting of a series. The person can have moved it by some weeks.
+  /// One meeting of a series, also when the person moved it. Calendar searches at most four years.
   private func meeting(_ start: Date, of series: EKEvent) -> EKEvent? {
-    let month: TimeInterval = 31 * 86_400
-    let span = store.predicateForEvents(
-      withStart: start.addingTimeInterval(-month), end: start.addingTimeInterval(month),
-      calendars: [series.calendar])
-    return store.events(matching: span).first {
-      $0.calendarItemExternalIdentifier == series.calendarItemExternalIdentifier
-        && $0.occurrenceDate == start
+    guard let name = series.calendarItemExternalIdentifier else { return nil }
+    for days in [1.0, 730] {
+      let margin = days * 86_400
+      let span = store.predicateForEvents(
+        withStart: start.addingTimeInterval(-margin), end: start.addingTimeInterval(margin),
+        calendars: [series.calendar])
+      // A meeting that was changed has the name of its series with an addition.
+      let found = store.events(matching: span).first {
+        $0.occurrenceDate == start && $0.calendarItemExternalIdentifier?.hasPrefix(name) == true
+      }
+      if let found { return found }
     }
-  }
-
-  private static func name(_ event: EKEvent) -> DeviceEvent.ID? {
-    event.eventIdentifier.map {
-      DeviceEvent.ID(local: $0, shared: event.calendarItemExternalIdentifier)
-    }
+    return nil
   }
 
   /// Removes what was just added, so a copy that only shares the server's name is never removed.
   public func remove(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) {
-    guard let event = store.event(withIdentifier: id.local) else { return }
+    guard let event = store.calendarItem(withIdentifier: id.local) as? EKEvent else { return }
     do { try store.remove(event, span: .futureEvents, commit: true) } catch {
       store.reset()
       throw .notSaved
@@ -128,25 +142,12 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
   }
 
   public func calendar(of id: DeviceEvent.ID, meeting: Double?) -> DeviceCalendar? {
-    guard let event = event(id) else { return nil }
-    if let meeting, self.meeting(Self.date(meeting), of: event) == nil { return nil }
-    return event.calendar.map(Self.calendar)
-  }
-
-  public func event(titled title: String, at start: MeetingTime, in id: DeviceCalendar.ID)
-    -> DeviceEvent.ID?
-  {
-    guard let calendar = store.calendar(withIdentifier: id) else { return nil }
-    let start = Self.start(start)
-    let span = store.predicateForEvents(
-      withStart: start, end: start.addingTimeInterval(1), calendars: [calendar])
-    return store.events(matching: span).first { $0.title == title && $0.startDate == start }
-      .flatMap(Self.name)
+    event(id, meeting: meeting)?.calendar.map(Self.calendar)
   }
 
   // EventKit has no link to an event. These are what the Calendar apps themselves open.
-  public func link(to id: DeviceEvent.ID) -> URL? {
-    guard let event = event(id) else { return nil }
+  public func link(to id: DeviceEvent.ID, meeting: Double?) -> URL? {
+    guard let event = event(id, meeting: meeting) else { return nil }
     #if os(iOS)
       return URL(string: "calshow:\(Int(event.startDate.timeIntervalSinceReferenceDate))")
     #else
@@ -162,8 +163,13 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     #endif
   }
 
+  private func event(_ id: DeviceEvent.ID, meeting: Double?) -> EKEvent? {
+    guard let event = event(id) else { return nil }
+    return meeting.map { self.meeting(Self.date($0), of: event) } ?? event
+  }
+
   private func event(_ id: DeviceEvent.ID) -> EKEvent? {
-    if let event = store.event(withIdentifier: id.local) { return event }
+    if let event = store.calendarItem(withIdentifier: id.local) as? EKEvent { return event }
     let copies = id.shared.map { store.calendarItems(withExternalIdentifier: $0) } ?? []
     // Several calendars can have a copy of one event, and nothing tells which one was added.
     guard Set(copies.map(\.calendar?.calendarIdentifier)).count == 1 else { return nil }

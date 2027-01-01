@@ -16,6 +16,8 @@ public nonisolated struct MailColors {
   public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
   public var accent: Color { token(0x3A3D44, 0x6A6E78) }
   public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  /// A heading in a Mac menu. The menu dims the system's label colors.
+  var menuHeading: Color { token(0x9B9B9C, 0x7C7C7C) }
   public var destructive: Color { token(0xD70015, 0xFF6961) }
   /// Behind a swipe action that removes something.
   var destructiveFill: Color { token(0xD70015, 0xCF3830) }

@@ -40,7 +40,8 @@ public struct DeviceEvent: Equatable, Sendable {
     self.skipped = skipped
   }
 
-  /// How the calendar names a saved event. A calendar server can replace the first name.
+  /// How the calendar names an event. It has the first name before it is saved. A calendar server
+  /// can replace that one.
   public struct ID: Codable, Hashable, Sendable {
     public let local: String
     public let shared: String?
@@ -67,25 +68,28 @@ public protocol DeviceCalendarOperations: Sendable {
   func requestAccess() async -> DeviceCalendarAccess
   /// The calendars that take events, and the one that gets new events by default.
   func calendars() async -> (all: [DeviceCalendar], preferred: DeviceCalendar.ID?)
-  func add(_ event: DeviceEvent, to calendar: DeviceCalendar.ID) async throws(DeviceCalendarFailure)
-    -> DeviceEvent.ID
+  /// Passes the event's name to `record` before it saves the event, so that an event is known also
+  /// when the app ends meanwhile. It saves nothing when `record` throws.
+  func add<Record: Sendable>(
+    _ event: DeviceEvent, to calendar: DeviceCalendar.ID,
+    record: @Sendable (DeviceEvent.ID) async throws -> Record
+  ) async throws -> (event: DeviceEvent.ID, record: Record)
   func remove(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure)
   /// The calendar that has the event, or nil once the event is gone. `meeting` names one meeting of
   /// a series by the start it had at first, in milliseconds since 1970.
   func calendar(of event: DeviceEvent.ID, meeting: Double?) async -> DeviceCalendar?
-  /// Finds an event that was saved, but whose name is not known.
-  func event(titled title: String, at start: MeetingTime, in calendar: DeviceCalendar.ID) async
-    -> DeviceEvent.ID?
-  /// Opens the event in the device's calendar app.
-  func link(to event: DeviceEvent.ID) async -> URL?
+  /// Opens the event, or one meeting of it, in the device's calendar app.
+  func link(to event: DeviceEvent.ID, meeting: Double?) async -> URL?
   /// Yields when another app, a calendar account or the person changed the calendars.
   func changes() async -> AsyncStream<Void>
 }
 
 /// Which invitations were added to a calendar of this device, by the mailbox they came to. It never
-/// leaves the device.
+/// leaves the device. Both throw once the mailbox was removed, connected again or given to another
+/// Mail Profile.
 public protocol InvitationEventStore: Sendable {
   /// The mailboxes of the Mail Profile that has this one.
-  func invitationEvents(beside mailbox: String) async throws -> [String: StoredPreferences]
-  func saveInvitationEvents(_ document: String, mailbox: String, expected: Int) async throws -> Int
+  func invitationEvents(beside mailbox: MailboxScope) async throws -> [String: StoredPreferences]
+  func saveInvitationEvents(_ document: String, in mailbox: MailboxScope, expected: Int)
+    async throws -> Int
 }
