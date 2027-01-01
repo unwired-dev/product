@@ -1447,8 +1447,11 @@ extension SearchCoordinator {
           if !listsBodies { next.rows.removeAll(where: \.matchedBody) }
         }
         // No match moves for what the bodies add: it goes below all that is listed, or takes the
-        // place of the same match from the server. Once all are read, a listed match whose body
-        // gets saved, as when it is opened, joins the saved ones.
+        // place of the same match from the server. Once all mailboxes are read, a listed match whose
+        // body gets saved, as when it is opened, joins the saved ones.
+        let searching = parts.values.contains { part in
+          part.coverage.contains { $0.failure == nil && !searched.contains($0.scope) }
+        }
         let inBodies = next.rows.filter(\.matchedBody)
         // One that left, as when its body was evicted, comes back as a new one.
         let present = Set(inBodies.map(\.id))
@@ -1461,7 +1464,7 @@ extension SearchCoordinator {
           bodyMatches[row.id] = position
           guard !current.online.isEmpty else { continue }
           if current.online.contains(where: { $0.id == row.id }) {
-            if !searched.contains(row.id.thread.scope) { besideServers.insert(row.id) }
+            if searching { besideServers.insert(row.id) }
           } else {
             belowServers.insert(row.id)
           }

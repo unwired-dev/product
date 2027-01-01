@@ -764,8 +764,8 @@ turn, so that neither decrypts what the other has read. A mailbox that locks whi
 read withdraws, and is searched again once it can be read. What the bodies add waits until every
 mailbox has read its history, and moves no listed match: it joins below the other saved ones, in
 place of the same match from a server, or, once servers' matches show, below them under **Saved on
-this device** (`Row.belowServers`). Once all are read, a server match whose body gets saved, as when
-it is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search
+this device** (`Row.belowServers`). Once every mailbox is read, a server match whose body gets
+saved, as when it is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search
 reading as Searching. Before the first matches, `InboxModel.displayed` stands in for the list, which
 then already reads as Searching. `MailboxProjection.online` holds the server's matches that saved
 mail does not list and the saved ones listed among them, and each connection's `server` coverage

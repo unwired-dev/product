@@ -314,8 +314,12 @@ extension MailboxWorker {
         try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
       }
     }
-    // The read removes a body that is damaged, and the search that lists it is not told.
-    if body == nil, case .read = texts[id] { bodiesChanged(replacing: id) }
+    if body == nil {
+      // The read removes a body that is damaged, and a search that has read it, or is still reading
+      // others with it, is not told.
+      let known = if case .read = texts[id] { true } else { readingTexts.contains(id) }
+      if known { bodiesChanged(replacing: id) }
+    }
     return body
   }
 

@@ -1140,6 +1140,37 @@ private final class TypingPause: Sendable {
     #expect(model.snapshot?.rows.map(\.id.message) == ["11", "14", "15", "13"])
   }
 
+  // One mailbox can have read its bodies long before another.
+  @Test func aServerMatchThatIsOpenedStaysInPlaceUntilAllMailboxesAreRead() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account), other = Gmail(count: 1, account: account)
+    await gmail.find(["1", "2"])
+    await other.find([])
+    let worker = await gmail.worker(), slow = await other.worker()
+    for worker in [worker, slow] { try await worker.refresh() }
+    await other.saveBody("1", text: "The timetable is attached")
+    let reading = Gate()
+    defer { reading.open() }
+    await other.beforeBody { try await reading.hold() }
+    let model = InboxModel(workers: [worker, slow])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 2 }
+    await reading.entered()
+    let listed = model.snapshot?.online.map(\.id)
+    let opened = try #require(listed?.last)
+    await gmail.saveBody(opened.message, text: "The timetable is attached")
+    await worker.bodiesChanged(replacing: opened.message)
+    try await waitUntil {
+      model.snapshot?.savedRows.contains { $0.id == opened && !$0.found } == true
+    }
+    #expect(model.snapshot?.rows.isEmpty == true)
+    #expect(model.snapshot?.online.map(\.id) == listed)
+    reading.open()
+    try await waitUntil { model.snapshot?.coverage.contains(where: \.searchPending) == false }
+    #expect(model.snapshot?.online.prefix(2).map(\.id) == listed)
+  }
+
   @Test func aServerMatchThatTheBodiesReplaceTakesCommands() async throws {
     let account = UUID().uuidString
     let gmail = Gmail(count: 1, account: account), other = Gmail(count: 1, account: account)
@@ -1842,7 +1873,8 @@ private final class TypingPause: Sendable {
     await window.close()
   }
 
-  @Test func aRunningReadDoesNotBringBackAnEvictedBody() async throws {
+  @Test(arguments: [false, true])
+  func aRunningReadDoesNotBringBackAnEvictedBody(foundByReader: Bool) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -1858,8 +1890,15 @@ private final class TypingPause: Sendable {
     let reading = Task { try await worker.readTexts(["1", "2"]) }
     await second.entered()
     await gmail.evictBody("1")
-    _ = try await worker.saved(
-      .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], bodies: .known)
+    if foundByReader {
+      await gmail.failBody("1", .init(status: 503, body: ""))
+      let row = try #require(
+        try await worker.historyPage(0, in: inbox).first { $0.message.id == "1" })
+      await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: inbox) }
+    } else {
+      _ = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], bodies: .known)
+    }
     second.open()
     try await reading.value
     #expect(Array(worker.texts.keys) == ["2"])
