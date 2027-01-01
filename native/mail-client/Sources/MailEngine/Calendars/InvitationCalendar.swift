@@ -45,7 +45,7 @@ public actor InvitationCalendar {
 
   /// The calendars told something else of the earlier events just before another one was saved, such
   /// as while a calendar account is synchronized.
-  private struct Changed: Error {}
+  private struct Changed: Error { let found: Found }
 
   private let device: any DeviceCalendarOperations
   private let store: any InvitationEventStore
@@ -116,7 +116,7 @@ public actor InvitationCalendar {
       let context = reader.context
     else { throw DeviceCalendarFailure.notSaved }
     guard await device.access() == .on else { throw DeviceCalendarFailure.accessOff }
-    let (place, records, calendars, asked) = try await held(invitation, in: reader, at: context)
+    let (place, records, calendars, told) = try await held(invitation, in: reader, at: context)
     if let place { return place }
 
     // The meetings of a series that were added on their own.
@@ -131,15 +131,13 @@ public actor InvitationCalendar {
     let mailbox = context.scope.connection.id.rawValue
     let own = records[mailbox] ?? (revision: 0, records: [])
     let names = Self.names(reader, at: context)
-    let known = Set(records.values.flatMap(\.records).map(\.event))
-    @Sendable func record(
-      _ event: DeviceEvent.ID, without missing: [Double] = [], expected: Int
-    ) async throws -> Int {
-      let record = InvitationEvent(
+    @Sendable func record(_ event: InvitationEvent, expected: Int) async throws -> Int {
+      try await write(own.records + [event], of: mailbox, at: context, expected: expected)
+    }
+    @Sendable func new(_ event: DeviceEvent.ID) -> InvitationEvent {
+      InvitationEvent(
         uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
-        recurrence: invitation.recurrence, message: names, event: event,
-        missing: missing.isEmpty ? nil : missing)
-      return try await write(own.records + [record], of: mailbox, at: context, expected: expected)
+        recurrence: invitation.recurrence, message: names, event: event)
     }
     // No calendar has the event, so its record must not say later that one may have it.
     func forget() async {
@@ -148,7 +146,8 @@ public actor InvitationCalendar {
         _ = try? await write(own.records, of: mailbox, at: context, expected: revision)
       }
     }
-    var event: DeviceEvent.ID, revision: Int
+    let event: DeviceEvent.ID
+    var revision: Int
     do {
       (event, revision) = try await device.add(
         DeviceEvent(
@@ -157,54 +156,54 @@ public actor InvitationCalendar {
           lastStart: invitation.weeklyStarts?.last, skipped: skipped),
         to: calendar
       ) { event in
-        let revision = try await record(event, expected: own.revision)
+        let revision = try await record(new(event), expected: own.revision)
         // The mailbox can have been removed meanwhile, and the files that were missing can show
         // another meeting. The person can open another message during either check.
         try await reader.requireCurrent()
         try await check()
         // A mailbox that added the meeting can have joined the Mail Profile.
-        guard
-          try await read(context).values.flatMap(\.records).allSatisfy({
-            $0.event == event || known.contains($0.event) || !$0.shares(invitation)
-          }), await look(for: invitation, in: asked.records) == asked.found
-        else { throw Changed() }
+        let earlier = try await read(context).values.flatMap(\.records).filter {
+          $0.shares(invitation) && $0.event != event
+        }
+        let found = await look(for: invitation, in: earlier)
+        guard found == told else { throw Changed(found: found) }
         try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
         return revision
       }
     } catch {
       await forget()
-      guard error is Changed else { throw error }
+      guard let changed = error as? Changed else { throw error }
       // The meeting can be in a calendar after all.
-      if let place = try await held(invitation, in: reader, at: context).place { return place }
+      if let place = try await held(invitation, in: reader, at: context, after: changed.found).place
+      {
+        return place
+      }
       throw DeviceCalendarFailure.notSaved
     }
+    var added = new(event)
+    unverified.insert(event.local)
     // Only what the calendar did leave out. It can have kept a meeting that it was told to remove.
-    var missing: [Double] = [], seen = false
-    for start in skipped.sorted() {
-      guard let found = try? await device.find(event, meeting: start) else { continue }
-      // The person can have moved it since.
-      (event, seen) = (found.event, true)
-      if !found.has { missing.append(start) }
+    var missing: [Double] = []
+    for start in skipped.sorted()
+    where await follow(&added, for: invitation, meeting: start)?.has == false {
+      missing.append(start)
     }
+    added.missing = missing.isEmpty ? nil : missing
     do {
-      revision = try await record(event, without: missing, expected: revision)
+      revision = try await record(added, expected: revision)
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
-      if (try? await device.remove(event)) != nil {
+      if (try? await device.remove(added.event)) != nil {
+        unverified.remove(event.local)
         await forget()
         throw error
       }
     }
-    guard let found = try? await device.find(event, meeting: nil) else {
-      // An event that was found before can have been deleted since.
-      if !seen { unverified.insert(event.local) }
-      throw Unverified()
-    }
-    // It was moved meanwhile. Its old name tells nothing once the account it is in is turned off.
-    if found.event != event {
-      _ = try? await record(found.event, without: missing, expected: revision)
-    }
+    let recorded = added
+    let found = await follow(&added, for: invitation)
+    if added != recorded { _ = try? await record(added, expected: revision) }
+    guard let found else { throw Unverified() }
     return .added(to: found.calendar, event: found.event, meeting: nil, here: true)
   }
 
@@ -243,20 +242,42 @@ public actor InvitationCalendar {
   /// What the calendars tell of each event that an invitation shares, by its recorded name.
   private typealias Found = [DeviceEvent.ID: Lookup]
 
-  private func look(for invitation: Invitation, in records: [InvitationEvent]) async -> Found {
-    var found: Found = [:]
+  /// Keeps what was learned `earlier`, which the next lookup may no longer tell.
+  private func look(
+    for invitation: Invitation, in records: [InvitationEvent], after earlier: Found = [:]
+  ) async -> Found {
+    var found = earlier.filter { $0.value != .unknown }
     // Two mailboxes can have recorded one event.
     for record in records where found[record.event] == nil {
-      let meeting = record.recurrence == nil ? invitation.recurrence : nil
-      do {
-        let place = try await device.find(record.event, meeting: meeting)
-        if place != nil { unverified.remove(record.event.local) }
-        found[record.event] =
-          place.map { .found($0) }
-          ?? (unverified.contains(record.event.local) ? .unknown : .gone)
-      } catch { found[record.event] = .unknown }
+      found[record.event] = await lookup(
+        record.event, meeting: record.recurrence == nil ? invitation.recurrence : nil)
     }
     return found
+  }
+
+  /// The person can move or delete an event from the moment it is saved. What one lookup told of that
+  /// can be unknown to the next one, so each of them updates the record.
+  private func follow(
+    _ record: inout InvitationEvent, for invitation: Invitation, meeting: Double? = nil
+  ) async -> DeviceEvent.Found? {
+    switch await lookup(record.event, meeting: meeting) {
+    case .found(let found):
+      record = Self.updated(record, for: invitation, found: found)
+      return found
+    case .gone: record = Self.updated(record, for: invitation, found: nil)
+    case .unknown: break
+    }
+    return nil
+  }
+
+  private func lookup(_ event: DeviceEvent.ID, meeting: Double?) async -> Lookup {
+    do {
+      guard let found = try await device.find(event, meeting: meeting) else {
+        return unverified.contains(event.local) ? .unknown : .gone
+      }
+      unverified.remove(event.local)
+      return .found(found)
+    } catch { return .unknown }
   }
 
   /// Where the meeting is, and the records, with the events of this meeting as the calendars name
@@ -264,17 +285,20 @@ public actor InvitationCalendar {
   /// account is turned off. The open mailbox also records what another one added, because that one
   /// can be removed. Throws when that cannot be recorded, so that no card relies on it. One lookup
   /// of each event decides all of this, because the next one can tell something else. `calendars`
-  /// has those with the invitation's meeting or one meeting of its series.
+  /// has those with the invitation's meeting or one meeting of its series, and `told` what the
+  /// lookups told, by the names that the events have now.
   private func held(
-    _ invitation: Invitation, in reader: MessageReader, at context: MessageReader.Context
+    _ invitation: Invitation, in reader: MessageReader, at context: MessageReader.Context,
+    after earlier: Found = [:]
   ) async throws -> (
-    place: Place?, records: Saved, calendars: [DeviceEvent.ID: DeviceCalendar],
-    asked: (records: [InvitationEvent], found: Found)
+    place: Place?, records: Saved, calendars: [DeviceEvent.ID: DeviceCalendar], told: Found
   ) {
     var saved = try await read(context)
     let open = context.scope.connection.id.rawValue
-    let asked = saved.values.flatMap(\.records).filter { $0.shares(invitation) }
-    let found = await look(for: invitation, in: asked)
+    let found = await look(
+      for: invitation, in: saved.values.flatMap(\.records).filter { $0.shares(invitation) },
+      after: earlier)
+    var told: Found = [:]
     var changed: Set<String> = []
     var copies: [InvitationEvent] = []
     var calendars: [DeviceEvent.ID: DeviceCalendar] = [:]
@@ -284,9 +308,12 @@ public actor InvitationCalendar {
         switch found[record.event] {
         case .found(let found): place = found
         case .gone: place = nil
-        case nil, .unknown: continue
+        case nil, .unknown:
+          told[record.event] = .unknown
+          continue
         }
         let now = Self.updated(record, for: invitation, found: place)
+        told[now.event] = found[record.event]
         if now != record {
           saved[mailbox]?.records[index] = now
           changed.insert(mailbox)
@@ -317,7 +344,7 @@ public actor InvitationCalendar {
     }
     let place = try place(
       of: invitation, named: Self.names(reader, at: context), in: open, among: saved, calendars)
-    return (place, saved, calendars, (asked, found))
+    return (place, saved, calendars, told)
   }
 
   /// The record as the calendar has the event now.

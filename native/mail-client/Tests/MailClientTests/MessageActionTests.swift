@@ -4074,6 +4074,29 @@ func anEventThatReturnsDuringAnAdditionIsNotDoubled() async throws {
 }
 
 @Test(.hangLimit) @MainActor
+func anEventThatReturnsOnlyForTheLastCheckIsNotDoubled() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let first = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  try await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  // The account of the event is turned on for one lookup.
+  let place = try await calendar.add(reader, titled: "Project review", to: "home") {
+    await device.restore(event, as: saved)
+    await device.answer([.found, .unknown])
+  }
+  #expect(place == first)
+  await device.lose(event)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(reader, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
+}
+
+@Test(.hangLimit) @MainActor
 func aMeetingThatReturnsWhileItsSeriesIsAddedIsNotDoubled() async throws {
   let (whole, _, _, observing) = try await openInvitation(
     invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
@@ -4494,8 +4517,9 @@ func aSavedEventThatCannotBeFoundIsNotCalledUnsaved(refused: Bool) async throws 
   #expect(await device.events.count == 1)
 }
 
-@Test(.hangLimit) @MainActor
-func aSeriesDeletedWhileItIsRecordedCanBeAddedAgain() async throws {
+/// The calendar account can be turned off right after the person deleted the series.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aSeriesDeletedWhileItIsRecordedCanBeAddedAgain(off: Bool) async throws {
   let (whole, _, _, observing) = try await openInvitation(
     invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3"))
   let (second, _, _, watching) = try await openInvitation(
@@ -4511,9 +4535,11 @@ func aSeriesDeletedWhileItIsRecordedCanBeAddedAgain() async throws {
   let adding = Task { try await calendar.add(whole, titled: "Project review", to: "work") }
   defer { Task { await store.end() } }
   try await waitUntil { await store.writes == 4 }
-  try await device.remove(try #require(await device.events.keys.first { $0 != week }))
+  let weeks = try #require(await device.events.keys.first { $0 != week })
+  try await device.remove(weeks)
   await store.end()
   await #expect(throws: InvitationCalendar.Unverified.self) { try await adding.value }
+  if off { await device.lose(weeks) }
   _ = try await calendar.add(whole, titled: "Project review", to: "work")
   #expect(await device.events.values.map(\.calendar).sorted() == ["home", "work"])
 }
