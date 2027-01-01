@@ -318,11 +318,11 @@ extension MailboxWorker {
     let body = try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
       try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
     }
+    // The read removes a body that is damaged, which a search that lists it is not told. The text it
+    // read can be forgotten by now.
     if body == nil {
-      // The read removes a body that is damaged, and a search that has read it, or is still reading
-      // others with it, is not told.
-      let known = if case .read = savedText(id) { true } else { readingTexts.contains(id) }
-      if known { bodiesChanged(replacing: id) }
+      forgetText(of: id)
+      bodiesEvicted()
     }
     return body
   }

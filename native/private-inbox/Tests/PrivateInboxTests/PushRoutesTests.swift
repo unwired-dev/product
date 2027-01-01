@@ -413,6 +413,34 @@ extension PrivateInboxTests {
     #expect(try store.saved().pushDevice == nil)
   }
 
+  // Google can also refuse only the topic of a watch, or answer that its usage limit is reached.
+  @Test(arguments: [
+    ("insufficientPermissions", true, true), ("domainPolicy", true, true),
+    ("forbidden", false, true), ("rateLimitExceeded", false, false),
+  ])
+  @MainActor func aWatchThatGmailRefusesTellsOfLostAccess(
+    reason: String, starting: Bool, stopping: Bool
+  ) async throws {
+    let (store, google, _, keys) = pushDevice()
+    defer { try? keys.remove("registration") }
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let losses = LossCount(store.accessLosses(of: MailboxConnection.id(subject: subject)))
+    let refusal = (403, Data(#"{"error":{"errors":[{"reason":"\#(reason)"}]}}"#.utf8))
+    google.gmailResponse = refusal
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    #expect(google.gmailRequests.map(\.lastPathComponent) == ["watch"])
+    #expect((losses.count > 0) == starting)
+    google.gmailResponse = watch(historyId: "1", expiration: 1_000_000_000)
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    google.gmailRequests = []
+    google.gmailResponse = refusal
+    let before = losses.count
+    try? await store.stopMailboxWatches()
+    #expect(google.gmailRequests.map(\.lastPathComponent) == ["stop"])
+    #expect((losses.count > before) == stopping)
+  }
+
   @Test @MainActor func offlineRemovalDefersRelayDeletionUntilItsTombstoneIsAcknowledged()
     async throws
   {

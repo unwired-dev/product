@@ -70,6 +70,21 @@ extension RegistrationStore {
     }
   }
 
+  /// A renewed grant can leave out the mail. The next request then fails, if one still follows.
+  private func renewed(_ grant: MailboxGrant, _ connection: String) {
+    if !grant.readsMail { loseAccess(to: connection) }
+  }
+
+  func renewedMicrosoft(
+    _ connection: String, credential: Data
+  ) async throws -> MicrosoftMailIdentity {
+    try await asking(connection) {
+      let identity = try await microsoftProvider().refresh(credential)
+      renewed(.microsoft(identity), connection)
+      return identity
+    }
+  }
+
   /// Another account's grant is a refusal too.
   func renewedGoogle(
     _ connection: String, credential: Data, subject: String
@@ -77,6 +92,7 @@ extension RegistrationStore {
     try await asking(connection) {
       let identity = try await provider.refresh(credential)
       guard identity.subject == subject else { throw RegistrationError.invalidIdentity }
+      renewed(.google(identity), connection)
       return identity
     }
   }
@@ -97,4 +113,26 @@ extension RegistrationStore {
     loseAccess(to: connection)
     return .gmailUnavailable
   }
+}
+
+/// The registration's Keychain. Any use of it can be the first to find the device locked.
+@MainActor struct RegistrationKeychain {
+  let store: RegistrationStore
+
+  func read(_ account: String) throws -> Data? { try use { try $0.read(account) } }
+  func save(_ data: Data, account: String) throws {
+    try use { try $0.save(data, account: account) }
+  }
+  func remove(_ account: String) throws { try use { try $0.remove(account) } }
+
+  func use<Value>(_ work: (DeviceKeychain) throws -> Value) throws -> Value {
+    do { return try work(store.keychain) } catch {
+      store.loseAccess(after: error)
+      throw error
+    }
+  }
+}
+
+extension RegistrationStore {
+  var keys: RegistrationKeychain { .init(store: self) }
 }

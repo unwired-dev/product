@@ -254,6 +254,18 @@ enum MailboxGrant {
     case .microsoft(let identity): identity.scopes
     }
   }
+  var readsMail: Bool {
+    switch self {
+    case .google:
+      scopes.contains(RegistrationStore.gmailScope) || scopes.contains("https://mail.google.com/")
+    case .microsoft: grants("mail.read") || grants("mail.readwrite")
+    }
+  }
+
+  // Microsoft may name a scope in full.
+  func grants(_ scope: String) -> Bool {
+    scopes.contains { [scope, "https://graph.microsoft.com/" + scope].contains($0.lowercased()) }
+  }
 }
 
 @MainActor protocol AppleRegistrationProvider {
@@ -379,10 +391,10 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 // reads a projection without credentials, tokens or provider subjects; every change goes through an
 // operation named by its purpose.
 @MainActor final class RegistrationStore {
-  static let gmailScope = "https://www.googleapis.com/auth/gmail.modify"
+  nonisolated static let gmailScope = "https://www.googleapis.com/auth/gmail.modify"
   // Asked for only when the person edits Gmail's Out of Office (#3917).
   static let gmailSettingsScope = "https://www.googleapis.com/auth/gmail.settings.basic"
-  let keys: DeviceKeychain
+  let keychain: DeviceKeychain
   let deployment: String
   let clientID: String
   let provider: any GoogleRegistrationProvider
@@ -486,7 +498,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       @escaping (ProductSignInIdentity, String, ProductRegistrationReceipt?) async throws ->
       ProductRegistrationReceipt
   ) {
-    self.keys = keys
+    keychain = keys
     self.profileNotificationKey = profileNotificationKey
     self.deployment = deployment
     self.clientID = clientID
@@ -503,13 +515,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   func load(requireCompatible: Bool = false) throws -> SavedRegistration? {
-    do {
-      return try Self.load(
-        keys: keys, deployment: deployment, clientID: clientID,
-        requireCompatible: requireCompatible)
-    } catch {
-      loseAccess(after: error)
-      throw error
+    try keys.use {
+      try Self.load(
+        keys: $0, deployment: deployment, clientID: clientID, requireCompatible: requireCompatible)
     }
   }
 
@@ -804,7 +812,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
         try await renewedGoogle(
           id, credential: connection.credential, subject: connection.receipt.subject))
     case .microsoftGraph:
-      grant = .microsoft(try await microsoftProvider().refresh(connection.credential))
+      grant = .microsoft(try await renewedMicrosoft(id, credential: connection.credential))
     // An IMAP password is no token; it never reaches Google or Microsoft.
     case .imap:
       throw RegistrationError.unavailable
@@ -924,6 +932,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       loseAccess(to: id)
       throw RegistrationError.unavailable
     }
+    try Task.checkCancellation()
     guard saved.connection(id) != nil else { throw RegistrationError.unavailable }
     saved.update(id) {
       $0.credential = grant.credential

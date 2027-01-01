@@ -240,9 +240,9 @@ extension RegistrationStore {
     let body = try JSONSerialization.data(withJSONObject: [
       "labelIds": ["INBOX"], "labelFilterBehavior": "include", "topicName": topic,
     ])
-    // A 403 can also refuse only the topic.
-    let (status, data) = try await mailReply(connection.id, refuses: { status, _ in status == 401 })
-    { try await provider.gmail(gmail, url: Self.watchURL, body: body) }
+    let (status, data) = try await mailReply(connection.id, refuses: GmailTransport.refusesWatch) {
+      try await provider.gmail(gmail, url: Self.watchURL, body: body)
+    }
     guard status == 200, let watch = try? JSONDecoder().decode(Watch.self, from: data),
       let expiration = Double(watch.expiration)
     else { throw RegistrationError.unavailable }
@@ -275,7 +275,7 @@ extension RegistrationStore {
     try save(next)
     let gmail = try await renewedGoogle(
       connection.id, credential: connection.credential, subject: connection.receipt.subject)
-    let (status, _) = try await mailReply(connection.id, refuses: { status, _ in status == 401 }) {
+    let (status, _) = try await mailReply(connection.id, refuses: GmailTransport.refuses) {
       try await provider.gmail(gmail, url: Self.stopURL, body: Data())
     }
     guard (200..<300).contains(status) else { throw RegistrationError.unavailable }

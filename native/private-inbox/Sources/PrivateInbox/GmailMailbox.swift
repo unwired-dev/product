@@ -218,6 +218,23 @@ extension RegistrationStore {
       address: address, generation: generation, gate: gate, progress: progress, source: source)
   }
 
+  // The mailbox's own addresses in an answer that names them: one, unless Gmail's answer is broken.
+  private nonisolated static func primaryAddresses(in data: Data, of url: URL) -> [String]? {
+    struct Answer: Decodable {
+      struct Alias: Decodable {
+        let sendAsEmail: String
+        let isPrimary: Bool?
+      }
+      let emailAddress: String?
+      let sendAs: [Alias]?
+    }
+    guard ["profile", "sendAs"].contains(url.lastPathComponent),
+      let answer = try? JSONDecoder().decode(Answer.self, from: data)
+    else { return nil }
+    let primary = answer.sendAs?.filter { $0.isPrimary == true }.map(\.sendAsEmail)
+    return (primary ?? answer.emailAddress.map { [$0] })?.map { $0.lowercased() }
+  }
+
   // This read is native-only. Ask for the minimum fields, excluding signatures
   // and outbound relay settings, and keep the bridge's path allowlist unchanged.
   func acceptedAliases(
@@ -242,7 +259,7 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     let data = Data(body.utf8)
-    if status == 401 || (status == 403 && !GmailTransport.usageLimited(data)) {
+    if GmailTransport.refuses(status, data) {
       throw RegistrationError.gmailUnavailable
     }
     guard status == 200, let list = try? JSONDecoder().decode(List.self, from: data) else {
@@ -499,7 +516,11 @@ extension RegistrationStore {
         try await self.mailReply(
           id,
           refuses: { status, data in
-            status == 401 || (status == 403 && !(data.map(GmailTransport.usageLimited) ?? false))
+            guard status != 200 else {
+              return data.flatMap { Self.primaryAddresses(in: $0, of: url) }
+                .map { $0 != [address.lowercased()] } ?? false
+            }
+            return GmailTransport.refuses(status, data)
           }
         ) {
           try await GmailTransport.$progress.withValue(progress) {
@@ -1010,6 +1031,25 @@ enum GmailTransport {
 
   // Gmail's documented 403 usage limits, read as mailbox-read.ts reads them.
   static func usageLimited(_ data: Data) -> Bool {
+    let reasons: Set = ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"]
+    let given = self.reasons(data)
+    return !given.isEmpty && given.allSatisfy(reasons.contains)
+  }
+
+  /// Whether Gmail refuses the mailbox. An answer that was cut off has no text.
+  static func refuses(_ status: Int, _ data: Data?) -> Bool {
+    status == 401 || (status == 403 && !(data.map(usageLimited) ?? false))
+  }
+
+  /// A 403 for a watch can also refuse only its topic, with the reason `forbidden`.
+  static func refusesWatch(_ status: Int, _ data: Data?) -> Bool {
+    let given = data.map(reasons) ?? []
+    return status == 401
+      || (status == 403
+        && given.contains { ["insufficientPermissions", "domainPolicy"].contains($0) })
+  }
+
+  private static func reasons(_ data: Data) -> [String] {
     struct Answer: Decodable {
       struct Failure: Decodable {
         struct Reason: Decodable { let reason: String }
@@ -1017,11 +1057,7 @@ enum GmailTransport {
       }
       let error: Failure
     }
-    let reasons: Set = ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"]
-    guard let errors = try? JSONDecoder().decode(Answer.self, from: data).error.errors,
-      !errors.isEmpty
-    else { return false }
-    return errors.allSatisfy { reasons.contains($0.reason) }
+    return (try? JSONDecoder().decode(Answer.self, from: data))?.error.errors.map(\.reason) ?? []
   }
 
   // Failures that prove the request never left this device: no connection, no host, or a secure

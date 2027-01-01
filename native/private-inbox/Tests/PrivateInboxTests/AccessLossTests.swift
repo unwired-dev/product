@@ -69,6 +69,20 @@ extension PrivateInboxTests {
 
     func lock(_ locked: Bool) { availability.value.withLock { $0 = !locked } }
     func clear() { try? FileManager.default.removeItem(at: directory) }
+
+    /// A sign-in that holds the registration until `dismissed` hears that the person closed it.
+    func signIn(until dismissed: AsyncStream<Void>) -> () async -> Void {
+      { [gate] in
+        let held = AsyncStream<Void>.makeStream()
+        Task {
+          await gate.perform {
+            held.continuation.yield()
+            for await _ in dismissed { break }
+          }
+        }
+        for await _ in held.stream { break }
+      }
+    }
   }
 
   enum LocalWork: CaseIterable {
@@ -242,16 +256,8 @@ extension PrivateInboxTests {
     let mailboxes = try await TwoMailboxes()
     defer { mailboxes.clear() }
     let gate = mailboxes.gate
-    let held = AsyncStream<Void>.makeStream(), dismissed = AsyncStream<Void>.makeStream()
-    let signIn: () async -> Void = {
-      Task {
-        await gate.perform {
-          held.continuation.yield()
-          for await _ in dismissed.stream { break }
-        }
-      }
-      for await _ in held.stream { break }
-    }
+    let dismissed = AsyncStream<Void>.makeStream()
+    let signIn = mailboxes.signIn(until: dismissed.stream)
     if renewing {
       mailboxes.google.beforeRefresh = signIn
       mailboxes.google.refreshFailure = RegistrationError.gmailUnavailable
@@ -271,6 +277,93 @@ extension PrivateInboxTests {
     #expect(losses.count > 0)
     dismissed.continuation.yield()
     _ = try? await request.value
+  }
+
+  // Nor does an answer that names another account.
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+  @MainActor func anotherAddressWaitsForNoOpenSignIn(aliases: Bool) async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let (gmail, gate) = (mailboxes.gmail, mailboxes.gate)
+    let dismissed = AsyncStream<Void>.makeStream()
+    mailboxes.google.beforeGmail = mailboxes.signIn(until: dismissed.stream)
+    mailboxes.google.gmailResponse = (
+      200,
+      Data(
+        (aliases
+          ? #"{"sendAs":[{"sendAsEmail":"other@example.org","isPrimary":true}]}"#
+          : #"{"emailAddress":"other@example.org"}"#).utf8)
+    )
+    let request = Task {
+      if aliases {
+        _ = try await gmail.acceptedAliases()
+      } else {
+        _ = try await gmail.request(.profile)
+      }
+    }
+    while gate.waiting.isEmpty { await Task.yield() }
+    #expect(mailboxes.gmailLosses.count > 0 && mailboxes.outlookLosses.count == 0)
+    dismissed.continuation.yield()
+    _ = try? await request.value
+  }
+
+  // The account's own address, in any case, is no refusal.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func theMailboxOwnAddressTellsNothing() async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    mailboxes.google.gmailResponse = (200, Data(#"{"emailAddress":"Same@example.invalid"}"#.utf8))
+    _ = try await mailboxes.gmail.request(.profile)
+    mailboxes.google.gmailResponse = (
+      200,
+      Data(
+        #"{"sendAs":[{"sendAsEmail":"Same@example.invalid","isPrimary":true},{"sendAsEmail":"b@example.org"}]}"#
+          .utf8)
+    )
+    _ = try await mailboxes.gmail.acceptedAliases()
+    #expect(mailboxes.gmailLosses.count == 0)
+  }
+
+  // A renewal can succeed without the mail in its grant.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func aGrantRenewedWithoutTheMailTellsOnlyItsMailbox() async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    _ = try? await mailboxes.gmail.source(id: "1")
+    _ = try? await mailboxes.outlook.source(id: "1")
+    #expect(mailboxes.gmailLosses.count == 0 && mailboxes.outlookLosses.count == 0)
+    mailboxes.google.scopes = []
+    _ = try? await mailboxes.gmail.source(id: "1")
+    #expect(mailboxes.gmailLosses.count > 0 && mailboxes.outlookLosses.count == 0)
+    let before = mailboxes.gmailLosses.count
+    mailboxes.microsoft.scopes = ["User.Read", "offline_access"]
+    _ = try? await mailboxes.outlook.source(id: "1")
+    #expect(mailboxes.outlookLosses.count > 0 && mailboxes.gmailLosses.count == before)
+  }
+
+  // The device can lock between the read of the registration and its update.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func anUpdateThatFindsTheDeviceLockedTellsEveryMailbox() async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    mailboxes.keychain.failNextUpdate(.locked)
+    #expect(throws: PrivateInboxError.locked) {
+      try mailboxes.store.save(try mailboxes.store.saved())
+    }
+    #expect(mailboxes.gmailLosses.count > 0 && mailboxes.outlookLosses.count > 0)
+  }
+
+  // The verification can end for another reason once it knows the account.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func aCancelledVerificationStillComparesTheAccounts() async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let vault = SessionVault(mailboxes.store), id = mailboxes.outlook.connection
+    mailboxes.microsoft.subject = "another-account"
+    let verifying = Task { try await vault.verify(id) }
+    mailboxes.microsoft.beforeVerify = { verifying.cancel() }
+    await #expect(throws: RegistrationError.unavailable) { try await verifying.value }
+    #expect(mailboxes.outlookLosses.count > 0 && mailboxes.gmailLosses.count == 0)
   }
 
   // A reader that closed meanwhile does not hide the answer.

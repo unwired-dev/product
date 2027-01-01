@@ -80,6 +80,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   // Runs once Microsoft has a request, before its answer.
   var duringGraph: (() async -> Void)?
   var beforeRefresh: (() async -> Void)?
+  var beforeVerify: (() async -> Void)?
   // Upload session ranges as Microsoft receives them, and its answer to each.
   var uploads: [(url: URL, range: String, body: Data)] = []
   var uploadReply: () throws -> (Int, Data) = { (200, Data()) }
@@ -108,6 +109,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     return identity()
   }
   func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt {
+    await beforeVerify?()
     guard mailboxAvailable else { throw RegistrationError.gmailUnavailable }
     return GmailRegistrationReceipt(subject: subject, address: address, provider: .microsoftGraph)
   }
@@ -670,7 +672,7 @@ extension PrivateInboxTests {
     let graph = ControlledMicrosoftHTTP.probe.requests().filter {
       $0.url?.host == "graph.microsoft.com" && $0.httpMethod == "GET"
     }
-    #expect(graph.map { $0.url!.path } == ["/v1.0/me", "/v1.0/me/mailFolders/inbox"])
+    #expect(graph.map { $0.url!.path } == ["/v1.0/me/mailFolders/inbox", "/v1.0/me"])
     #expect(
       graph.allSatisfy {
         $0.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-access"

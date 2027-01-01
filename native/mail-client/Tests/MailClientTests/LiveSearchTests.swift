@@ -2111,8 +2111,11 @@ private final class TypingPause: Sendable {
     await window.close()
   }
 
-  // The read for a reader removes a saved body that is damaged.
-  @Test func aReaderThatFindsNoSavedBodyEndsItsMatch() async throws {
+  enum Finder: CaseIterable { case reader, readerAfterFailedList, otherWindow }
+  // The read for a reader removes a saved body that is damaged. Another window that could not list
+  // the saved bodies has then forgotten the text, or finds itself that the body is gone.
+  @Test(arguments: Finder.allCases)
+  func aReadThatFindsNoSavedBodyEndsItsMatch(finder: Finder) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
@@ -2134,11 +2137,21 @@ private final class TypingPause: Sendable {
     let other = try await worker.open(profile: "personal")
     let row = try #require(
       try await worker.historyPage(0, in: other).first { $0.message.id == "1" })
-    await gmail.evictBody("1")
-    await gmail.failBody("1", .init(status: 503, body: ""))
-    await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: other) }
+    if finder == .otherWindow { await gmail.evictBody("1") }
+    if finder != .reader {
+      await gmail.failBodyLists(2)
+      let query = finder == .otherWindow ? "timetable" : "from:nobody timetable"
+      let found = try await worker.saved(
+        .inboxes, in: other, query: SavedQuery(query), pins: [])
+      #expect(found.coverage.first?.bodyFailure == true && found.rows.isEmpty)
+    }
+    if finder != .otherWindow {
+      await gmail.evictBody("1")
+      await gmail.failBody("1", .init(status: 503, body: ""))
+      await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: other) }
+    }
     try await waitUntil { shown.last?.rows.isEmpty == true }
-    #expect(worker.texts["1"] == nil)
+    if case .read = worker.texts["1"] { Issue.record("The text of the body stayed") }
     await window.close()
   }
 

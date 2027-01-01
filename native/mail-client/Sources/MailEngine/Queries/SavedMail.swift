@@ -572,7 +572,7 @@ extension MailboxWorker {
     guard textsForgotten == forgotten else { return nil }
     // The search before this one can have read some of them.
     let batch = ids.filter { isUnread($0, retrying: retrying) }
-    var unreadable = [String]()
+    var unreadable = [String](), gone = false
     let saves = bodySaves
     readingTexts = Set(batch)
     defer {
@@ -594,9 +594,16 @@ extension MailboxWorker {
         guard keep(current ? [id: text] : [:], unlessForgottenSince: forgotten) else {
           return nil
         }
-        if current, case .unreadable = text { unreadable.append(id) }
+        guard current else { continue }
+        switch text {
+        case .unreadable: unreadable.append(id)
+        case .missing: gone = true
+        case .read: break
+        }
       }
     }
+    // Another window can still list one that is gone.
+    if gone { bodiesEvicted() }
     return unreadable
   }
 

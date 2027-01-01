@@ -591,7 +591,7 @@ public actor MailboxWorker {
   }
 
   /// Open searches list the saved bodies again, and forget the text of those that are gone.
-  private func bodiesEvicted() {
+  func bodiesEvicted() {
     for changed in bodyObservers.values { changed() }
   }
 

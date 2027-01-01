@@ -457,7 +457,7 @@ extension RegistrationStore {
     let identity: MicrosoftMailIdentity
     do {
       identity = try await outside(gate) {
-        try await self.asking(id) { try await microsoft.refresh(credential) }
+        try await self.renewedMicrosoft(id, credential: credential)
       }
     } catch is CancellationError {
       throw CancellationError()
