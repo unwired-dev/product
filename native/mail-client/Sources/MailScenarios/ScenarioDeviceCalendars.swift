@@ -162,10 +162,10 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
   /// Refuses one write after this many more, as for a mailbox that was just removed.
   public func refuse(after writes: Int) { left = writes }
 
-  public func saveInvitationEvents(_ document: String, in scope: MailboxScope, expected: Int)
-    throws -> Int
-  {
-    let mailbox = scope.connection.id.rawValue
+  public func saveInvitationEvents(
+    _ document: String, of mailbox: String, beside scope: MailboxScope,
+    expected: Int
+  ) throws -> Int {
     let refused = left == 0
     left = left.flatMap { $0 == 0 ? nil : $0 - 1 }
     guard !refused, documents[mailbox]?.revision ?? 0 == expected else {

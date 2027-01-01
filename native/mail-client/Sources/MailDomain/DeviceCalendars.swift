@@ -112,6 +112,9 @@ public protocol DeviceCalendarOperations: Sendable {
 public protocol InvitationEventStore: Sendable {
   /// The mailboxes of the Mail Profile that has this one.
   func invitationEvents(beside mailbox: MailboxScope) async throws -> [String: StoredPreferences]
-  func saveInvitationEvents(_ document: String, in mailbox: MailboxScope, expected: Int)
-    async throws -> Int
+  /// Saves what `id` recorded, which is this mailbox or one beside it.
+  func saveInvitationEvents(
+    _ document: String, of id: String, beside mailbox: MailboxScope,
+    expected: Int
+  ) async throws -> Int
 }

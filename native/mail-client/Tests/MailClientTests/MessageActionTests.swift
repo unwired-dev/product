@@ -3835,7 +3835,7 @@ func aMovedEventIsNotAddedAgainOnceItsAccountIsOff(fromCopy: Bool) async throws 
 
 /// A mailbox takes its records along when it is removed.
 @Test(.hangLimit, arguments: [false, true]) @MainActor
-func aCopyKeepsTheEventOnceTheFirstMailboxIsRemoved(moved: Bool) async throws {
+func aCopyKeepsTheEventOnceTheFirstMailboxIsRemoved(seen: Bool) async throws {
   let (reader, _, _, observing) = try await openInvitation(invitation)
   let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
   defer { for task in [observing, watching] { task.cancel() } }
@@ -3843,17 +3843,24 @@ func aCopyKeepsTheEventOnceTheFirstMailboxIsRemoved(moved: Bool) async throws {
   let store = ScenarioInvitationEvents()
   let calendar = InvitationCalendar(device, store: store)
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
-  if moved { _ = await device.move(try #require(await device.events.first?.key), to: "shared") }
-  for message in [reader, copy, copy] { _ = try await calendar.place(of: message) }
+  if seen { _ = try await calendar.place(of: copy) }
+  let moved = await device.move(try #require(await device.events.first?.key), to: "shared")
+  for message in seen ? [reader] : [reader, copy, copy] {
+    _ = try await calendar.place(of: message)
+  }
   let scope = try #require(reader.context).scope
   var left = await store.invitationEvents(beside: scope)
   left[scope.connection.id.rawValue] = nil
-  #expect(left.values.map(\.revision) == [1])
-  let place = try await InvitationCalendar(device, store: ScenarioInvitationEvents(left))
-    .add(copy, titled: "Project review", to: "home")
-  guard case .added(_, _, _, here: false) = place else {
-    Issue.record("The event was added again")
-    return
+  #expect(left.values.map(\.revision) == [seen ? 2 : 1])
+  let later = InvitationCalendar(device, store: ScenarioInvitationEvents(left))
+  let place = try await later.add(copy, titled: "Project review", to: "home")
+  #expect(
+    place
+      == .added(
+        to: ScenarioDeviceCalendars.calendars[2], event: moved, meeting: nil, here: false))
+  await device.lose(moved)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await later.add(copy, titled: "Project review", to: "home")
   }
   #expect(await device.events.count == 1)
 }
@@ -3915,12 +3922,13 @@ private actor EndingInvitationEvents: InvitationEventStore {
     await saved.invitationEvents(beside: mailbox)
   }
 
-  func saveInvitationEvents(_ document: String, in mailbox: MailboxScope, expected: Int)
-    async throws -> Int
-  {
+  func saveInvitationEvents(
+    _ document: String, of id: String, beside mailbox: MailboxScope, expected: Int
+  ) async throws -> Int {
     writes += 1
     if writes == last, !ended { await withCheckedContinuation { ending = $0 } }
-    return try await saved.saveInvitationEvents(document, in: mailbox, expected: expected)
+    return try await saved.saveInvitationEvents(
+      document, of: id, beside: mailbox, expected: expected)
   }
 }
 
@@ -4026,6 +4034,22 @@ func anAnswerDuringTheAdditionStopsIt() async throws {
   #expect(await device.events.isEmpty)
   let scope = try #require(reader.context).scope
   #expect(await store.saved.invitationEvents(beside: scope).values.map(\.document) == ["[]"])
+}
+
+/// Looking up who organized an answered meeting can take as long as a mail server needs.
+@Test(.hangLimit) @MainActor
+func openingAnotherMessageDuringTheLastCheckStopsTheAddition() async throws {
+  let (reader, scene, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  await #expect(throws: (any Error).self) {
+    try await calendar.add(reader, titled: "Project review", to: "work") {
+      await scene.inbox.select(nil)
+      try await waitUntil { (try? await reader.requireOpen()) == nil }
+    }
+  }
+  #expect(await device.events.isEmpty)
 }
 
 /// The status of a forwarded copy only says that another address was invited. Another window or

@@ -112,7 +112,8 @@ public actor InvitationCalendar {
         }
       }
     }
-    let own = saved[context.scope.connection.id.rawValue] ?? (revision: 0, records: [])
+    let mailbox = context.scope.connection.id.rawValue
+    let own = saved[mailbox] ?? (revision: 0, records: [])
     // The calendar no longer has an earlier event of this meeting, or `held` had found it.
     let others = own.records.filter {
       !$0.shares(invitation) || $0.recurrence != invitation.recurrence
@@ -122,13 +123,13 @@ public actor InvitationCalendar {
       let record = InvitationEvent(
         uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
         recurrence: invitation.recurrence, message: names, event: event)
-      return try await write(others + [record], at: context, expected: expected)
+      return try await write(others + [record], of: mailbox, at: context, expected: expected)
     }
     // No calendar has the event, so its record must not say later that one may have it.
     func forget() async {
-      let revision = try? await read(context)[context.scope.connection.id.rawValue]?.revision
+      let revision = try? await read(context)[mailbox]?.revision
       if let revision, revision != own.revision {
-        _ = try? await write(others, at: context, expected: revision)
+        _ = try? await write(others, of: mailbox, at: context, expected: revision)
       }
     }
     let event: DeviceEvent.ID, revision: Int
@@ -142,9 +143,10 @@ public actor InvitationCalendar {
       ) { event in
         let revision = try await record(event, expected: own.revision)
         // The mailbox can have been removed meanwhile, and the files that were missing can show
-        // another meeting.
+        // another meeting. The person can open another message during either check.
         try await reader.requireCurrent()
         try await check()
+        try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
         return revision
       }
@@ -186,11 +188,12 @@ public actor InvitationCalendar {
   }
 
   private func write(
-    _ records: [InvitationEvent], at context: MessageReader.Context, expected: Int
+    _ records: [InvitationEvent], of mailbox: String,
+    at context: MessageReader.Context, expected: Int
   ) async throws -> Int {
     try await store.saveInvitationEvents(
       String(decoding: try JSONEncoder().encode(records), as: UTF8.self),
-      in: context.scope, expected: expected)
+      of: mailbox, beside: context.scope, expected: expected)
   }
 
   /// The records, with the events of this meeting as the calendars name them now. The old name of
@@ -199,31 +202,34 @@ public actor InvitationCalendar {
   private func located(_ invitation: Invitation, at context: MessageReader.Context) async throws
     -> Saved
   {
-    let before = try await read(context)
-    let mailbox = context.scope.connection.id.rawValue
-    var saved = before
-    var copies: [InvitationEvent] = []
-    for (name, records) in before.mapValues(\.records) {
+    var saved = try await read(context)
+    let open = context.scope.connection.id.rawValue
+    var changed: Set<String> = []
+    var found: [InvitationEvent] = []
+    for (mailbox, records) in saved.mapValues(\.records) {
       for (index, record) in records.enumerated() where record.shares(invitation) {
         guard let event = try? await device.current(record.event) else { continue }
-        saved[name]?.records[index].event = event
-        // Only the open mailbox can be written, and the message is not in it.
-        if name != mailbox {
-          var copy = record
-          (copy.event, copy.message) = (event, [])
-          copies.append(copy)
+        if event != record.event {
+          saved[mailbox]?.records[index].event = event
+          changed.insert(mailbox)
         }
+        // The message is not in the open mailbox.
+        var copy = record
+        (copy.event, copy.message) = (event, [])
+        if mailbox != open { found.append(copy) }
       }
     }
-    var own = saved[mailbox] ?? (revision: 0, records: [])
-    for copy in copies where !own.records.contains(where: { $0.event == copy.event }) {
+    var own = saved[open] ?? (revision: 0, records: [])
+    for copy in found where !own.records.contains(where: { $0.event == copy.event }) {
       own.records.append(copy)
+      changed.insert(open)
     }
-    guard own.records != before[mailbox]?.records ?? [] else { return saved }
-    if let revision = try? await write(own.records, at: context, expected: own.revision) {
-      own.revision = revision
+    saved[open] = own
+    for mailbox in changed {
+      guard let (revision, records) = saved[mailbox] else { continue }
+      let next = try? await write(records, of: mailbox, at: context, expected: revision)
+      saved[mailbox]?.revision = next ?? revision
     }
-    saved[mailbox] = own
     return saved
   }
 
