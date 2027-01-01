@@ -188,7 +188,9 @@
       // The hours begin at 7pt.
       if let old, top + 7 < old.minY || top + 7 >= old.maxY { return }
       if top < visible.minY || top + hour / 2 > visible.maxY {
-        position.scrollTo(y: max(0, top - hour))
+        // With the hour before it, as far as a short window has room.
+        let before = min(hour, max(0, (visible.height - hour / 2) / 2))
+        position.scrollTo(y: max(0, top - before))
       }
     }
 
