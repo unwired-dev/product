@@ -242,20 +242,18 @@ extension CalendarConnection {
 
   @Test(arguments: [
     ("#33BD59", false), ("#FBE983", false), ("#0A7AFF", true), ("#B050DE", true),
-    ("#7986CB", true),
+    ("#7986CB", true), ("#FFFFFF", false), ("#000000", true),
   ])
   func theMarkOfAChosenCalendarKeepsItsContrast(color: String, white: Bool) {
     let calendar = PersonalCalendar(
       id: .init(connection: "grant", calendar: "family"), name: "Family", account: "", color: color)
     #expect(calendar.takesWhite == white)
     for colors in [MailColors(scheme: .light), MailColors(scheme: .dark)] {
-      for incomplete in [false, true] {
-        let time = colors.eventTime(calendar.tint, incomplete: incomplete)
-        // The primary color lets the fill through.
-        let fill = colors.eventFill(calendar.tint, incomplete: incomplete)
-        let drawn = time == colors.primary ? fill.mix(with: .white, by: 0.85, in: .device) : time
-        #expect(drawn.contrast(with: fill) >= 4.5)
-      }
+      let time = colors.eventTime(calendar.tint)
+      // The primary color lets the fill through.
+      let fill = colors.eventFill(calendar.tint)
+      let drawn = time == colors.primary ? fill.mix(with: .white, by: 0.85, in: .device) : time
+      #expect(drawn.contrast(with: fill) >= 4.5)
     }
   }
 

@@ -21,27 +21,18 @@ extension MailColors {
   /// How much of a calendar's color lies over the day, which shows through its events.
   nonisolated var eventTint: Double { scheme == .light ? 0.16 : 0.3 }
 
-  /// An event of a calendar with this color, as it looks on the day. A day that is not fully read
-  /// has another color.
-  nonisolated func eventFill(_ tint: Color, incomplete: Bool) -> Color {
-    tint.opacity(eventTint).drawn(over: incomplete ? quiet.drawn(over: content) : content)
+  /// That tint on the plain day, for behind an event's text and for a day that is not fully read.
+  nonisolated func eventFill(_ tint: Color) -> Color {
+    content.mix(with: tint, by: eventTint, in: .device)
   }
 
   /// An event's time. Many of Google's colors leave the secondary color too faint in Dark.
-  nonisolated func eventTime(_ tint: Color, incomplete: Bool) -> Color {
-    secondary.contrast(with: eventFill(tint, incomplete: incomplete)) >= 4.5 ? secondary : primary
+  nonisolated func eventTime(_ tint: Color) -> Color {
+    secondary.contrast(with: eventFill(tint)) >= 4.5 ? secondary : primary
   }
 }
 
 extension Color {
-  /// The opaque color that a translucent one makes on another.
-  nonisolated func drawn(over base: Color) -> Color {
-    var color = resolve(in: EnvironmentValues())
-    let opacity = Double(color.opacity)
-    color.opacity = 1
-    return base.mix(with: Color(color), by: opacity, in: .device)
-  }
-
   /// The contrast ratio of two opaque colors.
   nonisolated func contrast(with other: Color) -> Double {
     func light(_ color: Color) -> Double {
@@ -670,16 +661,19 @@ struct DayGrid: View {
           if height != nil { Spacer(minLength: 0).frame(maxHeight: 3 * scale) }
           Text(page.title(event)).foregroundStyle(colors.primary)
           if size >= 34 * scale {
-            Text(page.time(event, on: page.day))
-              .foregroundStyle(colors.eventTime(tint, incomplete: page.isIncomplete))
+            Text(page.time(event, on: page.day)).foregroundStyle(colors.eventTime(tint))
           }
         }
-        .font(small).lineLimit(1).padding(.leading, height == nil ? 6 * scale : 0)
+        // The hour lines stay out of the text.
+        .font(small).lineLimit(1).background(colors.eventFill(tint))
+        .padding(.leading, height == nil ? 6 * scale : 0)
         .frame(maxHeight: height == nil ? .infinity : nil)
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
-      .background(tint.opacity(colors.eventTint))
+      .background(
+        page.isIncomplete ? colors.eventFill(tint) : tint.opacity(colors.eventTint)
+      )
       .clipShape(.rect(cornerRadius: 3 * scale))
       .padding(.top, above).padding(.bottom, below).contentShape(.rect)
       .padding(.top, -above).padding(.bottom, -below)
