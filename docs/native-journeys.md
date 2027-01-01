@@ -2519,7 +2519,9 @@ display itself:
 
 The checks themselves take time that has not been measured, so a result just
 over the budget does not prove a miss. The first open after a launch is included.
-`shown.py` rejects the whole run when a message appears only after its second, or
-when a list is still changing at the end of it, even if the UI test passed. Keep
-that run as evidence that the app took a second or longer.
+Each sample ends about a second after the tap, when the test logs its `SHOWN`
+line. `shown.py` rejects the whole run when the probe has not recorded the message
+by then, or when the list's last recorded event is a change, even if the UI test
+passed. Keep the logs of a rejected run: the app may have been slow, but the
+rejection alone does not prove it.
 Discard a run that a notification or system prompt interrupts.
