@@ -1533,6 +1533,29 @@ private final class TypingPause: Sendable {
     #expect(await gmail.bodyBatches.map(\.count) == fives + [1] + fives + [1])
   }
 
+  // Such a message can be only a file, which the reader opens without the server.
+  @Test func aSavedMessageWithoutTextIsReadOnceAndOpensOffline() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["2"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    for id in ["2", "11"] { await gmail.saveBody(id, text: "") }
+    let model = InboxModel(workers: [worker])
+    for query in ["timetabl", "timetable"] {
+      let observing = Task { await model.observe(profile: "personal", query: query) }
+      defer { observing.cancel() }
+      try await waitUntil {
+        model.loadedQuery == query && model.snapshot?.coverage.first?.searchPending == false
+          && model.snapshot?.online.isEmpty == false
+      }
+      #expect(model.snapshot?.rows.map(\.savedBody) == [true])
+      #expect(model.snapshot?.online.map(\.savedBody) == [true])
+    }
+    #expect(await gmail.bodyBatches.joined().sorted() == ["11", "2"])
+  }
+
   // Every change of the mailbox would read it again.
   @Test func onlyTheNextSearchReadsAFailedBodyAgain() async throws {
     let gmail = Gmail(count: 2)

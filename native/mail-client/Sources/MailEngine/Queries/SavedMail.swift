@@ -409,7 +409,7 @@ extension MailboxWorker {
           case nil: unread.append(row.message)
           case .missing: break
           case .unreadable: coverage.bodyFailure = true
-          case .read(let text, _): if query.matches(text: text) { inBodies.append(row) }
+          case .read(let text, _, _): if query.matches(text: text) { inBodies.append(row) }
           }
         }
         let unchecked = listed.map(\.message).filter { savedText($0.id) == nil }
@@ -454,16 +454,17 @@ extension MailboxWorker {
 
   /// What a search knows of a saved body, in memory only (ADR 0006).
   enum BodyText {
-    /// Folded. The text of a `final` body changes only when that body is saved again.
-    case read(String, final: Bool)
-    /// The entry is gone, has no text, or only says that the message has no saved body.
+    /// Folded. The text of a `final` body changes only when that body is saved again. A message
+    /// without text can still open offline, such as one that is only a file.
+    case read(String, final: Bool, opens: Bool)
+    /// The entry is gone, or only says that the message has no saved body.
     case missing
     case unreadable
 
     /// Whether this stays when another body is saved.
     var isFinal: Bool {
       switch self {
-      case .read(_, let final): final
+      case .read(_, let final, _): final
       case .missing: false
       case .unreadable: true
       }
@@ -475,7 +476,7 @@ extension MailboxWorker {
   func hasBody(_ id: String, in saved: Set<String>) -> Bool? {
     guard saved.contains(id) else { return false }
     return switch savedText(id) {
-    case .read: true
+    case .read(_, _, let opens): opens
     case .missing: false
     case .unreadable, nil: nil
     }
@@ -494,7 +495,7 @@ extension MailboxWorker {
       let part = ids[start..<min(start + 50, ids.count)]
       guard try await textReads.run({ try await readBatch(part, since: forgotten) }) else { return }
       for id in part {
-        if case .read(let text, _) = savedText(id), query?.matches(text: text) == true {
+        if case .read(let text, _, _) = savedText(id), query?.matches(text: text) == true {
           matched = true
         }
       }
@@ -554,9 +555,13 @@ extension MailboxWorker {
   private func text(of body: CachedBody?) async throws -> BodyText {
     guard let body else { return .missing }
     do {
+      let text = try await body.searchable()
+      // The reader opens a saved Microsoft message only when that has something to show.
+      var opens = text != nil || graph == nil || body.verifiedFiles?.isEmpty == false
+      if !opens { opens = try await body.presentation().body.rich != nil }
       // Microsoft's drafts keep their ID when they are edited and sent.
-      guard let text = try await body.searchable() else { return .missing }
-      return .read(SavedQuery.fold(text), final: graph == nil || body.draft == false)
+      return .read(
+        SavedQuery.fold(text ?? ""), final: graph == nil || body.draft == false, opens: opens)
     } catch is CancellationError {
       throw CancellationError()
     } catch { return .unreadable }

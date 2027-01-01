@@ -609,7 +609,7 @@
     if saved == .unmarked { try await unmark(draft.message.id, in: store) }
     func finds(_ text: String) async throws -> Bool {
       try await worker.readTexts([draft.message.id])
-      guard case .read(let read, _) = worker.texts[draft.message.id] else { return false }
+      guard case .read(let read, _, _) = worker.texts[draft.message.id] else { return false }
       return read.contains(text)
     }
     #expect(try await finds("UNSENT TEXT"))
@@ -1350,7 +1350,7 @@
 
     let worker = try await recentWorker(store)
     try await worker.readTexts([id])
-    guard case .read("UNSENT TEXT\n", _) = worker.texts[id] else {
+    guard case .read("UNSENT TEXT\n", _, _) = worker.texts[id] else {
       Issue.record("The draft's text was not read"); return
     }
     var more = true
@@ -1359,7 +1359,7 @@
     }
     #expect(more && worker.texts[id] == nil)
     try await worker.readTexts([id])
-    guard case .read("SENT TEXT\n", _) = worker.texts[id] else {
+    guard case .read("SENT TEXT\n", _, _) = worker.texts[id] else {
       Issue.record("The sent text was not read"); return
     }
   }
@@ -1391,6 +1391,23 @@
     #expect(saved == [id])
     try await worker.readTexts([id])
     #expect(await worker.hasBody(id, in: saved) == false)
+  }
+
+  @Test(.hangLimit) func aSearchPromisesAMessageWithOnlyAFileOffline() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    for command in ["unsent", "sendFile", "returnSent"] { try await store.command(command) }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    _ = try await worker.presentation(row, in: inbox) { NoImages() }
+    let id = row.message.id
+    try await worker.readTexts([id])
+    #expect(await worker.hasBody(id, in: [id]) == true)
+    await store.offline()
+    let reader = try await worker.presentation(row, in: inbox, actions: false) { NoImages() }
+    #expect(reader.body.isEmpty && reader.attachments.count == 1)
   }
 
   @Test(.hangLimit) func searchesLearnThatReadingAheadDroppedTheDraftsText() async throws {

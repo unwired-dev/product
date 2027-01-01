@@ -34,6 +34,12 @@ struct CachedBody: Codable {
   static func ordinary(_ files: [ReceivedAttachment]?) -> [ReceivedAttachment]? {
     files?.filter { !$0.locator.hasPrefix("0.0.") }
   }
+  /// The files that Microsoft's IDs can open.
+  static func verified(_ files: [ReceivedAttachment]?) -> [ReceivedAttachment]? {
+    let files = ordinary(files)
+    return files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
+  }
+  var verifiedFiles: [ReceivedAttachment]? { Self.verified(attachments) ?? Self.verified(listed) }
   /// The files of an earlier copy, while the message has files that cannot be listed. No reader
   /// shows them. A later read that lists its files adds those that it missed.
   var unconfirmed: [ReceivedAttachment]?
@@ -502,13 +508,10 @@ extension MailboxWorker {
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
     // offering a download so a replacement at that path cannot be opened.
-    let verified = [cached?.attachments, cached?.listed].map { listed in
-      let files = CachedBody.ordinary(listed)
-      return files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
-    }
-    let identified = verified[0] != nil && verified[0]?.count == cached?.attachments?.count
+    let attached = CachedBody.verified(cached?.attachments)
+    let identified = attached != nil && attached?.count == cached?.attachments?.count
     // A meeting without files is known to have none, while its invitation is not read yet.
-    let files = verified[0] ?? verified[1]
+    let files = cached?.verifiedFiles
     // The React Native apps leave out the calendar of a large meeting, and can have saved the one of
     // an attached or inline file in its place. Only the provider tells them apart.
     let calendar = identified ? cached?.calendar : nil
