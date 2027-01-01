@@ -734,6 +734,7 @@ right after. The text of a body that the cache no longer holds goes with the nex
 once when the person clears the downloads (`downloadsCleared`). All mailboxes share the cache's
 limit, so an open search also checks its bodies after another mailbox of the account saved one, and
 its next list after any attempt to save one (`BodyWrites`), such as one that failed or read ahead.
+Bodies read ahead are announced together once the pass ends or is stopped (`announceSavesAhead`).
 That of a Microsoft draft is read again after a body was saved, and that of any body after it was
 saved again, for example with an alternative that Gmail had not sent before.
 Pass connectivity with the query.

@@ -1659,7 +1659,7 @@ private final class TypingPause: Sendable {
     defer { observing.cancel() }
     try await waitUntil {
       shown.last?.rows.map(\.id.message) == ["1"]
-        && shown.last?.coverage.allSatisfy { !$0.searchPending } == true
+        && shown.last?.coverage.allSatisfy { !$0.searchPending && $0.server == .complete } == true
     }
     await other.fillCache(fails)
     let told = Mutex([String]())
@@ -1676,6 +1676,50 @@ private final class TypingPause: Sendable {
     await saving.publishPreviews()
     try await waitUntil { shown.last?.rows.isEmpty == true }
     #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
+    await window.close()
+  }
+
+  // The app can stop right after the save, long before the next pass reads ahead.
+  @Test func aStoppedPassStillForgetsABodyThatItEvicted() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 1 && shown.last?.coverage.first?.searchPending == false
+        && shown.last?.coverage.first?.server == .complete
+    }
+    let vault = DeliveryFixture()
+    vault.accountID = account
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [worker], hold: { _ in false }, release: {},
+      route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    await gmail.afterCache {
+      await gmail.evictBody("1")
+      await runtime.suspend()
+    }
+    let reading = await gmail.holdBody("2")
+    defer { reading.open() }
+    runtime.observe()
+    await reading.entered()
+    // The fixed sleep only lets the window list what the pass published before the save.
+    try await Task.sleep(for: .milliseconds(100))
+    reading.open()
+    try await waitUntil { shown.last?.rows.isEmpty == true }
+    #expect(await gmail.prefetched == ["2"])
+    if case .read = worker.texts["1"] { Issue.record("The text of the evicted body stayed") }
     await window.close()
   }
 
@@ -1699,7 +1743,8 @@ private final class TypingPause: Sendable {
     }
     defer { observing.cancel() }
     try await waitUntil {
-      shown.last?.rows.count == 2 && shown.last?.coverage.allSatisfy { !$0.searchPending } == true
+      shown.last?.rows.count == 2
+        && shown.last?.coverage.allSatisfy { !$0.searchPending && $0.server == .complete } == true
     }
     if clearing {
       for mailbox in [first, second] { await mailbox.evictBody("1") }

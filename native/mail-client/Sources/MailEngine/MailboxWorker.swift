@@ -164,6 +164,8 @@ public actor MailboxWorker {
   var prefetching: (id: String, task: Task<BodyAhead, any Error>)?
   // The bodies read since the last commit that `endPrefetch` made.
   var prefetched = 0
+  // Whether a body was saved ahead, or failed to be, since open searches last heard of any.
+  var savesAhead = false
   var failedBodies = [String: Int]()
   // The previews taken from read messages, until a commit had the chance to save them.
   private var previews = [String: String]()
@@ -573,6 +575,7 @@ public actor MailboxWorker {
 
   /// A reader can also complete a saved body whose text was final until then.
   func bodiesChanged(replacing id: String? = nil) {
+    savesAhead = false
     awaitingBody = []
     bodySaves += 1
     savedTexts.withLock { saved in

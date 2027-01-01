@@ -108,6 +108,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var deviceChecks = 0
   private var full = false
   func fillCache(_ value: Bool) { full = value }
+  private var onCache: (@Sendable () async -> Void)?
+  func afterCache(_ action: @Sendable @escaping () async -> Void) { onCache = action }
   func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
     ("me@example.org", try stored())
   }
@@ -157,13 +159,16 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   @discardableResult func cache(
     _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
     revision: MailboxRevision
-  ) throws(MailboxFailure) -> Bool {
+  ) async throws(MailboxFailure) -> Bool {
     if preflight { deviceChecks += 1 }
     guard try revision == stored().revision else { throw .conflict }
     guard !full else { return false }
     admissions.append(protectedIDs)
     savedBodies[id] = document
     if !preflight { prefetched.append(id) }
+    let action = onCache
+    onCache = nil
+    await action?()
     return true
   }
 

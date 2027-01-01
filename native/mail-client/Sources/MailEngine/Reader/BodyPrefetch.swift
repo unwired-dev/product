@@ -65,11 +65,7 @@ extension MailboxWorker {
     } catch {
       let failure = error as? MailboxFailure
       if case .gmailLimit = failure { waits.limited(scope, .bodies) }
-      if Task.isCancelled {
-        // The next pass can come much later.
-        if prefetched > 0 { bodiesChanged() }
-        throw CancellationError()
-      }
+      try Task.checkCancellation()
       if error is GraphReader.Throttled {
         await stop(.unavailable)
         await endPrefetch()
@@ -149,8 +145,6 @@ extension MailboxWorker {
         kept = try await admission.save(
           body, whole: !ahead.blank, ahead: true, files: ahead.graph?.0.hasAttachments, in: store)
       } catch MailboxFailure.unavailable {
-        // The copy can be gone, or others evicted, and an open search still list them.
-        bodiesChanged()
         ahead.saved = false
         return ahead
       }
@@ -186,12 +180,23 @@ extension MailboxWorker {
     return BodyAdmission(
       revision: .init(scope: scope, number: revision),
       inbox: state.projected.filter { !removed.contains($0.id) && !left($0) }, selected: instant,
-      now: instant, changed: { [weak self] in await self?.forgetText(of: $0) })
+      now: instant, changed: { [weak self] in await self?.savedAhead($0) })
+  }
+
+  private func savedAhead(_ id: String) {
+    forgetText(of: id)
+    savesAhead = true
+  }
+
+  /// A save, also one that failed, can have evicted a body that an open search lists. Whoever
+  /// stops before `prefetchStep` is false calls this, as the next pass can come much later.
+  func announceSavesAhead() {
+    if savesAhead { bodiesChanged() }
   }
 
   private func endPrefetch() async {
     bodiesDue = nil
-    guard prefetched > 0 else { return }
+    guard prefetched > 0 else { return announceSavesAhead() }
     prefetched = 0
     // A failed save is made up for by the next commit, or from the saved bodies after a relaunch.
     try? await update { _ in }
