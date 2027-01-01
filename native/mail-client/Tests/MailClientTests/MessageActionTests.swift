@@ -1054,6 +1054,16 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
   }
   await other.perform(.check, on: entry)
   #expect(other.failed && spoken.count == 3 && spoken.last == "other: " + unknown)
+
+  // Sent has the message, and its saved receipt cannot be read back.
+  vault.profileFailure = nil
+  await vault.server.beforeRequest { _ in }
+  await vault.server.copies(1)
+  await other.reload()
+  vault.beforeCommit = { vault.beforeRead = { throw DraftFailure.unavailable } }
+  await other.perform(.check, on: entry)
+  #expect(vault.beforeRead == nil && other.entries.isEmpty)
+  #expect(spoken.last == "other: Project review is in Sent.")
 }
 
 @Test(.hangLimit) @MainActor

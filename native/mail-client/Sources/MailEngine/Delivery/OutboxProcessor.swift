@@ -44,6 +44,8 @@ import Observation
   package var checking: Set<Draft.ID> { live.checking }
   /// The requests that the person took back or found in Sent. The window where they did so says it.
   package var handled: Set<Draft.ID> { live.handled }
+  /// The messages under check whose receipt was saved, also when it cannot be read back.
+  private var receipted = Set<Draft.ID>()
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -314,10 +316,14 @@ import Observation
     guard active, entry.state == .unknown else { return .deferred }
     live.checking.insert(entry.id)
     live.handled.insert(entry.id)
-    defer { live.checking.remove(entry.id) }
+    defer {
+      live.checking.remove(entry.id)
+      receipted.remove(entry.id)
+    }
     retryAt[entry.id] = nil
     needsPass = true
     await processDue()
+    if receipted.contains(entry.id) { return .confirmed }
     if (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true {
       return .confirmed
     }
@@ -835,6 +841,7 @@ import Observation
     if case .sent = answer, !entry.editable {
       try await completeRequest(entry, at: at)
       answers[entry.id] = nil
+      if checking.contains(entry.id) { receipted.insert(entry.id) }
       return
     }
     let (_, recorded) = try await repository.update { document -> OutboxEntry? in
