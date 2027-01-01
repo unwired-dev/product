@@ -390,19 +390,12 @@ public typealias CalendarSignIn =
   var zoneTitle: String {
     // At noon, after any clock change of the day.
     let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date(day)) ?? date(day)
-    func name(_ symbol: Date.FormatStyle.Symbol.TimeZone, _ locale: Locale) -> String {
-      noon.formatted(
-        Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).timeZone(symbol))
-    }
-    // American English has no short names for Europe's zones, such as CET, and British has.
-    let names = [catalog.locale, Locale(identifier: "en_GB")].map {
-      name(.specificName(.short), $0)
-    }
+    let style = Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone)
     return catalog.text(
       "calendar.timeZone",
       values: [
-        "place": name(.exemplarLocation, catalog.locale),
-        "zone": names.first { !$0.hasPrefix("GMT") } ?? names[0],
+        "place": noon.formatted(style.timeZone(.exemplarLocation)),
+        "zone": catalog.zoneName(zone, at: noon),
       ])
   }
 
@@ -798,12 +791,17 @@ public typealias CalendarSignIn =
     return title.isEmpty ? catalog.text("calendar.untitled") : title
   }
 
+  /// A week gives both passes of a repeated hour one place, so their times name the zone.
+  private func clock(_ date: Date) -> String {
+    layout == .week ? catalog.distinctClock(date, zone: zone) : catalog.clock(date, zone: zone)
+  }
+
   /// The event's time as one of its days shows it.
   func time(_ event: CalendarEvent, on day: CalendarDate) -> String {
     guard case .timed(let start, let end) = event.time, let interval = day.interval(in: zone) else {
       return catalog.text("calendar.allDayEvent")
     }
-    let from = catalog.clock(start, zone: zone), to = catalog.clock(end, zone: zone)
+    let from = clock(start), to = clock(end)
     switch (start < interval.start, end > interval.end) {
     case (true, true): return catalog.text("calendar.allDayEvent")
     case (true, false): return catalog.text("calendar.ends", values: ["time": to])
@@ -833,7 +831,7 @@ public typealias CalendarSignIn =
         ])
     case .timed(let start, let end):
       let first = CalendarDate(start, in: zone), last = CalendarDate(end, in: zone)
-      let from = catalog.clock(start, zone: zone), to = catalog.clock(end, zone: zone)
+      let from = clock(start), to = clock(end)
       func at(_ day: CalendarDate, _ time: String) -> String {
         catalog.text("calendar.when", values: ["date": long(day), "time": time])
       }
@@ -849,7 +847,7 @@ public typealias CalendarSignIn =
     guard case .timed(let start, _) = event.time, CalendarDate(start, in: zone) == day else {
       return time(event, on: day)
     }
-    return catalog.clock(start, zone: zone)
+    return clock(start)
   }
 
   /// With its date in a week, which shows others beside it.
@@ -885,6 +883,25 @@ extension InterfaceCatalog {
   /// Where a calendar comes from: its provider and account.
   public func source(_ address: String) -> String {
     text("calendar.source", values: ["address": address])
+  }
+
+  /// A zone's short name at a time, such as CET.
+  func zoneName(_ zone: TimeZone, at date: Date) -> String {
+    // American English has no short names for Europe's zones, such as CET, and British has.
+    let names = [locale, Locale(identifier: "en_GB")].map {
+      date.formatted(Date.FormatStyle(locale: $0, timeZone: zone).timeZone(.specificName(.short)))
+    }
+    return names.first { !$0.hasPrefix("GMT") } ?? names[0]
+  }
+
+  /// A time, with its zone's name in an hour that clocks repeat: 2:15 CEST, and then 2:15 CET.
+  func distinctClock(_ date: Date, zone: TimeZone) -> String {
+    let time = clock(date, zone: zone)
+    guard let (change, repeated) = zone.clockChange(after: date - 7_200),
+      date >= change - repeated, date < change + repeated
+    else { return time }
+    return text(
+      "calendar.timeInZone", values: ["time": time, "zone": zoneName(zone, at: date)])
   }
 }
 
@@ -942,13 +959,11 @@ nonisolated struct DayBlock: Identifiable, Equatable {
       var to = offset(end)
       // An event that runs while clocks go back takes up all of the hour that they repeat.
       if let clock,
-        let change = clock.timeZone.nextDaylightSavingTimeTransition(
-          after: max(start, day.start)), change <= min(end, day.end)
+        let (change, repeated) = clock.timeZone.clockChange(after: max(start, day.start)),
+        change <= min(end, day.end)
       {
-        let zone = clock.timeZone
-        let repeated = zone.secondsFromGMT(for: change - 1) - zone.secondsFromGMT(for: change)
         if change < end { from = min(from, offset(change)) }
-        to = max(to, offset(change) + TimeInterval(repeated))
+        to = max(to, offset(change) + repeated)
       }
       from = max(0, from)
       to = min(length, max(to, from + shortest))
@@ -971,6 +986,15 @@ nonisolated struct DayBlock: Identifiable, Equatable {
     }
     close()
     return blocks
+  }
+}
+
+extension TimeZone {
+  /// The next time that clocks change, and how much they repeat. They skip a negative time.
+  nonisolated func clockChange(after date: Date) -> (Date, repeated: TimeInterval)? {
+    nextDaylightSavingTimeTransition(after: date).map {
+      ($0, TimeInterval(secondsFromGMT(for: $0 - 1) - secondsFromGMT(for: $0)))
+    }
   }
 }
 

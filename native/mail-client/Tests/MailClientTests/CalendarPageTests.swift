@@ -779,6 +779,15 @@ extension CalendarConnection {
     #expect(blocks.map(\.start) == [7_200, 7_500, 10_800])
     #expect(blocks.map(\.end) == [10_800, 9_000, 14_400])
     #expect(blocks.map(\.columns) == [2, 2, 1])
+    // Their times tell the passes apart.
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let catalog = InterfaceCatalog(directory: directory, preferred: { ["en"] })
+    let times = [1.75, 2, 2.75, 3, 3.25, 4].map {
+      catalog.distinctClock(day.start + $0 * 3_600, zone: calendar.timeZone)
+    }
+    #expect(times.map { $0.hasSuffix(" CEST") } == [false, true, true, false, false, false])
+    #expect(times.map { $0.hasSuffix(" CET") } == [false, false, false, true, true, false])
     // One that ends as the clocks go back takes up the first pass, which a call at 2:30 is in.
     let first = DayBlock.blocks(
       [event("Deploy", 1.5, 3), event("Call", 2.5, 2.75)], in: day, clock: calendar)

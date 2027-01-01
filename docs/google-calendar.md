@@ -102,7 +102,8 @@ as the window's Profile.
 - **Clock changes:** every event is where clocks show its time, because the seven days
   share one column of hours. No event begins in a skipped hour, though one can run through
   it. The two passes of a repeated hour share one place, all of which an event from one pass
-  into the other takes up. The one-day view counts the hours that really pass instead.
+  into the other takes up. Times in that hour name their zone, such as 2:15 CEST. The one-day
+  view counts the hours that really pass instead.
 - **Incomplete weeks:** the days that an account has not read are shaded and name that
   account, below any event that would cover the name, or over events that leave it no place.
   An account that is loading is named before one that failed, which has a notice. The events of

@@ -284,8 +284,7 @@ struct CalendarMessage: View {
 /// The accounts whose events may be out of date, each with what can bring them back.
 struct CalendarNotices: View {
   let page: CalendarPage
-  /// The days on screen.
-  let days: [CalendarDate]
+  let notices: [CalendarPage.Notice]
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
 
@@ -298,7 +297,7 @@ struct CalendarNotices: View {
       let detail = Font.subheadline
       let (gap, inset): (CGFloat, CGFloat) = (2, 6)
     #endif
-    ForEach(page.notices(on: days)) { notice in
+    ForEach(notices) { notice in
       let layout =
         type.isAccessibilitySize
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.s))
@@ -910,24 +909,25 @@ struct CalendarPane<Content: View>: View {
   let page: CalendarPage
   @ViewBuilder let content: Content
   @State private var height: CGFloat = 0
-  @State private var notices: CGFloat = 0
+  @State private var noticesHeight: CGFloat = 0
 
   var body: some View {
+    let notices = page.notices
     VStack(spacing: 0) {
       ScrollView {
-        VStack(spacing: MailSpacing.s) { CalendarNotices(page: page, days: page.shownDays) }
+        VStack(spacing: MailSpacing.s) { CalendarNotices(page: page, notices: notices) }
           .padding(.horizontal, MailSpacing.l)
           #if os(macOS)
-            .padding(.top, page.notices.isEmpty ? 0 : 6)
-            .padding(.bottom, page.notices.isEmpty ? 0 : MailSpacing.xs)
+            .padding(.top, notices.isEmpty ? 0 : 6)
+            .padding(.bottom, notices.isEmpty ? 0 : MailSpacing.xs)
           #endif
           .onGeometryChange(for: CGFloat.self) {
             $0.size.height
           } action: {
-            notices = $0
+            noticesHeight = $0
           }
       }
-      .scrollBounceBehavior(.basedOnSize).frame(height: min(notices, height * 0.4))
+      .scrollBounceBehavior(.basedOnSize).frame(height: min(noticesHeight, height * 0.4))
       content
     }
     .frame(maxHeight: .infinity, alignment: .top)
@@ -936,6 +936,6 @@ struct CalendarPane<Content: View>: View {
     } action: {
       height = $0
     }
-    .animation(.default, value: page.notices).animation(.default, value: notices)
+    .animation(.default, value: notices).animation(.default, value: noticesHeight)
   }
 }
