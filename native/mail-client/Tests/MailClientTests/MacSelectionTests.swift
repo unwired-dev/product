@@ -532,6 +532,36 @@
       #expect(inbox.selectedIDs == [ids[2]])
     }
 
+    @Test func aChangeOfPinsReadsAPinsListThatFailed() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}]))
+      let collections = MailCollections(
+        Pins(worker.scope.account), profile: "personal", workers: [worker])
+      inbox.collections = collections
+      let listing = Task { await inbox.observe() }
+      try await waitUntil { inbox.model.snapshot?.rows.count == 2 }
+      let pins = try #require(inbox.model.snapshot?.rows.map(\.pin))
+      listing.cancel()
+      await inbox.refreshCollections()
+      inbox.go(.pins)
+      await gmail.lock(true)
+      let failed = inbox.model
+      await inbox.observe()
+      #expect(failed.snapshot == nil)
+      await gmail.lock(false)
+      // Another window pins them.
+      try await collections.pin(Set(pins), pinned: true)
+      await inbox.refreshCollections()
+      // The window observes each new model.
+      #expect(inbox.model !== failed)
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { inbox.model.snapshot?.rows.count == 2 }
+    }
+
     // Gmail's Trash cannot give these back to the Archive, so the toast has no Undo.
     @Test func deletingFromTheArchiveSaysSo() async throws {
       let window = try await Window(mailboxes: 1)
@@ -947,6 +977,41 @@
         }
       #expect(window.questions.map(\.title) == [title].compactMap(\.self))
       #expect(window.vault.submissions.count == sent)
+    }
+
+    // One failed message is sent again without a question, but two were picked when it was asked.
+    @Test func aCommandActsOnWhatWasPickedWhenItWasChosen() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing
+      window.confirms = false
+      window.pickAll(.sendAgain)
+      outgoing.toggle(outgoing.entries[0].id, extending: false)
+      try await waitUntil { !window.questions.isEmpty && outgoing.working.isEmpty }
+      #expect(window.questions.map(\.title) == ["Try sending 2 messages again?"])
+      #expect(outgoing.entries.map(\.state) == [.failed, .failed])
+    }
+
+    @Test func thePaneStillSaysWhyOneIsLeftOnceAnotherHasGone() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, entries = outgoing.entries
+      window.vault.interrupt = { _ in true }
+      window.failReadsAfterAction()
+      window.pickAll(.deleteSelected)
+      try await waitUntil { outgoing.failed && outgoing.partial != nil }
+      // Another window deletes one before the list can be read.
+      window.vault.interrupt = nil
+      window.vault.beforeRead = nil
+      try await window.vault.reopen().delete(entries[0], profile: "personal")
+      await outgoing.reload()
+      #expect(outgoing.selecting?.chosen == [entries[1].id])
+      #expect(
+        outgoing.selectedDetail == "Couldn’t delete this message. It’s still in the Outbox.")
     }
 
     @Test func theOutboxOffersOnlyWhatEveryPickedMessageTakes() async throws {

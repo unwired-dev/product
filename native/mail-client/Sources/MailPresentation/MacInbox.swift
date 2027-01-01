@@ -362,8 +362,13 @@
       let first = pins == nil
       pins = updated
       guard usesPins else { return }
-      // A restored selection waits for the first Pins. Later ones keep what is open or picked.
-      if first { reload(keepingPending: true) } else { await model.pinsChanged() }
+      // A new model also reads a list that failed. Only one that works can be selecting, and
+      // keeps what is picked. A restored selection waits for the first Pins.
+      if model.selecting == nil {
+        reload(keepingPending: first)
+      } else {
+        await model.pinsChanged()
+      }
     }
 
     /// Pins and a Saved Search over Pins list the window's pinned Threads.

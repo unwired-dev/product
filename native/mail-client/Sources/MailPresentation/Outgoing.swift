@@ -468,7 +468,8 @@ import SwiftUI
     /// What the pane says about the picked messages, under their names.
     var selectedDetail: String? {
       guard let ids = selecting?.chosen, !ids.isEmpty else { return nil }
-      if let partial, partial.left == ids {
+      // Some of them can have left the list since.
+      if let partial, ids.isSubset(of: partial.left) {
         let key =
           switch (partial.folder, partial.action) {
           case (.drafts, _): "drafts.selected.left"
@@ -810,7 +811,8 @@ import SwiftUI
 
     func run(_ command: MacInbox.Command) {
       if let action = action(of: command) {
-        Task { await performSelected(action) }
+        // It acts on what is picked now, not on what a read of the list leaves before it starts.
+        Task.immediate { await performSelected(action) }
       } else {
         runSelecting(command)
       }
