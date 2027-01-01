@@ -273,8 +273,11 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   checks the chosen button; another choice changes it. The Outbox keeps that time
   while it files the copy in Sent. A response of unknown delivery that is found in
   Sent later has no known acceptance time, so the card reads _{server} accepted
-  your response._ without one. Once a newer revision is answered, a waiting, queued
-  or refused response to an earlier one leaves the Outbox. **Not sent** says the mail
+  your response._ without one. Its saved record keeps the time it was found, marked
+  `found`, because the Expo and React Native apps need a time in each sent record.
+  Once a newer revision is answered, a waiting, queued or refused response to an
+  earlier one leaves the Outbox. A response to another organizer's meeting with the
+  same UID stays there and never shows on this card. **Not sent** says the mail
   server refused the response and leaves every choice; a response to an organizer
   address the [Outbox](outbox.md) could not send to is refused the same way before
   anything is sent. **Delivery unknown** offers
@@ -287,7 +290,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   Fastmail only when it runs both, and **IMAP** otherwise, whatever the address.
   **Mailbox Settings…** below them opens
   Settings at the mailboxes, scrolled to that mailbox's password entry, which
-  opens in place beneath its row among the other mailboxes.
+  opens in place beneath its row among the other mailboxes. Once the person has
+  signed in again, the card reads **Not sent** · _Nothing was sent. Choose a
+  response to try again._
   This is the accepted reading of the owner's
   [decision](https://github.com/unwired-dev/product/issues/2463): no separate
   mailbox page exists.

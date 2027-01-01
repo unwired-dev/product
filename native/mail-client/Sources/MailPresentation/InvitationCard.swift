@@ -608,7 +608,7 @@ extension InboxConnection {
       return .init(
         "info.circle", .quiet, text("older"), text("olderDetail"))
     case .sent(let answer):
-      let time = answer.at.map { catalog.clock(Date(timeIntervalSince1970: $0 / 1000)) }
+      let time = answer.acceptedAt.map { catalog.clock(Date(timeIntervalSince1970: $0 / 1000)) }
       let detail =
         switch (imap, time) {
         case (true, nil): text("sentDetailUntimed_imap", server)
@@ -644,6 +644,8 @@ extension InboxConnection {
         return .init(warning, .warning, text("unknown"), text("unknownDetail_imap", server))
       case .failed:
         return switch entry.problem {
+        case .authorization where outbox?.signedIn(since: entry) == true:
+          .init(warning, .destructive, text("refused"), text("notSentDetail"))
         case .authorization: authentication
         case .mailbox: removed
         case .sentFolder: sentFolder
@@ -939,7 +941,9 @@ struct InvitationCard: View {
     let entry = host.outbox?.shown(saved) ?? saved
     switch entry.state {
     case .failed where entry.problem == .mailbox: EmptyView()
-    case .failed where entry.problem == .authorization && host.showsSignIn(to: mailbox):
+    case .failed
+    where entry.problem == .authorization && host.outbox?.signedIn(since: entry) != true
+      && host.showsSignIn(to: mailbox):
       signInChoices
     case .failed: choices(nil)
     case .unknown: row { viewInOutbox }

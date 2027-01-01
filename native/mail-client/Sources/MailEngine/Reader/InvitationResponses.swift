@@ -16,8 +16,12 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   public let message: String?
   public internal(set) var summary: String?
   var kind, boundary: String?
-  /// When the provider confirmed or accepted it. A response found in Sent later names no time.
+  /// When the provider confirmed or accepted it or, if `found`, when it was found in Sent. The Expo
+  /// and React Native apps need a time in each sent record.
   public internal(set) var at: Double?
+  var found: Bool?
+  /// Nil where only Sent shows that the response left.
+  public var acceptedAt: Double? { found == true ? nil : at }
   var sent: Bool { kind == "sent" }
 
   func matches(_ invitation: Invitation, in message: String) -> Bool {
@@ -34,12 +38,13 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
       || (recurrenceWallClock ?? recurrence) == (other.recurrenceWallClock ?? other.recurrence)
   }
 
-  func confirmed(_ time: Double?) -> Self {
+  func confirmed(_ time: Double, found: Bool = false) -> Self {
     var copy = self
     copy.summary = nil
     copy.kind = "sent"
     copy.boundary = nil
     copy.at = time
+    copy.found = found ? true : nil
     return copy
   }
 }
@@ -76,7 +81,7 @@ extension MailboxStore {
     guard
       records.allSatisfy({ record in
         record.summary == nil
-          && (record.sent && record.boundary == nil
+          && (record.sent && record.at != nil && record.boundary == nil
             || record.kind == "unknown" && record.at == nil && record.boundary != nil)
       })
     else { throw MailboxFailure.unavailable }
@@ -178,6 +183,7 @@ extension OutboxProcessor {
       let entries = try await list(profile: context.profile).filter {
         $0.draft.connection == sender.connection && $0.epoch == sender.epoch
           && $0.invitation?.matches(event, in: message) == true
+          && $0.answers(organizer: event.organizer)
       }
       if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: {
         $0.sequence < $1.sequence

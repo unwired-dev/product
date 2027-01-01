@@ -92,6 +92,7 @@ import Synchronization
     all = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.workers = all.filter { !$0.quarantined }
     self.refusals = refusals
+    outbox.refusals = refusals
     self.hold = hold
     self.release = release
     self.retryDelay = retryDelay

@@ -639,6 +639,19 @@ extension Gmail: GmailSource {
     #expect(notice?.detail.contains(detail) == true, "\(state)")
     #expect(response.underWay == underWay, "\(state)")
   }
+
+  // A new password answers the refusal, and the response waits for another choice.
+  let outbox = vault.reopen(), refusals = RefusedMail()
+  outbox.refusals = refusals
+  let failed = entry.moving(to: .failed, .authorization)
+  refusals.update([failed])
+  for (signedIn, detail) in [(false, "until you sign in"), (true, "Nothing was sent. Choose a")] {
+    if signedIn { refusals.answer(entry.draft.connection) }
+    let notice = InvitationResponse(status: .pending(failed), provider: .imap).notice(
+      event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+      provider: "IMAP", outbox: outbox, catalog: catalog)
+    #expect(notice?.detail.contains(detail) == true)
+  }
 }
 
 @MainActor private func openFirst(
@@ -2465,7 +2478,10 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
 
 extension IMAPFixture: CachedBodyStore {
   func body(id: String, readOnly: Bool) throws -> String? {
-    let event = invitation.replacing("SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
+    var event = invitation.replacing("SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
+    if let invitationOrganizer {
+      event.replace("mailto:pat@example.org", with: "mailto:" + invitationOrganizer)
+    }
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
   }
@@ -2495,6 +2511,37 @@ func newerIMAPReplySupersedesAnOlderUnsentRevision(refused: Bool) async throws {
   _ = try await vault.run()
   #expect(try await vault.run() == nil)
   #expect(vault.submissions.count == 2 && vault.appended.count == 1)
+}
+
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anotherOrganizersMeetingLeavesAResponseInTheOutbox(newerAfterRefusal: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: reader)
+  if newerAfterRefusal {
+    vault.answer = .response(.init(status: 400, body: ""))
+    vault.time += 10_000
+    #expect(try await vault.run()?.state == .failed)
+    await vault.server.reviseInvitation()
+  }
+  let first = try #require(try await outbox.list(profile: "personal").first)
+  // The same UID from another organizer.
+  await vault.server.reviseInvitation(organizer: "sam@example.org")
+  let other = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(try await outbox.invitationStatus(other) == .unanswered)
+  guard case .pending(let second) = try await outbox.respond(.declined, to: other) else {
+    Issue.record("No response to the other organizer"); return
+  }
+  #expect(second.draft.to.first?.address == "sam@example.org")
+  #expect(try await outbox.list(profile: "personal") == [first, second])
+  await worker.close(inbox)
 }
 
 /// How the mail server's acceptance reaches the saved answer.
@@ -2534,7 +2581,9 @@ func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async 
   }
   #expect(vault.submissions.count == 1)
   let answer = try #require(try await vault.server.invitationHistory().1.first)
-  #expect(answer.sent && answer.at == (path == .foundInSent ? nil : accepted))
+  // The Expo and React Native apps refuse a mailbox with a sent record that has no time.
+  #expect(answer.sent && answer.at == (path == .foundInSent ? vault.time - 3_600_000 : accepted))
+  #expect(answer.acceptedAt == (path == .foundInSent ? nil : accepted))
   let status = try await later.invitationStatus(reader)
   #expect(status == .sent(answer))
   let event = try #require(reader.invitation)

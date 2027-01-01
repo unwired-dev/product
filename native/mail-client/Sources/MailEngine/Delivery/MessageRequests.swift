@@ -64,10 +64,21 @@ extension OutboxEntry {
       && (unsubscribe.sentAt == nil || [.sending, .unknown, .filing].contains(state))
   }
 
+  func answers(organizer: String) -> Bool {
+    draft.to.first?.address.lowercased() == organizer.lowercased()
+  }
+
+  /// Whether both answer one meeting. Another organizer can use the same UID.
+  func sameMeeting(as other: Self) -> Bool {
+    guard let invitation, let prior = other.invitation, let organizer = other.draft.to.first
+    else { return false }
+    return invitation.sameMeeting(as: prior) && answers(organizer: organizer.address)
+  }
+
   func sameRequest(as other: Self) -> Bool {
     guard draft.connection == other.draft.connection, epoch == other.epoch else { return false }
     if let invitation, let prior = other.invitation {
-      return invitation.sameMeeting(as: prior) && invitation.sequence == prior.sequence
+      return invitation.sequence == prior.sequence && sameMeeting(as: other)
     }
     guard let request = unsubscribe, let prior = other.unsubscribe,
       request.account == prior.account, request.profile == prior.profile
@@ -266,8 +277,7 @@ extension OutboxProcessor {
         if let event = entry.invitation {
           for other in entries
           where other.draft.connection == mailbox.connection && other.epoch == mailbox.epoch {
-            guard let prior = other.invitation, prior.sameMeeting(as: event)
-            else { continue }
+            guard let prior = other.invitation, entry.sameMeeting(as: other) else { continue }
             if prior.sequence > event.sequence, other.state != .failed { throw DraftFailure.stale }
             if prior.sequence < event.sequence {
               if other.state == .sending { throw DraftFailure.busy }
@@ -417,7 +427,8 @@ extension OutboxProcessor {
       if previous?.choice != answer.choice || previous?.sent != true {
         let save = { @Sendable in
           _ = try await store.saveResponse(
-            answer.confirmed(answer.at), replacing: previous, revision: answer)
+            answer.confirmed(answer.at ?? at, found: answer.at == nil), replacing: previous,
+            revision: answer)
         }
         if let worker = activeMailbox(store.scope) {
           try await worker.publishing(save)

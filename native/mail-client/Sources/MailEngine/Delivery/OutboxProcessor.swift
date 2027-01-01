@@ -40,6 +40,10 @@ import Observation
     @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
   }
   private(set) var live = LiveRequests()
+  /// The account's refused messages, which outlive this Outbox.
+  var refusals: RefusedMail?
+  /// Whether a sign-in since then answered this message's refusal. It still waits for a retry.
+  package func signedIn(since entry: OutboxEntry) -> Bool { refusals?.answered(entry) == true }
   /// The requests that storage refused to take back, while they still wait. Every window shows them.
   package var undoRefused: Set<Draft.ID> {
     get { live.undoRefused }
