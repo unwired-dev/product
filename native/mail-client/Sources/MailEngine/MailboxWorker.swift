@@ -897,7 +897,7 @@ public actor MailboxWorker {
 
   /// The messages whose saved bodies go with the commit of `next`.
   private func left(
-    _ next: IMAPState, since earlier: IMAPState, expunged: Set<String> = [],
+    _ next: inout IMAPState, since earlier: IMAPState, expunged: Set<String> = [],
     files: [String: String]
   ) async -> Set<String> {
     guard let store = mailbox as? any IMAPBodyCache & GmailHistoryStore else { return [] }
@@ -2000,7 +2000,7 @@ public actor MailboxWorker {
             identificationWait = 1 << identificationFailures
             return true
           }
-          let left = await left(current, since: earlier, files: step.files)
+          let left = await left(&current, since: earlier, files: step.files)
           try Task.checkCancellation()
           if wanted == nil { paused = false }
           try await commit(current.snapshot(), over: base, files: step.files, left: left)
@@ -2956,7 +2956,7 @@ extension MailboxWorker {
           let hidden = next.mailboxes.lastIndex { !kept.contains($0.name) }
           next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)
         }
-        let left = await left(next, since: current, expunged: expunged, files: files ?? [:])
+        let left = await left(&next, since: current, expunged: expunged, files: files ?? [:])
         try await commit(next.snapshot(), over: base, files: files, left: left)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.
         func readable(_ state: IMAPState) -> Set<Data> {

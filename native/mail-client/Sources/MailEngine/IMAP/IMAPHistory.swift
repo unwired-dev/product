@@ -106,24 +106,31 @@ extension IMAPState {
 
   /// The messages of `earlier` that neither a folder's list nor its history names any more.
   /// `files` are the parts of the history that this state saves. Nothing looks for the messages in
-  /// `expunged`, which the server no longer has.
-  func left(
+  /// `expunged`, which the server no longer has. A part that cannot be read now is kept for the next
+  /// commit.
+  mutating func left(
     since earlier: Self, expunged: Set<String>, files: [String: String],
     store: any GmailHistoryStore
   ) async -> Set<String> {
     var ids = Set(earlier.mailboxes.flatMap { $0.cache.messages.map(\.id) })
-    let kept = names
+    let kept = Set((history ?? []).flatMap { $0.segments.map(\.name) })
+    unopened = nil
     let passes = Dictionary((history ?? []).map { ($0.place, $0) }, uniquingKeysWith: { $1 })
-    for old in earlier.history ?? [] {
+    for var old in (earlier.history ?? []) + (earlier.unopened ?? []) {
       let pass = passes[old.place]
       if let pass { ids.formUnion(pass.departedIDs.subtracting(old.departedIDs)) }
       // The React Native app names the bodies of messages that only the history lists.
       ids.formUnion(Set(old.bodies ?? []).subtracting(pass?.bodies ?? []))
-      // A damaged part names nothing: its bodies stay until their connection goes, or others need
-      // the room.
+      var unread = [History.Segment]()
       for index in old.segments.indices where !kept.contains(old.segments[index].name) {
-        let rows = (try? await old.read(index, from: store)) ?? []
-        ids.formUnion(rows.filter { $0.left != true }.map(\.id))
+        do {
+          let rows = try await old.read(index, from: store)
+          ids.formUnion(rows.filter { $0.left != true }.map(\.id))
+        } catch { unread.append(old.segments[index]) }
+      }
+      if !unread.isEmpty {
+        (old.segments, old.checking, old.bodies) = (unread, nil, nil)
+        unopened = (unopened ?? []) + [old]
       }
     }
     ids.subtract(expunged)
@@ -164,7 +171,9 @@ extension IMAPState {
     return (named, unknown)
   }
 
-  var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
+  var names: Set<String> {
+    Set(((history ?? []) + (unopened ?? [])).flatMap { $0.segments.map(\.name) })
+  }
 
   enum Revision: Codable, Equatable {
     case departed, draft, action(Action), flags(unread: Bool, flagged: Bool?, draft: Bool?)

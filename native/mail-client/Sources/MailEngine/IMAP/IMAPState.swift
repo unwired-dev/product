@@ -195,13 +195,16 @@ struct IMAPState: Codable, Sendable {
   // Those of a folder leave once its window or its whole history has been read again.
   var arrivals: [Arrival]?
   var history: [History]?
+  // The parts of earlier histories that could not be read when the folders' histories left them.
+  // They stay until they tell which bodies go.
+  var unopened: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
   // The messages of the windows that `decode` left out. Their bodies go with the next commit.
   var retired = Set<String>()
   private enum CodingKeys: String, CodingKey {
     case version, folders, listsAll, mailboxes, capabilities, pending, partialCopies, relocations
-    case arrivals, history, transfers
+    case arrivals, history, unopened, transfers
   }
 
   static func decode(_ text: String?) throws -> Self {
@@ -219,7 +222,8 @@ struct IMAPState: Codable, Sendable {
             $0.valid && $0.folder.utf8.elementsEqual(box.name.utf8)
               && $0.uidValidity == box.cache.uidValidity
           }
-      }), state.pending?.allSatisfy(\.valid) != false, state.history?.allSatisfy(\.valid) != false
+      }), state.pending?.allSatisfy(\.valid) != false, state.history?.allSatisfy(\.valid) != false,
+      state.unopened?.allSatisfy(\.valid) != false
     else { throw MailboxFailure.unavailable }
     let transfers = state.transfers ?? []
     guard Set(transfers.map(\.id)).count == transfers.count,
@@ -246,8 +250,10 @@ struct IMAPState: Codable, Sendable {
     {
       for (key, value) in old
       where values[key] == nil
-        && !["pending", "partialCopies", "history", "relocations", "arrivals", "transfers"]
-          .contains(key)
+        && ![
+          "pending", "partialCopies", "history", "unopened", "relocations", "arrivals",
+          "transfers",
+        ].contains(key)
       {
         values[key] = value
       }

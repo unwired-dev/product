@@ -3476,23 +3476,30 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
           folder: "INBOX", uidValidity: 7, top: top, above: 1, below: 1, total: 4, segments: parts)
       ])
   }
+  func left(
+    _ next: IMAPState, since earlier: IMAPState, expunged: Set<String>, files: [String: String],
+    store: ICloudSource
+  ) async -> Set<String> {
+    var next = next
+    return await next.left(since: earlier, expunged: expunged, files: files, store: store)
+  }
   let earlier = state([9, 7], parts)
   _ = try await store.commit(
     document: earlier.encoded(over: nil), expectedRevision: store.read().revision, segments: files,
     keep: earlier.names)
   // The window drops 9, which history names, and 7, which moved into a place that it had read.
   #expect(
-    await state([], parts).left(since: earlier, expunged: [], files: [:], store: store)
+    await left(state([], parts), since: earlier, expunged: [], files: [:], store: store)
       == ["7.7.INBOX"])
   // A history that starts again names only what it has read, and the window the rest.
   var next = [String: String]()
   let fresh = try IMAPState.History.segment([letter(9)], files: &next)
   #expect(
-    await state([8], [fresh]).left(since: earlier, expunged: [], files: next, store: store)
+    await left(state([8], [fresh]), since: earlier, expunged: [], files: next, store: store)
       == ["7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
   // A part that cannot be read can name any of them.
   let unread = state([], [fresh])
-  #expect(await unread.left(since: earlier, expunged: [], files: [:], store: store).isEmpty)
+  #expect(await left(unread, since: earlier, expunged: [], files: [:], store: store).isEmpty)
   // But it is no proof that it does.
   #expect(await unread.listed(["7.9.INBOX"], store: store).named.isEmpty)
   // Nor can it name mail of a folder whose name only ends like its own.
@@ -3500,13 +3507,13 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   // No part is read for a message that is newer than the history.
   let reads = await store.segmentReads
   #expect(
-    await state([], parts).left(since: state([12], parts), expunged: [], files: [:], store: store)
+    await left(state([], parts), since: state([12], parts), expunged: [], files: [:], store: store)
       == ["7.12.INBOX"])
   #expect(await store.segmentReads == reads)
   // Nor for one that the server no longer has.
   #expect(
-    await state([], parts).left(
-      since: state([9], parts), expunged: ["7.9.INBOX"], files: [:], store: store)
+    await left(
+      state([], parts), since: state([9], parts), expunged: ["7.9.INBOX"], files: [:], store: store)
       == ["7.9.INBOX"])
   #expect(await store.segmentReads == reads)
   // Nor for one that had left before, when its part is saved again.
@@ -3524,16 +3531,17 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   var replaced = [String: String]()
   let new = try IMAPState.History.segment([gone, rest], files: &replaced)
   #expect(
-    await state([], [new, parts[1]]).left(
-      since: before, expunged: ["7.8.INBOX"], files: replaced, store: store) == ["7.8.INBOX"])
+    await left(
+      state([], [new, parts[1]]), since: before, expunged: ["7.8.INBOX"], files: replaced,
+      store: store) == ["7.8.INBOX"])
   #expect(await store.segmentReads == reads + 1)
   // The React Native app names the bodies of older mail, also of a part that cannot be read.
   var native = unread
   native.history?[0].bodies = ["7.5.INBOX"]
   #expect(
-    await IMAPState(mailboxes: []).left(since: native, expunged: [], files: [:], store: store)
+    await left(IMAPState(mailboxes: []), since: native, expunged: [], files: [:], store: store)
       == ["7.5.INBOX"])
-  #expect(await native.left(since: native, expunged: [], files: [:], store: store).isEmpty)
+  #expect(await left(native, since: native, expunged: [], files: [:], store: store).isEmpty)
 }
 
 // #4936: the React Native app can download a folder again under a new UIDVALIDITY and keep the
@@ -3628,6 +3636,31 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   #expect(await source.saved.keys.contains(row.message.id))
   #expect(await source.segmentReads == reads)
   await worker.close(inbox)
+}
+
+// #4936: a history that cannot be read while its folder is renumbered still tells later what goes.
+@Test(.hangLimit) func aBodyOfARenumberedHistoryLeavesOnceItCanBeRead() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes[0].cache.messages = []
+  let revision = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  _ = try await source.cache(
+    "body", id: "7.3.INBOX", preflight: true, protectedIDs: [], revision: revision)
+  await server.reset()
+  await server.interruptSegment()
+  let reopened = MailboxWorker(mailbox: source, profile: "personal")
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(await source.saved.count == 1)
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  let part = try #require(state.names.first)
+  await #expect(throws: MailboxFailure.unavailable) { try await source.segment(part) }
 }
 
 // #4936: nothing would remove the body of a message that only the server's search names.
