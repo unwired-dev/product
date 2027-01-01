@@ -28,6 +28,9 @@ import MailDomain
     var stopped = Set<UUID>()
     /// The answers that are not saved yet.
     var answers = [Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
+    /// The provider drafts of discarded messages that a late answer tells were not sent, until the
+    /// Outbox lists them as abandoned.
+    var unsent = [DeliveryCleanup]()
     /// The latest Outbox, the only one that can still save an answer after a mailbox change.
     weak var latest: OutboxProcessor?
   }
@@ -373,6 +376,7 @@ import MailDomain
       // answered before it is certain to appear as sending.
       let confirmed = replaced.filter { $0.value.sent != nil && $0.value.attempt != nil }
       let answered = Set(live.answers.keys)
+      try? await keepUnsent()
       let document = try await repository.read().document
       readFailed = false
       let entries = try document.entries
@@ -521,10 +525,7 @@ import MailDomain
   /// that answer.
   func isRefused(_ entry: OutboxEntry) -> Bool {
     guard let known = live.answers[entry.id], known.entry.matches(entry) else { return false }
-    return switch known.answer {
-    case .failed, .queued: true
-    case .accepted, .sent, .unknown: false
-    }
+    return known.answer.isRefusal
   }
 
   private func knownSent(_ entry: OutboxEntry) -> Bool {
@@ -751,7 +752,29 @@ import MailDomain
       result = .unavailable
     }
     let answer = DeliveryAnswer(result, provider: mailbox.provider)
+    if prepared != nil, let messageId = entry.messageId, answer.isRefusal,
+      live.stopped.contains(request)
+    {
+      // The removal that discarded the message left its provider draft alone, as it could be sent.
+      live.unsent.append(
+        .init(
+          id: entry.id, connection: mailbox.connection, address: mailbox.address,
+          messageId: messageId))
+      try? await keepUnsent()
+    }
     try await record(answer, for: sending, permitted: permitted)
+  }
+
+  private func keepUnsent() async throws {
+    let unsent = live.unsent
+    guard !unsent.isEmpty else { return }
+    _ = try await repository.update { document in
+      let entries = try document.entries
+      for intent in unsent where !entries.contains(where: { $0.id == intent.id }) {
+        try document.setCleanup(intent, for: intent.id)
+      }
+    }
+    live.unsent.removeAll(where: unsent.contains)
   }
 
   private func file(_ entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {

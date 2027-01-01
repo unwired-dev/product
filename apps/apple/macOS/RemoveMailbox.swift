@@ -22,7 +22,7 @@ extension DesktopWindow {
       #else
         let unsent = UnsentMail([])
       #endif
-      guard !blocked else { return }
+      guard !blocked, !accessEnded else { return }
       let removal = MailboxRemoval(
         account.mailbox, address: account.address, provider: catalog.text(account.provider),
         unsent: unsent, opensOutbox: true, device: "Mac", catalog: catalog)
@@ -38,7 +38,9 @@ extension DesktopWindow {
       if removal.offersReview {
         alert.addButton(withTitle: catalog.text("mailboxes.removal.review")).keyEquivalent = ""
       }
+      removalAlert = alert
       let answer = await alert.beginSheetModal(for: window)
+      removalAlert = nil
       guard !closed else { return }
       if answer == .alertThirdButtonReturn { return showOutbox(in: account.profile, of: mail) }
       guard answer == .alertSecondButtonReturn else { return }
@@ -99,10 +101,26 @@ extension DesktopWindow {
   }
 
   private func explainRemoval(_ failure: String) async {
-    guard !closed, window.attachedSheet == nil else { return }
+    guard !closed, !accessEnded, window.attachedSheet == nil else { return }
     let failed = NSAlert()
     failed.messageText = failure
+    removalAlert = failed
     await failed.beginSheetModal(for: window)
+    removalAlert = nil
+  }
+
+  /// Takes down the address and subjects of an account that this Mac lost access to.
+  func endRemovalAlert() {
+    guard let removalAlert else { return }
+    window.endSheet(removalAlert.window, returnCode: .cancel)
+  }
+
+  private var accessEnded: Bool {
+    #if REGISTRATION
+      MacRuntime.shared.accessEnded
+    #else
+      false
+    #endif
   }
 
   private func showOutbox(in profile: String, of mail: MacMail) {

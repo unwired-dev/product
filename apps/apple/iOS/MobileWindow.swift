@@ -286,12 +286,14 @@
             ]
           ] : [:])
       private static let scenes = MobileScenes()
-      /// Sends the messages of the `outbox` and `unsubscribe` fixtures. The others cannot send.
+      /// Sends the messages of the `outbox`, `removal` and `unsubscribe` fixtures. The others cannot
+      /// send.
       private static var runtime: RefreshCoordinator?
 
       init(settings: Bool = false) {
         self.settings =
-          settings || ["settings", "password", "alias", "removal-pending"].contains(Self.mode)
+          settings
+          || ["settings", "password", "alias", "removal", "removal-pending"].contains(Self.mode)
       }
 
       static func fixtures(mode: String, directory: URL, identifier: String) async throws
@@ -321,9 +323,9 @@
               try? await worker.reconnect()
             })
         }
-        if ["outbox", "unsubscribe"].contains(mode) {
+        if ["outbox", "removal", "unsubscribe"].contains(mode) {
           store.senders = result.flatMap(\.workers).map(\.scope)
-          for draft in mode == "outbox" ? try await store.outbox() : [] {
+          for draft in mode == "unsubscribe" ? [] : try await store.outbox() {
             let saved = try await drafts.create(draft, profile: "personal")
             _ = try await drafts.outbox().admit(saved, profile: "personal")
           }

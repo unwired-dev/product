@@ -134,6 +134,14 @@ enum DeliveryAnswer {
   case queued(DeliveryFailure)
   case unknown
 
+  /// Whether the provider is known not to have the message.
+  var isRefusal: Bool {
+    switch self {
+    case .failed, .queued: true
+    case .accepted, .sent, .unknown: false
+    }
+  }
+
   init(_ result: Submission, provider: DeliveryProvider) {
     switch result {
     case .unavailable: self = .queued(.offline)

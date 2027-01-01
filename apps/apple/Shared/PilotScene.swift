@@ -710,6 +710,16 @@ import SwiftUI
       return !refresh.matches(account: session.account, scopes: stores.map(\.scope))
     }
 
+    #if os(iOS)
+      private var showsRemovedMailbox: Bool {
+        guard let runtime = mobile.runtime, case .account(let session) = try? adapter?.state()
+        else { return false }
+        return runtime.workers.contains { worker in
+          !session.mailboxes.contains { $0.id == worker.scope.connection.id }
+        }
+      }
+    #endif
+
     private func refreshForeground(restoring: Bool) {
       guard active, window == nil else { return }
       guard !activation.isRunning else {
@@ -810,6 +820,10 @@ import SwiftUI
       defer {
         refreshAssistance()
         window = nil
+        #if os(iOS)
+          // The next runtime can wait for another mailbox's provider.
+          if showsRemovedMailbox { mobile.conceal() }
+        #endif
         // A running activation can still serve the mailboxes from before the operation.
         if active {
           if outdated {

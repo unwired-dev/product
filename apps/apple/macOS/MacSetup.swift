@@ -32,7 +32,7 @@
         case .opening:
           Welcome(opening: true) {}
         case .inbox(let account) where MacRuntime.shared.mail != nil:
-          AccountSetup(host: host, account: account, colors: colors, perform: perform)
+          AccountSetup(host: host, account: account, colors: colors, run: perform)
             .id(account.account)
         case .unavailable:
           StartupFailed(
@@ -71,7 +71,7 @@
           perform { try await $0.signIn(provider) }
         }
       case .account(let account):
-        AccountSetup(host: host, account: account, colors: colors, perform: perform)
+        AccountSetup(host: host, account: account, colors: colors, run: perform)
           .id(account.account)
       case .removing(let operation, let acknowledged):
         let deletion = operation == .deletion
@@ -310,7 +310,7 @@
     let host: DesktopWindow
     let account: AccountSession
     let colors: MailColors
-    let perform: (@escaping SetupCommand) -> Void
+    let run: (_ interrupting: Bool, @escaping SetupCommand) -> Void
     @State private var code: String?
     @State private var recoveryKey: String?
     @State private var entry = ""
@@ -319,6 +319,10 @@
     @State private var showingBackup = false
     private var provider: [String: String] {
       ["provider": text("providers." + account.provider.rawValue)]
+    }
+
+    private func perform(interrupting: Bool = false, _ action: @escaping SetupCommand) {
+      run(interrupting, action)
     }
 
     var body: some View {

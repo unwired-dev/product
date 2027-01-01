@@ -86,7 +86,7 @@ final class PilotSignInTests: XCTestCase {
     defer { XCUIDevice.shared.orientation = .portrait }
     let app = XCUIApplication()
     app.launchArguments = [
-      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "settings",
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "removal",
     ]
     app.launch()
     defer { app.terminate() }
@@ -117,6 +117,12 @@ final class PilotSignInTests: XCTestCase {
     attach("remove-work")
     alert.buttons["Review Work"].tap()
     XCTAssertTrue(empty.waitForNonExistence(timeout: 10), "Review Work leaves Settings")
+    // Its rows read their subject, recipients and status.
+    let kept = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Photos from Lisbon. ")
+    ).firstMatch
+    XCTAssertTrue(kept.waitForExistence(timeout: 10), "Review Work opens the Outbox")
+    XCTAssertTrue(kept.isHittable)
     attach("remove-review")
   }
 

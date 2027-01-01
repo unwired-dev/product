@@ -1762,6 +1762,46 @@ func aRemovalDeletesTheOutlookDraftOfARefusedMessage(refused: Bool) async throws
   #expect(vault.document?.contains("deliveryCleanup") == false)
 }
 
+// The removal discards the message while Outlook can still send it, so only its answer tells.
+@Test(arguments: [true, false], [true, false]) @MainActor
+func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) async throws {
+  var vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = refused ? .unavailable : .unknown
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  var outbox = vault.reopen()
+  let sending = Task { [outbox] in await outbox.resume() }
+  try await waitUntil { [vault] in !vault.sentDrafts.isEmpty }
+
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+    outbox.stopSubmitting(from: connection)
+  }
+  await outbox.cleanPrepared(of: connection)
+  #expect(vault.discards.isEmpty)
+  #expect(try await outbox.repository.read().document.abandoned.isEmpty)
+
+  if replaced {
+    // The mailbox is gone before the answer, and then connected again.
+    let previous = outbox
+    vault = vault.changeMailboxes()
+    vault.time = entry.sendAt
+    outbox = vault.reopen()
+    outbox.keepAnswers(of: previous)
+  }
+  answer.finish()
+  await sending.value
+  await outbox.resume()
+  outbox.pause()
+  #expect(vault.discards == (refused ? [try #require(entry.messageId)] : []))
+  #expect(try await outbox.repository.read().document.abandoned.isEmpty)
+  #expect(try await outbox.repository.read().document.entries.isEmpty)
+}
+
 @Test @MainActor func unsentMailTellsWhatMayHaveBeenSent() async throws {
   let entry = try await DeliveryFixture().admit()
   func outcome(_ state: OutboxEntry.State, _ problem: DeliveryFailure? = nil) -> UnsentMail.Outcome

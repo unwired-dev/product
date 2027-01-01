@@ -27,6 +27,8 @@ import SwiftUI
   #endif
   /// The mailbox that is being removed.
   var removing: MailboxScope.Connection.ID?
+  /// Asks about a mailbox's removal, or tells why it failed.
+  @ObservationIgnored var removalAlert: NSAlert?
   private var working = false
   private(set) var closed = false
   private var preservingPlace = false

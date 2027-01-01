@@ -207,6 +207,9 @@ import Observation
       default: false
       }
     }
+    var accessEnded: Bool {
+      if case .setup(.removing) = registration { true } else { signedOut }
+    }
     // A renewed code, or a confirmed or replaced backup, need not change the account snapshot.
     private(set) var setupRevision = 0
 
@@ -231,6 +234,7 @@ import Observation
             unsaved = []
             drafts = nil
             for host in UnwiredMac.shared.inboxes { host.signedOut() }
+            for host in UnwiredMac.shared.windows { host.endRemovalAlert() }
           }
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.
