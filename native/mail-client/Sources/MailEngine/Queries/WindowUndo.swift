@@ -63,6 +63,10 @@ package actor WindowUndo {
 
   /// Between two searches the window has no coordinator to report a removed device.
   package func offered() async -> Bool {
+    let change = change
+    for worker in workers.values where await worker.reducedChanges.contains(change) {
+      if self.change == change { reduced = true }
+    }
     let account = scopes.first?.account
     do { return try await permitted() } catch {
       if let account { await SearchCoordinator.revokeWindows(of: account) }

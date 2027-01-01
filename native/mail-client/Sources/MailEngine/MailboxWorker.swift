@@ -300,9 +300,13 @@ public actor MailboxWorker {
     let report: (@Sendable () -> Void)?
     // Trashing a copy that is already gone leaves nothing to report.
     var ignoresGone = false
+    // The window's change that this one is part of.
+    var change: UUID?
     var others = [RefusalOrigin]()
   }
   var changeOrigins = [UUID: RefusalOrigin]()
+  /// The windows' changes that a person discarded part of, also when they have no Undo.
+  private(set) var reducedChanges = Set<UUID>()
   // Changes that may be saved while their Undo and origin are not known yet. The queue stops at
   // them, and whoever made them sends it again.
   private var unconfirmed = Set<UUID>()
@@ -342,7 +346,10 @@ public actor MailboxWorker {
       rejected = rejection
     }
     // Windows check their Undo as soon as they hear of this commit.
-    if let (id, discarded) = ending.excluded { excludeFromUndo(id, discarded: discarded) }
+    if let (id, discarded) = ending.excluded {
+      if discarded, let change = changeOrigins[id]?.change { reducedChanges.insert(change) }
+      excludeFromUndo(id, discarded: discarded)
+    }
   }
 
   private func ended(in state: InboxState) -> [UUID] { state.imap?.endings ?? state.endings ?? [] }
@@ -1122,10 +1129,12 @@ public actor MailboxWorker {
 
   /// Validate and append all intents against one document. Retrying a CAS never sends mail. A
   /// quiet change, as opening marks mail read, announces no refusal and keeps the latest Undo.
-  /// `together` is a change that a person asked for on several messages.
+  /// `together` is a change that a person asked for on several messages. `part` is the window's change
+  /// that this one belongs to.
   func organize(
     _ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil,
-    quiet: Bool = false, together: Bool = false, reportSpamFailure: (@Sendable () -> Void)? = nil
+    quiet: Bool = false, together: Bool = false, part: UUID? = nil,
+    reportSpamFailure: (@Sendable () -> Void)? = nil
   ) async throws -> Undo? {
     guard let first = rows.first, Set(rows.map { $0.message.id }).count == rows.count,
       rows.allSatisfy({ $0.searchRevision == first.searchRevision })
@@ -1242,7 +1251,7 @@ public actor MailboxWorker {
       reported || together || [.star, .unstar, .move].contains(change.kind)
       ? RefusalOrigin(
         subscription: inbox.id, report: reportSpamFailure,
-        ignoresGone: together && change.kind == .trash) : nil
+        ignoresGone: together && change.kind == .trash, change: part) : nil
     if let origin {
       for id in queued { changeOrigins[id] = origin }
     }

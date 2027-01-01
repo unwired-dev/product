@@ -71,6 +71,8 @@ import Observation
   var readerFailed: Bool { open?.failed == true }
   // The mailboxes whose failure this window reports. Nil is a failure of no one mailbox.
   private var failures = Set<MailboxScope?>()
+  // How often the person settled a stopped change of each mailbox.
+  @ObservationIgnored private var recoveries = [MailboxScope: Int]()
   // A queued refusal belongs to this scene even after its query subscription closes.
   @Observable final class Notices {
     var rejected = Set<MailboxScope?>()
@@ -221,6 +223,7 @@ import Observation
     func recover(_ change: BlockedChange, _ action: MailboxWorker.Recovery) {
       guard canRecover(change), let window else { return }
       acknowledgeFailure()
+      recoveries[change.scope, default: 0] += 1
       Task {
         do {
           try await window.recover(change, action)
@@ -1484,7 +1487,10 @@ import Observation
       last.changing = false
       await last.check()
       // Only this waits for the provider. Another command can run meanwhile.
-      report(reached(await window.send(outcome)), from: window)
+      // A change that the person settles while slower mailboxes answer has nothing left to report.
+      let before = recoveries
+      let refused = await window.send(outcome).filter { recoveries[$0.key] == before[$0.key] }
+      report(reached(refused), from: window)
       if self.window === window { await refresh(window, sending: false) }
     }
   }

@@ -118,7 +118,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     overrides["\(uid).\(folder)"] = values
   }
   func undeleteBeforeExpunge() { clearBeforeExpunge = true }
-  func allowMoves() { acceptsMoves = true }
+  func allowMoves(_ value: Bool = true) { acceptsMoves = value }
   private var rejectMoves = false
   func refuseMoves() { rejectMoves = true }
   // While held, a MOVE signals `moving` and waits for the returned continuation.

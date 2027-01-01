@@ -968,9 +968,11 @@ public actor SearchCoordinator {
         if observer == nil { request = UUID() }
         defer { changing = false }
         selection = []
-        if batch.change == nil { batch.change = await latest.begin() }
+        let change: UUID
+        if let begun = batch.change { change = begun } else { change = await latest.begin() }
+        batch.change = change
         var (part, receipts) = try await organize(
-          batch.action, kind, selected, together: true, report: report)
+          batch.action, kind, selected, of: change, together: true, report: report)
         for scope in parts.keys where ready[scope] == nil { part.failures[scope] = .invalidated }
         batch.total.changed += part.changed
         batch.total.saved += part.saved
@@ -1106,7 +1108,8 @@ public actor SearchCoordinator {
     let latestChange = await latest.begin()
     let report: (@Sendable (MailboxScope) -> Void)? =
       if let reportSpamFailure { { _ in reportSpamFailure() } } else { nil }
-    var (outcome, receipts) = try await organize(action, change, selected, report: report)
+    var (outcome, receipts) = try await organize(
+      action, change, selected, of: latestChange, report: report)
     await keep(receipts, of: latestChange, in: &outcome)
     return outcome
   }
@@ -1121,7 +1124,7 @@ public actor SearchCoordinator {
   }
 
   private func organize(
-    _ action: Action, _ change: GmailAction, _ selected: [MailboxProjection.Row],
+    _ action: Action, _ change: GmailAction, _ selected: [MailboxProjection.Row], of part: UUID,
     together: Bool = false, report: (@Sendable (MailboxScope) -> Void)?
   ) async throws -> (Outcome, [MailboxScope: WindowUndo.Receipt]) {
     let notSpam = action == .restore && selected.first.flatMap(current.removed) == .spam
@@ -1139,7 +1142,7 @@ public actor SearchCoordinator {
               ? try await source.worker.spamTargets(rows, in: source.inbox, leaving: notSpam)
               : rows.map(\.source)
             let undo = try await source.worker.organize(
-              change, rows: targets, in: source.inbox, together: together,
+              change, rows: targets, in: source.inbox, together: together, part: part,
               reportSpamFailure: refused)
             let receipt = undo.map {
               WindowUndo.Receipt(worker: source.worker, inbox: source.inbox, undo: $0)

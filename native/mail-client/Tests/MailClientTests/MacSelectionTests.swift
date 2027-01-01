@@ -1616,6 +1616,10 @@
       #expect(!model.confirmsChange)
       write.open()
       try await waitUntil { model.snapshot?.pending == 0 && model.canUndo }
+      // The window's own send has then ended. The discarded move has nothing left to report.
+      for worker in workers { try await worker.reconnect() }
+      await Task.yield()
+      #expect(!model.otherFailure)
       model.restore()
       try await waitUntil { model.snapshot?.rows.count == 2 && !model.saving }
       // The next change is whole again.
@@ -1623,6 +1627,38 @@
       model.changeSelection(.toggleRead)
       try await waitUntil { model.confirmsChange }
       #expect(!model.changeReduced)
+    }
+
+    // Delete has no Undo outside the Inbox, and its toast still counts every message.
+    @Test func aDiscardedMoveReducesAChangeWithoutUndo() async throws {
+      let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
+      let imap = MailboxWorker(mailbox: store, profile: "personal")
+      let workers = [await gmail.worker(), imap], undo = WindowUndo()
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: workers, peers: [], undo: undo)
+      await store.allowMoves()
+      let archived = try await list.apply(.archive, to: try await list.project(.inboxes).rows) {
+        _ in
+      }
+      #expect(await list.send(archived).isEmpty)
+      await store.allowMoves(false)
+      for worker in workers {
+        let inbox = try await worker.open(profile: "personal")
+        try await worker.openView(.unified(.archive), in: inbox)
+        await worker.close(inbox)
+      }
+      let rows = try await list.project(.unified(.archive)).rows
+      #expect(rows.count == 2)
+      let deleted = try await list.apply(.trash, to: rows) { _ in }
+      #expect(deleted.changed == 2 && !deleted.hasUndo)
+      #expect(await list.send(deleted) == [store.scope: .unavailable])
+      #expect(await !undo.offered())
+      #expect(await !undo.reduced)
+      try await imap.recover(try #require(await imap.savedCoverage().changes.first).token, .discard)
+      #expect(await !undo.offered())
+      #expect(await undo.reduced)
+      await list.close()
     }
 
     @Test func aMoveDiscardedDuringTheUndoCheckStillReducesTheChange() async throws {
@@ -2056,6 +2092,29 @@
       #expect(outgoing.partialText == "Deleted 1 of 2 messages")
       #expect(outgoing.selectable == [ids[0], ids[2]] && outgoing.selecting?.chosen == [ids[2]])
       #expect(outgoing.selectedDetail == "Not sent. It is too large for Gmail.")
+    }
+
+    // Storage does not say whether it saved the first one. It counts as sent again only if the
+    // Outbox has it, and opens only if it is still a Draft.
+    @Test(arguments: [false, true])
+    func tryAgainOfSeveralCountsAnUnconfirmedOneOnlyIfItWasSaved(saved: Bool) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault
+      vault.lostWrite = saved
+      vault.interrupt = { text in
+        guard text.contains("\"waiting\"") else { return false }
+        vault.interrupt = nil
+        vault.beforeRead = { throw DraftFailure.unavailable }
+        return true
+      }
+      window.pickAll(.sendAgain)
+      try await waitUntil { !window.announced.isEmpty }
+      #expect(window.announced == ["Sending \(saved ? 2 : 1) of 2 messages again"])
+      #expect(outgoing.entries.count == (saved ? 2 : 1))
+      #expect(outgoing.drafts == window.refused && window.refused.count == (saved ? 0 : 1))
     }
 
     // Only one of them can open in the composer.

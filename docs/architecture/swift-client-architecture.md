@@ -803,7 +803,8 @@ A change has two waits, and only the first holds back the next command:
    failure. Nothing has reached the provider.
 2. **Sending it.** Once the window shows the saved list, Undo and the other
    commands return. `SearchCoordinator.send` then reconnects the mailboxes
-   that saved the change, and reports their failures. A later change or Undo queues
+   that saved the change, and reports their failures once all have answered, except in a
+   mailbox whose stopped change the person retried or discarded meanwhile. A later change or Undo queues
    behind it. Undo takes an IMAP move, or a Gmail or Microsoft Spam or Move to Inbox, that
    was never attempted out of the queue, and the rest is still sent. The reply can replace the list a command was given on: the mailbox
    refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
