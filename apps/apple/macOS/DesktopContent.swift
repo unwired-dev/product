@@ -57,7 +57,7 @@ struct DesktopContent: View {
                 if let editor = host.composer { host.editorClosed(editor) }
               }), readerWidth: readerWidth, catalog: catalog
           ) {
-            _ = $0.window?.makeFirstResponder($0)
+            $0.focus()
           }
           // Over the list beside a docked Draft, Undo stays in reach at its usual height.
           .overlay(alignment: .bottomLeading) {

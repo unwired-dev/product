@@ -1,15 +1,22 @@
 import Foundation
-import MailDomain
 
-enum ReplacementMode { case template, typing, assistance }
+/// How inserted blocks join the text around them.
+public enum ReplacementMode {
+  /// They keep their own kinds and styles.
+  case template
+  /// They continue the block and take the styles they bring.
+  case typing
+  /// They take the kinds and styles of the text they replace.
+  case assistance
+}
 
 /// Positions are UTF-16 offsets in the native editor, including the newline between blocks.
-package struct SlashQuery: Equatable {
-  package let range: Range<Int>
-  package let text: String
+public struct SlashQuery: Equatable {
+  public let range: Range<Int>
+  public let text: String
   private let block: Int
 
-  package init?(_ body: [Draft.Block], selection: Range<Int>) {
+  public init?(_ body: [MessageBlock], selection: Range<Int>) {
     guard selection.isEmpty, selection.lowerBound >= 0, body.supportsNativeEditing else {
       return nil
     }
@@ -44,44 +51,46 @@ package struct SlashQuery: Equatable {
     return nil
   }
 
-  package func matches(_ title: String) -> Bool {
+  public func matches(_ title: String) -> Bool {
     let wanted = text.drop(while: \.isWhitespace).lowercased()
     let label = title.lowercased()
     return label.hasPrefix(wanted) || label.contains(" " + wanted)
   }
 
-  package func apply(to body: inout [Draft.Block], kind: Draft.Block.Kind?) throws {
+  public func apply(to body: inout [MessageBlock], kind: MessageBlock.Kind?) throws {
     let end = range.upperBound
     guard kind != .table, SlashQuery(body, selection: end..<end) == self else {
-      throw DraftFailure.invalid
+      throw DocumentFailure.invalid
     }
-    body = try body.replacing(range, with: Draft.paragraphs(""), mode: .typing).body
+    body = try body.replacing(range, with: MessageBlock.paragraphs(""), mode: .typing).body
     if let kind { body[block].kind = kind }
   }
 }
 
-extension Array where Element == Draft.Block {
+extension Array where Element == MessageBlock {
   public var text: String {
     map { $0.spans?.map(\.text).joined() ?? "\u{fffc}" }.joined(separator: "\n")
   }
 
-  package var supportsNativeEditing: Bool {
+  public var supportsNativeEditing: Bool {
     !contains { $0.kind == .table || $0.spans?.contains { $0.image != nil } == true }
   }
 
   /// A native text change replaces only the changed range. Keep semantic runs on either side.
-  package func editing(_ input: String, replacing range: NSRange? = nil) throws -> Self {
+  public func editing(_ input: String, replacing range: NSRange? = nil) throws -> Self {
     guard let change = try change(to: input, replacing: range) else { return self }
-    return try replacing(change.range, with: Draft.paragraphs(change.inserted), mode: .typing).body
+    return try replacing(
+      change.range, with: MessageBlock.paragraphs(change.inserted), mode: .typing
+    ).body
   }
 
-  package func change(to input: String, replacing range: NSRange?) throws -> (
+  public func change(to input: String, replacing range: NSRange?) throws -> (
     range: Range<Int>, inserted: String
   )? {
     let old = text
     if old.utf8.elementsEqual(input.utf8) { return nil }
     guard supportsNativeEditing, !input.unicodeScalars.contains("\u{fffc}") else {
-      throw DraftFailure.invalid
+      throw DocumentFailure.invalid
     }
     // Repeated characters make a text diff ambiguous. Trust the native edit only
     // when it accounts for the complete change, including any autocorrection.
@@ -105,19 +114,20 @@ extension Array where Element == Draft.Block {
     return (start..<end, String(after.dropLast(suffix)))
   }
 
-  func replacing(_ range: Range<Int>, with blocks: Self, mode: ReplacementMode = .template) throws
+  public func replacing(_ range: Range<Int>, with blocks: Self, mode: ReplacementMode = .template)
+    throws
     -> (body: Self, caret: Int)
   {
-    func split(_ offset: Int) throws -> (Int, [Draft.Span], [Draft.Span]) {
+    func split(_ offset: Int) throws -> (Int, [MessageSpan], [MessageSpan]) {
       var remaining = offset
       for (index, block) in enumerated() {
-        guard let spans = block.spans else { throw DraftFailure.invalid }
-        var left = [Draft.Span]()
+        guard let spans = block.spans else { throw DocumentFailure.invalid }
+        var left = [MessageSpan]()
         for (i, span) in spans.enumerated() {
           let count = span.text.utf16.count
           if remaining < count {
             guard let cut = Range(NSRange(location: 0, length: remaining), in: span.text) else {
-              throw DraftFailure.invalid
+              throw DocumentFailure.invalid
             }
             var piece = span
             piece.text = String(span.text[cut])
@@ -131,8 +141,9 @@ extension Array where Element == Draft.Block {
         if remaining == 0 { return (index, left, []) }
         remaining -= 1
       }
-      throw DraftFailure.invalid
+      throw DocumentFailure.invalid
     }
+    guard mode == .template || !blocks.isEmpty else { throw DocumentFailure.invalid }
     let (first, left, start) = try split(range.lowerBound)
     let (last, end, right) = try split(range.upperBound)
     var replacement = blocks
@@ -200,8 +211,8 @@ extension Array where Element == Draft.Block {
   }
 
   /// Joins neighboring runs of one style.
-  func merged(_ spans: [Draft.Span]) -> [Draft.Span] {
-    var merged = [Draft.Span]()
+  func merged(_ spans: [MessageSpan]) -> [MessageSpan] {
+    var merged = [MessageSpan]()
     for span in spans {
       var style = span
       if let previous = merged.last {

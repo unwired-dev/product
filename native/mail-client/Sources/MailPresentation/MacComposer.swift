@@ -1,6 +1,7 @@
 #if os(macOS)
   import MailDomain
   import MailEngine
+  import MessageEditor
   import SwiftUI
 
   /// The Mac composer: the overlay docked under the reader, or a New Message window, whose title
@@ -9,7 +10,7 @@
     @Bindable var model: ComposerModel
     let catalog: InterfaceCatalog
     let placement: ComposerModel.Placement
-    let focus: (ComposerTextView) -> Void
+    let focus: (DocumentEditor) -> Void
     @Environment(\.colorScheme) private var scheme
     @FocusState private var field: Draft.Field?
     @State private var linking: LinkTarget?
@@ -29,12 +30,12 @@
         } else {
           header
         }
-        MacFormatBar(model: model, catalog: catalog, linking: $linking) { focus(model.editor.view) }
+        MacFormatBar(model: model, catalog: catalog, linking: $linking) { focus(model.editor) }
           .padding(.leading, placement == .window ? 17 : MailSpacing.xxl)
         if placement == .window { rule }
         MacComposerBody(
           model: model, catalog: catalog, inset: placement == .window ? 20 : 12, linking: $linking
-        ) { focus(model.editor.view) }
+        ) { focus(model.editor) }
         MacComposerFields(model: model, catalog: catalog, field: $field)
           .padding(.bottom, placement == .window ? 6 : 0)
         if placement != .window {
@@ -53,7 +54,7 @@
       .background(colors.content)
       .onExitCommand(perform: escape)
       .accessibilityAction(.escape, escape)
-      .onAppear { if model.needsRecipient { field = .to } else { focus(model.editor.view) } }
+      .onAppear { if model.needsRecipient { field = .to } else { focus(model.editor) } }
       .onChange(of: field) { previous, _ in
         if let previous { model.enter(model.draft[entry: previous], in: previous, finish: true) }
       }
@@ -190,7 +191,7 @@
     @Binding var linking: LinkTarget?
     let focusBody: () -> Void
     @Environment(\.colorScheme) private var scheme
-    private var editor: BodyEditor { model.editor }
+    private var editor: DocumentEditor { model.editor }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 
     private static let marks: [(Draft.Span.Mark, String)] = [
@@ -418,7 +419,7 @@
           if !model.draft.body.supportsNativeEditing {
             Text(catalog.text("drafts.unsupportedBody"))
           }
-          NativeBody(
+          DocumentView(
             editor: model.editor, label: catalog.text("drafts.body"),
             minHeight: extras ? 100 : max(22, height - inset - 12)
           )

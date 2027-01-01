@@ -4,6 +4,7 @@ import MailContent
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+@testable import MessageEditor
 @testable import PrivateInbox
 import Testing
 #if os(macOS)

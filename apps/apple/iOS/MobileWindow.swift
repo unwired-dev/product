@@ -341,7 +341,7 @@
           } render: { rich, fallback in
             IsolatedDocument(rich: rich, fallback: fallback)
           } focus: {
-            _ = $0.becomeFirstResponder()
+            $0.focus()
           } sheetGuard: {
             ComposerSheetGuard(close: $0)
           }

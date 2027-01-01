@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MessageDocument
 import Observation
 
 /// Shared by the windows of one admitted account. A failed withdrawal stays effective until reload.

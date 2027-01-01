@@ -1,25 +1,24 @@
 import Foundation
-import MailDomain
 
 /// The link the Link Editor opens, or selected text still to link, which has no destination yet.
-package struct DraftLink: Equatable {
-  package let range: Range<Int>
-  package let text, destination: String
+public struct MessageLink: Equatable {
+  public let range: Range<Int>
+  public let text, destination: String
 
-  package init(range: Range<Int>, text: String, destination: String) {
+  public init(range: Range<Int>, text: String, destination: String) {
     self.range = range
     self.text = text
     self.destination = destination
   }
 
   /// Whether a link can show this text: one line with no inline-image placeholder.
-  package static func accepts(text: String) -> Bool {
+  public static func accepts(text: String) -> Bool {
     !text.allSatisfy(\.isWhitespace) && !text.contains(where: \.isNewline)
       && !text.unicodeScalars.contains("\u{fffc}")
   }
 
   /// A web, mail or telephone address. Web addresses need a host that every URL parser agrees on.
-  package static func destination(_ input: String) -> String? {
+  public static func destination(_ input: String) -> String? {
     let href = input.trimmingCharacters(in: .whitespacesAndNewlines)
     guard href.wholeMatch(of: #/(?i:https?://|mailto:|tel:)[^\s\p{Cc}]+/#) != nil else {
       return nil
@@ -32,15 +31,15 @@ package struct DraftLink: Equatable {
   }
 }
 
-extension Draft.Block.Kind {
-  package var isList: Bool { self == .bulleted || self == .numbered }
+extension MessageBlock.Kind {
+  public var isList: Bool { self == .bulleted || self == .numbered }
   /// Return continues these. A paragraph follows a heading.
   package var continues: Bool { isList || self == .quote || self == .code }
   var continued: Self { continues ? self : .paragraph }
 }
 
 /// Positions are UTF-16 offsets in the native editor, including the newline between blocks.
-extension Array where Element == Draft.Block {
+extension Array where Element == MessageBlock {
   package var lines: [Range<Int>] {
     var start = 0
     return map { block in
@@ -66,8 +65,8 @@ extension Array where Element == Draft.Block {
 
   /// The style typed text takes: the selected text's, else that of the character before the caret,
   /// or after it at the start of a block. Only a caret inside a link extends the link.
-  package func typingStyle(at selection: Range<Int>) -> Draft.Span {
-    func style(at offset: Int) -> Draft.Span? {
+  public func typingStyle(at selection: Range<Int>) -> MessageSpan {
+    func style(at offset: Int) -> MessageSpan? {
       for (block, line) in zip(self, lines) where line.contains(offset) {
         var end = line.lowerBound
         for span in block.spans ?? [] {
@@ -85,13 +84,13 @@ extension Array where Element == Draft.Block {
       if previous?.link != next?.link { result?.link = nil }
     }
     result?.text = ""
-    return result ?? Draft.Span("")
+    return result ?? MessageSpan("")
   }
 
   /// The marks every selected character has.
-  package func marks(in selection: Range<Int>) -> Set<Draft.Span.Mark> {
+  package func marks(in selection: Range<Int>) -> Set<MessageSpan.Mark> {
     if selection.isEmpty { return Set(typingStyle(at: selection).marks ?? []) }
-    var shared: Set<Draft.Span.Mark>?
+    var shared: Set<MessageSpan.Mark>?
     _ = restyling(selection) {
       shared = (shared ?? Set($0.marks ?? [])).intersection($0.marks ?? [])
     }
@@ -99,18 +98,18 @@ extension Array where Element == Draft.Block {
   }
 
   /// Adds a mark to the selected text, or removes it when every selected character has it.
-  package func toggling(_ mark: Draft.Span.Mark, in selection: Range<Int>) -> Self {
+  public func toggling(_ mark: MessageSpan.Mark, in selection: Range<Int>) -> Self {
     let on = !marks(in: selection).contains(mark)
     return restyling(selection) { $0.set(mark, on: on) }
   }
 
   /// Gives the selected blocks a kind, or makes them paragraphs when they all have it.
-  package func toggling(_ kind: Draft.Block.Kind, in selection: Range<Int>) -> Self {
+  package func toggling(_ kind: MessageBlock.Kind, in selection: Range<Int>) -> Self {
     let on = !self[formatted(in: selection)].allSatisfy { $0.kind == kind }
     return setting(on ? kind : .paragraph, in: selection)
   }
 
-  package func setting(_ kind: Draft.Block.Kind, in selection: Range<Int>) -> Self {
+  package func setting(_ kind: MessageBlock.Kind, in selection: Range<Int>) -> Self {
     var body = self
     for index in formatted(in: selection) where body[index].kind != .table {
       body[index].kind = kind
@@ -140,10 +139,10 @@ extension Array where Element == Draft.Block {
 
   /// Typed or pasted text takes `style`, and the blocks it creates continue the one it splits.
   /// The kinds match `splice` in semantic-document.ts.
-  package func typing(_ input: String, replacing range: NSRange?, style: Draft.Span) throws -> Self
+  public func typing(_ input: String, replacing range: NSRange?, style: MessageSpan) throws -> Self
   {
     guard let change = try change(to: input, replacing: range) else { return self }
-    var blocks = Draft.paragraphs(change.inserted)
+    var blocks = MessageBlock.paragraphs(change.inserted)
     for index in blocks.indices {
       blocks[index].spans = blocks[index].spans?.map { span in
         var run = style
@@ -175,20 +174,20 @@ extension Array where Element == Draft.Block {
   }
 
   /// The link around the selection or beside the caret, else selected text of one block to link.
-  package func link(at selection: Range<Int>) -> DraftLink? {
+  public func link(at selection: Range<Int>) -> MessageLink? {
     guard supportsNativeEditing, let index = blocks(in: selection).first,
       selection.upperBound <= lines[index].upperBound
     else { return nil }
-    var runs = [DraftLink]()
+    var runs = [MessageLink]()
     var start = lines[index].lowerBound
     for span in self[index].spans ?? [] {
       let end = start + span.text.utf16.count
       if let href = span.link {
         if let last = runs.last, last.destination == href, last.range.upperBound == start {
-          runs[runs.count - 1] = DraftLink(
+          runs[runs.count - 1] = MessageLink(
             range: last.range.lowerBound..<end, text: last.text + span.text, destination: href)
         } else {
-          runs.append(DraftLink(range: start..<end, text: span.text, destination: href))
+          runs.append(MessageLink(range: start..<end, text: span.text, destination: href))
         }
       }
       start = end
@@ -200,26 +199,26 @@ extension Array where Element == Draft.Block {
     guard !selection.isEmpty, !runs.contains(where: { $0.range.overlaps(selection) }),
       let range = Range(NSRange(selection), in: text)
     else { return nil }
-    return DraftLink(range: selection, text: String(text[range]), destination: "")
+    return MessageLink(range: selection, text: String(text[range]), destination: "")
   }
 
   /// Links new or existing text, or removes the link when `destination` is nil. New text takes the
   /// style of the link's start.
-  package func linking(_ link: DraftLink, text: String, to destination: String?) throws -> Self {
+  public func linking(_ link: MessageLink, text: String, to destination: String?) throws -> Self {
     let body = restyling(link.range) { $0.link = destination }
     if text.utf8.elementsEqual(link.text.utf8) { return body }
-    guard DraftLink.accepts(text: text) else { throw DraftFailure.invalid }
+    guard MessageLink.accepts(text: text) else { throw DocumentFailure.invalid }
     var run = body.typingStyle(at: link.range)
     run.link = destination
     run.text = text
-    var blocks = Draft.paragraphs(text)
+    var blocks = MessageBlock.paragraphs(text)
     blocks[0].spans = [run]
     return try body.replacing(link.range, with: blocks, mode: .typing).body
   }
 
   /// Each numbered item's number, and zero for other blocks. Nested items do not restart a count.
   package var listNumbers: [Int] {
-    var levels = [(kind: Draft.Block.Kind, count: Int)]()
+    var levels = [(kind: MessageBlock.Kind, count: Int)]()
     return map { block in
       guard block.kind.isList else {
         levels.removeAll()
@@ -233,12 +232,12 @@ extension Array where Element == Draft.Block {
     }
   }
 
-  private func restyling(_ range: Range<Int>, _ change: (inout Draft.Span) -> Void) -> Self {
+  private func restyling(_ range: Range<Int>, _ change: (inout MessageSpan) -> Void) -> Self {
     var body = self
     for (index, line) in zip(indices, lines) where range.overlaps(line) {
       guard let spans = self[index].spans else { continue }
       var start = line.lowerBound
-      var result = [Draft.Span]()
+      var result = [MessageSpan]()
       for span in spans {
         let units = [UInt16](span.text.utf16)
         let end = start + units.count
@@ -259,10 +258,10 @@ extension Array where Element == Draft.Block {
   }
 }
 
-extension Draft.Span {
+extension MessageSpan {
   private static let order: [Mark] = [.bold, .italic, .underline, .strikethrough, .code]
 
-  package mutating func set(_ mark: Mark, on: Bool) {
+  public mutating func set(_ mark: Mark, on: Bool) {
     let next = Self.order.filter { $0 == mark ? on : marks?.contains($0) == true }
     marks = next.isEmpty ? nil : next
   }

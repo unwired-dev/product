@@ -93,7 +93,7 @@ if [[ $GITHUB_EVENT_NAME == push ]]; then
   echo 'skip-expo=true'
 else
   skip_mac skip-expo "${unread[@]}" ':!.github/workflows/native.yml' ':!apps/apple' ':!native/mail-client' \
-    ':!native/private-inbox/Tests' ':!native/private-inbox/integration' ':(exclude,glob)packages/*/test/**'
+    ':!native/message-editor' ':!native/private-inbox/Tests' ':!native/private-inbox/integration' ':(exclude,glob)packages/*/test/**'
 fi
 # RetirementTests reads both legacy hosts, so only the backend and non-macOS configs are unread here.
 skip_mac skip-client "${unread[@]}" ':!.github/workflows/mobile.yml'

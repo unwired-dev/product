@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MessageDocument
 
 extension AssistanceInput {
   @concurrent func checkRewrite(_ result: String) async throws -> DraftDetailCheck? {

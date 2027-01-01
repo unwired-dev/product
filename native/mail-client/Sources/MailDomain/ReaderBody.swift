@@ -1,3 +1,5 @@
+import MessageDocument
+
 /// A single in-memory presentation. The plain alternative stays available if rendering fails.
 public struct ReaderBody: Sendable {
   public let plainText: String
@@ -145,10 +147,4 @@ public struct LinkInspection: Sendable {
   }
 }
 
-package func hasVisibleText(_ text: String) -> Bool {
-  text.unicodeScalars.contains {
-    !$0.properties.isWhitespace && $0.properties.generalCategory != .format
-      && $0.properties.generalCategory != .nonspacingMark
-      && $0.properties.generalCategory != .control
-  }
-}
+package func hasVisibleText(_ text: String) -> Bool { text.hasVisibleText }

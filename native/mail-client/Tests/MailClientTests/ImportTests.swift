@@ -25,6 +25,8 @@
       switch target {
       case "PrivateInbox":
         folders = ["native/private-inbox/Sources/PrivateInbox"]
+      case "MessageDocument", "MessageEditor":
+        folders = ["native/message-editor/Sources/\(target)"]
       case "UnwiredMobile", "UnwiredMac":
         guard target == app else { continue }
         folders = ["apps/apple/Shared", mobile ? "apps/apple/iOS" : "apps/apple/macOS"]
