@@ -25,6 +25,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   private var destination: DeviceCalendar.ID?
   private var lost: Set<DeviceEvent.ID> = []
   private var lookups: [Lookup] = []
+  private var names: [DeviceEvent.ID: Lookup] = [:]
   private var moved: [DeviceEvent.ID: DeviceEvent.ID] = [:]
   private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
@@ -144,11 +145,13 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
 
   /// What the next lookups tell while a calendar account is synchronized.
   public func answer(_ lookups: [Lookup]) { self.lookups = lookups }
+  /// What this name of an event tells meanwhile. An older one can tell more.
+  public func answer(_ lookup: Lookup, to name: DeviceEvent.ID) { names[name] = lookup }
 
   public func find(_ event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
     -> DeviceEvent.Found?
   {
-    switch lookups.isEmpty ? .found : lookups.removeFirst() {
+    switch names[event] ?? (lookups.isEmpty ? .found : lookups.removeFirst()) {
     case .found: break
     case .absent: return nil
     case .unknown: throw .unknownPlace

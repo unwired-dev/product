@@ -4145,6 +4145,8 @@ private actor ProfileInvitationEvents: InvitationEventStore {
 
   /// The mailbox moves before the read that follows `reads` others.
   func move(_ mailbox: String, after reads: Int = 0) { moving = (mailbox, reads) }
+  /// The mailbox that moved comes back.
+  func join() { moved = nil }
   /// Connects the mailbox, again when it was removed.
   func connect(_ mailbox: String) { files[mailbox] = UUID() }
   private var files: [String: UUID] = [:]
@@ -4288,6 +4290,42 @@ func aMailboxThatIsConnectedAgainGetsNoEarlierRecords() async throws {
   await #expect(throws: MailboxFailure.self) { try await calendar.place(of: reader) }
   await store.move(try #require(reader.context).scope.connection.id.rawValue)
   #expect(try await calendar.place(of: copy) == .nowhere)
+}
+
+/// Each mailbox was in its own Mail Profile while the event was moved to another calendar.
+@Test(.hangLimit, arguments: [ScenarioDeviceCalendars.Lookup.unknown, .absent]) @MainActor
+func anEventFoundByAnOlderNameIsBackForEachMailbox(telling lookup: ScenarioDeviceCalendars.Lookup)
+  async throws
+{
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let other = try #require(copy.context).scope.connection.id.rawValue
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  #expect(try await calendar.place(of: copy) != .nowhere)
+  await store.move(other)
+  let event = try #require(await device.events.keys.first)
+  let moved = await device.move(event, to: "shared")
+  #expect(try await calendar.place(of: reader) != .nowhere)
+  await device.answer([.absent])
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  await store.join()
+  await device.answer(lookup, to: moved)
+  guard case .added(_, moved, meeting: nil, here: _) = try await calendar.place(of: reader)
+  else {
+    Issue.record("The calendar has the event.")
+    return
+  }
+  // The other mailbox leaves while the calendar account is turned off.
+  await device.answer(.unknown, to: moved)
+  await store.move(other)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(reader, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
 }
 
 @Test(.hangLimit) @MainActor

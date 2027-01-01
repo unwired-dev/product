@@ -389,19 +389,25 @@ public actor InvitationCalendar {
   private static func update(
     _ saved: inout [String: Saved], for invitation: Invitation, found: Found, open: String
   ) -> (told: Found, calendars: [DeviceEvent.ID: DeviceCalendar]) {
+    func name(_ record: InvitationEvent) -> DeviceEvent.ID {
+      if case .found(let place) = found[record.event] { place.event } else { record.event }
+    }
+    // Another mailbox can know the event by an older name that tells more.
     var told: Found = [:]
+    for record in saved.values.flatMap(\.records) where record.shares(invitation) {
+      switch (found[record.event] ?? .unknown, told[name(record)]) {
+      case (.unknown, .some), (.gone, .found): break
+      case (let lookup, _): told[name(record)] = lookup
+      }
+    }
     for (mailbox, records) in saved.mapValues(\.records) {
       for (index, record) in records.enumerated() where record.shares(invitation) {
-        let lookup = found[record.event] ?? .unknown
-        let now =
-          switch lookup {
-          case .found(let place): updated(record, for: invitation, found: place)
-          case .gone: updated(record, for: invitation, found: nil)
-          case .unknown: record
-          }
-        saved[mailbox]?.records[index] = now
-        // Another mailbox can know the event by an older name that tells more.
-        if lookup != .unknown || told[now.event] == nil { told[now.event] = lookup }
+        switch told[name(record)] {
+        case .found(let place):
+          saved[mailbox]?.records[index] = updated(record, for: invitation, found: place)
+        case .gone: saved[mailbox]?.records[index] = updated(record, for: invitation, found: nil)
+        case .unknown, nil: break
+        }
       }
     }
     var calendars: [DeviceEvent.ID: DeviceCalendar] = [:]
