@@ -846,8 +846,9 @@ public actor SearchCoordinator {
   private struct Batch {
     let action: Action
     /// The messages that Mark as Read changes. It is empty for Mark as Unread.
-    let unread: Set<MailboxProjection.ID>
-    let shown: [MailboxScope: Int]
+    var unread: Set<MailboxProjection.ID>
+    /// The picked messages that only an automatic read still being sent showed as read.
+    let reads: [MailboxProjection.ID: String]
     /// The messages still to change.
     var left: [MailboxProjection.Row]
     /// What to change instead of the listed rows, in a mailbox whose list has lost one of them.
@@ -868,14 +869,22 @@ public actor SearchCoordinator {
   /// list, as `onCurrentList` does for one message. Once a search has closed this list, the messages
   /// still to change follow on all saved mail of the same view, which has the ones that scrolling
   /// revealed. A message that left the view meanwhile, or already has the read state asked for,
-  /// stays as it is. `shown` has the revisions of the list that the person chose from.
+  /// stays as it is. `reads` has the automatic reads of the list that the person chose from.
   package func apply(
-    _ action: Action, to rows: [MailboxProjection.Row], shown: [MailboxScope: Int] = [:],
+    _ action: Action, to rows: [MailboxProjection.Row],
+    reads: [MailboxScope: [String: String]] = [:],
     report: @escaping @Sendable (MailboxScope) -> Void
   ) async throws -> Outcome {
-    var batch = Batch(
-      action: action, unread: Set(rows.filter(\.message.unread).map(\.id)), shown: shown, left: rows
-    )
+    let unread = Set(rows.filter(\.message.unread).map(\.id))
+    let automatic = rows.reduce(into: [MailboxProjection.ID: String]()) {
+      if !unread.contains($1.id) { $0[$1.id] = reads[$1.id.thread.scope]?[$1.id.message] }
+    }
+    // Mark as Read leaves a message that someone had read, even if another window has since marked
+    // it unread.
+    let left = rows.filter {
+      action != .toggleRead || unread.isEmpty || unread.contains($0.id) || automatic[$0.id] != nil
+    }
+    var batch = Batch(action: action, unread: unread, reads: automatic, left: left)
     try await advance(&batch, report: report)
     var attempts = 0
     // What is saved keeps its Undo if no new list opens.
@@ -908,7 +917,7 @@ public actor SearchCoordinator {
       batch.fail(nil)
       if batch.action == .toggleRead, !batch.unread.isEmpty {
         // Another window can open a message meanwhile, whose automatic read then needs a claim too.
-        var asked = Set<MailboxProjection.ID>()
+        var asked = [MailboxProjection.ID: Int]()
         repeat {
           try await holdUnlisted(&batch)
         } while try await claimReads(&batch, asked: &asked, report: report)
@@ -1017,28 +1026,30 @@ public actor SearchCoordinator {
   }
 
   /// Mark as Read of a message whose automatic read is still being sent makes that read the
-  /// person's own, as for one message. Any other message that was already read stays as it is, even
-  /// if another window has marked it unread since. Returns false once no message is left to ask for.
+  /// person's own, as for one message. A message can get another automatic read, so each newer list
+  /// asks again. Returns false once no message is left to ask for.
   private func claimReads(
-    _ batch: inout Batch, asked: inout Set<MailboxProjection.ID>,
+    _ batch: inout Batch, asked: inout [MailboxProjection.ID: Int],
     report: @escaping @Sendable (MailboxScope) -> Void
   ) async throws -> Bool {
+    let revisions = current.coverage.reduce(into: [:]) { $0[$1.scope] = $1.revision }
     let rows = batch.left.filter {
-      !asked.contains($0.id)
+      asked[$0.id] != revisions[$0.id.thread.scope] ?? -1
         && (!batch.unread.contains($0.id) || current.row($0.id)?.message.unread == false)
     }
     guard !rows.isEmpty else { return false }
-    asked.formUnion(rows.map(\.id))
+    for row in rows { asked[row.id] = revisions[row.id.thread.scope] ?? -1 }
     var settling = false
     for row in rows {
       let scope = row.id.thread.scope
       guard let source = sources[scope] else { continue }
       do {
         let claim = try await source.worker.claimRead(
-          row.id.message, in: source.inbox, shown: batch.shown[scope], report: { report(scope) })
+          row.id.message, in: source.inbox, shown: batch.reads[row.id], report: { report(scope) })
         if claim == .claimed || claim == .none && !batch.unread.contains(row.id) {
           batch.left.removeAll { $0.id == row.id }
         } else {
+          batch.unread.insert(row.id)
           settling = true
         }
       } catch MailboxFailure.deviceRevoked {

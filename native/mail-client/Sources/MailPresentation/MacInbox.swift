@@ -256,9 +256,10 @@
     }
     public var showZoom: () -> Void = {}
 
-    /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
+    /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs, and still does once
+    /// a refusal has ended the toast.
     var showsToast: Bool {
-      (model.offersUndo || model.confirmsChange) && !coversMail
+      (model.offersUndo && !model.changeRefused || model.confirmsChange) && !coversMail
     }
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
       if showsToast {

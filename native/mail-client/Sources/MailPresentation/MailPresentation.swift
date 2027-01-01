@@ -111,6 +111,7 @@ import Observation
     /// How many messages a change of a selection changed, and whether any had been unread.
     fileprivate(set) var selection: (count: Int, unread: Bool)?
     fileprivate(set) var undoable = false
+    fileprivate var command: Command?
     fileprivate var confirmation: Command?
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored let undo = WindowUndo()
@@ -235,6 +236,8 @@ import Observation
   /// Whether to say that mail moved or left Trash or Spam, or that its star changed. Without an
   /// Undo, the toast leaves on its own.
   var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
+  /// Whether a provider refused part of the last change, which then did less than its toast says.
+  var changeRefused: Bool { last.command?.refused == true }
   func actionRefused() {
     failures.insert(nil)
     notices.refusals += 1
@@ -1337,7 +1340,7 @@ import Observation
       guard offersSelection(action) else { return }
       let rows = changing(action), unread = rows.contains(where: \.message.unread)
       // A message can show as read while its automatic read can still be refused.
-      let picked = chosen, shown = snapshot?.revisions ?? [:]
+      let picked = chosen, reads = snapshot?.reads ?? [:]
       let view = opened ?? .inboxes, command = Command()
       let report = reject(command)
       selecting = nil
@@ -1352,7 +1355,7 @@ import Observation
                 action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
           }
         }, command: command, then: then
-      ) { try await $0.apply(action, to: picked, shown: shown, report: report) }
+      ) { try await $0.apply(action, to: picked, reads: reads, report: report) }
     }
   #endif
 
@@ -1455,6 +1458,7 @@ import Observation
       // Undo still belongs to the last change that went through.
       if outcome.changed > 0, let action {
         last.action = action
+        last.command = command
         last.selection = unread.map { (outcome.changed, $0) }
         // Before the next command can start. No list shows the star, where mail went or how many
         // messages changed, so a search does not end them.

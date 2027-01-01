@@ -1967,10 +1967,11 @@ list before a mailbox has saved its part, the change goes on over all saved mail
 A picked message that only leaves the list still changes: `is:unread` loses one once it is read, and new
 mail can push one off the first page. A
 provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
-except for a message that Delete finds already gone. Undo then returns the others.
-Mark as Read skips messages already read and, like Pin, has no Undo; its toast says how many messages it changed. If the automatic read of a
+except for a message that Delete finds already gone. Edit ▸ Undo then still returns the others, as it
+does once the person discards a stopped change. Mark as Read skips messages that were already read
+and, like Pin, has no Undo; its toast says how many messages it changed. If the automatic read of a
 picked message is still being sent, Mark as Read takes it over, as it does for one message. If that
-read was refused while the list still showed the message as read, Mark as Read sends it again.
+same read was refused while the list still showed the message as read, Mark as Read sends it again.
 VoiceOver hears the count and what the picked messages take whenever either changes, and then what
 the change did or that it failed. A window that shows another Profile by then, or is no longer the main
 window, stays silent, because that text can name a message.

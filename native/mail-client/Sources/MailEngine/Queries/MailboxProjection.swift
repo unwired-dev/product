@@ -122,6 +122,8 @@ public struct MailboxProjection: Sendable {
     package var revision: Int?
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
+    /// The automatic read still being sent for each message, which the list already shows as read.
+    var reads = [String: String]()
     // A queued change or cross-provider move waits for the person to retry or discard it.
     package internal(set) var changes = [BlockedChange]()
     package var blocked: Bool { !changes.isEmpty }
@@ -502,9 +504,9 @@ extension MailboxProjection {
   }
 
   package var pending: Int { coverage.reduce(0) { $0 + $1.pending } }
-  /// The saved revision that each mailbox's rows show.
-  package var revisions: [MailboxScope: Int] {
-    coverage.reduce(into: [:]) { $0[$1.scope] = $1.revision }
+  /// The automatic reads that each mailbox's rows show before the provider has taken them.
+  package var reads: [MailboxScope: [String: String]] {
+    coverage.reduce(into: [:]) { $0[$1.scope] = $1.reads }
   }
   package var cacheOnly: Bool { coverage.allSatisfy(\.cacheOnly) }
 }
