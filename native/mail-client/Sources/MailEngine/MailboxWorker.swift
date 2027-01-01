@@ -150,7 +150,7 @@ public actor MailboxWorker {
   // The bodies that are read now, without those that changed or left meanwhile.
   var readingTexts = Set<String>()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
-  let savedTexts = Mutex(
+  nonisolated let savedTexts = Mutex(
     (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0))
   /// What searches have read of this saved body, until the mailbox locks or this session ends. Never
   /// copy the whole dictionary, or its keys, out of the lock: that would outlive a locked device.
