@@ -329,23 +329,34 @@ extension OutboxProcessor {
   ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
     let key = key(event, in: context)
-    let responses = live.responses[key]
-    while !live.responding.insert(key).inserted {
-      // Another window's response is on its way. Once it is saved, its status says how it stands.
-      // Until then this one waits, because that one can still fail.
-      if let status = try? await invitationStatus(reader) {
-        switch status {
-        case .pending(let entry) where entry.state != .failed: return status
-        case .unknown, .unknownElsewhere, .older: return status
-        default: break
-        }
-      }
-      for await free in Observations({ [live] in !live.responding.contains(key) }) where free {
-        break
-      }
-      try Task.checkCancellation()
+    while let other = live.responding[key] {
+      // The consent is for another response than the one on its way.
+      if again != nil { return try await invitationStatus(reader) }
+      let outcome = await other.task.result
+      // Two windows that answer at once send one response, and both show how it stands.
+      guard other.sequence == event.sequence else { continue }
+      let status = try? await invitationStatus(reader)
+      // The other window may not know that its receipt was saved.
+      if case .sent(let answer) = status, answer.choice == other.choice { return .sent(answer) }
+      let ended = try outcome.get()
+      return status ?? ended
     }
-    defer { live.responding.remove(key) }
+    let task = Task {
+      defer { live.responding[key] = nil }
+      return try await send(choice, to: reader, event: event, in: context, again: again)
+    }
+    live.responding[key] = (event.sequence, choice, task)
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  private func send(
+    _ choice: InvitationChoice, to reader: MessageReader, event: Invitation,
+    in context: MessageReader.Context, again: InvitationRecord?
+  ) async throws -> InvitationStatus {
     let status = try await invitationStatus(reader)
     if let again, status != .unknown(again) || again.choice != choice { return status }
     var previous: InvitationRecord?
@@ -366,8 +377,7 @@ extension OutboxProcessor {
         return .sent(confirmed)
       }
     case .sent(let answer):
-      // The organizer gets one of two answers chosen at once.
-      guard answer.choice != choice, live.responses[key] == responses else { return status }
+      guard answer.choice != choice else { return status }
       previous = answer
     case .unknown(let answer):
       guard again != nil else { return status }
@@ -425,8 +435,6 @@ extension OutboxProcessor {
     }
     switch DeliveryAnswer(result, provider: mailbox.provider) {
     case .sent:
-      // Counted also when the receipt is saved but its acknowledgement is lost.
-      defer { live.responses[key, default: 0] += 1 }
       let receipt = answer.confirmed(now().rounded(.down))
       try await reader.saveResponse(receipt, replacing: answer, revision: answer)
       return .sent(receipt)

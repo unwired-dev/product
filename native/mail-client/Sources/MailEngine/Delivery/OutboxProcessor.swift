@@ -22,9 +22,10 @@ import Observation
   @Observable @MainActor final class LiveRequests {
     @ObservationIgnored var confirming = Set<[String]>()
     @ObservationIgnored var confirmedMessages = Set<[String]>()
-    var responding = Set<[String]>()
-    /// How many responses each meeting got, so that one that waited knows whether another went.
-    @ObservationIgnored var responses = [[String]: Int]()
+    /// The response that each meeting is getting, with the revision that it answers.
+    @ObservationIgnored var responding = [
+      [String]: (sequence: Int, choice: InvitationChoice, task: Task<InvitationStatus, any Error>)
+    ]()
     /// The messages being handed to their provider, each until its answer is saved or held.
     @ObservationIgnored var submitting = [UUID: OutboxEntry]()
     /// The answers that are not saved yet.

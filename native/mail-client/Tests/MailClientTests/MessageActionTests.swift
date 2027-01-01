@@ -3132,9 +3132,12 @@ func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async 
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
+/// How the response of the first of two windows ends.
+enum FirstResponse: CaseIterable { case done, undone, unseen, failed }
+
 // Two windows can choose before the Outbox has either response.
-@Test(.hangLimit, arguments: [false, true]) @MainActor
-func aChoiceDuringAnotherWindowsFollowsIt(firstFails: Bool) async throws {
+@Test(.hangLimit, arguments: [FirstResponse.done, .undone, .failed]) @MainActor
+func aChoiceDuringAnotherWindowsFollowsIt(_ end: FirstResponse) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
@@ -3149,7 +3152,7 @@ func aChoiceDuringAnotherWindowsFollowsIt(firstFails: Bool) async throws {
     guard case .list = request else { return }
     ask.yield()
     for await _ in held {}
-    if firstFails { throw MailboxFailure.invalidated }
+    if end == .failed { throw MailboxFailure.invalidated }
   }
   let first = Task { try await outbox.respond(.accepted, to: reader) }
   for await _ in asked { break }
@@ -3161,45 +3164,42 @@ func aChoiceDuringAnotherWindowsFollowsIt(firstFails: Bool) async throws {
   #expect(window.busy && window.failure == nil && spoken.isEmpty)
   await vault.server.beforeRequest { _ in }
   release.finish()
-  let answer = await first.result
+  let status = try? await first.value
+  if end == .undone, case .pending(let entry) = status {
+    try await outbox.undoRequest(entry, profile: "personal")
+  }
   await second.value
   let entries = try await outbox.list(profile: "personal")
-  #expect(entries.count == 1 && window.status == entries.first.map { .pending($0) })
-  #expect((try? answer.get()) == (firstFails ? nil : window.status))
-  #expect(window.failure == nil && window.choice == nil && spoken.count == 1)
+  #expect(entries.count == (end == .done ? 1 : 0) && spoken.count == 1)
+  #expect((window.failure != nil) == (end == .failed))
+  if end == .done {
+    #expect(status == entries.first.map { .pending($0) } && window.status == status)
+  }
 }
 
-// Gmail and Outlook get an answer at once, so the later of two choices could follow it.
-@Test(.hangLimit, arguments: [(false, false), (false, true), (true, false)]) @MainActor
-func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(
-  firstFails: Bool, receiptUnseen: Bool
-) async throws {
+@Test(.hangLimit, arguments: [FirstResponse.done, .unseen, .failed]) @MainActor
+func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(_ end: FirstResponse) async throws {
   let vault = DeliveryFixture()
   let outbox = vault.reopen()
   let letters = Letters(calendar: invitation)
   let reader = try await letters.open()
-  if receiptUnseen { await letters.loseReply(after: 1) }
-  vault.onRequest = {
-    let refused = firstFails && vault.submissions.count == 1
-    vault.answer = .response(.init(status: refused ? 400 : 200, body: #"{"id":"sent"}"#))
-  }
-  // The second choice reads the status before the first one is saved.
-  let (read, reading) = AsyncStream<Void>.makeStream()
+  if end == .unseen { await letters.loseReply(after: 1) }
+  if end == .failed { vault.answer = .response(GmailReply(status: 400, body: "")) }
+  // The first choice is saved as unknown by now.
   var second: Task<InvitationStatus, any Error>?
-  let first = await Letters.$duringRead.withValue({
-    guard second == nil else { return }
-    second = Letters.$duringRead.withValue({ reading.finish() }) {
-      Task { try await outbox.respond(.declined, to: reader) }
-    }
-    for await _ in read {}
-  }) { try? await outbox.respond(.accepted, to: reader) }
-  let answers = [first, try? await second?.value]
-  #expect(vault.submissions.count == (firstFails ? 2 : 1))
-  let choices = answers.map { status -> InvitationChoice? in
-    if case .sent(let answer) = status { answer.choice } else { nil }
+  vault.duringSubmit = {
+    second = Task { try await outbox.respond(.declined, to: reader) }
+    await Task.yield()
   }
-  #expect(
-    choices == (firstFails ? [nil, .declined] : [receiptUnseen ? nil : .accepted, .accepted]))
+  let first = try? await outbox.respond(.accepted, to: reader)
+  let other = try #require(await second?.result)
+  #expect(vault.submissions.count == 1)
+  guard end != .failed else {
+    #expect(throws: DeliveryFailure.refused) { try other.get() }
+    return
+  }
+  guard case .sent(let answer) = try other.get() else { Issue.record("Nothing sent"); return }
+  #expect(answer.choice == .accepted && first == (end == .unseen ? nil : .sent(answer)))
 }
 
 // The connection can drop between opening the invitation and choosing.
