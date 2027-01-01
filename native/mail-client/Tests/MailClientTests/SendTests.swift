@@ -63,6 +63,7 @@ import Testing
 
   var preflightDelay = 0.0
   func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
+    guard mailbox.access == .verified else { throw MailboxFailure.invalidated }
     time += preflightDelay
     preflightDelay = 0
     return server

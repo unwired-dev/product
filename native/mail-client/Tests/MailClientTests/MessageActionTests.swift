@@ -2373,9 +2373,10 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   let letters = Letters(calendar: invitation)
   let reader = try await letters.open()
   vault.duringSubmit = {
-    await #expect(throws: DraftFailure.busy) {
+    await #expect(throws: Never.self) {
       let record = try #require(try await letters.invitationHistory().1.first)
-      _ = try await next.respond(.accepted, to: letters.open(), again: record)
+      let status = try await next.respond(.accepted, to: letters.open(), again: record)
+      #expect(status == .unknown(record))
     }
   }
   _ = try await outbox.respond(.accepted, to: reader)
@@ -3161,9 +3162,39 @@ func aChoiceDuringAnotherWindowsFollowsIt(firstFails: Bool) async throws {
   #expect(window.failure == nil && window.choice == nil && spoken.count == 1)
 }
 
-// The connection can drop between opening the invitation and choosing.
-@Test(arguments: [false, true]) @MainActor
-func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
+// Gmail and Outlook get an answer at once, so the later of two choices could follow it.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func theOrganizerGetsOneOfTwoAnswersChosenAtOnce(firstFails: Bool) async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen()
+  let reader = try await Letters(calendar: invitation).open()
+  vault.onRequest = {
+    let refused = firstFails && vault.submissions.count == 1
+    vault.answer = .response(.init(status: refused ? 400 : 200, body: #"{"id":"sent"}"#))
+  }
+  // The second choice reads the status before the first one is saved.
+  let (read, reading) = AsyncStream<Void>.makeStream()
+  var second: Task<InvitationStatus, any Error>?
+  let first = await Letters.$duringRead.withValue({
+    guard second == nil else { return }
+    second = Letters.$duringRead.withValue({ reading.finish() }) {
+      Task { try await outbox.respond(.declined, to: reader) }
+    }
+    for await _ in read {}
+  }) { try? await outbox.respond(.accepted, to: reader) }
+  let answers = [first, try? await second?.value]
+  #expect(vault.submissions.count == (firstFails ? 2 : 1))
+  let choices = answers.map { status -> InvitationChoice? in
+    if case .sent(let answer) = status { answer.choice } else { nil }
+  }
+  #expect(choices == (firstFails ? [nil, .declined] : [.accepted, .accepted]))
+}
+
+// The connection can drop between opening the invitation and choosing, or before a relaunch.
+@Test(arguments: [false, true], [SessionMailbox.Access.verified, .cached]) @MainActor
+func anIMAPResponseChosenOfflineWaitsInTheOutbox(
+  hasSent: Bool, access: SessionMailbox.Access
+) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   if !hasSent { await vault.server.duplicateRole() }
@@ -3174,6 +3205,7 @@ func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
   let row = try #require(await snapshots.next()?.rows.first)
   let reader = try await worker.presentation(row, in: inbox) { Letters() }
   await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  vault.access = access
   guard hasSent else {
     await #expect(throws: DeliveryFailure.sentFolder) {
       try await vault.reopen().respond(.accepted, to: reader)
@@ -3186,6 +3218,7 @@ func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
   vault.time += 10_000
   #expect(try await vault.run() != nil && vault.submissions.isEmpty)
   await vault.server.beforeRequest { _ in }
+  vault.access = .verified
   vault.time += 3_600_000
   _ = try await vault.run()
   #expect(vault.submissions.count == 1)

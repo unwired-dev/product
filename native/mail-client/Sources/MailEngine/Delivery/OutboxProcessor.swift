@@ -23,6 +23,8 @@ import Observation
     @ObservationIgnored var confirming = Set<[String]>()
     @ObservationIgnored var confirmedMessages = Set<[String]>()
     var responding = Set<[String]>()
+    /// How many responses each meeting got, so that one that waited knows whether another went.
+    @ObservationIgnored var responses = [[String]: Int]()
     /// The messages being handed to their provider, each until its answer is saved or held.
     @ObservationIgnored var submitting = [UUID: OutboxEntry]()
     /// The answers that are not saved yet.
@@ -685,12 +687,15 @@ import Observation
   }
 
   /// Admission can run offline. A missing listing waits for the live check before the handoff.
-  func requireKnownSent(_ mailbox: DeliveryMailbox) async throws {
-    guard mailbox.provider == .imap, mailbox.access == .verified,
+  /// `store` is the mailbox that an open message reads, also while it is not verified.
+  func requireKnownSent(
+    _ mailbox: DeliveryMailbox, in store: (any MailboxStore)? = nil
+  ) async throws {
+    guard mailbox.provider == .imap, store != nil || mailbox.access == .verified,
       let smtp = vault as? any SMTPDelivery
     else { return }
     do {
-      let cached = try await smtp.imap(mailbox).read()
+      let cached = try await (store ?? smtp.imap(mailbox)).read()
       let folders = try IMAPState.decode(cached.document).folders
       if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
     } catch MailboxFailure.unavailable {

@@ -388,8 +388,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   When two windows show the same invitation, only one of them announces each change,
   but the end of each window's own action is heard.
 - In the Swift client, a choice made while another window's response is still being
-  saved waits for that one and shows how it stands. If that one fails, the choice is
-  sent on its own.
+  saved waits for that one and shows how it stands, so the organizer gets one of two
+  answers chosen at once. If that one fails, the choice is sent on its own.
 
 ## Validation
 

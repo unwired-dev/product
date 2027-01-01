@@ -329,6 +329,7 @@ extension OutboxProcessor {
   ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
     let key = key(event, in: context)
+    let responses = live.responses[key]
     while !live.responding.insert(key).inserted {
       // Another window's response is on its way. Once it is saved, its status says how it stands.
       // Until then this one waits, because that one can still fail.
@@ -365,7 +366,8 @@ extension OutboxProcessor {
         return .sent(confirmed)
       }
     case .sent(let answer):
-      guard answer.choice != choice else { return status }
+      // The organizer gets one of two answers chosen at once.
+      guard answer.choice != choice, live.responses[key] == responses else { return status }
       previous = answer
     case .unknown(let answer):
       guard again != nil else { return status }
@@ -425,6 +427,7 @@ extension OutboxProcessor {
     case .sent:
       let receipt = answer.confirmed(now().rounded(.down))
       try await reader.saveResponse(receipt, replacing: answer, revision: answer)
+      live.responses[key, default: 0] += 1
       return .sent(receipt)
     case .unknown: return .unknown(answer)
     case .queued(let reason), .failed(let reason):
