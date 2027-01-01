@@ -1973,7 +1973,8 @@ A picked message that only leaves the list still changes: `is:unread` loses one 
 mail can push one off the first page. A
 provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
 except for a message that Delete finds already gone. Edit ▸ Undo then still returns the others. A
-stopped change that the person discards ends the toast in the same way. When the reply to a save is
+stopped change that the person discards ends the toast in the same way, and so does an Undo that one
+of the mailboxes refuses. When the reply to a save is
 lost, the mailbox reads its document again and goes on if it finds its own save. A save that ends a
 change with a refusal or a discard also adds its own ID to the document's `endings`, which keeps the
 latest 100. A newer document then shows whether it was saved, also when others have followed it.

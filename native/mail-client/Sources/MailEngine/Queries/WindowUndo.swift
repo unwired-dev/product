@@ -23,7 +23,8 @@ package actor WindowUndo {
   private var moved: Move?
   private var change = UUID()
   private var undoing = false
-  /// Whether the person discarded part of the latest change, which then did less than it said.
+  /// Whether the person discarded part of the latest change, or Undo returned only part of it. It
+  /// then did less than it said.
   package private(set) var reduced = false
   private var workers = [MailboxScope: MailboxWorker]()
 
@@ -139,6 +140,7 @@ package actor WindowUndo {
     // Nothing is left that Undo could return.
     guard outcome.changed > 0 || !outcome.failures.isEmpty else { throw MailboxFailure.unavailable }
     outcome.hasUndo = !receipts.isEmpty
+    if outcome.changed > 0, outcome.hasUndo { reduced = true }
     return outcome
   }
 }

@@ -1045,6 +1045,25 @@
       #expect(inbox.model.snapshot?.rows.count == 5)
     }
 
+    // One mailbox's storage refuses the Undo. The toast would still count what the other returned.
+    @Test func anUndoOfOnlyOneMailboxEndsTheToast() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox, before = await window.labels()
+      window.pickAll(.archive)
+      try await waitUntil { inbox.allows(.undo) && inbox.showsToast && window.settled() }
+      await window.gmails[1].failCommit()
+      inbox.run(.undo)
+      try await waitUntil {
+        await window.labels()[0] == before[0] && inbox.allows(.undo) && window.settled()
+      }
+      #expect(!inbox.showsToast && inbox.model.actionFailed)
+      #expect(inbox.model.snapshot?.rows.count == 3)
+      inbox.run(.undo)
+      try await waitUntil { await window.labels() == before && window.settled() }
+      #expect(inbox.model.snapshot?.rows.count == 5 && !inbox.allows(.undo))
+    }
+
     // Gmail refuses one message after both mailboxes saved their part. Undo still returns the rest.
     // Another read can find each save before its reply arrives.
     @Test(arguments: [false, true])
