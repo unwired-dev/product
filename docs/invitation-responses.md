@@ -273,8 +273,10 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   checks the chosen button; another choice changes it. The Outbox keeps that time
   while it files the copy in Sent. A response of unknown delivery that is found in
   Sent later has no known acceptance time, so the card reads _{server} accepted
-  your response._ without one. Its saved record keeps the time it was found, marked
-  `found`, because the Expo and React Native apps need a time in each sent record.
+  your response._ without one. Its saved record keeps the time it was found, because
+  the Expo and React Native apps need a time in each sent record. That time ends in
+  half a millisecond, which marks it without a field that older Swift builds refuse.
+  The copy of a response in Sent shows no invitation card.
   Once a newer revision is answered, a waiting, queued or refused response to an
   earlier one leaves the Outbox. A response to another organizer's meeting with the
   same UID stays there and never shows on this card. **Not sent** says the mail

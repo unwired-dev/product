@@ -889,9 +889,9 @@ import Observation
       }
       switch answer {
       case .accepted:
-        var filing = current.moving(to: .filing)
-        filing.invitation?.at = at
+        let filing = current.moving(to: .filing)
         try document.replace(current, with: filing)
+        if filing.invitation != nil { try document.accept(filing.id, at: at) }
         return filing
       case .sent(let message):
         try document.replace(

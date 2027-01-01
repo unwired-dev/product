@@ -128,6 +128,11 @@ public struct Invitation: Hashable, Sendable {
     return format
   }
 
+  /// Whether it is a guest's response, such as the copy in Sent of one sent here.
+  package static func isReply(_ calendar: String) -> Bool {
+    calendar.contains(#/(?im)^METHOD:REPLY\s*$/#)
+  }
+
   package init(_ calendar: String) throws {
     guard calendar.utf8.count <= 256 * 1024, !calendar.contains("\u{fffd}") else {
       throw MIMEFailure.limit

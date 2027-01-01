@@ -1968,6 +1968,11 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
     #expect(reader.invitation != nil)
     #expect(try await outbox.respond(.accepted, to: reader) == .unavailable)
   }
+  // The copy in Sent of a response is no invitation, but Unwired can read it.
+  let reply = try Invitation(invitation).reply(
+    .accepted, from: "from@example.org", at: Date(timeIntervalSince1970: 0))
+  let sent = try await Letters(calendar: reply).open()
+  #expect(sent.invitation == nil && !sent.unreadableInvitation)
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
 }
 
@@ -2544,6 +2549,30 @@ func anotherOrganizersMeetingLeavesAResponseInTheOutbox(newerAfterRefusal: Bool)
   await worker.close(inbox)
 }
 
+// Each window lists the Outbox again only when it hears of a write.
+@Test(.hangLimit) @MainActor func windowsHearOfAResponseWriteWithALostReply() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  var listed: [Draft.ID]?
+  outbox.repository.committed = { _, document, _ in listed = try? document.entries.map(\.id) }
+  vault.lostWrite = true
+  vault.interrupt = { _ in true }
+  guard case .pending(let entry) = try await outbox.respond(.accepted, to: reader) else {
+    Issue.record("No IMAP response"); return
+  }
+  #expect(listed == [entry.id])
+  try await outbox.undoRequest(entry, profile: "personal")
+  #expect(listed == [])
+  await worker.close(inbox)
+}
+
 /// How the mail server's acceptance reaches the saved answer.
 enum AcceptedAnswer: CaseIterable { case filedLater, storedLater, foundInSent }
 
@@ -2571,6 +2600,11 @@ func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async 
   vault.interrupt = nil
   let state = try await outbox.list(profile: "personal").first?.state
   #expect(state == [.filedLater: .filing, .storedLater: .sending, .foundInSent: .unknown][path])
+  if path == .filedLater {
+    // Older Swift builds skip a filing row that has the time, and could send the answer again.
+    let stored = try DraftDocument(vault.document)
+    #expect(try stored.entries.first?.invitation?.at == nil && stored.accepted.count == 1)
+  }
   if path == .foundInSent { await vault.server.copies(1) }
   // Two hours later, in the same process only where nothing else could know the time.
   let later = path == .storedLater ? outbox : vault.reopen()
@@ -2582,7 +2616,9 @@ func aSentIMAPAnswerNamesOnlyAKnownAcceptanceTime(_ path: AcceptedAnswer) async 
   #expect(vault.submissions.count == 1)
   let answer = try #require(try await vault.server.invitationHistory().1.first)
   // The Expo and React Native apps refuse a mailbox with a sent record that has no time.
-  #expect(answer.sent && answer.at == (path == .foundInSent ? vault.time - 3_600_000 : accepted))
+  #expect(
+    answer.sent && answer.at == (path == .foundInSent ? vault.time - 3_600_000 + 0.5 : accepted))
+  #expect(try DraftDocument(vault.document).accepted.isEmpty)
   #expect(answer.acceptedAt == (path == .foundInSent ? nil : accepted))
   let status = try await later.invitationStatus(reader)
   #expect(status == .sent(answer))

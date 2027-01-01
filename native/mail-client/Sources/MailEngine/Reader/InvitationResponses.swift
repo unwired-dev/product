@@ -16,12 +16,14 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   public let message: String?
   public internal(set) var summary: String?
   var kind, boundary: String?
-  /// When the provider confirmed or accepted it or, if `found`, when it was found in Sent. The Expo
-  /// and React Native apps need a time in each sent record.
+  /// When the provider confirmed or accepted it. The Expo and React Native apps need a time in each
+  /// sent record, so a response that only Sent shows has the time it was found, ending in half a
+  /// millisecond. Older Swift builds refuse a record with a field they do not know.
   public internal(set) var at: Double?
-  var found: Bool?
   /// Nil where only Sent shows that the response left.
-  public var acceptedAt: Double? { found == true ? nil : at }
+  public var acceptedAt: Double? {
+    at.flatMap { $0.truncatingRemainder(dividingBy: 1) == 0.5 ? nil : $0 }
+  }
   var sent: Bool { kind == "sent" }
 
   func matches(_ invitation: Invitation, in message: String) -> Bool {
@@ -43,8 +45,7 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
     copy.summary = nil
     copy.kind = "sent"
     copy.boundary = nil
-    copy.at = time
-    copy.found = found ? true : nil
+    copy.at = found ? time.rounded(.down) + 0.5 : time
     return copy
   }
 }
