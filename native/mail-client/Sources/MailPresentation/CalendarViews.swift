@@ -520,30 +520,37 @@ struct DayGrid: View {
           .frame(width: gutter - MailSpacing.s, height: 22 * scale, alignment: .trailing)
           .padding(.trailing, MailSpacing.s).accessibilityHidden(true)
         Group {
-          if allDay.count > 4 {
-            // Half a chip shows that more follow, and the hours keep their place.
-            ScrollView { chips(allDay) }.frame(height: 4.5 * (22 * scale + 2))
+          // Three or more events each need their own height of a touch.
+          let shown = touch > 0 ? 2 : 4
+          if allDay.count > shown {
+            // Half a chip shows that more follow, and the hours keep their place. A selected
+            // event's outline needs 2pt on every side.
+            ScrollView { chips(allDay, pitch: max(touch, 22 * scale + 2)).padding(.vertical, 2) }
+              .frame(height: CGFloat(shown) * max(touch, 22 * scale + 2) + 11 * scale + 2)
+              .padding(.top, -2)
           } else {
             chips(allDay)
           }
         }
         .frame(maxWidth: .infinity, minHeight: 22 * scale, alignment: .top)
-        .padding(.leading, 2 * scale).padding(.trailing, 2)
       }
     }
     .padding(.top, 7 * scale).padding(.bottom, 10 * scale)
   }
 
-  private func chips(_ allDay: [CalendarEvent]) -> some View {
-    VStack(spacing: 2) {
+  /// Events that scroll stand `pitch` apart, and take touches from the space below them.
+  private func chips(_ allDay: [CalendarEvent], pitch: CGFloat? = nil) -> some View {
+    VStack(spacing: pitch.map { $0 - 22 * scale } ?? 2) {
       ForEach(allDay) { event in
         // The outer chips take touches from the free space around them.
         let free = max(0, touch - 22 * scale) / (allDay.count == 1 ? 2 : 1)
         chip(
-          event, above: event.id == allDay.first?.id ? free : 0,
-          below: event.id == allDay.last?.id ? free : 0)
+          event, above: pitch == nil && event.id == allDay.first?.id ? free : 0,
+          below: pitch != nil || event.id == allDay.last?.id ? free : 0)
       }
     }
+    .padding(.bottom, pitch == nil ? 0 : max(0, touch - 22 * scale))
+    .padding(.leading, 2 * scale).padding(.trailing, 2)
   }
 
   private func hours(_ interval: DateInterval, _ blocks: [DayBlock]) -> some View {
@@ -586,8 +593,10 @@ struct DayGrid: View {
         // The frames draw a quarter of an hour a little longer than it lasts, to hold its title.
         chip(block.event, height: max(box.height, 16 * scale)).frame(width: box.width)
           .offset(x: box.minX, y: box.minY).accessibilitySortPriority(-block.start)
+          // The next event leaves the selected one's outline whole.
+          .zIndex(page.open == block.event.id ? 1 : 0)
       }
-      if page.day == page.today { now(interval) }
+      if page.day == page.today { now(interval).zIndex(1) }
       if page.isLookingUp {
         ProgressView().frame(maxWidth: .infinity).padding(.leading, gutter)
           .offset(y: page.opening * hour + 18).transition(late)
