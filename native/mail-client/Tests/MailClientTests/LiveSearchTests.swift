@@ -670,7 +670,12 @@ private final class TypingPause: Sendable {
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: "invoice") }
     defer { observing.cancel() }
-    try await waitUntil { model.snapshot?.online.count == 2 }
+    // A match that is opened while the saved bodies are still read keeps its place.
+    func lists(_ online: Int) -> Bool {
+      model.snapshot?.online.count == online
+        && model.snapshot?.coverage.first?.searchPending == false
+    }
+    try await waitUntil { lists(2) }
     let rows = try #require(model.snapshot?.online)
     model.select(rows[0].id)
     try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["2"] }
@@ -683,7 +688,7 @@ private final class TypingPause: Sendable {
     observing.cancel()
     let again = Task { await model.observe(profile: "personal", query: "invoice ") }
     defer { again.cancel() }
-    try await waitUntil { model.loadedQuery == "invoice " && model.snapshot?.online.count == 1 }
+    try await waitUntil { model.loadedQuery == "invoice " && lists(1) }
     #expect(model.snapshot?.rows.map(\.id.message) == ["1"])
     await gmail.evictBody("1")
     model.select(try #require(model.snapshot?.online.first).id)
@@ -896,8 +901,7 @@ private final class TypingPause: Sendable {
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: "timetable") }
     defer { observing.cancel() }
-    try await waitUntil { model.snapshot?.online.count == 2 }
-    #expect(model.snapshot?.online.map(\.savedBody) == [false, true])
+    try await waitUntil { model.snapshot?.online.map(\.savedBody) == [false, true] }
     // Opening the other one saves its body without a mailbox commit.
     model.select(try #require(model.snapshot?.online.first).id)
     try await waitUntil { model.snapshot?.online.map(\.savedBody) == [true, true] }
@@ -1498,7 +1502,7 @@ private final class TypingPause: Sendable {
 
   // Decrypting and parsing them again would delay every search (#4927).
   @Test func theNextSearchReadsNoBodyAgainUntilTheMailboxLocks() async throws {
-    let gmail = Gmail(count: 60)
+    let gmail = Gmail(count: 60, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -1560,7 +1564,7 @@ private final class TypingPause: Sendable {
 
   // Every change of the mailbox would read it again.
   @Test func onlyTheNextSearchReadsAFailedBodyAgain() async throws {
-    let gmail = Gmail(count: 2)
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
     try await worker.refresh()
