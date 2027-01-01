@@ -246,9 +246,6 @@ import SwiftUI
           if folder == .outbox, selection == entry.id { selection = next.id }
         case .failure(let reason):
           changed = false
-          #if os(macOS)
-            outbox.refusals[draft.id] = (draft, reason)
-          #endif
           openRefused(draft, reason)
         }
       case .delete:
@@ -337,7 +334,7 @@ import SwiftUI
         return
       }
       var left = Set<Draft.ID>(), changed = 0
-      var refused = [(draft: Draft, reason: any Error)]()
+      var refused: (draft: Draft, reason: any Error)?
       for entry in chosen {
         // A message sent again can keep its ID, and its Undo cannot wait for the others.
         defer { working.remove(entry.id) }
@@ -350,7 +347,7 @@ import SwiftUI
             let (draft, next) = try await outbox.retry(
               entry, profile: profile, acknowledgingUnknown: uncertain)
             if case .failure(let reason) = next {
-              refused.append((draft, reason))
+              if refused == nil { refused = (draft, reason) }
               continue
             }
           case .delete:
@@ -359,11 +356,10 @@ import SwiftUI
           changed += 1
         } catch { left.insert(entry.id) }
       }
-      for refused in refused { outbox.refusals[refused.draft.id] = refused }
       await settle(
         action, changed: changed, of: chosen.count, left: left, in: .outbox, picked: picked)
       // The composer says why Send refused it. Any other one waits in Drafts and says so there.
-      if let first = refused.first { openRefused(first.draft, first.reason) }
+      if let refused { openRefused(refused.draft, refused.reason) }
     }
 
     /// Try Again beside the action that storage refused. While its message is the one picked, this

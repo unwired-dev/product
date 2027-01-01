@@ -14,9 +14,11 @@
       let account: MailboxScope.Account
       var document: String?
       var saves = 0
+      var duringSave: (() async -> Void)?
       init(_ account: MailboxScope.Account) { self.account = account }
       func open(_ file: MailCollection) -> StoredPreferences { (saves, document) }
-      func save(_ file: MailCollection, document: String, expected: Int) -> Int {
+      func save(_ file: MailCollection, document: String, expected: Int) async -> Int {
+        await duringSave?()
         self.document = document
         saves += 1
         return saves
@@ -465,6 +467,41 @@
       }
     }
 
+    @Test func aPinThatWaitedLeavesALaterSelectionOfTheSameMessages() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox, save = Gate()
+      defer { save.open() }
+      let vault = Pins(try #require(inbox.model.snapshot?.rows.first).pin.scope.account)
+      vault.duringSave = { try? await save.hold() }
+      inbox.collections = MailCollections(
+        vault, profile: "personal", workers: inbox.connections.flatMap(\.workers))
+      await inbox.refreshCollections()
+      window.pickAll(.pin)
+      await save.entered()
+      inbox.run(.clearSelection)
+      inbox.run(.selectAll)
+      save.open()
+      try await waitUntil { vault.saves == 1 && inbox.allows(.pin) }
+      #expect(inbox.selectionCount == 3)
+    }
+
+    // Gmail's Trash cannot give these back to the Archive, so the toast has no Undo.
+    @Test func deletingFromTheArchiveSaysSo() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox
+      window.pickAll(.archive)
+      try await waitUntil { inbox.allows(.undo) && window.settled() }
+      inbox.run(.goToArchive)
+      try await waitUntil { inbox.model.snapshot?.rows.count == 3 && inbox.allows(.selectAll) }
+      window.pickAll(.delete)
+      try await waitUntil {
+        await window.labels().joined().allSatisfy { $0.contains("TRASH") } && window.settled()
+      }
+      #expect(inbox.model.lastSelection?.count == 3 && inbox.showsToast && !inbox.allows(.undo))
+    }
+
     @Test func theKeyboardPicksFromTheOpenMessageAndEscapeEndsIt() async throws {
       let window = try await Window(mailboxes: 1)
       defer { window.close() }
@@ -587,23 +624,37 @@
     @Test func everyMessageThatSendRefusesSaysWhy() async throws {
       let window = try await Window()
       defer { window.close() }
-      try await window.send(["One", "Two"], .tooLarge)
+      try await window.send(["One", "Two", "Three"], .tooLarge)
       await window.show(.outbox)
-      let outgoing = window.outgoing
-      window.vault.access = .authorizationRequired
-      window.pickAll(.sendAgain)
-      try await waitUntil { window.refused.count == 1 }
-      #expect(outgoing.entries.isEmpty && outgoing.drafts.count == 2)
-      #expect(outgoing.partialText == "Sending 0 of 2 messages again")
-      let other = try #require(outgoing.drafts.first { $0.id != window.refused[0].id })
-      outgoing.open(other)
-      // The composer can fail to open, so the reason stays until any window has shown it.
+      let outgoing = window.outgoing, second = outgoing.entries[1].draft.subject
       let another = Outgoing(
         profile: "personal", runtime: window.runtime, catalog: outgoing.catalog
       ) { window.opened.append($0) }
       another.openRefused = { draft, _ in window.refused.append(draft) }
+      window.vault.access = .authorizationRequired
+      let check = Gate()
+      defer { check.open() }
+      var writes = 0
+      window.vault.interrupt = { _ in
+        writes += 1
+        if writes == 3 { window.vault.beforeRead = { try await check.hold() } }
+        return false
+      }
+      window.pickAll(.sendAgain)
+      await check.entered()
+      // Another window can open one of them while the last is still being checked.
+      await another.reload()
+      let other = try #require(another.drafts.first { $0.subject == second })
       another.open(other)
-      #expect(window.refused.dropFirst() == [other, other] && window.opened.isEmpty)
+      #expect(window.refused == [other] && window.opened.isEmpty)
+      check.open()
+      try await waitUntil { window.refused.count == 2 }
+      #expect(window.refused[1] != other)
+      #expect(outgoing.entries.isEmpty && outgoing.drafts.count == 3)
+      #expect(outgoing.partialText == "Sending 0 of 3 messages again")
+      // The composer can fail to open, so the reason stays until any window has shown it.
+      outgoing.open(other)
+      #expect(window.refused.count == 3 && window.opened.isEmpty)
       another.explained(other.id)
       outgoing.open(other)
       #expect(window.refused.count == 3 && window.opened == [other])

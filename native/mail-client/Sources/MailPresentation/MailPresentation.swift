@@ -27,6 +27,8 @@ import Observation
   }
   /// The listed messages a person picks on the Mac for one change, or nil outside selecting.
   private(set) var selecting: ListSelection<MailboxProjection.ID>?
+  /// Tells a change that waited whether the person has picked anything else meanwhile.
+  @ObservationIgnored private(set) var picks = 0
   @ObservationIgnored private var published: MailboxProjection?
   /// The mailboxes that showed only saved mail, or needed a sign-in, in the last list.
   @ObservationIgnored private var unreachable = Set<MailboxScope>()
@@ -1423,7 +1425,7 @@ import Observation
         last.action = action
         last.selection = unread.map { (outcome.changed, $0) }
         // Before the next command can start. No list shows the star or where mail went, so a
-        // search does not end them. Several messages marked as read have no Undo either, and the
+        // search does not end them. A change of several messages can have no Undo either, and the
         // pane that offered it closes.
         let unseen =
           switch action {
@@ -1431,9 +1433,7 @@ import Observation
           default: false
           }
         if !command.refused, unseen || self.window === window {
-          if unseen || action == .restore || (action == .toggleRead && unread != nil) {
-            last.confirm(command)
-          }
+          if unseen || action == .restore || unread != nil { last.confirm(command) }
           then?()
         }
       }
@@ -1493,6 +1493,7 @@ import Observation
     func pick(_ next: ListSelection<MailboxProjection.ID>?) {
       // The picked messages take the reader's place.
       if selecting == nil, next != nil { closeReader() }
+      picks += 1
       selecting = next
     }
   }

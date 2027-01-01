@@ -22,6 +22,7 @@ import MailDomain
     var confirming = Set<[String]>()
     var confirmedMessages = Set<[String]>()
     var responding = Set<[String]>()
+    var refusals = [Draft.ID: (draft: Draft, reason: any Error)]()
   }
   private(set) var live = LiveRequests()
   private var running: Task<Void, Never>?
@@ -43,7 +44,10 @@ import MailDomain
   private(set) var replaced = [UUID: Replaced]()
   /// The Drafts that Try Again returned and Send refused on the Mac, and why. Any window that opens
   /// one says so.
-  package var refusals = [Draft.ID: (draft: Draft, reason: any Error)]()
+  package var refusals: [Draft.ID: (draft: Draft, reason: any Error)] {
+    get { live.refusals }
+    set { live.refusals = newValue }
+  }
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
@@ -65,7 +69,6 @@ import MailDomain
     guard vault.accountID == previous.vault.accountID else { return }
     answers = previous.answers
     live = previous.live
-    refusals = previous.refusals
     replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
   }
 
@@ -262,6 +265,10 @@ import MailDomain
       return (draft, .success(next))
     } catch {
       replaced[key] = nil
+      #if os(macOS)
+        // Before any window lists the Draft again.
+        refusals[draft.id] = (draft, error)
+      #endif
       retryRefused?()
       return (draft, .failure(error))
     }
