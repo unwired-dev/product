@@ -2519,4 +2519,7 @@ display itself:
 
 The checks themselves take time that has not been measured, so a result just
 over the budget does not prove a miss. The first open after a launch is included.
+`shown.py` rejects the whole run when a message appears only after its second, or
+when a list is still changing at the end of it, even if the UI test passed. Keep
+that run as evidence that the app took a second or longer.
 Discard a run that a notification or system prompt interrupts.

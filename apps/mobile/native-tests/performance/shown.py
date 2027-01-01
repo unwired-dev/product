@@ -36,9 +36,11 @@ for name, start, end in samples:
     [touch] = touches
     after = [e for e in inside if e["uptime"] > touch]
     if name.startswith("switch"):
-        lists = [e for e in after if e["event"] == "shown-list"]
+        lists = [e for e in after if e["event"] in ("changed-list", "shown-list")]
         if not lists or not lists[-1]["height"]:
             sys.exit(f"No list left on screen in {name}")
+        if lists[-1]["event"] == "changed-list":
+            sys.exit(f"The list was still changing at the end of {name}")
         # The last change, so a list that settles late counts late.
         shown["switch"].append(lists[-1]["uptime"] - touch)
         heights.setdefault(name, set()).add(lists[-1]["height"])

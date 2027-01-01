@@ -122,12 +122,14 @@ static NSUInteger taps;
       webViews(window, views);
     }
   }
-  // The frame after a change, once the list was handed over for drawing.
-  if (heightChanged && height == lastHeight) {
-    fprintf(logFile, "{\"event\":\"shown-list\",\"uptime\":%.3f,\"height\":%.0f}\n", now(), height);
+  // The change, then the frame after it, once the list was handed over for drawing.
+  BOOL changes = height != lastHeight;
+  if (changes || heightChanged) {
+    fprintf(logFile, "{\"event\":\"%s\",\"uptime\":%.3f,\"height\":%.0f}\n",
+            changes ? "changed-list" : "shown-list", now(), height);
     fflush(logFile);
   }
-  heightChanged = height != lastHeight;
+  heightChanged = changes;
   lastHeight = height;
   for (WKWebView *view in views) {
     if ([asking containsObject:view]) continue;
