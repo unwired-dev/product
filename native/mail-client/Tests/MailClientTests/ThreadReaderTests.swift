@@ -155,8 +155,9 @@
       #expect(early.mayBeDraft(mail) && !known.mayBeDraft(mail))
     }
 
-    // Years of Microsoft history can take long to read (#4927).
-    @MainActor @Test func noMailboxWaitsForMicrosoftsHistory() async throws {
+    // Years of Microsoft history can take long to read (#4927), and its file can be lost.
+    @MainActor @Test(arguments: [false, true])
+    func noMailboxWaitsForMicrosoftsHistory(lost: Bool) async throws {
       let account = UUID().uuidString
       let gmail = Gmail(count: 1, account: account)
       let outlook = try Outlook(account: account)
@@ -208,12 +209,14 @@
         #expect(await window.moveTargets().isEmpty)
         await #expect(throws: MailboxFailure.invalidated) { try await window.readOpened(row.id) }
       }
+      if lost { await outlook.loseSegments() }
       history.open()
-      try await waitUntil { shown.last?.rows.count == 4 }
+      try await waitUntil { shown.last?.coverage.allSatisfy { !$0.searchPending } == true }
+      #expect(shown.last?.rows.count == (lost ? 3 : 4))
       for id in ["1", "3"] {
         let row = try #require(shown.last?.rows.first { $0.id.message == id })
         try await window.select([row.id])
-        #expect(await window.offers(.toggleRead) == (id == "3"))
+        #expect(await window.offers(.toggleRead) == (id == "3" && !lost))
       }
       await window.close()
     }

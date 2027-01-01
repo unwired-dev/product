@@ -121,7 +121,7 @@ public struct MailboxSnapshot: Sendable {
         try Task.checkCancellation()
         try validate()
         if preflight {
-          try await store.prepareMailbox(connection)
+          try await store.prepareMailbox(connection, gate: gate)
           try Task.checkCancellation()
           try validate()
         }

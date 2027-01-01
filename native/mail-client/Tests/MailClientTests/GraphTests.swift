@@ -367,6 +367,7 @@
       return .init(scope: scope, number: revision)
     }
 
+    func loseSegments() { segments = [:] }
     private var segmentGate: Gate?
     func holdNextSegment() -> Gate {
       let gate = Gate()

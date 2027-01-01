@@ -293,7 +293,7 @@ extension MailboxWorker {
     // Microsoft's history knows all drafts. Pins leave them out, and elsewhere they offer fewer
     // commands, as every message does until then.
     let first = query != nil && bodies == .none && !(state.isGraph && view == .pins)
-    coverage.draftsUnknown = first && state.isGraph
+    if first && state.isGraph { coverage.draftsUnknown = Set(coverage.folders + ["INBOX"]) }
     // Without a page limit, count both passes and the changes the list cannot scroll to yet.
     let scan = !first && (query != nil || view == .pins || pages == .max)
     coverage.revision = base.revision.number
@@ -377,7 +377,8 @@ extension MailboxWorker {
         others.removeAll { !bodyIDs.contains($0.message.id) }
         // The bodies of what matches already come last, to learn whether they can be opened.
         let listed = matched.filter { bodyIDs.contains($0.message.id) }
-        if bodies == .all {
+        // Without the list of them there can be many, which an open search reads beside its updates.
+        if bodies == .all && (!coverage.bodyFailure || previous == nil) {
           read = true
           try await readTexts((others + listed).map(\.message.id))
         }
@@ -690,6 +691,7 @@ extension MailboxWorker {
                 for row in try await segment.read(from: store) { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
+                if state.isGraph { coverage.draftsUnknown.insert(key) }
               }
             }
             for change in history.changes { saved[change.id] = change.message }

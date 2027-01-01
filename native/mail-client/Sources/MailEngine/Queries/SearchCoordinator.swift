@@ -1253,6 +1253,7 @@ extension SearchCoordinator {
           changed = scope
           answers[scope]?.bodiesChanged = true
           parts[scope]?.scan?.bodies = nil
+          parts[scope]?.unreadBodies = nil
           guard !usesSnapshot || holding?.scope == scope else { continue }
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
@@ -1384,12 +1385,13 @@ extension SearchCoordinator {
             try check(token)
           }
           reload = []
-          // Listing an answer reads the bodies of its matches.
+          // Listing an answer reads the bodies of its matches, once the saved ones are read.
           guard listed else { break }
           for status in parts.values.compactMap(\.coverage.first)
           where try await !refreshAnswer(
             status.scope, revision: status.revision,
-            readingBodies: !readingBodies.contains(status.scope), token: token)
+            readingBodies: !readingBodies.contains(status.scope) && !status.searchPending,
+            token: token)
           {
             reload.append(status.scope)
           }

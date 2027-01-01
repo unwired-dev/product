@@ -108,8 +108,9 @@ public struct MailboxProjection: Sendable {
     public internal(set) var bodyFailure = false
     /// Whether a search has still to read downloaded history or saved bodies.
     package internal(set) var searchPending = false
-    /// Whether any message can still prove to be a Microsoft draft, as `mayBeDraft` says.
-    var draftsUnknown = false
+    /// The Microsoft folders whose history was not read, so that any message in them can still prove
+    /// to be a draft, as `mayBeDraft` says.
+    var draftsUnknown = Set<String>()
     public internal(set) var server: Server = .offline
     /// Whether the server can be asked for the matches after those it sent, also when it was asked
     /// and failed.
@@ -275,7 +276,10 @@ extension MailboxProjection {
   /// Whether the message is a draft, or can still prove to be one. Drafts offer fewer commands.
   package func mayBeDraft(_ row: Row) -> Bool {
     row.message.draft == true
-      || coverage.contains { $0.scope == row.id.thread.scope && $0.draftsUnknown }
+      || coverage.contains { status in
+        status.scope == row.id.thread.scope && !status.draftsUnknown.isEmpty
+          && row.source.folder.map(status.draftsUnknown.contains) ?? true
+      }
   }
 
   package func canTrash(_ row: Row) -> Bool { removalSource(row)?.canTrash == true }

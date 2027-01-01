@@ -82,9 +82,11 @@ extension RegistrationStore {
 
   // Reports a confirmed removal even when its purge fails: the windows close on this answer, and
   // the session retries the purge while the registration stays.
-  private func requireMailboxAccess(_ product: ProductRegistrationReceipt) async throws {
+  private func requireMailboxAccess(
+    _ product: ProductRegistrationReceipt, gate: RegistrationOperationGate? = nil
+  ) async throws {
     do {
-      try await requireNotRevoked(product)
+      try await outside(gate) { try await requireNotRevoked(product) }
     } catch RegistrationError.revoked {
       // Another device may have been registered while the server answered.
       guard removedDevice == product.trustedDeviceId else {
@@ -98,11 +100,12 @@ extension RegistrationStore {
   // Runs when a synchronization opens or commits the cache, not for each Gmail read, so the backend
   // sees no per-message activity. A failed revocation query permits offline cache access; a
   // positive rejection purges first and reports the removal, so the Inbox can hand over to the
-  // account page's explanation instead of retrying an invalidated mailbox.
-  func prepareMailbox(_ id: String) async throws {
+  // account page's explanation instead of retrying an invalidated mailbox. Given the operation gate
+  // it holds, the query releases it while the server answers, and a purge holds it again.
+  func prepareMailbox(_ id: String, gate: RegistrationOperationGate? = nil) async throws {
     let generation = mailboxGeneration(id)
     try requireNoKnownRemoval()
-    try await requireMailboxAccess(mailboxAccount(id))
+    try await requireMailboxAccess(mailboxAccount(id), gate: gate)
     guard generation == mailboxGeneration(id) else { throw PrivateInboxError.mailboxInvalidated }
     _ = try mailboxAccount(id)
   }

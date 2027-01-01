@@ -1069,6 +1069,11 @@ private final class TypingPause: Sendable {
     defer { observing.cancel() }
     try await waitUntil { model.snapshot != nil }
     #expect(model.snapshot?.rows.map(\.id.message) == ["11", "11"])
+    // Nor do the bodies of the answer's matches hold what else the search has to show.
+    await reading.entered()
+    await mailboxes[1].deliver("12", from: "a@example.org", subject: "Timetable")
+    try await workers[1].refresh(allowBackfill: { false })
+    try await waitUntil { model.snapshot?.rows.count == 3 }
     reading.open()
     try await waitUntil { model.snapshot?.online.map(\.id.message) == ["1", "1"] }
   }
@@ -1226,6 +1231,9 @@ private final class TypingPause: Sendable {
     before = await (gmail.segmentReads, gmail.bodyLists)
     let window = try SearchCoordinator(
       account: worker.scope.account, profile: "personal", workers: [worker])
+    let second = Gate()
+    defer { second.open() }
+    await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
     var shown = [MailboxProjection]()
     let observing = Task {
       try await window.observe(
@@ -1233,10 +1241,12 @@ private final class TypingPause: Sendable {
       ) { snapshot, _ in shown.append(snapshot) }
     }
     defer { observing.cancel() }
+    // The first bodies that match are listed while the next ones are read.
+    await second.entered()
+    try await waitUntil { shown.last?.rows.count == 50 }
+    second.open()
     try await waitUntil { shown.last?.coverage.first?.searchPending == false }
     #expect(shown.last?.rows.count == 120)
-    // The cached views, the history, two reports of matching bodies, and the end.
-    #expect(shown.count >= 5)
     #expect(await gmail.segmentReads == before.segments + once)
     #expect(await gmail.bodyLists == before.lists + 1)
     // Another saved body asks which are saved, but reads no history again.
@@ -1591,8 +1601,9 @@ private final class TypingPause: Sendable {
     #expect(try await found() == [])
   }
 
-  // Clearing the downloads commits nothing.
-  @Test func aRecheckForgetsABodyThatIsGone() async throws {
+  // Clearing the downloads commits nothing, and the list of what is left can fail.
+  @Test(arguments: [0, 2])
+  func aRecheckForgetsABodyThatIsGone(failures: Int) async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find([])
     let worker = await gmail.worker()
@@ -1609,9 +1620,10 @@ private final class TypingPause: Sendable {
     defer { observing.cancel() }
     try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
     await gmail.evictBody("1")
+    await gmail.failBodyLists(failures)
     await window.recheckBodies(in: worker.scope)
     try await waitUntil { shown.last?.rows.isEmpty == true }
-    #expect(worker.texts.isEmpty)
+    #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
     await window.close()
   }
 
