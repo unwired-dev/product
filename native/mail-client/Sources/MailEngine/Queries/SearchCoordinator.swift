@@ -1402,7 +1402,6 @@ extension SearchCoordinator {
         next.rows.removeAll(where: \.matchedBody)
         let added = inBodies.filter { !besideServers.contains($0.id) }
           .sorted { bodyMatches[$0.id, default: 0] < bodyMatches[$1.id, default: 0] }
-        next.rows += added.filter { !belowServers.contains($0.id) }
         next.online = inBodies.filter { besideServers.contains($0.id) }
         if searchesServers {
           next.searchesServers = true
@@ -1428,12 +1427,11 @@ extension SearchCoordinator {
           }
           next.online.sort(by: MailboxProjection.Row.newer)
         }
-        var below = added.filter { belowServers.contains($0.id) }
-        if next.online.isEmpty {
-          next.rows += below
-        } else {
-          for index in below.indices { below[index].belowServers = true }
-          next.online += below
+        // Without servers' matches they join the saved ones, and stay there.
+        if next.online.isEmpty { belowServers = [] }
+        for var row in added {
+          row.belowServers = belowServers.contains(row.id)
+          if row.belowServers { next.online.append(row) } else { next.rows.append(row) }
         }
         // A failed list of the saved bodies does not end a read that has begun.
         for index in next.coverage.indices

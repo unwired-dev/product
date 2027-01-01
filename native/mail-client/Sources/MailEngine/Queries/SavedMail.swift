@@ -337,7 +337,7 @@ extension MailboxWorker {
         if let saved {
           coverage.checkedBodies = ids.count
           coverage.savedBodies = saved.count
-          forgetTexts(of: Set(ids).subtracting(saved))
+          keepTexts(of: saved, among: ids)
           others.removeAll { !saved.contains($0.message.id) }
         } else {
           // What an earlier read found still matches.
@@ -351,6 +351,7 @@ extension MailboxWorker {
         let texts = texts
         var unread = [InboxMessage]()
         for row in others {
+          try Task.checkCancellation()
           switch texts[row.message.id] {
           case nil: unread.append(row.message)
           case .unreadable: coverage.bodyFailure = true

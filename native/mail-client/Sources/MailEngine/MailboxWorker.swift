@@ -137,6 +137,8 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
+  // The messages without a saved body when a search last listed the bodies.
+  private var withoutBody = Set<String>()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
   private let savedTexts = Mutex((texts: [String: BodyText](), forgotten: 0))
   /// What searches have read of the saved bodies, until the mailbox locks or this session ends.
@@ -571,9 +573,15 @@ public actor MailboxWorker {
     savedTexts.withLock { $0 = ([:], $0.forgotten + 1) }
   }
 
-  /// The cache no longer holds these bodies.
-  func forgetTexts(of ids: Set<String>) {
-    savedTexts.withLock { saved in saved.texts = saved.texts.filter { !ids.contains($0.key) } }
+  /// Of these messages, the cache holds only the bodies in `saved`. A read that is still running
+  /// does not bring back another.
+  func keepTexts(of saved: Set<String>, among ids: [String]) {
+    withoutBody.formUnion(ids)
+    withoutBody.subtract(saved)
+    let without = withoutBody
+    savedTexts.withLock { saved in
+      saved.texts = saved.texts.filter { !without.contains($0.key) }
+    }
   }
 
   func keepTexts(where keeps: (BodyText) -> Bool) {
@@ -582,7 +590,8 @@ public actor MailboxWorker {
 
   /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
   func keep(_ read: [String: BodyText], unlessForgottenSince forgotten: Int) -> Bool {
-    savedTexts.withLock { saved in
+    let read = read.filter { !withoutBody.contains($0.key) }
+    return savedTexts.withLock { saved in
       guard saved.forgotten == forgotten else { return false }
       saved.texts.merge(read) { $1 }
       return true

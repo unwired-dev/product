@@ -1023,6 +1023,16 @@ extension MailboxWorker {
     try await waitUntil { model.snapshot?.savedRows.contains { $0.id.message == "14" } == true }
     #expect(model.snapshot?.rows.map(\.id.message) == ["11"])
     #expect(model.snapshot?.online.map(\.id.message) == ["12", "13", "14"])
+    // Once the servers' matches are gone, the next one still goes below those.
+    await gmail.change(["12"], to: nil, event: "messagesDeleted")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.online.isEmpty == true }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "13", "14"])
+    await gmail.saveBody("15", text: "The timetable is attached")
+    await gmail.deliver("15", from: "a@example.org", subject: "Last")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.rows.count == 4 }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "13", "14", "15"])
   }
 
   @Test func aServerMatchThatTheBodiesReplaceTakesCommands() async throws {
@@ -1293,6 +1303,29 @@ extension MailboxWorker {
     // Without the list of saved bodies, a search falls back on the text that it knows.
     await gmail.failBodyLists(2)
     #expect(try await found() == [])
+  }
+
+  @Test func aRunningReadDoesNotBringBackAnEvictedBody() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable is attached") }
+    let inbox = try await worker.open(profile: "personal")
+    let second = Gate()
+    defer { second.open() }
+    // The batch fails, so the bodies are read one by one.
+    await gmail.beforeBody {
+      await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+      throw MailboxFailure.unavailable
+    }
+    let reading = Task { try await worker.readTexts(["1", "2"]) }
+    await second.entered()
+    await gmail.evictBody("1")
+    _ = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], bodies: .known)
+    second.open()
+    try await reading.value
+    #expect(Array(worker.texts.keys) == ["2"])
   }
 
   // Typing another letter stops a search between two bodies.
