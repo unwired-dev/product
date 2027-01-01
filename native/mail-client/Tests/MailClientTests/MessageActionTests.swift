@@ -3963,6 +3963,10 @@ func aMailboxRecordsOnlyTheEventsOfItsMeetings() async throws {
   #expect(try await mailboxes(added: [meeting], opened: meeting) == 2)
   #expect(try await mailboxes(added: [meeting], opened: series) == 2)
   #expect(try await mailboxes(added: [series], opened: later) == 2)
+  // A series that is also one of its meetings does not tell which ones it is for.
+  let ambiguous = meeting.replacing("20261110", with: "20261103").replacing(
+    "DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3")
+  #expect(try await mailboxes(added: [meeting], opened: ambiguous) == 1)
   // The series never had these.
   for day in ["20261027", "20261111"] {
     let other = meeting.replacing("20261110", with: day)
@@ -4518,17 +4522,24 @@ func aForwardedInvitationIsOfferedUntilANewerOneIsAnswered() async throws {
   let (scene, observing) = try await openFirst(
     worker, vault: DeliveryFixture(), catalog: shippedCatalog())
   let reader = try #require(scene.inbox.presentation)
-  let calendar = InvitationCalendar(
-    ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
   let response = InvitationResponse { _ in }, addition = InvitationAddition { _ in }
   let following = Task {
     await addition.follow(reader, in: calendar, for: scene, after: response)
   }
+  let watching = Task {
+    await addition.followChanges(reader, in: calendar, for: scene, after: response)
+  }
   // Reading the answers beside the status would load the same message from the mail server twice.
-  try await Task.sleep(for: .milliseconds(200))
+  for _ in 0..<2 {
+    try await Task.sleep(for: .milliseconds(200))
+    // Another app changes the calendars.
+    await device.set(.on)
+  }
   #expect(addition.state == nil)
   let reading = Task { await response.refresh(reader: reader, in: scene) }
-  defer { for task in [observing, reading, following] { task.cancel() } }
+  defer { for task in [observing, reading, following, watching] { task.cancel() } }
   try await waitUntil { addition.state == .place(.nowhere) }
   let answer = """
     {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",

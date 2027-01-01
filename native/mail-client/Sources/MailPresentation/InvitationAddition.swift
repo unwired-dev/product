@@ -50,15 +50,20 @@ extension EnvironmentValues {
     self.announce = announce
   }
 
-  func follow(
-    _ reader: MessageReader, in calendar: InvitationCalendar?, for host: any InvitationHost
+  /// Nothing reads before the card's status is read once, because both can ask the mail server for
+  /// the same message, and the first read keeps it.
+  func followChanges(
+    _ reader: MessageReader, in calendar: InvitationCalendar?, for host: any InvitationHost,
+    after response: InvitationResponse
   ) async {
     guard let calendar else { return }
-    for await _ in await calendar.changes() { await refresh(reader, in: calendar, for: host) }
+    for await _ in await calendar.changes() where response.reads > 0 {
+      await refresh(reader, in: calendar, for: host)
+    }
   }
 
   /// Reads after each read of the card's status: what was answered decides whether this version
-  /// can be added. Both can ask the mail server for the same message, and the first read keeps it.
+  /// can be added.
   func follow(
     _ reader: MessageReader, in calendar: InvitationCalendar?, for host: any InvitationHost,
     after response: InvitationResponse

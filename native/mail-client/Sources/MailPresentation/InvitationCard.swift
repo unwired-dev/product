@@ -784,13 +784,15 @@ struct InvitationCard: View {
         }
       }
       .modifier(surface)
-      .task(id: ObjectIdentifier(reader)) { await addition.follow(reader, in: calendar, for: host) }
+      .task(id: ObjectIdentifier(reader)) {
+        await addition.followChanges(reader, in: calendar, for: host, after: response)
+      }
       .task(id: ObjectIdentifier(reader)) {
         await addition.follow(reader, in: calendar, for: host, after: response)
       }
       .onReceive(NotificationCenter.default.publisher(for: Self.activation)) { _ in
         // The person can have changed the permission in Settings.
-        guard let calendar else { return }
+        guard let calendar, response.reads > 0 else { return }
         Task { await addition.refresh(reader, in: calendar, for: host) }
       }
       .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: host) }

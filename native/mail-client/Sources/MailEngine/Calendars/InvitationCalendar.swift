@@ -73,9 +73,9 @@ public actor InvitationCalendar {
   /// Never asks for permission.
   public func place(of reader: MessageReader) async throws -> Place {
     try await inTurn { [self] in
-      guard let invitation = reader.invitation, let context = reader.context else {
-        return .nowhere
-      }
+      guard let invitation = reader.invitation, invitation.fitsCalendar,
+        let context = reader.context
+      else { return .nowhere }
       switch await device.access() {
       case .off: return .accessOff
       case .undecided: return .nowhere
