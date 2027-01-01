@@ -2651,7 +2651,7 @@
       try await expectForgottenLink(in: model, of: gmail) {
         switch cover {
         case .settings: scene.navigate(.account)
-        case .sendingIdentities: scene.navigate(.sendingIdentities)
+        case .sendingIdentities: scene.navigate(.sendingIdentities())
         case .drafts: scene.navigate(.drafts)
         case .composer:
           scene.open()

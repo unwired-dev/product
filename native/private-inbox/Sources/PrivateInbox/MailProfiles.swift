@@ -380,6 +380,11 @@ extension RegistrationStore {
       try loadVault(product.productAccountId) != nil
     else { throw RegistrationError.unavailable }
     saved.profiles = try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])
+    // A removed Profile takes its calendar grants along.
+    if saved.calendars?.isEmpty == false {
+      let removed = try saved.removedProfiles()
+      saved.calendars?.removeAll { removed.contains($0.profile) }
+    }
     try save(saved)
   }
 }

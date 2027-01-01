@@ -268,8 +268,9 @@
               "Mum birthday dinner", "car insurance renewal", "subject:receipt",
             ]
           ] : [:])
+      static let calendars = Calendars(ScenarioCalendars(profile: "personal"))
       private static let scenes = MobileScenes()
-      /// Sends the messages of the `outbox` and `unsubscribe` fixtures. The others cannot send.
+      /// Sends for the `outbox`, `unsubscribe` and `response` fixtures. The others cannot send.
       private static var runtime: RefreshCoordinator?
 
       init(settings: Bool = false) {
@@ -282,8 +283,11 @@
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let sample = MobileMailbox.Sample(rawValue: mode) ?? .inbox
         let mailboxes: [MobileMailbox] =
-          mode == "offer" || (tablet && sample == .search) ? [.gmail] : [.gmail, .icloud]
+          sample == .response
+          ? [.icloud]
+          : mode == "offer" || (tablet && sample == .search) ? [.gmail] : [.gmail, .icloud]
         var result = [InboxConnection]()
+        var stores = [any MailboxStore]()
         for (index, fixture) in mailboxes.enumerated() {
           let seed = try fixture.seed(tablet: tablet, sample: sample)
           let provider = try fixture.provider(
@@ -291,6 +295,7 @@
           let mailbox = PilotMailbox(
             provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
+          stores.append(mailbox)
           let worker = MailboxWorker(
             mailbox: mailbox, profile: "personal", readsOpenedViews: false)
           result.append(
@@ -303,8 +308,8 @@
               try? await worker.reconnect()
             })
         }
-        if ["outbox", "unsubscribe"].contains(mode) {
-          store.senders = result.flatMap(\.workers).map(\.scope)
+        if ["outbox", "unsubscribe", "response"].contains(mode) {
+          store.senders = stores
           for draft in mode == "outbox" ? try await store.outbox() : [] {
             let saved = try await drafts.create(draft, profile: "personal")
             _ = try await drafts.outbox().admit(saved, profile: "personal")
@@ -349,7 +354,7 @@
             account
           #else
             if let mode = Self.mode,
-              ["signin", "pending", "connect", "signout", "deletion"].contains(mode)
+              ["signin", "pending", "connect", "removed", "signout", "deletion"].contains(mode)
             {
               MobileAccount.fixture(signedIn ? "pending" : mode) { signedIn = mode == "signin" }
             } else {
@@ -490,6 +495,11 @@
         }
       }
 
+      private func signInCalendar(_ signIn: @MainActor () async throws -> Void) async throws {
+        guard let window = anchor.window else { throw SessionFailure.unavailable }
+        try await session.perform(in: window) { _ in try await signIn() }
+      }
+
       private func confirm(_ command: SessionCoordinator.SyncCommand) async throws {
         guard let window = anchor.window, case .account(let current) = installation.state else {
           throw SessionFailure.unavailable
@@ -538,12 +548,16 @@
             return InboxConnection(
               address: identity.address, worker: worker, canSend: identity.canSend,
               providerLabel: session.providerName(mailbox, address: identity.address),
-              previousAliases: identity.previousAliases,
+              previousAliases: identity.previousAliases, imapHost: identity.imapHost,
+              smtpHost: identity.smtpHost,
               assistance: session.assistance,
               readOnOpen: reading.readOnOpen
             ) { await session.retry(worker.scope.connection.id) }
           }
           guard let first = runtime.workers.first else { return }
+          guard let calendars = session.calendars(for: first.scope.account) else {
+            throw SessionFailure.unavailable
+          }
           let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)
           let next = MobileScene(
             connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
@@ -552,6 +566,7 @@
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             recents: try installation.recents(for: first.scope.account, using: adapter),
+            calendars: calendars, calendarSignIn: signInCalendar,
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
           next.authorize = authorize
           next.updateDefaults(
@@ -571,7 +586,7 @@
             let next = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: Self.runtime?.outbox,
               catalog: catalog, writing: sampleWriting, pins: Self.pins, recents: Self.recents,
-              settings: true,
+              calendars: Self.calendars, calendarSignIn: { try await $0() }, settings: true,
               savePDF: saveMessagePDF, transfer: { OfflineImages() })
             Self.scenes.insert(next)
             scene = next

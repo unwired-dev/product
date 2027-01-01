@@ -425,7 +425,9 @@ protocol ImapProvider: Sendable {
       return try await session(account, password, literalLimit: window) { server in
         // Every range must belong to the same selection and UIDVALIDITY check.
         await server.setReconnectsInsideCommands(false)
-        let selection = try await Self.examine(server, folder: folder)
+        let selection = try await server.examineMailbox(folder)
+        // EXAMINE can omit UIDVALIDITY. That does not prove that the message is gone.
+        guard selection.uidValidity.value > 0 else { throw ImapFailure.rejected }
         guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
         guard
           let info = try Self.replies(

@@ -88,6 +88,14 @@ import UniformTypeIdentifiers
   public private(set) var question = false
   private(set) var problem: Problem?
   private(set) var notices: [Draft.Field: Draft.EntryNotice] = [:]
+  /// The recipients that the last Send could not reach from this mailbox.
+  private var uncarried: (connection: MailboxScope.Connection.ID, addresses: Set<String>)?
+  func cannotCarry(_ person: Draft.Recipient) -> Bool {
+    uncarried?.connection == draft.connection
+      && uncarried?.addresses.contains(person.address) == true
+  }
+  /// Storage did not say whether the last Send reached the Outbox, so the message may be sent.
+  private var unconfirmed = false
   private(set) var offered: Draft.Sender?
   // A mobile window retains its editor while protected data hides the whole view hierarchy.
   weak var mobileOwner: MobileScene?
@@ -120,7 +128,21 @@ import UniformTypeIdentifiers
 
   /// Says why Try Again could not send the Draft that this composer opened.
   public func explainRefusedSend(_ reason: any Error) {
-    problem = sendProblem ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
+    // Also marks the recipients when another problem comes first.
+    let address = addressProblem(reason)
+    problem =
+      sendProblem ?? address
+      ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
+  }
+
+  private func addressProblem(_ reason: any Error) -> Problem? {
+    switch reason as? UncarriedAddress {
+    case .sender: return .sender
+    case .recipients(let addresses):
+      uncarried = (draft.connection, addresses)
+      return .address
+    case nil: return nil
+    }
   }
 
   #if os(macOS)
@@ -163,7 +185,7 @@ import UniformTypeIdentifiers
 
   var notice: Problem? {
     switch problem {
-    case nil, .send, .save(.send): moved ? .moved : problem
+    case nil, .send, .save(.send): moved || unconfirmed ? .moved : problem
     default: problem
     }
   }
@@ -593,11 +615,14 @@ import UniformTypeIdentifiers
         failure = .save(action)
         if action == .send && moved { return }
         let saved = try await session.save(action == .send ? .send : .displayed)
+        // Storage still had the Draft, so the Outbox never got it.
+        unconfirmed = false
         guard !detached, !Task.isCancelled, saved.draft == draft else { return }
         if action == .send {
           guard editor.finalText == body else { problem = .editor; return }
           if let reason = sendProblem { problem = reason; return }
           failure = .send
+          uncarried = nil
           try await admit(saved)
         } else if action == .expand {
           guard let expand else { throw DraftFailure.unavailable }
@@ -612,7 +637,8 @@ import UniformTypeIdentifiers
       }
       closed = true
     } catch {
-      if !detached { problem = failure }
+      if error is UnconfirmedSend { unconfirmed = true }
+      if !detached { problem = addressProblem(error) ?? failure }
     }
   }
 }

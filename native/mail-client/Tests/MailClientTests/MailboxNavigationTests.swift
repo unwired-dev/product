@@ -256,8 +256,7 @@
 
       // A label that Gmail removed leaves the sidebar, and its window returns to the Inbox.
       await store.failLabels(GmailReply(status: 200, body: #"{"labels":[]}"#))
-      try await workers[1].refresh(allowBackfill: { false })
-      try await waitUntil { second.destination == .mailbox(store.scope, folder: nil) }
+      try await refresh(workers[1]) { second.destination == .mailbox(store.scope, folder: nil) }
       #expect(second.mailboxes.folders[store.scope.connection.id]?.isEmpty == true)
       reopened.cancel()
       await reopened.value
@@ -335,18 +334,24 @@
       #expect(mobile.place?.reader == nil)
     }
 
-    @Test func theMailboxesPageHasNoMailboxOfItsOwn() async throws {
+    @Test func pagesOverMailHaveNoMailboxOfTheirOwn() async throws {
       let workers = [await Gmail(count: 1).worker(), await Gmail(count: 1).worker()]
       let mobile = MobileScene(
         connections: zip(workers, [false, true]).map { worker, sends in
           InboxConnection(address: "a@example.org", worker: worker, canSend: sends) {}
         },
-        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
-      mobile.compact = true
-      mobile.navigate(.list(.mailbox(workers[0].scope, folder: nil)))
-      #expect(mobile.newMessageSender == nil)
-      mobile.showsMailboxes = true
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        calendars: Calendars(SyntheticCalendars()), calendarSignIn: { try await $0() })
       let sender = mobile.connections[1].sender
+      for compact in [false, true] {
+        mobile.compact = compact
+        mobile.navigate(.list(.mailbox(workers[0].scope, folder: nil)))
+        #expect(mobile.newMessageSender == nil)
+        mobile.navigate(.calendar)
+        #expect(mobile.newMessageSender == sender)
+      }
+      mobile.navigate(.list(.mailbox(workers[0].scope, folder: nil)))
+      mobile.showsMailboxes = true
       #expect(mobile.newMessageSender == sender)
       // Choosing the current Profile again keeps an open composer.
       mobile.open()

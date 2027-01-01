@@ -43,7 +43,7 @@ build_device_target "$mobile/ios/UnwiredMail.xcodeproj" \
   -workspace "$mobile/ios/UnwiredMail.xcworkspace" -scheme UnwiredMail \
   -configuration Release -derivedDataPath "$d/mobile" SOURCEMAP_FILE="$mobile/Unwired-main.jsbundle.map" build
 
-cat "$here/../InboxTests.swift" "$here/WarmCache.swift" > "$d/runner/InboxTests.swift"
+cat "$here/../InboxTests.swift" "$here/WarmCache.swift" "$here/Shown.swift" > "$d/runner/InboxTests.swift"
 root=$PWD
 builtin cd -q "$d/runner"
 UNWIRED_BUNDLE_ID=dev.unwired.mock.pilot.mobile UNWIRED_TEST_SCENARIO=$UNWIRED_MOCK_SCENARIO \

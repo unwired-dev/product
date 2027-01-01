@@ -25,6 +25,8 @@ struct Recovery: Codable {
   let vault: any DraftOperations
   private weak var processor: OutboxProcessor?
   var committed: ((Int, DraftDocument, Bool) -> Void)?
+  /// A commit failed, but storage may have it. The next read tells every window what it holds.
+  var unacknowledged = false
   var syncWarningsChanged: (() -> Void)?
   var syncWarnings = Set<Draft.ID>() {
     didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
@@ -81,7 +83,12 @@ struct Recovery: Codable {
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
     let opened = try await vault.read()
-    return (opened.revision, try DraftDocument(opened.document))
+    let document = try DraftDocument(opened.document)
+    if unacknowledged {
+      unacknowledged = false
+      committed?(opened.revision, document, true)
+    }
+    return (opened.revision, document)
   }
 
   // The closure may be replayed once, so it only changes the supplied document. Each attempt asks
@@ -124,7 +131,12 @@ struct Recovery: Codable {
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
-      } catch DraftFailure.stale where attempt == 0 { continue }
+      } catch DraftFailure.stale where attempt == 0 {
+        continue
+      } catch {
+        unacknowledged = true
+        throw error
+      }
     }
     throw DraftFailure.stale
   }

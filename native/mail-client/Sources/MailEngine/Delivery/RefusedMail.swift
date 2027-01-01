@@ -45,6 +45,9 @@ import Observation
     }
   }
 
+  /// Whether the person signed in again after this message was refused.
+  func answered(_ entry: OutboxEntry) -> Bool { answered.contains(entry.id) }
+
   func clear() {
     messages = []
     answered = []

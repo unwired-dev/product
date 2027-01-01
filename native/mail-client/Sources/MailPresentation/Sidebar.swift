@@ -208,6 +208,14 @@ extension InterfaceCatalog {
   }
 }
 
+struct SidebarCalendar {
+  let shown: Bool
+  let open: () -> Void
+  /// The Mac row's context menu.
+  var openWindow: (() -> Void)?
+  var openSettings: (() -> Void)?
+}
+
 /// The approved Mac and iPad frames' sidebar: Profile, Favorites, each mailbox and Saved Searches.
 /// The footer and the inset glass come from the window.
 struct SidebarList<Profile: View, Outbox: View>: View {
@@ -219,6 +227,8 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   var scale: CGFloat = 1
   let shows: (MailboxDestination) -> Bool
   let open: (MailboxDestination) -> Void
+  /// The Calendar row, in the windows that have a calendar.
+  var calendar: SidebarCalendar?
   @ViewBuilder let profile: Profile
   @ViewBuilder let outbox: Outbox
   @Environment(\.colorScheme) private var scheme
@@ -241,6 +251,29 @@ struct SidebarList<Profile: View, Outbox: View>: View {
         section("favorites", catalog.text("mailboxes.favorites")) {
           ForEach(mailboxes.favorites(connections, catalog: catalog)) { favorite in
             row(favorite)
+            if favorite.destination == .pins, let calendar {
+              row(
+                "calendar", symbol: "calendar", title: catalog.text("calendar.title"),
+                active: calendar.shown, open: calendar.open
+              )
+              .contextMenu {
+                Group {
+                  if let openWindow = calendar.openWindow {
+                    Button(
+                      catalog.text("calendar.openInNewWindow"), systemImage: "square.stack",
+                      action: openWindow)
+                  }
+                  if let openSettings = calendar.openSettings {
+                    Divider()
+                    Button(
+                      catalog.text("calendar.openSettings"), systemImage: "gearshape",
+                      action: openSettings)
+                  }
+                }
+                // A tinted symbol would stay dark on the highlighted item.
+                .labelStyle(.titleAndIcon).tint(Color?.none)
+              }
+            }
             if favorite.destination == .unified(.sent) { item("outbox", outbox) }
           }
         }
@@ -314,20 +347,25 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   }
 
   private func row(_ row: SidebarRow) -> some View {
-    let active = shows(row.destination)
-    let button = Button {
-      open(row.destination)
-    } label: {
+    self.row(
+      row.id, symbol: row.symbol, title: row.title, active: shows(row.destination),
+      count: row.count, failed: row.failure != nil, label: row.label, value: row.value(catalog)
+    ) { open(row.destination) }
+  }
+
+  private func row(
+    _ id: String, symbol: String, title: String, active: Bool, count: Int = 0,
+    failed: Bool = false, label: String? = nil, value: String = "", open: @escaping () -> Void
+  ) -> some View {
+    let button = Button(action: open) {
       HStack(spacing: MailSpacing.s * scale) {
-        SidebarSymbol(name: row.symbol, scale: scale)
+        SidebarSymbol(name: symbol, scale: scale)
           .foregroundStyle(colors.ink)
-        Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(lines)
+        Text(title).fontWeight(active ? .semibold : .regular).lineLimit(lines)
         Spacer(minLength: 0)
-        SidebarCount(
-          count: row.count, failed: row.failure != nil, catalog: catalog, colors: colors
-        )
-        .foregroundStyle(colors.secondary)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        SidebarCount(count: count, failed: failed, catalog: catalog, colors: colors)
+          .foregroundStyle(colors.secondary)
+          .dynamicTypeSize(...DynamicTypeSize.accessibility2)
       }
       .padding(.horizontal, MailSpacing.s * scale).padding(.vertical, rim)
       .frame(maxWidth: .infinity, minHeight: touch ? 44 : 28, alignment: .leading)
@@ -337,11 +375,11 @@ struct SidebarList<Profile: View, Outbox: View>: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(row.label ?? row.title)
-    .accessibilityValue(row.value(catalog))
+    .accessibilityLabel(label ?? title)
+    .accessibilityValue(value)
     .accessibilityAddTraits(active ? .isSelected : [])
     // A menu or the Command Palette can choose a row that is scrolled away.
-    return item(row.id, button).onChange(of: active) { if active { position.scrollTo(id: row.id) } }
+    return item(id, button).onChange(of: active) { if active { position.scrollTo(id: id) } }
   }
 }
 

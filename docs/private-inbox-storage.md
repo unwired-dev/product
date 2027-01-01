@@ -695,6 +695,13 @@ own sealed `recent-searches.enc` document: the newest 50 of each Mail Profile. T
 on the device ([#1738](https://github.com/unwired-dev/product/issues/1738) plans to
 share them), and every account purge removes the document.
 
+The Swift client keeps the account's **calendars**
+([#1703](https://github.com/unwired-dev/product/issues/1703)) in their own sealed
+`calendars.enc` document: the calendar lists and the events read for the chosen
+calendars. The [Calendar grants](google-calendar.md#permission) are in the device
+Keychain, apart from the Gmail credentials. Neither leaves the device, and every
+account purge removes both.
+
 The account's **Send Reminders**
 ([#2074](https://github.com/unwired-dev/product/issues/2074)) are kept like its
 Mail Templates, in their own sealed document that neither the Drafts nor the Mail

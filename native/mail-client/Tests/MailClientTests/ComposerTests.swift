@@ -901,6 +901,81 @@ private let sender = Draft.Sender(
     #expect(try await DraftRepository(vault).list(profile: "personal").isEmpty)
   }
 
+  @Test @MainActor func aRefusedAddressIsMarkedWhenItsMailboxIsGoneToo() async throws {
+    let vault = DeliveryFixture()
+    let draft = try vault.draft()
+    let model = try await openComposer(vault, draft: draft, senders: [])
+    model.explainRefusedSend(UncarriedAddress.recipients([draft.to[0].address]))
+    #expect(model.problem == .sender && model.cannotCarry(draft.to[0]))
+  }
+
+  @Test @MainActor func sendMarksTheAddressThatSMTPCannotCarry() async throws {
+    let vault = DeliveryFixture()
+    vault.provider = .imap
+    let long = String(repeating: "a", count: 65) + "@example.org"
+    vault.uncarried = [long]
+    var draft = try vault.draft()
+    draft.cc = [.init(long, name: "Pat")]
+    let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+    let outbox = vault.reopen()
+    let model = try await openComposer(vault, draft: draft, senders: [sender]) {
+      _ = try await outbox.admit(
+        DraftRevision(
+          source: outbox.repository.source, matchesEdit: true, number: $0.number, draft: $0.draft),
+        profile: "personal")
+    }
+    await model.perform(.send)
+    #expect(model.problem == .address && !model.closed)
+    #expect(model.cannotCarry(draft.cc[0]) && !model.cannotCarry(draft.to[0]))
+    model.edit { $0.subject = "Still marked" }
+    #expect(model.cannotCarry(draft.cc[0]))
+    // Another mailbox may reach it.
+    model.edit { $0.connection = "other" }
+    #expect(!model.cannotCarry(draft.cc[0]))
+    model.edit { $0.connection = draft.connection }
+    vault.uncarried = [draft.from]
+    await model.perform(.send)
+    #expect(model.problem == .sender && !model.cannotCarry(draft.cc[0]))
+    #expect(try await outbox.repository.read().document.drafts == [model.draft])
+    vault.uncarried = []
+    await model.perform(.send)
+    #expect(model.closed)
+  }
+
+  @Test(arguments: [true, false]) @MainActor
+  func aSendWithoutAnAnswerFromStorageSaysItMayHaveBeenSent(saved: Bool) async throws {
+    let vault = DeliveryFixture()
+    let draft = try vault.draft()
+    let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+    let outbox = vault.reopen()
+    defer { outbox.pause() }
+    await outbox.resume()
+    var silent = true
+    let model = try await openComposer(vault, draft: draft, senders: [sender]) {
+      if silent {
+        silent = false
+        vault.lostWrite = saved
+        vault.interrupt = { _ in
+          vault.interrupt = nil
+          vault.beforeRead = { throw DraftFailure.unavailable }
+          return true
+        }
+      }
+      _ = try await outbox.admit(
+        DraftRevision(
+          source: outbox.repository.source, matchesEdit: true, number: $0.number, draft: $0.draft),
+        profile: "personal")
+    }
+    await model.perform(.send)
+    #expect(model.notice == .moved && !model.closed && model.canSend)
+    // Sending again sends a message that was not saved, and never repeats one that was.
+    await model.perform(.send)
+    #expect(model.closed == !saved && model.notice == (saved ? .moved : nil))
+    vault.time += 10_000
+    await outbox.processDue()
+    #expect(vault.submissions.count == 1)
+  }
+
   @Test @MainActor func sendReadsFinalInputOnlyOnceAndRejectsLateAcknowledgements() async throws {
     let vault = DraftFixture()
     let international = Draft.Sender(connection: "home", address: "josé@example.org")
@@ -2573,7 +2648,7 @@ private let sender = Draft.Sender(
   }
 #endif
 
-@MainActor private func shippedCatalog() -> InterfaceCatalog {
+@MainActor func shippedCatalog() -> InterfaceCatalog {
   InterfaceCatalog(
     directory: URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL)

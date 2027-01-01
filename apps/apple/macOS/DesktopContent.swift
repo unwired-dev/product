@@ -14,6 +14,8 @@ struct DesktopContent: View {
   /// search bar and reader commands follow the list and reader in the next pass.
   @State private var built = false
   private var current: MacMail? { MacRuntime.shared.mail }
+  /// The calendar has no mail to search, and an open composer needs the room.
+  private var showsBar: Bool { host.composer == nil && host.inbox?.showsCalendar != true }
   private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
 
   var body: some View {
@@ -88,9 +90,9 @@ struct DesktopContent: View {
                     }
                   #endif
                 }
-                .disabled(host.composer != nil).accessibilityHidden(host.composer != nil)
-                .opacity(host.composer == nil ? 1 : 0).allowsHitTesting(host.composer == nil)
-                .frame(height: host.composer == nil ? nil : 0, alignment: .bottom)
+                .disabled(!showsBar).accessibilityHidden(!showsBar)
+                .opacity(showsBar ? 1 : 0).allowsHitTesting(showsBar)
+                .frame(height: showsBar ? nil : 0, alignment: .bottom)
             }
           }
         }
@@ -137,7 +139,7 @@ struct DesktopContent: View {
         let reader = host.kind == .inbox
         let leading = max(8, (source?.minX ?? max(0, bounds.size.width - 687)) + 16)
         let available = bounds.size.width - leading - 16
-        if reader, host.inbox != nil, built {
+        if reader, let inbox = host.inbox, !inbox.showsCalendar, built {
           ReaderCommands(host: host, catalog: catalog, width: available)
             .offset(x: leading, y: 12)
         }
@@ -321,6 +323,8 @@ private struct InboxBar: View {
         }
         if !Task.isCancelled { inbox.search(query) }
       }
+      // The invitation card ends the search when it opens the Outbox.
+      .onChange(of: inbox.searchEnds) { query = "" }
       if !query.isEmpty {
         Button(catalog.text("search.clear"), systemImage: "xmark.circle.fill") { query = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain)
@@ -453,7 +457,7 @@ private struct DesktopSettings: View {
   @AppStorage("UnwiredFitWideMessages") private var fitWide = true
   private let sections = [
     ("accounts", [("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop")]),
-    ("mail", [("reading", "text.book.closed")]),
+    ("mail", [("reading", "text.book.closed"), ("calendar", "calendar")]),
     ("composing", [("signatures", "signature"), ("templates", "doc.on.doc")]),
     (
       "application",
@@ -481,7 +485,8 @@ private struct DesktopSettings: View {
 
   /// Whether the page's title and cards start 12pt from the sidebar.
   private var closeToSidebar: Bool {
-    ["signatures", "templates", "appearance", "privacy", "reporting"].contains(destination)
+    ["signatures", "templates", "appearance", "privacy", "reporting", "calendar"].contains(
+      destination)
   }
 
   private func title(_ key: String) -> String {
@@ -750,6 +755,15 @@ private struct DesktopSettings: View {
         profileGroups(mail)
       } else if selection == "reading" {
         readingGroups(mail)
+      } else if selection == "calendar" {
+        CalendarSettings(
+          calendars: mail.calendars,
+          profiles: mail.profiles.list.map {
+            .init(
+              id: $0.id, name: mail.profiles.name($0.id), address: mail.calendarAddress(in: $0.id))
+          }, catalog: catalog, regular: true, present: host.signInCalendar
+        )
+        .id(ObjectIdentifier(mail))
       } else {
         let accounts = mail.profiles.mailboxes
         if !accounts.isEmpty {

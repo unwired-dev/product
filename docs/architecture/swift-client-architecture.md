@@ -1418,12 +1418,17 @@ The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs 
 and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
 reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,
 which opens a mailing list message over the app's own Outbox. Nothing leaves the process.
-The [invitation test](../../apps/apple/Tests/PilotInvitationTests.swift) runs on an 11-inch
-iPad only. It launches with `-MobileFixture invitation` and checks in both orientations that the organizer's
-time and the response address wrap to a second line under a short message.
+The [invitation tests](../../apps/apple/Tests/PilotInvitationTests.swift) launch with a fixture.
+On an 11-inch iPad only, `-MobileFixture invitation` checks in both orientations that the organizer's
+time and the response address wrap to a second line under a short message. On iPhone and iPad,
+`-MobileFixture response` answers the invitation from an iCloud mailbox through the app's own Outbox.
+Its in-memory mail server takes Accept, never confirms Maybe and refuses Decline.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.
+The [calendar test](../../apps/apple/Tests/PilotCalendarTests.swift) runs on iPhone and iPad.
+It opens an event from Calendar and returns to the Inbox, connects a first calendar, and signs in
+again for an expired one. `-CalendarFixture` chooses the [state](../google-calendar.md#checks).
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
@@ -1656,7 +1661,9 @@ opened outside Spam and Trash leaves out the Thread's messages there, and one
 opened from Spam or Trash shows only that folder's, even when an IMAP server has
 several for one role or gives one folder both. Drafts stay out, as does everything in an
 IMAP Drafts folder, and copies of one IMAP message in several folders count once. A copy saved
-without its Message-ID counts as at most one other message, of the same time. An IMAP
+without its Message-ID, as the React Native app saves all, counts as at most one other message,
+of the same time, until the client has
+[read the ID](../imap-mailboxes.md#historical-metadata-backfill). An IMAP
 folder missing from the server's last folder list has no known role, so mail of the Thread
 saved only there makes the Thread unreadable rather than shorter.
 
@@ -1825,6 +1832,16 @@ When Sent confirms an earlier request, Swift saves its time on that chain's
 unknown retry as optional `predecessorSentAt`. Both runtimes use it for the
 14-day window after the original leaves Sent history. The retry stays available
 for Check Again.
+
+[Google calendars](../google-calendar.md) follow the mail layers.
+[CalendarAccess](../../native/private-inbox/Sources/PrivateInbox/CalendarAccess.swift)
+owns the grants inside the vault and returns only Google's answers.
+[CalendarLibrary](../../native/mail-client/Sources/MailEngine/Calendars/CalendarLibrary.swift)
+decodes them and keeps the cache. All windows of an account share one
+[Calendars](../../native/mail-client/Sources/MailPresentation/Calendars.swift), so
+they show one selection and run one read of the same days. Each window has its own
+`CalendarPage` for its Profile and day. While the calendar shows, the window treats
+its reader as covered, as for the Outbox.
 
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed

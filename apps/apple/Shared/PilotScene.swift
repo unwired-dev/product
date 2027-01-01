@@ -92,11 +92,13 @@ import SwiftUI
     #if os(iOS)
       let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
       if mode == nil, let sample = MobileWindow.mode,
-        ["invitation", "unsubscribe"].contains(sample)
+        ["invitation", "response", "unsubscribe"].contains(sample)
       {
         // Its mailboxes stay apart from the interactive pilot's, which has the same identifier.
         let name = identifier + "." + sample
         let folder = URL.applicationSupportDirectory.appending(path: name)
+        // Its Outbox is in memory, so an earlier launch's answer must not stay either.
+        if sample == "response" { try? FileManager.default.removeItem(at: folder) }
         try await createDirectory(folder)
         return try await MobileWindow.fixtures(
           mode: sample, directory: folder, identifier: name)
@@ -296,6 +298,18 @@ import SwiftUI
       return model
     }
 
+    private var calendars: (account: MailboxScope.Account, model: Calendars)?
+
+    /// One for the account, whichever mailboxes it has. A new one would judge how old its events are
+    /// by the device's clock.
+    func calendars(for account: MailboxScope.Account) -> Calendars? {
+      if let calendars, calendars.account == account { return calendars.model }
+      guard let operations = try? adapter?.calendars(account: account) else { return nil }
+      let model = Calendars(operations)
+      calendars = (account, model)
+      return model
+    }
+
     private func openInstallation() async {
       guard adapter == nil else { return }
       #if os(iOS)
@@ -315,6 +329,7 @@ import SwiftUI
             self?.refresh = nil
             AppleSession.withdrawNotifications(connection)
             guard connection == nil else { return }
+            self?.calendars = nil
             self?.coordinator?.accountEnded()
             // Losing the account, also from another device, turns reporting off right after this
             // call. An open page then shows it.
@@ -404,10 +419,13 @@ import SwiftUI
       guard case .account(let session) = state, !session.pendingDevice else {
         reading = nil
         writing = nil
+        calendars = nil
         assistance?.retire()
         assistance = nil
         return
       }
+      // Profiles or connections can be gone, also where no mailbox opens a window.
+      calendars(for: session.account)?.clean()
       if let assistance, assistance.accountID == session.account.id {
         do { return try assistance.refresh() } catch MailboxFailure.invalidated {} catch {
           reporting.record(error)
@@ -772,10 +790,10 @@ import SwiftUI
       } catch { reporting.record(error) }
     }
 
-    func perform(
+    func perform<Value>(
       in anchor: ASPresentationAnchor,
-      _ operation: (SessionCoordinator) async throws -> SessionState
-    ) async throws -> SessionState {
+      _ operation: (SessionCoordinator) async throws -> Value
+    ) async throws -> Value {
       await openInstallation()
       // Both hold the session gate at times, which would refuse the command.
       while let running = restoration ?? settings { await running.value }

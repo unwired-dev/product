@@ -211,6 +211,8 @@ extension ProductRegistrationReceipt {
 @MainActor protocol GoogleRegistrationProvider {
   // An interactive sign-in; `mail` asks for Gmail and `settings` also for its settings scope.
   func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity
+  // An interactive sign-in that asks only for reading calendars.
+  func signInCalendar(hint: String?) async throws -> GoogleRegistrationIdentity
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity
   func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
   // One Gmail API request with this identity's access token: a read, or a `method` request with
@@ -300,6 +302,7 @@ struct SavedRegistration: Codable {
   var mailboxCacheRemovals: [String]?
   // The owner of the earlier root cache, retained until it is adopted or removed.
   var legacyMailboxConnection: String?
+  var calendars: [CalendarGrant]?
   // Stored before remote removal; acknowledgement precedes every local cleanup step.
   var accountRemoval: AccountRemovalState?
   // The APNs registration the relay last accepted for this device.
@@ -394,6 +397,11 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   nonisolated static let gmailScope = "https://www.googleapis.com/auth/gmail.modify"
   // Asked for only when the person edits Gmail's Out of Office (#3917).
   static let gmailSettingsScope = "https://www.googleapis.com/auth/gmail.settings.basic"
+  // Asked for only by Connect Calendar, never with a mailbox.
+  static let calendarScopes: Set = [
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.events.readonly",
+  ]
   let keychain: DeviceKeychain
   let deployment: String
   let clientID: String

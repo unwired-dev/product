@@ -113,6 +113,8 @@ public enum DeliveryProvider: String, Sendable {
     _ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool
   ) async -> Submission
+  /// Whether SMTP can carry this address. One that it cannot never reaches the server.
+  func carries(_ address: String) -> Bool
   func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport
   func append(
     _ message: FrozenMessage, folder: String, session: IMAPSession.ID,

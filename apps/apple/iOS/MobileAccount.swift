@@ -550,8 +550,13 @@
     @State private var deleting = false
     #if PILOT_TESTING
       @State private var page: Page? = QuietSample.selected == nil ? nil : .notifications
+      @State private var refused = UserDefaults.standard.string(forKey: "RefusedMailbox").flatMap {
+        MailboxScope.Connection.ID(rawValue: $0)
+      }
     #else
       @State private var page: Page?
+      /// The mailbox whose password entry Email Accounts scrolls to.
+      @State private var refused: MailboxScope.Connection.ID?
     #endif
     @State private var query = ""
     @State private var languageOverride = catalog.override
@@ -568,6 +573,7 @@
     @State private var storagePage: StoragePage?
     /// Error Reporting is open, in Settings or from Welcome.
     @State private var reporting = false
+    @State private var managingCalendar = false
     @State private var signingIn = false
     #if PILOT_TESTING
       @State private var sampleStorage = ScenarioStorage.model()
@@ -605,6 +611,11 @@
               }.modifier(status)
                 .sheet(isPresented: $reporting) {
                   InstallationPrivacy(catalog: catalog, regular: regular)
+                }
+                .sheet(isPresented: $managingCalendar) {
+                  SetupPage(title: Page.calendar.title, catalog: catalog, regular: regular) {
+                    calendars(account)
+                  }
                 }
             }
         } else {
@@ -752,6 +763,9 @@
         .navigationDestination(isPresented: $reporting[while: signedOut || settingUp]) {
           Observed { installationPrivacy(signedOut: signedOut) }
         }
+        .navigationDestination(isPresented: $managingCalendar[while: settingUp]) {
+          if case .account(let account) = state { Observed { installationCalendar(account) } }
+        }
     }
 
     @ViewBuilder private var root: some View {
@@ -790,6 +804,7 @@
           settings(account).onAppear {
             if scene?.showSendingIdentities == true {
               scene?.showSendingIdentities = false
+              refused = scene?.settingsMailbox
               page = .mailboxes
             }
           }
@@ -896,6 +911,31 @@
       }.buttonStyle(.plain)
     }
 
+    /// A Calendar grant outlives the last mailbox, and Settings opens only with one.
+    @ViewBuilder private func setupCalendar(_ account: AccountSession) -> some View {
+      if account.lastMailboxRemoved {
+        Button {
+          managingCalendar = true
+        } label: {
+          Text(Page.calendar.title).foregroundStyle(colors.ink)
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+      }
+    }
+
+    /// Calendar before Settings has a Product Account's pages.
+    private func installationCalendar(_ account: AccountSession) -> some View {
+      let title = Page.calendar.title
+      return ScrollView {
+        VStack(alignment: .leading, spacing: 24) { calendars(account) }.font(bodyFont)
+          .padding(.horizontal, 16).padding(.top, 21).padding(.bottom, 24)
+      }
+      .background(colors.content.ignoresSafeArea())
+      .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
+    }
+
     /// Privacy & Data before Settings has a Product Account's pages.
     @ViewBuilder private func installationPrivacy(signedOut: Bool) -> some View {
       let title = Page.privacy.title
@@ -971,7 +1011,8 @@
         let provider: ProductProvider = pending ? .google : .apple
         let account = AccountSession(
           id: "pilot", provider: provider, providers: [.apple, .google],
-          pendingDevice: pending, mailboxes: mailboxes, setupReason: nil)
+          pendingDevice: pending, mailboxes: mailboxes, lastMailboxRemoved: mode == "removed",
+          setupReason: nil)
         return MobileAccount(
           state: mode == "signin" ? .signedOut(nil) : .account(account),
           firstMailbox: { _ in }, retry: retry)
@@ -1199,7 +1240,8 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, reading, signatures, templates, notifications, appearance,
+      case account, mailboxes, profiles, reading, calendar, signatures, templates, notifications,
+        appearance,
         privacy, language
       var title: String { text("settings.destinations." + rawValue) }
       var icon: String {
@@ -1208,6 +1250,7 @@
         case .mailboxes: "at"
         case .profiles: "person.crop.rectangle.stack"
         case .reading: "text.book.closed"
+        case .calendar: "calendar"
         case .signatures: "signature"
         case .templates: "doc.on.doc"
         case .appearance: "paintbrush"
@@ -1433,7 +1476,7 @@
 
     private func destinations(_ account: AccountSession) -> some View {
       let sections: [(String, [Page])] = [
-        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading]),
+        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading, .calendar]),
         ("composing", [.signatures, .templates]),
         ("automation", [.notifications]),
         ("application", [.appearance, .language, .privacy]),
@@ -1488,70 +1531,84 @@
         )
         .id(profile)
       } else {
-        ScrollView {
-          VStack(alignment: .leading, spacing: regular ? 20.7 : 24) {
-            switch page {
-            case .account: devices(account)
-            case .mailboxes: emailAccounts(account)
-            case .appearance:
-              AppearancePage(
-                catalog: catalog, regular: regular,
-                list: writing(account)?.list(scene?.activeProfile ?? "default"))
-            case .signatures:
-              if let model = writing(account) {
-                SignaturesPage(
-                  model: model, catalog: catalog, regular: regular,
-                  identities: scene?.signatureIdentities ?? []
-                ) { command in
-                  #if REGISTRATION
-                    guard let window = anchor.window else { throw SessionFailure.unavailable }
-                    _ = try await session.perform(in: window) {
-                      try await $0.synchronize(command, for: account.account)
-                    }
-                  #endif
-                }.id(ObjectIdentifier(model))
-              }
-            case .templates:
-              if let model = writing(account) {
-                TemplatesPage(
-                  model: model, catalog: catalog, regular: regular,
-                  profiles: templateProfiles(account)
-                ).id(ObjectIdentifier(model))
-              }
-            case .reading:
-              #if REGISTRATION
-                let model = session.markReadSettings(for: account.account)
-                let readingProfiles = profiles(account)
-              #else
-                let model = sampleReading
-                // The pilot mailbox worker opens Personal messages under "personal".
-                let readingProfiles = profiles(account).map {
-                  (id: $0.id == "default" ? "personal" : $0.id, name: $0.name)
+        let reveal =
+          page == .mailboxes
+          ? account.mailboxes.first { $0.id == refused }.map(current)?.access : nil
+        ScrollViewReader { proxy in
+          ScrollView {
+            VStack(alignment: .leading, spacing: regular ? 20.7 : 24) {
+              switch page {
+              case .account: devices(account)
+              case .mailboxes: emailAccounts(account)
+              case .appearance:
+                AppearancePage(
+                  catalog: catalog, regular: regular,
+                  list: writing(account)?.list(scene?.activeProfile ?? "default"))
+              case .signatures:
+                if let model = writing(account) {
+                  SignaturesPage(
+                    model: model, catalog: catalog, regular: regular,
+                    identities: scene?.signatureIdentities ?? []
+                  ) { command in
+                    #if REGISTRATION
+                      guard let window = anchor.window else { throw SessionFailure.unavailable }
+                      _ = try await session.perform(in: window) {
+                        try await $0.synchronize(command, for: account.account)
+                      }
+                    #endif
+                  }.id(ObjectIdentifier(model))
                 }
-              #endif
-              ReadingSettings(profiles: readingProfiles, model: model, regular: regular)
-            case .profiles:
-              group(Page.profiles.title) {
-                ForEach(profiles(account), id: \.id) { profile in
-                  Label(profile.name, systemImage: "person.crop.circle").frame(minHeight: 52)
+              case .templates:
+                if let model = writing(account) {
+                  TemplatesPage(
+                    model: model, catalog: catalog, regular: regular,
+                    profiles: templateProfiles(account)
+                  ).id(ObjectIdentifier(model))
                 }
-              }
-            case .privacy: privacy(account)
-            case .language:
-              group(Page.language.title) {
-                languageRow(text("language.systemDefault"), code: nil)
-                ForEach(catalog.languages, id: \.code) { language in
-                  languageRow(language.name, code: language.code)
+              case .calendar: calendars(account)
+              case .reading:
+                #if REGISTRATION
+                  let model = session.markReadSettings(for: account.account)
+                  let readingProfiles = profiles(account)
+                #else
+                  let model = sampleReading
+                  // The pilot mailbox worker opens Personal messages under "personal".
+                  let readingProfiles = profiles(account).map {
+                    (id: $0.id == "default" ? "personal" : $0.id, name: $0.name)
+                  }
+                #endif
+                ReadingSettings(profiles: readingProfiles, model: model, regular: regular)
+              case .profiles:
+                group(Page.profiles.title) {
+                  ForEach(profiles(account), id: \.id) { profile in
+                    Label(profile.name, systemImage: "person.crop.circle").frame(minHeight: 52)
+                  }
                 }
+              case .privacy: privacy(account)
+              case .language:
+                group(Page.language.title) {
+                  languageRow(text("language.systemDefault"), code: nil)
+                  ForEach(catalog.languages, id: \.code) { language in
+                    languageRow(language.name, code: language.code)
+                  }
+                }
+              case .notifications: EmptyView()
               }
-            case .notifications: EmptyView()
+            }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
+              .padding(.top, regular ? 0 : (page == .account ? 8 : 21)).padding(.bottom, 24)
+          }.background(colors.content.ignoresSafeArea()).privacySensitive()
+            .task(id: page == .mailboxes && phase == .active) {
+              if page == .mailboxes && phase == .active { await scene?.refreshSenders() }
             }
-          }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
-            .padding(.top, regular ? 0 : (page == .account ? 8 : 21)).padding(.bottom, 24)
-        }.background(colors.content.ignoresSafeArea()).privacySensitive()
-          .task(id: page == .mailboxes && phase == .active) {
-            if page == .mailboxes && phase == .active { await scene?.refreshSenders() }
-          }
+            // The password entry can appear below its row after the mailbox was checked again.
+            .task(id: reveal) {
+              guard let reveal, let refused else { return }
+              proxy.scrollTo(refused, anchor: .center)
+              // At large text sizes the row alone can fill the screen.
+              proxy.scrollTo("password.\(refused)", anchor: .center)
+              if reveal == .authorizationRequired { self.refused = nil }
+            }
+        }
       }
     }
 
@@ -1574,6 +1631,38 @@
         return session.writingSettings(for: account.account, adapter: adapter)
       #else
         return sampleWriting
+      #endif
+    }
+
+    @ViewBuilder private func calendars(_ account: AccountSession) -> some View {
+      #if REGISTRATION
+        let calendars = session.calendars(for: account.account)
+        // Mailboxes that need sign-in have no window, and still belong to their Profile. Nil when
+        // that cannot be read.
+        let assigned = session.adapter.flatMap { adapter in
+          try? account.mailboxes.map { try adapter.assignedProfile($0.id) }
+        }
+      #else
+        let calendars: Calendars? = MobileWindow.calendars
+        let assigned = scene?.openProfiles
+      #endif
+      if let calendars {
+        CalendarSettings(
+          calendars: calendars,
+          profiles: templateProfiles(account).map {
+            .init(
+              id: $0.id, name: $0.name, address: scene?.calendarAddress(in: $0.id),
+              opens: assigned?.contains($0.id) != false)
+          }, catalog: catalog, regular: regular, present: signInCalendar)
+      }
+    }
+
+    private func signInCalendar(_ signIn: @MainActor () async throws -> Void) async throws {
+      #if REGISTRATION
+        guard let window = anchor.window else { throw SessionFailure.unavailable }
+        try await session.perform(in: window) { _ in try await signIn() }
+      #else
+        try await signIn()
       #endif
     }
 
@@ -2165,6 +2254,7 @@
           }.buttonStyle(.plain)
         }
       }.accessibilityLabel(text("mailboxes.enterPassword", ["address": repair.setup.address]))
+        .id("password.\(repair.id)")
     }
 
     @ViewBuilder private func emailAccounts(_ account: AccountSession) -> some View {
@@ -2373,6 +2463,7 @@
             if first {
               // Its touch target must not make the framed row taller.
               setupPrivacy.padding(.vertical, -6)
+              setupCalendar(account).padding(.vertical, -6).padding(.leading, MailSpacing.s)
               Spacer(minLength: 0)
               quiet(text("common.cancel")) { signingOut = true }.modifier(signOutDialog)
             }
@@ -2387,6 +2478,7 @@
           .font(.subheadline).padding(.top, 7)
           .frame(maxWidth: .infinity, alignment: .trailing)
         } else if first {
+          setupCalendar(account)
           setupPrivacy
         }
       }.tint(colors.ink)

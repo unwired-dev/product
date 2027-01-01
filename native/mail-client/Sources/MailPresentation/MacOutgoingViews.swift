@@ -136,7 +136,13 @@
               }
               ForEach(groups.others, id: \.id) { row($0) }
             } else {
-              ForEach(model.entries, id: \.id) { row($0.draft, entry: $0) }
+              ForEach(model.entries, id: \.id) { entry in
+                if entry.editable {
+                  row(entry.draft, entry: entry)
+                } else {
+                  OutboxResponseRow(model: model, entry: entry, compact: false)
+                }
+              }
             }
           }.padding(.horizontal, 6)
         }
@@ -162,7 +168,7 @@
       let groups = model.groups
       let ids =
         model.folder == .drafts
-        ? (groups.attention + groups.others).map(\.id) : model.entries.map(\.id)
+        ? (groups.attention + groups.others).map(\.id) : model.entries.filter(\.editable).map(\.id)
       let index = ids.firstIndex { $0 == model.selection }
       return arrow == .downArrow
         ? index.map { ids[min($0 + 1, ids.count - 1)] } ?? ids.first

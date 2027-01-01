@@ -78,7 +78,7 @@
           ? { row in
             scene.syncDetails = false
             if scene.authorize == nil || row.connection.worker.provider == "imap" {
-              scene.navigate(.sendingIdentities)
+              scene.navigate(.sendingIdentities(row.connection.worker.scope.connection.id))
             } else {
               authorizing = row.connection.worker.scope.connection.id
             }

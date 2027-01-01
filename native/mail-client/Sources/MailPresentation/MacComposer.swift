@@ -636,17 +636,17 @@
     private func token(_ person: Draft.Recipient, field name: String) -> some View {
       let colors = MailColors(scheme: scheme)
       let selected = chosen == person.address
+      let invalid = model.cannotCarry(person)
+      let style = colors.recipientToken(chosen: selected, invalid: invalid)
       let wraps = typeSize.isAccessibilitySize
       return Button {
         choose(person)
       } label: {
         Text(person.name ?? (wraps ? person.address.wrappable : person.address))
           .lineLimit(wraps ? nil : 1).truncationMode(.middle)
-          .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
+          .foregroundStyle(style.text)
           .padding(.horizontal, MailSpacing.s).frame(minHeight: 20)
-          .background(
-            selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: MailRadius.control)
-          )
+          .background(style.fill, in: .rect(cornerRadius: MailRadius.control))
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain).focusable(false).help(person.address)
@@ -662,6 +662,7 @@
             } ?? person.address,
           ])
       )
+      .accessibilityValue(invalid ? label("sendRefused.addresses") : "")
       .accessibilityAction(named: label("removeRecipient")) { remove(person) }
     }
   }

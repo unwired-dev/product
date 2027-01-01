@@ -154,11 +154,11 @@
     struct View: Codable, Equatable {
       let mailbox: MailboxScope.Connection.ID?
       var folder, unified: String?
-      var pins, outbox, drafts: Bool?
+      var pins, outbox, drafts, calendar: Bool?
 
       var isInbox: Bool {
         (folder == nil || folder == "INBOX") && unified == nil && pins != true && outbox != true
-          && drafts != true
+          && drafts != true && calendar != true
       }
     }
     struct Selection: Codable, Equatable {
@@ -171,6 +171,10 @@
     public let profile: String
     let view: View
     let selected: Selection?
+
+    public static func calendar(of profile: String) -> MacPlace {
+      MacPlace(profile: profile, view: .init(mailbox: nil, calendar: true), selected: nil)
+    }
   }
 
   private extension ReaderBody {
@@ -192,6 +196,14 @@
     public let profile: String
     let connections: [InboxConnection]
     public let outgoing: Outgoing?
+    /// Nil where the account has no calendar access to offer.
+    let calendar: CalendarPage?
+    /// Whether the calendar stands in for the list and the reader.
+    public private(set) var showsCalendar = false {
+      didSet { model.readerCovered = coversMail }
+    }
+    /// Whether Drafts, the Outbox or the calendar stand in for the mail.
+    var coversMail: Bool { outgoing?.folder != nil || showsCalendar }
     let catalog: InterfaceCatalog
     private let senders: MacSenders
     private(set) var destination: Destination
@@ -224,6 +236,8 @@
     @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
     private(set) var query = ""
     public private(set) var searchRequest = 0
+    /// Counts the searches that the window ended, also one still being typed.
+    public private(set) var searchEnds = 0
     public var updatedAt: Date?
     public var profiles: MacProfiles?
     /// Opens the Profile menu below the switcher's frame in the window.
@@ -236,7 +250,7 @@
       get { model.messageZoom?.percent }
       set { if zoomable { model.messageZoom = newValue.map(MessageZoom.init) } }
     }
-    public var zoomable: Bool { outgoing?.folder == nil && model.body?.rich != nil }
+    public var zoomable: Bool { !coversMail && model.body?.rich != nil }
     /// The open message's own zoom, or the one this device uses for every message.
     public var shownZoom: MessageZoom {
       model.messageZoom
@@ -246,7 +260,7 @@
 
     /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
     var showsToast: Bool {
-      (model.offersUndo || model.confirmsChange) && outgoing?.folder == nil
+      (model.offersUndo || model.confirmsChange) && !coversMail
     }
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
       if showsToast {
@@ -275,10 +289,10 @@
     private var pins: Set<MailboxProjection.PinID>?
     private var pinning = false
     public var selectedID: MailboxProjection.ID? {
-      outgoing?.folder == nil ? model.selected?.id : nil
+      coversMail ? nil : model.selected?.id
     }
     public var selectedMessage: InboxMessage? {
-      outgoing?.folder == nil ? model.selected?.message : nil
+      coversMail ? nil : model.selected?.message
     }
     /// Whether the open message is in Spam or Trash, where Move to Inbox replaces the removals.
     public var removed: MailboxSelection.Role? {
@@ -417,14 +431,22 @@
         files: reader.attachments)
       return (draft, reader)
     }
+    /// Says that a message could not be opened.
+    public var openFailed: () -> Void = {}
+    // The message to open once its mailbox's list is read.
+    @ObservationIgnored private var requested: String?
+    @ObservationIgnored private var opening: Task<Void, Never>?
     public var printMessage: () -> Void = {}
     public var exportMessage: () -> Void = {}
     public var showOriginal: (MacMessageSource) -> Void = { _ in }
+    public var openCalendar: () -> Void = {}
+    public var calendarSettings: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
 
     public init?(
       profile: String, connections: [InboxConnection],
-      senders: MacSenders? = nil, outgoing: Outgoing? = nil, restoring place: MacPlace? = nil
+      senders: MacSenders? = nil, outgoing: Outgoing? = nil, calendar: CalendarPage? = nil,
+      restoring place: MacPlace? = nil
     ) {
       let account = connections.first?.workers.first?.scope.account
       guard !profile.isEmpty, outgoing == nil || outgoing?.profile == profile,
@@ -438,6 +460,8 @@
       else { return nil }
       self.profile = profile
       self.outgoing = outgoing
+      self.calendar = calendar
+      calendar?.layout = .week
       catalog = outgoing?.catalog ?? InterfaceCatalog()
       self.senders = senders ?? MacSenders(connections: connections)
       let items = [InboxConnection(readOnlyInboxes: connections)] + connections
@@ -451,7 +475,9 @@
       // A view this window cannot show opens All Inboxes without the saved selection.
       var start = Destination.allInboxes
       var resolved = false
-      if let view = saved?.view, view.outbox != true, view.drafts != true, view.folder != "" {
+      if let view = saved?.view, view.outbox != true, view.drafts != true, view.calendar != true,
+        view.folder != ""
+      {
         let role = view.unified.flatMap(MailboxSelection.Role.init(rawValue:))
         if let restored, let mailbox = restored.id, view.unified == nil, view.pins != true {
           let folder = view.folder == "INBOX" ? nil : view.folder
@@ -486,9 +512,48 @@
       if resolved, anyFolder || folder == start.folder {
         pending = saved?.selected
       }
-      model.readerCovered = outgoing?.folder != nil
-      outgoing?.coversReader = { [weak self] in self?.model.readerCovered = $0 }
+      showsCalendar = saved?.view.calendar == true && calendar != nil
+      model.readerCovered = coversMail
+      outgoing?.coversReader = { [weak self] covered in
+        guard let self else { return }
+        if covered { showsCalendar = false }
+        model.readerCovered = coversMail
+      }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(nil) }
+      outgoing?.openInvitation = { [weak self] in self?.open($1, of: $0) }
+    }
+
+    /// Opens a message in its mailbox's Inbox, or from saved mail once it has left the Inbox.
+    private func open(_ message: String, of entry: OutboxEntry) {
+      guard let scope = connections.compactMap(\.id).first(where: entry.belongs(to:))
+      else { return openFailed() }
+      go(.mailbox(scope, folder: nil))
+      opening?.cancel()
+      requested = message
+      if model.loadedQuery != nil, let listed = model.snapshot, let row = takeRequested(in: listed)
+      {
+        model.select(row)
+      }
+    }
+
+    /// The requested message's row. One that is not listed is looked up in saved mail.
+    private func takeRequested(in listed: MailboxProjection) -> MailboxProjection.ID? {
+      guard let message = requested, let scope = destination.scope else { return nil }
+      requested = nil
+      if let row = listed.rows.first(where: { $0.id.message == message }) { return row.id }
+      // The lookup withdraws an unlisted message that is still open behind the Outbox. Closing it
+      // first keeps that from counting as newer navigation.
+      model.select(nil)
+      let model = model, since = model.selections
+      opening = Task { [weak self] in
+        if await !model.reveal(
+          message, thread: false, in: scope, since: since, online: true),
+          !Task.isCancelled, self?.model === model, model.selections == since
+        {
+          self?.openFailed()
+        }
+      }
+      return nil
     }
 
     public var place: MacPlace? {
@@ -498,6 +563,7 @@
           view: .init(mailbox: nil, outbox: folder == .outbox, drafts: folder == .drafts),
           selected: nil)
       }
+      if showsCalendar { return .calendar(of: profile) }
       if noMailboxes { return MacPlace(profile: profile, view: .init(mailbox: nil), selected: nil) }
       guard let snapshot = model.snapshot else { return nil }
       let folder = destination.folder
@@ -532,7 +598,7 @@
     private var mailbox: MailboxScope.Connection.ID? { destination.scope?.connection.id }
 
     public var sender: Draft.Sender? {
-      if outgoing?.folder == nil, let mailbox { return senders.sender(of: mailbox) }
+      if !coversMail, let mailbox { return senders.sender(of: mailbox) }
       return senders.defaultSender(in: profile)
     }
 
@@ -574,6 +640,7 @@
         var learned = mailboxes
         learned.learn(value.coverage + value.otherConnections)
         if learned != mailboxes { mailboxes = learned }
+        if let row = takeRequested(in: value) { return row }
         guard let restored = pending else { return nil }
         guard current.selection == nil else { pending = nil; return nil }
         let row = value.rows.first {
@@ -596,7 +663,12 @@
 
     // Replacing results must not disable the active field and drop keyboard focus.
     public func canEditSearch(focused: Bool) -> Bool {
-      outgoing?.folder == nil && !noMailboxes && (focused || model.snapshot != nil)
+      !coversMail && !noMailboxes && (focused || model.snapshot != nil)
+    }
+
+    func endSearch() {
+      searchEnds += 1
+      search("")
     }
 
     public func search(_ text: String) {
@@ -630,6 +702,8 @@
     }
 
     private func reload(keepingPending: Bool = false) {
+      opening?.cancel()
+      requested = nil
       if !keepingPending { pending = nil }
       reopened = false
       // Leaving the view forgets its summary before the next render.
@@ -642,12 +716,21 @@
         peers: connections.dropFirst().flatMap(\.workers))
       offerImages()
       model.notices = notices
-      model.readerCovered = outgoing?.folder != nil
+      model.readerCovered = coversMail
+    }
+
+    func showCalendar() {
+      outgoing?.folder = nil
+      model.dismissAssistance()
+      showsCalendar = true
     }
 
     func go(_ next: Destination) {
       // After the reload, so the reader of the view being left does not come back meanwhile.
-      defer { outgoing?.folder = nil }
+      defer {
+        outgoing?.folder = nil
+        showsCalendar = false
+      }
       guard next != destination else { return model.openAgain() }
       guard connections.contains(where: { $0.id == next.scope }) else { return }
       destination = next
@@ -671,10 +754,8 @@
     }
 
     public func allows(_ command: Command) -> Bool {
-      if outgoing?.folder != nil && command != .newMessage && command != .allInboxes
-        && command != .drafts
-      {
-        return false
+      if coversMail, ![.newMessage, .allInboxes, .drafts].contains(command) {
+        return showsCalendar && command == .refresh
       }
       return switch command {
       case .newMessage: sender != nil && model.snapshot != nil
@@ -710,6 +791,7 @@
 
     func refresh() async {
       guard allows(.refresh) else { return }
+      if showsCalendar { await calendar?.refresh(); return }
       // A saved search can show fewer connections than the window has.
       await model.tryAgain(syncRows)
     }
