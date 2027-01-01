@@ -214,6 +214,7 @@ import Observation
     private(set) var setupRevision = 0
 
     private func update() {
+      defer { for host in UnwiredMac.shared.windows { host.checkRemovalAlert() } }
       let session = ApplicationSession.shared
       startupFailure = session.startupFailure
       canSeparate = startupFailure != nil && AppleSession.canSeparate
@@ -234,7 +235,6 @@ import Observation
             unsaved = []
             drafts = nil
             for host in UnwiredMac.shared.inboxes { host.signedOut() }
-            for host in UnwiredMac.shared.windows { host.endRemovalAlert() }
           }
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.

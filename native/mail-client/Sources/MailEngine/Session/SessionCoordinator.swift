@@ -454,7 +454,9 @@ extension IMAPLogin {
       try await synchronize(.refresh, for: account, interrupting: true)
     }
     do { return try await finish() } catch SessionFailure.staleAuthentication {
-      _ = try await renewSignIn(for: account)
+      // The server can answer that this device or its account is gone.
+      let renewed = try await renewSignIn(for: account)
+      guard case .account = renewed else { return renewed }
       return try await finish()
     }
   }

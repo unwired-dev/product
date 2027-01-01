@@ -8,13 +8,21 @@ extension DesktopWindow {
   func removeMailbox(_ account: MacProfiles.Account) {
     guard !blocked, removing == nil, let mail else { return }
     let catalog = UnwiredMac.shared.catalog
+    // Its subjects must go with its mail, also when it moved to a Profile that this Mac cannot read.
+    let listed = { [weak mail] in
+      guard let mail, mail === MacRuntime.shared.mail else { return false }
+      return mail.profiles.mailboxes.contains {
+        $0.id == account.id && $0.profile == account.profile
+      }
+    }
     Task {
       #if REGISTRATION
         guard case .inbox(let current) = MacRuntime.shared.registration else { return }
         guard let unsent = await ApplicationSession.shared.unsent(account.id, for: current.account)
         else {
           return await explainRemoval(
-            MailboxRemoval.unchecked(address: account.address, device: "Mac", catalog: catalog))
+            MailboxRemoval.unchecked(address: account.address, device: "Mac", catalog: catalog),
+            while: listed)
         }
       #elseif PILOT_TESTING
         let gmail = account.id.rawValue == "personal"
@@ -22,7 +30,7 @@ extension DesktopWindow {
       #else
         let unsent = UnsentMail([])
       #endif
-      guard !blocked, !accessEnded else { return }
+      guard !blocked, listed() else { return }
       let removal = MailboxRemoval(
         account.mailbox, address: account.address, provider: catalog.text(account.provider),
         unsent: unsent, opensOutbox: true, device: "Mac", catalog: catalog)
@@ -38,7 +46,7 @@ extension DesktopWindow {
       if removal.offersReview {
         alert.addButton(withTitle: catalog.text("mailboxes.removal.review")).keyEquivalent = ""
       }
-      removalAlert = alert
+      removalAlert = (alert, listed)
       let answer = await alert.beginSheetModal(for: window)
       removalAlert = nil
       guard !closed else { return }
@@ -100,19 +108,20 @@ extension DesktopWindow {
     #endif
   }
 
-  private func explainRemoval(_ failure: String) async {
-    guard !closed, !accessEnded, window.attachedSheet == nil else { return }
+  private func explainRemoval(_ failure: String, while allowed: (() -> Bool)? = nil) async {
+    let allowed = allowed ?? { [weak self] in self?.accessEnded == false }
+    guard !closed, allowed(), window.attachedSheet == nil else { return }
     let failed = NSAlert()
     failed.messageText = failure
-    removalAlert = failed
+    removalAlert = (failed, allowed)
     await failed.beginSheetModal(for: window)
     removalAlert = nil
   }
 
-  /// Takes down the address and subjects of an account that this Mac lost access to.
-  func endRemovalAlert() {
-    guard let removalAlert else { return }
-    window.endSheet(removalAlert.window, returnCode: .cancel)
+  /// Takes down an address and subjects that this Mac may not show any more.
+  func checkRemovalAlert() {
+    guard let removalAlert, !removalAlert.allowed() else { return }
+    window.endSheet(removalAlert.alert.window, returnCode: .cancel)
   }
 
   private var accessEnded: Bool {

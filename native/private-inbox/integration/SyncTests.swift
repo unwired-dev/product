@@ -37,6 +37,8 @@ import Testing
   var onRequest: ((String) -> Void)?
   // The server answers this request that the device was removed, and then none.
   var revokesDuring: String?
+  // How the server refuses the next Product Sign-In.
+  var refusesSignIn: RegistrationError?
   var items = DeviceKeychain.Items.system
   var onRevocationCheck: (() -> Void)?
   var replacements = 0
@@ -86,7 +88,10 @@ import Testing
       },
       transport: { [self] request in try await send(request, keys: keys) },
       mailCache: cache,
-      connect: { [self] _, device, _ in try backend.connect(account, device: device) })
+      connect: { [self] _, device, _ in
+        if let refusesSignIn { throw refusesSignIn }
+        return try backend.connect(account, device: device)
+      })
     let adapter = AppleSession(SessionVault(store))
     return (store, adapter, SessionCoordinator(adapter))
   }

@@ -1735,6 +1735,27 @@ func aRemovedDeviceEndsWhileItFinishesARemoval(retries: Bool) async throws {
   #expect(try store.load() == nil)
 }
 
+/// Trying a removal again can first need a new Product Sign-In, which the server then refuses for good.
+@Test(arguments: [RegistrationError.revoked, .deleted]) @MainActor
+func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  store.session = nil
+  fixture.refusesSignIn = refusal
+  let ended = try await SessionCoordinator(adapter).finishRemoval(for: account)
+  #expect(ended == .signedOut(refusal == .revoked ? .revoked : .deletion))
+  #expect(try store.load() == nil)
+}
+
 /// Microsoft keeps a request, even one that was cancelled, past the time a removal waits for it.
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])
 @MainActor func microsoftCannotHoldUpARemoval(preparing: Bool) async throws {

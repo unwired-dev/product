@@ -664,6 +664,9 @@
       #if REGISTRATION
         .onChange(of: session.mobile.firstRecoveryKey) { dropReplacedKey() }
         .onChange(of: session.mobile.replacements) { closeReplacedRepair() }
+        // A mailbox that waits for sign-in has no runtime to replace when it moves to a Profile that
+        // this device cannot read, and the question names its messages.
+        .onChange(of: session.mobile.signedOut) { removing = nil }
         .onChange(of: state) { closeReplacedRepair() }
       #endif
       .onChange(of: state) { before, now in
