@@ -140,11 +140,24 @@ public struct Invitation: Hashable, Sendable {
       && fields.contains("METHOD:REPLY")
   }
 
-  /// Who sent an invitation, also one that is otherwise not understood.
+  /// Who organizes the calendar's one event, also when the rest of it is not understood.
   package static func organizer(_ calendar: String) -> String? {
-    unfold(calendar).split(separator: "\n").lazy
-      .filter { $0.prefix(9).uppercased() == "ORGANIZER" }
-      .compactMap { try? Line($0) }.first { $0.name == "ORGANIZER" }?.address
+    var stack = [String](), events = 0, organizers = [Substring]()
+    for raw in unfold(calendar).split(separator: "\n") {
+      let start = raw.prefix(16).uppercased()
+      if start.hasPrefix("BEGIN:") {
+        stack.append(start)
+        if start == "BEGIN:VEVENT" { events += 1 }
+      } else if start.hasPrefix("END:") {
+        _ = stack.popLast()
+      } else if stack == ["BEGIN:VCALENDAR", "BEGIN:VEVENT"],
+        start.hasPrefix("ORGANIZER:") || start.hasPrefix("ORGANIZER;")
+      {
+        organizers.append(raw)
+      }
+    }
+    guard events == 1, organizers.count == 1 else { return nil }
+    return try? Line(organizers[0]).address
   }
 
   private static func unfold(_ calendar: String) -> String {

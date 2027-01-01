@@ -2667,6 +2667,12 @@ extension IMAPFixture: CachedBodyStore {
     if let invitationOrganizer {
       event.replace("mailto:pat@example.org", with: "mailto:" + invitationOrganizer)
     }
+    // A task can have an organizer of its own.
+    if id == "another message" {
+      event.replace(
+        "BEGIN:VEVENT",
+        with: "BEGIN:VTODO\nORGANIZER:mailto:task@example.org\nEND:VTODO\nBEGIN:VEVENT")
+    }
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
   }
