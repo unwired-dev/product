@@ -21,17 +21,24 @@ extension Draft {
     return self == other
   }
 
-  /// Tells the same content without keeping it. Strings with the same characters are equal in Swift
+  /// Tells the same message without keeping it. Strings with the same characters are equal in Swift
   /// whatever their bytes, so it takes one form of them. It leaves out the sender, because unsaved
-  /// text goes back to its Draft's saved one when its own is removed.
+  /// text goes back to its Draft's saved one when its own is removed. It also leaves out what the
+  /// composer changes around the same text: a shown Bcc field, an address that becomes a recipient,
+  /// a recipient's name and the answer about an edited signature.
   var fingerprint: Data? {
     var same = self
+    for field in Field.allCases {
+      same.enter(same[entry: field], in: field, finish: true)
+      same[keyPath: field.recipients] = same[keyPath: field.recipients].map {
+        Recipient($0.address, name: nil)
+      }
+    }
     same.updatedAt = 0
     same.connection = .init(rawValue: "any") ?? connection
     same.from = ""
-    if signatureEdit == .unedited {
-      same.dropSignature()
-    }
+    if signatureEdit == .unedited { same.signature = nil }
+    (same.copies, same.signatureEdit, same.signaturePending) = (nil, nil, nil)
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     guard let encoded = try? encoder.encode(same) else { return nil }
@@ -40,15 +47,12 @@ extension Draft {
   }
 
   /// What tells an unsaved text that this stored Draft has. A signature that nobody edited is not text
-  /// of its own, so the other one can have any signature.
+  /// of its own, so the other one can have any signature, or have kept this one as its text.
   var fingerprints: [Data] {
-    var unsigned = self
-    unsigned.dropSignature()
-    return [fingerprint, unsigned.fingerprint].compactMap(\.self)
-  }
-
-  private mutating func dropSignature() {
-    (signature, signatureEdit, signaturePending) = (nil, nil, nil)
+    var (unsigned, signed) = (self, self)
+    unsigned.signature = nil
+    signed.signatureEdit = .edited
+    return [unsigned.fingerprint, signed.fingerprint].compactMap(\.self)
   }
 
   /// The same content, also after a move to a conflict copy.

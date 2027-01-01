@@ -214,8 +214,9 @@ public struct UnsavedDraft {
     }
     guard !token.isEmpty else { return true }
     guard let own = (checkpoints + found).first(where: { $0.token == token }) else { return false }
-    return (hides || !own.version.sameContent(as: edit))
-      && !repository.mayBeShared(own.version, besides: self)
+    // The same text again takes nothing from a window that shares it.
+    return own.version.sameContent(as: edit)
+      ? hides : !repository.mayBeShared(own.version, besides: self)
   }
 
   /// Takes text that the editor could not report before. That is no new typing, so it gets a retry.

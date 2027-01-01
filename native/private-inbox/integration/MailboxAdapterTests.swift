@@ -61,7 +61,7 @@ extension PrivateInboxTests {
     let (answer, reply) = AsyncStream.makeStream(of: Void.self)
     held.withLock { $0 = answer }
     let earlier = Task { try await access.read() }
-    while queries.withLock({ $0 }) == asked + 1 { await Task.yield() }
+    try await waitUntil { queries.withLock { $0 } > asked + 1 }
     #expect(try await access.exportSnapshot().snapshot.document == list)
     held.withLock { $0 = nil }
     reply.finish()

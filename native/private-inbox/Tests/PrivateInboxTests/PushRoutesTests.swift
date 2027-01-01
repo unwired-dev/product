@@ -523,6 +523,31 @@ extension PrivateInboxTests {
     #expect(try store.saved().connection(id)?.pushVerified == true)
   }
 
+  // Gmail can keep the stop itself. A watch that starts before its answer could end with it.
+  @Test(.timeLimit(.minutes(1))) @MainActor func aLateStopCannotEndANewWatch() async throws {
+    let (store, google, _, keys) = pushDevice()
+    defer { try? keys.remove("registration") }
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let id = MailboxConnection.id(subject: subject)
+    google.gmailResponse = watch(historyId: "1", expiration: 1_000_000_000)
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    var stop: CheckedContinuation<Void, Never>?
+    store.unwatchDeadline = { while stop == nil, !Task.isCancelled { await Task.yield() } }
+    google.beforeGmail = { await withCheckedContinuation { stop = $0 } }
+    try await store.removeMailbox(id)
+
+    _ = try await store.authorizeGmail()
+    google.gmailRequests = []
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    #expect(google.gmailRequests.isEmpty)
+    #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == false)
+    try #require(stop).resume()
+    try await waitUntil { store.stoppingWatches.isEmpty }
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == true)
+  }
+
   // Google can also keep an ordinary renewal, which holds the operation gate.
   @Test(.timeLimit(.minutes(1))) @MainActor func aWatchRenewalCannotHoldUpARemoval() async throws {
     let (store, google, _, keys) = pushDevice()

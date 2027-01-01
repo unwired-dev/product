@@ -1084,12 +1084,32 @@ func aDiscardWhileTextIsStoredKeepsOnlyWhatTheDraftNeverHad(hadText: Bool, refus
   }
 }
 
+// Storage refuses the text of a closed composer, also after another window discards its Draft.
+@Test @MainActor func refusedTextIsOfferedRightAfterAnotherWindowDiscardsItsDraft() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Unsaved"
+  try first.edit(edit)
+  vault.refuseJournal = true
+  repository.adopt([try #require(first.retire())])
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  try await second.close(discard: true)
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+}
+
 // Two windows have the same text. One saves and discards it while the other one is still open, or
 // closed but not stored yet. Its editor may not have reported the text, or the other window saved more
 // before it discarded the Draft, or has the same characters in other bytes, another sender, which is
-// then removed, or its own signature. Typing after that is new text.
+// then removed, or its own signature, or it kept the signature, showed Bcc or entered the address.
+// Typing after that is new text.
 enum SameText: CaseIterable {
   case open, closed, unreported, savedOver, otherBytes, removedSender, otherSignature, typedOn
+  case keptSignature, shownBcc, enteredAddress
 }
 
 @Test(arguments: SameText.allCases) @MainActor
@@ -1108,8 +1128,16 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
     (edit.connection, edit.from) = ("two", "b@example.org")
   }
   if other == .otherSignature { edit.signatureEdit = .unedited }
+  if other == .keptSignature {
+    (edit.signature, edit.signatureEdit) = (Draft.paragraphs("Typed"), .kept)
+  }
+  if other == .shownBcc { edit.copies = true }
+  if other == .enteredAddress { edit.to = [.init("b@example.org", name: "B")] }
   if other != .unreported { try first.edit(edit) }
   (edit.connection, edit.from) = (saved.connection, saved.from)
+  if other == .keptSignature { edit.signatureEdit = .unedited }
+  if other == .shownBcc { edit.copies = nil }
+  if other == .enteredAddress { (edit.to, edit[entry: .to]) = ([], "b@example.org") }
   if other == .otherBytes { edit.subject = "Caf\u{e9}" }
   if other == .otherSignature {
     (edit.signature, edit.signatureEdit) = (Draft.paragraphs("Typed"), .edited)
@@ -1121,8 +1149,7 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
     try second.edit(last)
     _ = try await second.save()
   }
-  let closed =
-    [.closed, .otherBytes, .removedSender, .otherSignature].contains(other) ? first.retire() : nil
+  let closed = [.open, .unreported, .savedOver, .typedOn].contains(other) ? nil : first.retire()
   if other == .removedSender || other == .otherSignature { vault.removedMailboxes = ["two"] }
   try await second.close(discard: true)
   if other == .typedOn {
@@ -1165,6 +1192,45 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
   for opened in [repository, DraftRepository(vault, automaticSync: false)] {
     #expect(try await opened.recovered(profile: "personal") == [edit])
   }
+}
+
+// The app ends while a window has text that the Draft never had. Another window discarded that Draft
+// before or after the last autosave, or a third window has the same text.
+enum OpenText: CaseIterable { case idle, typedOn, shared }
+
+@Test(arguments: OpenText.allCases, [false, true]) @MainActor
+func openTextOutlivesADiscardInAnotherWindowAndARelaunch(_ text: OpenText, restored: Bool)
+  async throws
+{
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(saved, profile: "personal")
+  var window = try await repository.open(id: saved.id, profile: "personal")
+  let other = try await repository.open(id: saved.id, profile: "personal")
+  let third = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Unsaved"
+  if text == .shared { try third.edit(edit) }
+  try window.edit(edit)
+  if restored {
+    repository.adopt([try #require(window.retire())])
+    #expect(try await repository.recovered(profile: "personal") == [edit])
+    window = try await repository.open(id: saved.id, profile: "personal", restoring: true)
+  } else {
+    try await window.checkpoint()
+  }
+  try await other.close(discard: true)
+  if text == .typedOn {
+    edit.subject = "Unsaved and more"
+    try window.edit(edit)
+    try await window.checkpoint()
+  }
+  let kept = edit
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal") == [kept]
+  }
+  #expect(!window.closed)
 }
 
 // Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the

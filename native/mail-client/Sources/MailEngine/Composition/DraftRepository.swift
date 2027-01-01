@@ -63,7 +63,7 @@ struct Recovery: Codable {
   private var unstored = [Unsaved]()
   /// The edits that `adopt` is still to store.
   private var storing = [Unsaved]()
-  /// The Drafts of `Recovery.orphaned` texts.
+  /// The Drafts that ended here while a window or a recovery record could still have other text.
   private var orphans = Set<Draft.ID>()
   /// It holds the attachments of its edit, but not the editor. An editor keeps its repository, so the
   /// text would outlive a sign-out.
@@ -195,6 +195,11 @@ struct Recovery: Codable {
   /// The text that a Draft had ends with it. Text that it never had stays, to be offered.
   private func forgetText(of gone: [Draft]) {
     for draft in gone {
+      // The next record of an open window says that its Draft is gone. The last one does not.
+      orphans.insert(draft.id)
+      if editors.contains(where: { $0.value?.closed == false && $0.value?.value.id == draft.id }) {
+        retryAutosaves()
+      }
       let ended = { [holders] (unsaved: Unsaved) in
         unsaved.edit.id == draft.id && (unsaved.wasSaved || holders.replaced(unsaved.edit))
       }
@@ -204,13 +209,14 @@ struct Recovery: Codable {
         unsaved.wasSaved = ended(unsaved)
         unsaved.outdated = true
       }
+      // Text that storage refused is offered only once it is known to have no Draft.
+      if !isReplaced, unstored.contains(where: { $0.edit.id == draft.id }) { adopt([]) }
       guard let record = previous?[draft.id],
         !(refused + unstored + storing).contains(where: { $0.edit.id == draft.id })
       else { continue }
       if holders.replaced(record.version) {
         // It can be marked as orphaned, when the Drafts could not be read.
         previous?[draft.id] = nil
-        orphans.remove(draft.id)
       } else if record.orphaned == true {
         continue
       } else if isReplaced || recovery(of: draft.id) == nil {
@@ -462,7 +468,6 @@ struct Recovery: Codable {
       } else {
         if unsaved.wasSaved, !document.removedElsewhere(edit.id) {
           previous?[edit.id] = nil
-          orphans.remove(edit.id)
           return true
         }
         orphans.insert(edit.id)
@@ -502,8 +507,11 @@ struct Recovery: Codable {
   }
 
   private func recovery(_ edit: Draft, base: Draft, token: String? = nil) -> Recovery {
-    let orphaned = orphans.contains(edit.id) && !holders.replaced(edit) ? true : nil
-    return Recovery(version: edit, base: base, orphaned: orphaned, token: token)
+    Recovery(version: edit, base: base, orphaned: isOrphaned(edit) ? true : nil, token: token)
+  }
+
+  private func isOrphaned(_ edit: Draft) -> Bool {
+    orphans.contains(edit.id) && !holders.replaced(edit)
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -634,7 +642,7 @@ struct Recovery: Codable {
       checkpoint = recovery.token.map { (recovery.stored ?? value, $0) }
       if recovery.orphaned == true { orphans.insert(id) }
       // The person chose this text, so it is new again, also if the Draft had it before.
-      if let text = value.fingerprint { holders.replaced[id]?.remove(text) }
+      holders.replaced[id]?.subtract(value.fingerprints)
       previous?[id] = nil
       unstored.removeAll { $0.edit.id == id }
     } else {
@@ -745,7 +753,7 @@ struct Recovery: Codable {
     }
     let saved = try? decodeDraftValue(Recovery.self, Data(record.document.utf8))
     return isIdle(id, since: before)
-      ? (record.token, orphans.contains(id) && saved?.orphaned != true) : nil
+      ? (record.token, saved.map { $0.orphaned != true && isOrphaned($0.version) } ?? false) : nil
   }
 
   private func isIdle(_ id: Draft.ID, since before: (started: Int, running: Int)) -> Bool {

@@ -2022,7 +2022,10 @@ verification, so a route removed during that verification reads no mail.
 
 Removing a mailbox first drops its waiting wakes. It then asks
 `pushRelay:shouldStopGmailWatch` and stops the watch (`users/me/stop`) unless
-another device's route still needs it. The credential and cache leave locally,
+another device's route still needs it. Removal waits at most five seconds for that.
+A stop without an answer could end a newer watch, so a mailbox added again gets no
+watch until Gmail answers or the request fails, and the host keeps polling until the
+next verification after that. The credential and cache leave locally,
 including offline; the opaque relay removal is saved with the Private Sync removal
 intent. After that removal is acknowledged (or overtaken by a later addition), it
 removes the route (`pushRelay:removeGmailConnection`). Removing the last route unregisters the device

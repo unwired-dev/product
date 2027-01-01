@@ -433,7 +433,6 @@ extension PrivateInboxTests {
     let id = try #require(
       try mailboxes.store.saved().connections.first { $0.receipt.mailProvider == provider }?.id)
     let vault = SessionVault(mailboxes.store)
-    vault.verificationLimit = .milliseconds(50)
     var held: CheckedContinuation<Void, Never>?
     let hold = { await withCheckedContinuation { held = $0 } }
     (google.beforeVerify, microsoft.beforeVerify) = (hold, hold)
@@ -442,11 +441,13 @@ extension PrivateInboxTests {
     case .outlook: microsoft.mailboxAvailable = false
     case .otherAccount: microsoft.subject = "another-account"
     }
-    await #expect(throws: URLError.self) { try await vault.verify(id, bounded: true) }
+    let launch = Task { try await vault.verify(id, bounded: true) }
+    try await waitUntil { held != nil }
+    await vault.gate.interruptingProviders {}
+    await #expect(throws: URLError.self) { try await launch.value }
     #expect(refused.count == 0)
     try #require(held).resume()
-    let end = ContinuousClock.now + .seconds(5)
-    while refused.count == 0, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { refused.count > 0 }
     #expect(refused.count == 1 && other.count == 0)
   }
 }

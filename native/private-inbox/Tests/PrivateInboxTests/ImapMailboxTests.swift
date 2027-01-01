@@ -560,15 +560,16 @@ extension PrivateInboxTests {
       smtpPassword: nil)
     let id = try #require(connected["connection"] as? String)
     let access = store.accessLosses(of: id), losses = LossCount(access)
-    vault.verificationLimit = .milliseconds(50)
     imap.refusedUsername = "alex"
     var held: CheckedContinuation<Void, Never>?
     imap.duringVerify = { await withCheckedContinuation { held = $0 } }
-    await #expect(throws: URLError.self) { try await vault.verify(id, bounded: true) }
+    let launch = Task { try await vault.verify(id, bounded: true) }
+    try await waitUntil { held != nil }
+    await vault.gate.interruptingProviders {}
+    await #expect(throws: URLError.self) { try await launch.value }
     #expect(losses.count == 0)
     try #require(held).resume()
-    let end = ContinuousClock.now + .seconds(5)
-    while losses.count == 0, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { losses.count > 0 }
     #expect(losses.count == 1)
   }
 

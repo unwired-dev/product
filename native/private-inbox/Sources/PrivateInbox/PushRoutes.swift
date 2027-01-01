@@ -171,6 +171,7 @@ extension RegistrationStore {
     // Only Gmail watches deliver wakes; Microsoft and IMAP mail keep the host's polling.
     let due = saved.usableConnections.filter {
       $0.receipt.mailProvider == .gmail && verifiedMailboxes.contains($0.id)
+        && !stoppingWatches.values.contains($0.receipt.subject)
         && ($0.pushVerified != true || ($0.pushExpiration ?? 0) - now < Self.watchRenewal)
     }
     // Each renewal also renews the relay's record of this device, which otherwise expires unused;
@@ -290,6 +291,9 @@ extension RegistrationStore {
       id, credential: try unwatchedCredential(id), subject: subject
     ).access
     try Task.checkCancellation()
+    let stop = UUID()
+    stoppingWatches[stop] = subject
+    defer { stoppingWatches[stop] = nil }
     let (status, _) = try await mailReply(id, refuses: GmailTransport.refuses) {
       try await provider.gmail(access, url: Self.stopURL, body: Data())
     }
