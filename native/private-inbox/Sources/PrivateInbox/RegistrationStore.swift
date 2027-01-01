@@ -937,36 +937,51 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     cacheOnlyMailboxes.remove(id)
   }
 
-  // Reads the authorized mailbox's account and address from its provider.
-  func verifyMailbox() async throws -> [String: Any] {
+  // Reads the authorized mailbox's account and address from its provider. `id` names the saved
+  // connection whose own grant this is.
+  func verifyMailbox(_ id: String? = nil) async throws -> [String: Any] {
     guard let grant = mailboxAuthorization?.grant else { throw RegistrationError.unavailable }
-    guard case .microsoft(let identity) = grant else { return try await verifyGmail() }
+    guard case .microsoft(let identity) = grant else { return try await verifyGmail(id) }
     let microsoft = try microsoftProvider()
-    let receipt = try await answer { [token = identity.accessToken] in
-      try await microsoft.verify(token)
+    let receipt = try await verified(id) { [token = identity.accessToken] in
+      let receipt = try await microsoft.verify(token)
+      guard receipt.mailProvider == .microsoftGraph, !receipt.subject.isEmpty,
+        !receipt.address.isEmpty
+      else { throw RegistrationError.invalidIdentity }
+      return receipt
     }
-    guard receipt.mailProvider == .microsoftGraph, !receipt.subject.isEmpty,
-      !receipt.address.isEmpty
-    else { throw RegistrationError.invalidIdentity }
     mailboxAuthorization = (grant, receipt)
     return ["connection": MailboxConnection.id(receipt), "address": receipt.address]
   }
 
   // Reads the authorized mailbox's address; it names the same Google account.
-  func verifyGmail() async throws -> [String: Any] {
+  func verifyGmail(_ id: String? = nil) async throws -> [String: Any] {
     guard case .google(let gmail)? = mailboxAuthorization?.grant else {
       throw RegistrationError.unavailable
     }
-    let receipt = try await answer { [access = gmail.access] in
-      try await self.provider.verifyGmail(access)
-    }
-    guard receipt.subject == gmail.subject, receipt.mailProvider == .gmail,
-      !receipt.address.isEmpty
-    else {
-      throw RegistrationError.invalidIdentity
+    let receipt = try await verified(id) { [access = gmail.access, subject = gmail.subject] in
+      let receipt = try await self.provider.verifyGmail(access)
+      guard receipt.subject == subject, receipt.mailProvider == .gmail, !receipt.address.isEmpty
+      else { throw RegistrationError.invalidIdentity }
+      return receipt
     }
     mailboxAuthorization = (.google(gmail), receipt)
     return ["connection": MailboxConnection.id(receipt), "address": receipt.address]
+  }
+
+  // `asking` inside `answer`, because a refusal that arrives after the time limit still counts.
+  private func verified(
+    _ id: String?, _ work: @escaping @MainActor () async throws -> GmailRegistrationReceipt
+  ) async throws -> GmailRegistrationReceipt {
+    try await answer {
+      guard let id else { return try await work() }
+      return try await self.asking(id) {
+        let receipt = try await work()
+        // Another account's answer is a refusal too.
+        if MailboxConnection.id(receipt) != id { self.loseAccess(to: id) }
+        return receipt
+      }
+    }
   }
 
   // The verified authorization, consumed by the connection that stores it.

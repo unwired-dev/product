@@ -244,10 +244,10 @@ import Foundation
 
   public func switchIdentity() async throws { try await store.connectIdentity(.switch) }
 
-  private func verifyGrant() async throws {
+  private func verifyGrant(of id: String? = nil) async throws {
     guard let grant = store.mailboxAuthorization?.grant else { throw RegistrationError.unavailable }
     guard grant.readsMail else { throw RegistrationError.declined }
-    _ = try await store.verifyMailbox()
+    _ = try await store.verifyMailbox(id)
   }
 
   /// Returns the connection that got the permission, and whether that covers sending.
@@ -291,7 +291,7 @@ import Foundation
     try await store.asking(id) {
       if connection.receipt.mailProvider == .imap { return try await store.verifyImap(id) }
       _ = try await store.refreshMailbox(id)
-      try await verifyGrant()
+      try await verifyGrant(of: id)
       // Compares the accounts before it stops for a cancellation.
       try store.confirmMailbox(id)
     }

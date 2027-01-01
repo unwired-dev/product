@@ -89,6 +89,15 @@ struct Recovery: Codable {
     var unsaved = [WeakUnsaved]()
     let repositories = NSHashTable<DraftRepository>.weakObjects()
     var accountEnded = false
+    /// The texts that each stored Draft no longer has, known only by their fingerprints. A window can
+    /// still have one of them, also where only its editor knows.
+    var replaced = [Draft.ID: Set<Data>]()
+    /// The Drafts that a commit without an answer was to change or remove. The next read tells.
+    var unconfirmed = [Draft]()
+
+    func replaced(_ draft: Draft) -> Bool {
+      draft.fingerprint.map { replaced[draft.id]?.contains($0) == true } ?? false
+    }
   }
   private var holders = Holders()
   private var writes = [Draft.ID: (started: Int, running: Int)]()
@@ -138,6 +147,8 @@ struct Recovery: Codable {
   /// later. A send without an answer can keep each of them after a sign-out.
   func accountEnded() {
     holders.accountEnded = true
+    holders.replaced = [:]
+    holders.unconfirmed = []
     for repository in holders.repositories.allObjects { repository.forgetText() }
   }
 
@@ -149,11 +160,24 @@ struct Recovery: Codable {
     processor?.accountEnded()
   }
 
+  /// Learns what a commit took out of the stored Drafts.
+  private func settle(_ before: [Draft], in document: DraftDocument) {
+    guard !holders.accountEnded else { return }
+    let changed = before.filter { !document.drafts.contains($0) }
+    for draft in changed {
+      if let text = draft.fingerprint { holders.replaced[draft.id, default: []].insert(text) }
+    }
+    let gone = changed.filter { draft in
+      !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
+    }
+    for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
+  }
+
   /// The text that a Draft had ends with it. Text that it never had stays, to be offered.
   private func forgetText(of gone: [Draft]) {
     for draft in gone {
-      let ended = { (unsaved: Unsaved) in
-        unsaved.edit.id == draft.id && (unsaved.wasSaved || unsaved.edit.sameContent(as: draft))
+      let ended = { [holders] (unsaved: Unsaved) in
+        unsaved.edit.id == draft.id && (unsaved.wasSaved || holders.replaced(unsaved.edit))
       }
       refused.removeAll(where: ended)
       unstored.removeAll(where: ended)
@@ -164,7 +188,7 @@ struct Recovery: Codable {
       guard let record = previous?[draft.id], record.orphaned != true,
         !(refused + unstored + storing).contains(where: { $0.edit.id == draft.id })
       else { continue }
-      if isReplaced || recovery(of: draft.id) == nil || record.version.sameContent(as: draft) {
+      if isReplaced || recovery(of: draft.id) == nil || holders.replaced(record.version) {
         previous?[draft.id] = nil
       } else {
         // Stored again, because a relaunch must know that its Draft is gone.
@@ -177,6 +201,11 @@ struct Recovery: Codable {
   func read() async throws -> (revision: Int, document: DraftDocument) {
     let opened = try await vault.read()
     let document = try DraftDocument(opened.document)
+    if !holders.unconfirmed.isEmpty {
+      let before = holders.unconfirmed
+      holders.unconfirmed = []
+      settle(before, in: document)
+    }
     if unacknowledged {
       unacknowledged = false
       committed?(opened.revision, document, true)
@@ -230,17 +259,16 @@ struct Recovery: Codable {
           consuming: consumed, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
-        let gone = opened.document.drafts.filter { draft in
-          !document.drafts.contains { $0.id == draft.id } && !document.removedElsewhere(draft.id)
-        }
-        for editor in holders.editors { gone.forEach { editor.value?.draftEnded($0) } }
-        for repository in holders.repositories.allObjects { repository.forgetText(of: gone) }
+        settle(opened.document.drafts, in: document)
         committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 {
         continue
       } catch {
         unacknowledged = true
+        if !holders.accountEnded {
+          holders.unconfirmed += opened.document.drafts.filter { !document.drafts.contains($0) }
+        }
         throw error
       }
     }
@@ -336,8 +364,8 @@ struct Recovery: Codable {
         guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
         else { continue }
         let kept = Unsaved(edit, base: base)
-        kept.wasSaved = draft.session.lost(edit)
         let holders = draft.session.repository.holders
+        kept.wasSaved = holders.replaced(edit)
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: kept))
         storing.append(kept)

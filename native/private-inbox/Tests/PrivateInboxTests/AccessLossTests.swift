@@ -415,6 +415,42 @@ extension PrivateInboxTests {
   }
 }
 
+extension PrivateInboxTests {
+  enum LateRefusal: CaseIterable { case gmail, outlook, otherAccount }
+
+  // The renewed grant no longer reads this mailbox, but the provider says so after the launch
+  // stopped waiting for it.
+  @Test(.timeLimit(.minutes(1)), arguments: LateRefusal.allCases)
+  @MainActor func aLateRefusalOfTheMailTellsItsMailbox(refusal: LateRefusal) async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let (google, microsoft) = (mailboxes.google, mailboxes.microsoft)
+    let (refused, other) =
+      refusal == .gmail
+      ? (mailboxes.gmailLosses, mailboxes.outlookLosses)
+      : (mailboxes.outlookLosses, mailboxes.gmailLosses)
+    let provider = refusal == .gmail ? MailProvider.gmail : .microsoftGraph
+    let id = try #require(
+      try mailboxes.store.saved().connections.first { $0.receipt.mailProvider == provider }?.id)
+    let vault = SessionVault(mailboxes.store)
+    vault.verificationLimit = .milliseconds(50)
+    var held: CheckedContinuation<Void, Never>?
+    let hold = { await withCheckedContinuation { held = $0 } }
+    (google.beforeVerify, microsoft.beforeVerify) = (hold, hold)
+    switch refusal {
+    case .gmail: google.gmailAvailable = false
+    case .outlook: microsoft.mailboxAvailable = false
+    case .otherAccount: microsoft.subject = "another-account"
+    }
+    await #expect(throws: URLError.self) { try await vault.verify(id, bounded: true) }
+    #expect(refused.count == 0)
+    try #require(held).resume()
+    let end = ContinuousClock.now + .seconds(5)
+    while refused.count == 0, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(refused.count == 1 && other.count == 0)
+  }
+}
+
 /// Answers with the status that the URL names and one byte more than a limit of 1, and then loses
 /// the connection. Without a type, URLSession holds the answer back to guess one from its text.
 private final class CutOffHTTP: URLProtocol, @unchecked Sendable {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MailDomain
 
@@ -18,6 +19,15 @@ extension Draft {
     guard var other else { return false }
     other.updatedAt = updatedAt
     return self == other
+  }
+
+  /// Tells the same content without keeping it.
+  var fingerprint: Data? {
+    var same = self
+    same.updatedAt = 0
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return (try? encoder.encode(same)).map { Data(SHA256.hash(data: $0)) }
   }
 
   /// The same content, also after a move to a conflict copy.

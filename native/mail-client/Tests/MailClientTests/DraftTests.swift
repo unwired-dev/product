@@ -1085,8 +1085,9 @@ func aDiscardWhileTextIsStoredKeepsOnlyWhatTheDraftNeverHad(hadText: Bool, refus
 }
 
 // Two windows have the same text. One saves and discards it while the other one is still open, or
-// closed but not stored yet. Typing after that is new text.
-enum SameText: CaseIterable { case open, closed, typedOn }
+// closed but not stored yet. Its editor may not have reported the text, or the other window saved more
+// before it discarded the Draft. Typing after that is new text.
+enum SameText: CaseIterable { case open, closed, unreported, savedOver, typedOn }
 
 @Test(arguments: SameText.allCases) @MainActor
 func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws {
@@ -1099,9 +1100,14 @@ func discardedTextDoesNotReturnFromAnotherWindow(_ other: SameText) async throws
   let second = try await repository.open(id: saved.id, profile: "personal")
   var edit = saved
   edit.subject = "Discarded"
-  try first.edit(edit)
+  if other != .unreported { try first.edit(edit) }
   try second.edit(edit)
-  _ = try await second.save()
+  var last = try await second.save().draft
+  if other == .savedOver {
+    last.subject = "Saved over"
+    try second.edit(last)
+    _ = try await second.save()
+  }
   let closed = other == .closed ? first.retire(edit) : nil
   try await second.close(discard: true)
   if other == .typedOn {

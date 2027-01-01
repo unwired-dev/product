@@ -86,9 +86,13 @@ extension IMAPLogin {
       try vault.beginCommand()
     }
     defer {
-      if let outbox, case .account(let account) = try? vault.state() {
-        outbox.forgetMeetings(besides: account.mailboxes.map(\.id))
+      // When the registration cannot be read, a mailbox can be gone from it, so it forgets them all.
+      // An open message finds its meeting out again.
+      var connected = [MailboxScope.Connection.ID]()
+      if case .account(let account) = try? vault.state() {
+        connected = account.mailboxes.map(\.id)
       }
+      outbox?.forgetMeetings(besides: connected)
       vault.endCommand()
     }
     do {

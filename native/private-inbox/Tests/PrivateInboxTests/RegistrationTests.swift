@@ -20,6 +20,7 @@ import Testing
   var refusedSubjects: Set<String> = []
   var beforeRefresh: (() async -> Void)?
   var beforeGmail: (() async -> Void)?
+  var beforeVerify: (() async -> Void)?
 
   func value(_ subject: String) -> GoogleRegistrationIdentity {
     GoogleRegistrationIdentity(
@@ -71,6 +72,7 @@ import Testing
     return identity
   }
   func verifyGmail(_ access: GoogleAccess) async throws -> GmailRegistrationReceipt {
+    await beforeVerify?()
     if let verificationFailure { throw verificationFailure }
     guard gmailAvailable, !refusedSubjects.contains(access.subject) else {
       throw RegistrationError.gmailUnavailable

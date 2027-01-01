@@ -1532,6 +1532,26 @@ extension PrivateInboxTests {
   keychain.stopsAfterRemoval.withLock { $0 = false }
   keychain.stopped.withLock { $0 = false }
   #expect(try mailboxes().isEmpty)
+
+  // The same when a removal is tried again. Whose meetings its answers were about goes with it.
+  try await connect("noa")
+  let tried = try #require(try mailboxes().first)
+  let review = try await session.unsent(tried, for: account)
+  keychain.refusal.withLock { $0 = { keychain.stopped.withLock { $0 = true } } }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(tried, discarding: review, for: account)
+  }
+  keychain.refusal.withLock { $0 = nil }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes() == [tried])
+  let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  outbox.live.organizers = [[tried.rawValue, "message"]: "pat@example.org"]
+  keychain.stopsAfterRemoval.withLock { $0 = true }
+  await #expect(throws: (any Error).self) { try await session.finishRemoval(for: account) }
+  #expect(outbox.live.organizers.isEmpty)
+  keychain.stopsAfterRemoval.withLock { $0 = false }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes().isEmpty)
 }
 
 /// Connects a mailbox and ends the app between the confirmation and the removal.

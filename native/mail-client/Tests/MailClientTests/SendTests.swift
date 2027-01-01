@@ -1099,6 +1099,40 @@ func lostTombstoneCannotDeleteARestoredDraft(readmitDuringPush: Bool) async thro
   #expect(vault.claims.isEmpty && vault.submissions.isEmpty)
 }
 
+// Two windows have the same text. One sends it, but the device locks before storage answers.
+@Test @MainActor func sentTextDoesNotReturnFromAnotherWindowAfterALostReply() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { outbox.pause() }
+  let saved = try vault.draft()
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Sent"
+  try first.edit(edit)
+  try second.edit(edit)
+  let revision = try await second.save()
+  vault.lostWrite = true
+  vault.interrupt = { _ in
+    vault.beforeRead = { throw SessionFailure.locked }
+    return true
+  }
+  await #expect(throws: UnconfirmedSend.self) {
+    try await outbox.admit(revision, profile: "personal")
+  }
+  vault.interrupt = nil
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([try #require(first.retire(edit))], replacing: repository)
+  #expect(await next.finishAdopting())
+  for opened in [next, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await opened.list(profile: "personal").isEmpty)
+    #expect(try await opened.recovered(profile: "personal").isEmpty)
+  }
+}
+
 @Test @MainActor func undoAfterLostClaimAndBackgroundSyncDoesNotResurrectTheClaimedID() async throws
 {
   let vault = DeliveryFixture()
