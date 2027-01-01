@@ -3754,9 +3754,99 @@ func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   let starts = try #require(whole.invitation?.weeklyStarts)
   let added = await device.events.values.map(\.event).first { $0.lastStart != nil }
   #expect(added?.lastStart == starts[2] && added?.skipped == [starts[1]])
-  // The series has the third week.
+  // The series has the third week. The calendar has the second one only on its own.
   _ = try await calendar.add(third, titled: "Project review", to: "work")
   #expect(await device.events.count == 2)
+  let own = try #require(await device.events.first { $0.value.event.lastStart == nil }?.key)
+  await device.remove(own)
+  #expect(try await calendar.place(of: second) == .nowhere)
+  _ = try await calendar.add(second, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar).sorted() == ["home", "work"])
+}
+
+/// The app can end after the calendar saved the event and before its name was recorded.
+@Test(.hangLimit) @MainActor
+func anInterruptedAdditionIsFoundAgain() async throws {
+  let (reader, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let id = try #require(reader.context).scope.connection.id.rawValue
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  _ = try await InvitationCalendar(device, store: store).add(
+    reader, titled: "Project review", to: "home")
+  let event = try #require(await device.events.first)
+  let saved = try #require(await store.invitationEvents(beside: id)[id])
+  var records = try JSONDecoder().decode(
+    [InvitationEvent].self, from: Data(try #require(saved.document).utf8))
+  records[0].event = nil
+  let pending = String(decoding: try JSONEncoder().encode(records), as: UTF8.self)
+
+  let interrupted = ScenarioInvitationEvents([id: (1, pending)])
+  let relaunched = InvitationCalendar(device, store: interrupted)
+  let place = try await relaunched.add(reader, titled: "Project review", to: "work")
+  #expect(
+    place == .added(to: ScenarioDeviceCalendars.calendars[1], event: event.key, here: true))
+  #expect(await device.events.count == 1)
+  let found = try #require(await interrupted.invitationEvents(beside: id)[id]?.document)
+  records[0].event = event.key
+  #expect(try JSONDecoder().decode([InvitationEvent].self, from: Data(found.utf8)) == records)
+
+  // Nothing was saved, so the invitation can be added.
+  await device.remove(event.key)
+  let unsaved = InvitationCalendar(device, store: ScenarioInvitationEvents([id: (1, pending)]))
+  #expect(try await unsaved.place(of: reader) == .nowhere)
+  _ = try await unsaved.add(reader, titled: "Project review", to: "work")
+  #expect(await device.events.count == 1)
+}
+
+/// A newer version of the app can record more. Losing that would lose what was added.
+@Test(.hangLimit, arguments: ["damaged", #"{"version":2}"#, "newer"]) @MainActor
+func recordsThatCannotBeReadAddNothing(_ kind: String) async throws {
+  let (reader, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let id = try #require(reader.context).scope.connection.id.rawValue
+  var document = kind
+  if kind == "newer" {
+    let copied = await ScenarioInvitationEvents.copied.invitationEvents(beside: id)["copy"]
+    document = try #require(copied?.document).replacing(
+      #""sequence":0"#, with: #""sequence":0,"new":1"#)
+  }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents([id: (1, document)])
+  let calendar = InvitationCalendar(device, store: store)
+  let addition = InvitationAddition { _ in }
+  await addition.refresh(reader, in: calendar)
+  #expect(addition.state == nil)
+  await addition.begin(reader, in: calendar, catalog: shippedCatalog())
+  #expect(addition.choice == nil && addition.state == .failed)
+  await #expect(throws: (any Error).self) {
+    try await calendar.add(reader, titled: "Project review", to: "work")
+  }
+  #expect(await device.events.isEmpty)
+  #expect(await store.invitationEvents(beside: id)[id]?.document == document)
+}
+
+/// The files that were missing can show another meeting than the one the person saw.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anInvitationIsNotAddedOnceItsFilesShowAnother(another: Bool) async throws {
+  let letters = Letters(calendar: invitation)
+  try await letters.missFiles(remote: false)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: DeliveryFixture(), catalog: shippedCatalog())
+  defer { observing.cancel() }
+  let inbox = scene.inbox, open = try #require(inbox.open)
+  let reader = try #require(inbox.presentation)
+  await open.reading?.value
+  if another { await letters.reviseInvitation("UID:event-1", to: "UID:another") }
+  await letters.findFiles(remote: false)
+  inbox.loadAttachments(of: open)
+  try await waitUntil { inbox.attachmentFailure(of: open) == nil }
+  #expect(inbox.presentation !== reader)
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try? await calendar.add(reader, titled: "Project review", to: "work")
+  #expect(await device.events.isEmpty == another)
 }
 
 @Test(.hangLimit) @MainActor
@@ -3809,7 +3899,7 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
   await addition.refresh(reader, in: calendar)
   #expect(title(addition) == "Couldn’t add the event")
   // An event that cannot be recorded would be added twice, so it is taken back.
-  await store.refuseNext()
+  await store.refuse(after: 1)
   await addition.retry(reader, in: calendar, catalog: catalog)
   #expect(title(addition) == "Couldn’t add the event")
   #expect(await failing.events.isEmpty)

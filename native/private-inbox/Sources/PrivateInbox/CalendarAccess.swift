@@ -226,12 +226,18 @@ struct CalendarGrant: Codable {
     }
   }
 
-  /// What this device recorded of the events added from each mailbox's invitations.
-  public func invitationEvents() async throws -> [String: (revision: Int, document: String?)] {
+  /// What this device recorded of the events added from invitations, for each mailbox of the Mail
+  /// Profile that has this one.
+  public func invitationEvents(beside mailbox: String) async throws
+    -> [String: (revision: Int, document: String?)]
+  {
     try await gate.perform {
-      let mailboxes = try saved().connections.map {
-        ($0.id, $0.receipt.address, $0.receipt.subject)
-      }
+      let saved = try saved()
+      guard let mailbox = saved.connection(mailbox) else { throw Failure.removed }
+      let profile = try store.profile(of: mailbox, saved: saved)
+      let mailboxes = try saved.connections.filter {
+        try store.ownership(of: $0, saved: saved).profile == profile
+      }.map { ($0.id, $0.receipt.address, $0.receipt.subject) }
       return try await store.draftWork { store, _ in
         try Dictionary(
           uniqueKeysWithValues: mailboxes.map { id, address, subject in

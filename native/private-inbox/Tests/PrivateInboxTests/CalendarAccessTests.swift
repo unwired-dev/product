@@ -236,14 +236,15 @@ import Testing
   @Test func addedInvitationsAreEncryptedAndLeaveWithTheirMailbox() async throws {
     try await registered { store, access in
       let mailbox = try #require(try store.saved().connections.first)
-      #expect(try await access.invitationEvents().keys.sorted() == [mailbox.id])
+      #expect(try await access.invitationEvents(beside: mailbox.id).keys.sorted() == [mailbox.id])
       #expect(
         try await access.saveInvitationEvents("Private event", mailbox: mailbox.id, expected: 0)
           == 1)
       await #expect(throws: PrivateInboxError.conflict) {
         try await access.saveInvitationEvents("Older", mailbox: mailbox.id, expected: 0)
       }
-      #expect(try await access.invitationEvents()[mailbox.id]?.document == "Private event")
+      let saved = try await access.invitationEvents(beside: mailbox.id)
+      #expect(saved[mailbox.id]?.document == "Private event")
       let file = directory.appending(path: "mailboxes/\(mailbox.id)/invitation-events.enc")
       #expect(try Data(contentsOf: file).range(of: Data("Private event".utf8)) == nil)
       await #expect(throws: CalendarAccess.Failure.removed) {
@@ -251,6 +252,46 @@ import Testing
       }
       try await store.purge(notice: "signed-out")
       #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+  }
+
+  @Test func addedInvitationsAreReadWithinOneMailProfile() async throws {
+    try await registered { store, access in
+      let account = try #require(try store.saved().product?.productAccountId)
+      google.subject = "synthetic-other-mailbox"
+      _ = try await store.authorizeGmail()
+      let vault = try ProductSyncVault(
+        productAccountId: account, ring: .create(), published: true, recoveryKeyConfirmed: true)
+      try store.saveVault(vault)
+      let mailboxes = try store.saved().connections
+      try #require(mailboxes.count == 2)
+      for mailbox in mailboxes {
+        _ = try await access.saveInvitationEvents(mailbox.id, mailbox: mailbox.id, expected: 0)
+      }
+      #expect(try await access.invitationEvents(beside: mailboxes[0].id).count == 2)
+      @MainActor func move(to definition: [String: Any]) throws {
+        try store.recordProfiles([
+          "profiles": [definition.merging(["id": "work", "updatedAt": 1.0]) { $1 }],
+          "owners": [
+            [
+              "record": vault.ring.identifier("mailbox", mailboxes[1].receipt.account),
+              "epoch": mailboxes[1].epoch as Any, "version": 1, "profile": "work",
+              "updatedAt": 1.0,
+            ]
+          ],
+        ])
+      }
+      try move(to: ["name": "Work", "version": 1])
+      for mailbox in mailboxes {
+        #expect(try await access.invitationEvents(beside: mailbox.id).map(\.key) == [mailbox.id])
+      }
+      // Another device removes the Profile, so its mailbox waits for a new one.
+      try move(to: ["name": "Work", "version": 1, "pendingRemoval": true])
+      #expect(
+        try await access.invitationEvents(beside: mailboxes[0].id).map(\.key) == [mailboxes[0].id])
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.invitationEvents(beside: mailboxes[1].id)
+      }
     }
   }
 }

@@ -369,13 +369,17 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - The app needs full access, because write-only access can neither list calendars nor find an event
   again. Without it the section reads **Unwired can’t use your calendars** and opens Settings.
 - After **Add** the section reads **In your {calendar} calendar**, or **Already in your {calendar}
-  calendar** when another copy of the invitation was added, such as one in another mailbox. Both
-  offer **Show in Calendar**. Unwired adds a meeting once: it matches the UID, the organizer and the
-  `RECURRENCE-ID`, and a weekly series holds each of its meetings. A series leaves out the meetings
-  that were added on their own.
+  calendar** when another copy of the invitation was added, such as one in another mailbox of the
+  Mail Profile. Both offer **Show in Calendar**. Unwired adds a meeting once in a Mail Profile: it
+  matches the UID, the organizer and the `RECURRENCE-ID`. A weekly series holds each of its meetings
+  that was not deleted from it, and leaves out those that were added on their own.
+- Another Mail Profile learns nothing of what was added, so its copy can add the meeting again.
 - **Couldn’t add to “{calendar}”** means that the calendar was removed or became read-only.
   **Couldn’t add the event** means that it was not saved, and **Try Again** uses the same calendar.
-  Nothing was added in either case. An event that Unwired cannot record is removed again.
+  Nothing was added in either case. An event that Unwired cannot record is removed again. What is
+  about to be added is recorded first, so an addition that was interrupted is found by its title,
+  start and calendar, and is not repeated. Records that cannot be read, such as those of a newer
+  version, show no section and add nothing.
 - An event that is deleted in the Calendar app can be added again.
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
   removing the mailbox removes the record but keeps the event. Nothing about calendars or events
@@ -470,7 +474,8 @@ calendars of the device. The [invitation test](../apps/apple/Tests/PilotInvitati
 - `apps/apple/Tests/PilotInvitationTests.swift` answers an iCloud Mail invitation in the Swift
   iPhone and iPad app against an in-memory mail server: **Undo** on the card and in the
   Outbox, **Open Invitation**, and an accepted, a refused and an unknown response with
-  **Check Again**.
+  **Check Again**. It also adds the meeting to a simulator's own calendar that is not the default
+  one, finds it there, deletes it, and refuses the system's access prompt.
 - The iPhone and iPad `registration-invitation`
   [Mock Mail journey](mock-mail-sessions.md) opens a Gmail invitation and accepts
   it, keeping captures of the card before and after. It also captures an invitation

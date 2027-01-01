@@ -705,8 +705,9 @@ account purge removes both.
 Which invitations the Swift client [added to a calendar](invitation-responses.md#add-to-calendar)
 ([#1280](https://github.com/unwired-dev/product/issues/1280)) is kept for each connection, in a
 sealed `invitation-events.enc` beside its `categories.enc`: the meeting's UID, organizer and
-instance, the message, and the event's identifier on this device. It never leaves the device, and
-removing the mailbox or the account removes it.
+instance, its title and start, the message, the calendar, and the event's identifier on this device.
+Only mailboxes of the same Mail Profile read it. It never leaves the device, and removing the
+mailbox or the account removes it.
 
 The account's **Send Reminders**
 ([#2074](https://github.com/unwired-dev/product/issues/2074)) are kept like its

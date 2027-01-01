@@ -20,7 +20,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   private var permission: DeviceCalendarAccess
   public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
   private var count = 0
-  private var listeners: [AsyncStream<Void>.Continuation] = []
+  private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
   /// The state comes from the launch argument `-DeviceCalendarFixture`.
   public init() {
@@ -84,26 +84,44 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     changed()
   }
 
-  public func calendar(of event: DeviceEvent.ID) -> DeviceCalendar? {
-    events[event].flatMap { saved in Self.calendars.first { $0.id == saved.calendar } }
+  public func calendar(of event: DeviceEvent.ID, meeting: Double?) -> DeviceCalendar? {
+    guard let saved = events[event] else { return nil }
+    if let meeting {
+      guard let last = saved.event.lastStart, meeting <= last,
+        !saved.event.skipped.contains(meeting)
+      else { return nil }
+    }
+    return Self.calendars.first { $0.id == saved.calendar }
+  }
+
+  public func event(titled title: String, at start: MeetingTime, in calendar: DeviceCalendar.ID)
+    -> DeviceEvent.ID?
+  {
+    events.first {
+      $0.value.calendar == calendar && $0.value.event.title == title
+        && $0.value.event.start == start
+    }?.key
   }
 
   public func link(to event: DeviceEvent.ID) -> URL? { nil }
 
   public func changes() -> AsyncStream<Void> {
     let (stream, continuation) = AsyncStream<Void>.makeStream()
-    listeners.append(continuation)
+    let id = UUID()
+    listeners[id] = continuation
+    continuation.onTermination = { [weak self] _ in Task { await self?.forget(id) } }
     return stream
   }
 
-  private func changed() { for listener in listeners { listener.yield() } }
+  private func forget(_ listener: UUID) { listeners[listener] = nil }
+
+  private func changed() { for listener in listeners.values { listener.yield() } }
 }
 
 /// What a synthetic device records of the events it added, until the process ends.
 public actor ScenarioInvitationEvents: InvitationEventStore {
   private var documents: [String: StoredPreferences]
-  /// Refuses the next write, as for a mailbox that was just removed.
-  public var refuses = false
+  private var left: Int?
 
   public init(_ documents: [String: StoredPreferences] = [:]) { self.documents = documents }
 
@@ -111,18 +129,20 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
   public static let copied = ScenarioInvitationEvents([
     "copy": (
       1,
-      #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"event":{"local":"copy"}}]"#
+      #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"calendar":"work","title":"","start":{"at":0,"allDay":false},"event":{"local":"copy"}}]"#
     )
   ])
 
-  public func invitationEvents() -> [String: StoredPreferences] { documents }
+  public func invitationEvents(beside mailbox: String) -> [String: StoredPreferences] { documents }
 
-  public func refuseNext() { refuses = true }
+  /// Refuses one write after this many more, as for a mailbox that was just removed.
+  public func refuse(after writes: Int) { left = writes }
 
   public func saveInvitationEvents(_ document: String, mailbox: String, expected: Int) throws -> Int
   {
-    guard !refuses, documents[mailbox]?.revision ?? 0 == expected else {
-      refuses = false
+    let refused = left == 0
+    left = left.flatMap { $0 == 0 ? nil : $0 - 1 }
+    guard !refused, documents[mailbox]?.revision ?? 0 == expected else {
       throw MailboxFailure.conflict
     }
     documents[mailbox] = (expected + 1, document)

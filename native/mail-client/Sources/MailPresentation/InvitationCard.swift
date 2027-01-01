@@ -904,19 +904,25 @@ struct InvitationCard: View {
     }
   }
 
+  private func symbol(_ icon: String) -> Font {
+    #if os(macOS)
+      if icon == "calendar.badge.plus" { return .body }
+    #endif
+    return compact && icon == "clock" ? .subheadline : symbol
+  }
+
   private func status(_ notice: InvitationNotice, sending: Bool = false) -> some View {
     HStack(alignment: .top, spacing: 8) {
       Group {
         if sending {
           ProgressView().controlSize(.small).frame(width: 17)
         } else {
-          Image(systemName: notice.icon).font(
-            compact && notice.icon == "clock" ? .subheadline : symbol
-          )
-          .foregroundStyle(tint(notice.tone))
+          Image(systemName: notice.icon).font(symbol(notice.icon))
+            .foregroundStyle(tint(notice.tone))
         }
       }
-      .frame(minWidth: 17).accessibilityHidden(true)
+      // The frames draw the lock in its own width, and the others in one column.
+      .frame(minWidth: notice.icon == "lock.fill" ? nil : 17).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(notice.title).fontWeight(.semibold)
         Text(notice.detail).foregroundStyle(colors.secondary)

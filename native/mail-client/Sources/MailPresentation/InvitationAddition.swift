@@ -44,9 +44,10 @@ extension EnvironmentValues {
   /// A failure stays until the meeting is in a calendar or the person acts again.
   func refresh(_ reader: MessageReader, in calendar: InvitationCalendar) async {
     guard !busy else { return }
-    // What cannot be read says nothing yet. Adding reads it again before it changes a calendar.
-    let place = (try? await calendar.place(of: reader)) ?? .nowhere
-    guard !busy, !Task.isCancelled else { return }
+    // What cannot be read says nothing, not that the meeting is in no calendar.
+    guard let place = try? await calendar.place(of: reader), !busy, !Task.isCancelled else {
+      return
+    }
     if place == .nowhere, state == .failed { return }
     if place == .nowhere, case .unavailable = state { return }
     state = .place(place)
@@ -159,6 +160,7 @@ struct InvitationCalendarPrompt: View {
     let sheet: Bool
     private var words: Font { sheet ? .subheadline : .footnote }
     private var factor: CGFloat { sheet ? 20 / 15 : 16 / 13 }
+    @ScaledMetric(relativeTo: .body) private var value: CGFloat = 18
   #else
     private let words = Font.body
     private let factor: CGFloat = 16 / 13
@@ -201,8 +203,9 @@ struct InvitationCalendarPrompt: View {
           popover.padding(MailSpacing.l)
           ScrollView { popover.padding(MailSpacing.l) }
         }
-        .frame(width: 340)
-        .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
+        .padding(.bottom, MailSpacing.xs).frame(width: 340)
+        // The frame lets it cover the button's edge.
+        .background { ArrowlessPopover(above: nil, gap: -6) }
       }
     #endif
   }
@@ -260,16 +263,10 @@ struct InvitationCalendarPrompt: View {
 
   private var row: some View {
     #if os(macOS)
-      Picker(selection: $choice.selected) {
-        ForEach(accounts, id: \.name) { account in
-          Section(account.name) {
-            ForEach(account.calendars) { Text($0.title).tag($0.id) }
-          }
-        }
-      } label: {
-        Text(text("calendar")).foregroundStyle(colors.secondary)
+      HStack(spacing: MailSpacing.s) {
+        Text(text("calendar")).foregroundStyle(colors.secondary).accessibilityHidden(true)
+        CalendarPopUp(accounts: accounts, label: text("calendar"), selected: $choice.selected)
       }
-      .pickerStyle(.menu).fixedSize()
     #else
       HStack(spacing: MailSpacing.s) {
         Text(text("calendar")).font(sheet ? .body : .subheadline)
@@ -293,7 +290,7 @@ struct InvitationCalendarPrompt: View {
             Image(systemName: "chevron.up.chevron.down").imageScale(.small)
               .accessibilityHidden(true)
           }
-          .font(.system(.body, weight: .semibold)).foregroundStyle(colors.ink)
+          .font(.system(size: value, weight: .semibold)).foregroundStyle(colors.ink)
           .frame(minHeight: 44).contentShape(.rect)
         }
         .accessibilityLabel(text("calendar")).accessibilityValue(chosen)
@@ -313,3 +310,70 @@ struct InvitationCalendarPrompt: View {
       .map { ($0.key, $0.value) }
   }
 }
+
+#if os(macOS)
+  /// SwiftUI's pop-up is as wide as its longest calendar, and takes no menu width, title weight or
+  /// heading color.
+  private struct CalendarPopUp: NSViewRepresentable {
+    let accounts: [(name: String, calendars: [DeviceCalendar])]
+    let label: String
+    @Binding var selected: DeviceCalendar.ID
+
+    final class Coordinator: NSObject {
+      var selected: Binding<DeviceCalendar.ID>
+      init(_ selected: Binding<DeviceCalendar.ID>) { self.selected = selected }
+
+      @objc func choose(_ button: NSPopUpButton) {
+        guard let id = button.selectedItem?.representedObject as? String else { return }
+        selected.wrappedValue = id
+      }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($selected) }
+
+    private func button(_ items: [NSMenuItem]) -> NSPopUpButton {
+      let button = NSPopUpButton()
+      button.font = .systemFont(
+        ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .medium)
+      for item in items { button.menu?.addItem(item) }
+      return button
+    }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+      let items = accounts.flatMap { account in
+        let heading = NSMenuItem.sectionHeader(title: account.name)
+        heading.attributedTitle = NSAttributedString(
+          string: account.name,
+          attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
+            .foregroundColor: NSColor.tertiaryLabelColor,
+          ])
+        return [heading]
+          + account.calendars.map {
+            let item = NSMenuItem(title: $0.title, action: nil, keyEquivalent: "")
+            item.representedObject = $0.id
+            return item
+          }
+      }
+      let button = button(items)
+      button.menu?.minimumWidth = 220
+      button.target = context.coordinator
+      button.action = #selector(Coordinator.choose)
+      button.setAccessibilityLabel(label)
+      return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+      context.coordinator.selected = $selected
+      button.select(button.itemArray.first { $0.representedObject as? String == selected })
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context)
+      -> CGSize?
+    {
+      let title = nsView.selectedItem?.title ?? ""
+      return button([NSMenuItem(title: title, action: nil, keyEquivalent: "")])
+        .intrinsicContentSize
+    }
+  }
+#endif

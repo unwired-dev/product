@@ -12,8 +12,8 @@ extension AppleSession {
 @MainActor private struct AppleInvitationEvents: InvitationEventStore {
   let access: CalendarAccess
 
-  func invitationEvents() async throws -> [String: StoredPreferences] {
-    do { return try await access.invitationEvents() } catch {
+  func invitationEvents(beside mailbox: String) async throws -> [String: StoredPreferences] {
+    do { return try await access.invitationEvents(beside: mailbox) } catch {
       throw AppleSession.sessionFailure(error)
     }
   }
@@ -71,11 +71,11 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     event.isAllDay = meeting.start.allDay
     if meeting.start.allDay {
       // DATE endpoints are UTC days, and the last one is not part of the meeting.
-      event.startDate = Self.localDay(meeting.start.at)
+      event.startDate = Self.start(meeting.start)
       event.endDate = Self.localDay(meeting.end.map { $0.at - 86_400_000 } ?? meeting.start.at)
     } else {
       event.timeZone = meeting.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
-      event.startDate = Self.date(meeting.start.at)
+      event.startDate = Self.start(meeting.start)
       event.endDate = Self.date(meeting.end?.at ?? meeting.start.at)
     }
     if let last = meeting.lastStart {
@@ -87,10 +87,12 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       store.reset()
       throw .notSaved
     }
-    guard let local = event.eventIdentifier else { throw .notSaved }
-    let saved = DeviceEvent.ID(local: local, shared: event.calendarItemExternalIdentifier)
+    guard let saved = Self.name(event) else { throw .notSaved }
     do {
-      for start in meeting.skipped { try skip(Self.date(start), of: local, in: calendar) }
+      for start in meeting.skipped {
+        guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
+        try store.remove(meeting, span: .thisEvent, commit: true)
+      }
     } catch {
       try remove(saved)
       throw .notSaved
@@ -98,25 +100,48 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     return saved
   }
 
-  private func skip(_ start: Date, of event: String, in calendar: EKCalendar) throws {
+  /// One meeting of a series. The person can have moved it by some weeks.
+  private func meeting(_ start: Date, of series: EKEvent) -> EKEvent? {
+    let month: TimeInterval = 31 * 86_400
     let span = store.predicateForEvents(
-      withStart: start, end: start.addingTimeInterval(1), calendars: [calendar])
-    let meeting = store.events(matching: span).first {
-      $0.eventIdentifier == event && $0.startDate == start
+      withStart: start.addingTimeInterval(-month), end: start.addingTimeInterval(month),
+      calendars: [series.calendar])
+    return store.events(matching: span).first {
+      $0.calendarItemExternalIdentifier == series.calendarItemExternalIdentifier
+        && $0.occurrenceDate == start
     }
-    if let meeting { try store.remove(meeting, span: .thisEvent, commit: true) }
   }
 
+  private static func name(_ event: EKEvent) -> DeviceEvent.ID? {
+    event.eventIdentifier.map {
+      DeviceEvent.ID(local: $0, shared: event.calendarItemExternalIdentifier)
+    }
+  }
+
+  /// Removes what was just added, so a copy that only shares the server's name is never removed.
   public func remove(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) {
-    guard let event = event(id) else { return }
+    guard let event = store.event(withIdentifier: id.local) else { return }
     do { try store.remove(event, span: .futureEvents, commit: true) } catch {
       store.reset()
       throw .notSaved
     }
   }
 
-  public func calendar(of id: DeviceEvent.ID) -> DeviceCalendar? {
-    event(id)?.calendar.map(Self.calendar)
+  public func calendar(of id: DeviceEvent.ID, meeting: Double?) -> DeviceCalendar? {
+    guard let event = event(id) else { return nil }
+    if let meeting, self.meeting(Self.date(meeting), of: event) == nil { return nil }
+    return event.calendar.map(Self.calendar)
+  }
+
+  public func event(titled title: String, at start: MeetingTime, in id: DeviceCalendar.ID)
+    -> DeviceEvent.ID?
+  {
+    guard let calendar = store.calendar(withIdentifier: id) else { return nil }
+    let start = Self.start(start)
+    let span = store.predicateForEvents(
+      withStart: start, end: start.addingTimeInterval(1), calendars: [calendar])
+    return store.events(matching: span).first { $0.title == title && $0.startDate == start }
+      .flatMap(Self.name)
   }
 
   // EventKit has no link to an event. These are what the Calendar apps themselves open.
@@ -138,8 +163,11 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
   }
 
   private func event(_ id: DeviceEvent.ID) -> EKEvent? {
-    store.event(withIdentifier: id.local)
-      ?? id.shared.flatMap { store.calendarItems(withExternalIdentifier: $0).first as? EKEvent }
+    if let event = store.event(withIdentifier: id.local) { return event }
+    let copies = id.shared.map { store.calendarItems(withExternalIdentifier: $0) } ?? []
+    // Several calendars can have a copy of one event, and nothing tells which one was added.
+    guard Set(copies.map(\.calendar?.calendarIdentifier)).count == 1 else { return nil }
+    return copies.first as? EKEvent
   }
 
   public func changes() -> AsyncStream<Void> {
@@ -154,6 +182,10 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
   }
 
   private static func date(_ at: Double) -> Date { Date(timeIntervalSince1970: at / 1000) }
+
+  private static func start(_ time: MeetingTime) -> Date {
+    time.allDay ? localDay(time.at) : date(time.at)
+  }
 
   private static func localDay(_ at: Double) -> Date {
     var days = Calendar(identifier: .gregorian)

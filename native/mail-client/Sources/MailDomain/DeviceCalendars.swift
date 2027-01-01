@@ -70,8 +70,12 @@ public protocol DeviceCalendarOperations: Sendable {
   func add(_ event: DeviceEvent, to calendar: DeviceCalendar.ID) async throws(DeviceCalendarFailure)
     -> DeviceEvent.ID
   func remove(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure)
-  /// The calendar that has the event, or nil once the event is gone.
-  func calendar(of event: DeviceEvent.ID) async -> DeviceCalendar?
+  /// The calendar that has the event, or nil once the event is gone. `meeting` names one meeting of
+  /// a series by the start it had at first, in milliseconds since 1970.
+  func calendar(of event: DeviceEvent.ID, meeting: Double?) async -> DeviceCalendar?
+  /// Finds an event that was saved, but whose name is not known.
+  func event(titled title: String, at start: MeetingTime, in calendar: DeviceCalendar.ID) async
+    -> DeviceEvent.ID?
   /// Opens the event in the device's calendar app.
   func link(to event: DeviceEvent.ID) async -> URL?
   /// Yields when another app, a calendar account or the person changed the calendars.
@@ -81,6 +85,7 @@ public protocol DeviceCalendarOperations: Sendable {
 /// Which invitations were added to a calendar of this device, by the mailbox they came to. It never
 /// leaves the device.
 public protocol InvitationEventStore: Sendable {
-  func invitationEvents() async throws -> [String: StoredPreferences]
+  /// The mailboxes of the Mail Profile that has this one.
+  func invitationEvents(beside mailbox: String) async throws -> [String: StoredPreferences]
   func saveInvitationEvents(_ document: String, mailbox: String, expected: Int) async throws -> Int
 }

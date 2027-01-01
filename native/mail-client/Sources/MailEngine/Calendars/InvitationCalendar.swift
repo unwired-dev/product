@@ -8,24 +8,19 @@ struct InvitationEvent: Codable, Equatable {
   let sequence: Int
   /// Which meeting of a series it is.
   let recurrence: Double?
-  /// When the last meeting of a weekly series starts.
-  let lastStart: Double?
   /// What names the message the person added it from. An IMAP message gets another identifier when
   /// it moves to another folder, but keeps its Message-ID.
-  let message: Set<String>
-  let event: DeviceEvent.ID
+  let message: [String]
+  /// These find the event when the app ended before it could record the event's name.
+  let calendar: DeviceCalendar.ID
+  let title: String
+  let start: MeetingTime
+  /// Nil until the calendar has saved the event.
+  var event: DeviceEvent.ID?
 
-  /// Whether the event is this meeting, in any version of it. Another organizer can use the same
-  /// UID. A series has each of its meetings.
-  func holds(_ invitation: Invitation) -> Bool {
-    guard uid == invitation.uid, organizer.lowercased() == invitation.organizer.lowercased() else {
-      return false
-    }
-    if recurrence == invitation.recurrence { return true }
-    guard recurrence == nil, let lastStart, let meeting = invitation.recurrence else {
-      return false
-    }
-    return meeting <= lastStart
+  /// Whether both are versions of one meeting or one series. Another organizer can use the same UID.
+  func shares(_ invitation: Invitation) -> Bool {
+    uid == invitation.uid && organizer.lowercased() == invitation.organizer.lowercased()
   }
 }
 
@@ -42,7 +37,7 @@ public actor InvitationCalendar {
 
   private let device: any DeviceCalendarOperations
   private let store: any InvitationEventStore
-  private var adding: Task<Place, any Error>?
+  private var last: Task<Place, any Error>?
 
   public init(_ device: any DeviceCalendarOperations, store: any InvitationEventStore) {
     self.device = device
@@ -60,110 +55,158 @@ public actor InvitationCalendar {
 
   /// Never asks for permission.
   public func place(of reader: MessageReader) async throws -> Place {
-    guard let invitation = reader.invitation, let context = reader.context else { return .nowhere }
-    switch await device.access() {
-    case .off: return .accessOff
-    case .undecided: return .nowhere
-    case .on: break
+    try await inTurn { [self] in
+      guard let invitation = reader.invitation, let context = reader.context else {
+        return .nowhere
+      }
+      switch await device.access() {
+      case .off: return .accessOff
+      case .undecided: return .nowhere
+      case .on: return try await held(invitation, in: reader, among: read(context)) ?? .nowhere
+      }
     }
-    // An event is in its calendar before it is recorded.
-    _ = await adding?.result
-    return try await held(invitation, in: reader, at: context, among: read()) ?? .nowhere
   }
 
-  /// Adds the invitation once. Another window, mailbox or copy can have added it since the person
-  /// was asked, so one addition ends before the next begins.
+  /// Adds the invitation once, also when another window, mailbox or copy has added it since the
+  /// person was asked.
   public func add(
     _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID
   ) async throws -> Place {
-    let earlier = adding
+    try await inTurn { [self] in try await save(reader, titled: title, to: calendar) }
+  }
+
+  /// An event is saved and recorded in several steps, so nothing else reads or writes meanwhile.
+  private func inTurn(_ work: @escaping @Sendable () async throws -> Place) async throws -> Place {
+    let earlier = last
     let next = Task {
       _ = await earlier?.result
-      return try await save(reader, titled: title, to: calendar)
+      return try await work()
     }
-    adding = next
+    last = next
     return try await next.value
   }
 
   private func save(
     _ reader: MessageReader, titled title: String, to calendar: DeviceCalendar.ID
   ) async throws -> Place {
-    // The mailbox can have been removed, or given to another Mail Profile.
     try await reader.requireCurrent()
     guard let invitation = reader.invitation, !invitation.cancelled, !invitation.ambiguous,
       let context = reader.context
     else { throw DeviceCalendarFailure.notSaved }
     guard await device.access() == .on else { throw DeviceCalendarFailure.accessOff }
-    let saved = try await read()
-    if let place = await held(invitation, in: reader, at: context, among: saved) { return place }
-    let mailbox = context.scope.connection.id.rawValue
-    let own = saved[mailbox] ?? (revision: 0, records: [])
+    let saved = try await read(context)
+    if let place = await held(invitation, in: reader, among: saved) { return place }
 
     var skipped: Set<Double> = []
-    for record in saved.values.flatMap(\.records)
-    where record.uid == invitation.uid
-      && record.organizer.lowercased() == invitation.organizer.lowercased()
-    {
-      if let meeting = record.recurrence, await device.calendar(of: record.event) != nil {
-        skipped.insert(meeting)
+    if invitation.weeklyStarts != nil {
+      for record in saved.values.flatMap(\.records) where record.shares(invitation) {
+        if let meeting = record.recurrence, let event = record.event,
+          await device.calendar(of: event, meeting: nil) != nil
+        {
+          skipped.insert(meeting)
+        }
       }
     }
-    let event = try await device.add(
-      DeviceEvent(
-        title: title, location: invitation.location, start: invitation.start, end: invitation.end,
-        timeZone: invitation.timeZone, lastStart: invitation.weeklyStarts?.last, skipped: skipped),
-      to: calendar)
-    let record = InvitationEvent(
+    let mailbox = context.scope.connection.id.rawValue
+    let own = saved[mailbox] ?? (revision: 0, records: [])
+    // The calendar no longer has an earlier event of this meeting, or `held` had found it.
+    let others = own.records.filter {
+      !$0.shares(invitation) || $0.recurrence != invitation.recurrence
+    }
+    var record = InvitationEvent(
       uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
-      recurrence: invitation.recurrence, lastStart: invitation.weeklyStarts?.last,
-      message: Self.names(reader, at: context), event: event)
+      recurrence: invitation.recurrence, message: Self.names(reader, at: context),
+      calendar: calendar, title: title, start: invitation.start)
+    // Recorded first, so that an event is found also when the app ends before its name is recorded.
+    let revision = try await write(others + [record], for: mailbox, expected: own.revision)
+    let event: DeviceEvent.ID
     do {
-      // An earlier event of this meeting is gone, or `held` had found it.
-      let records = own.records.filter { !$0.holds(invitation) } + [record]
-      let document = String(decoding: try JSONEncoder().encode(records), as: UTF8.self)
-      _ = try await store.saveInvitationEvents(
-        document, mailbox: mailbox, expected: own.revision)
+      // The mailbox can have been removed or given to another Mail Profile meanwhile, and the files
+      // that were missing can show another meeting.
+      try await reader.requireCurrent()
+      guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
+      event = try await device.add(
+        DeviceEvent(
+          title: title, location: invitation.location, start: invitation.start,
+          end: invitation.end, timeZone: invitation.timeZone,
+          lastStart: invitation.weeklyStarts?.last, skipped: skipped),
+        to: calendar)
     } catch {
-      // Without a record the next copy would add the meeting again.
-      try await device.remove(event)
+      _ = try? await write(others, for: mailbox, expected: revision)
       throw error
     }
-    guard let place = await device.calendar(of: event) else {
+    record.event = event
+    do {
+      _ = try await write(others + [record], for: mailbox, expected: revision)
+    } catch {
+      // The mailbox was removed with its records, so the next copy would add the meeting again.
+      try? await device.remove(event)
+      if await device.calendar(of: event, meeting: nil) == nil { throw error }
+    }
+    guard let place = await device.calendar(of: event, meeting: nil) else {
       throw DeviceCalendarFailure.notSaved
     }
     return .added(to: place, event: event, here: true)
   }
 
-  private static func names(_ reader: MessageReader, at context: MessageReader.Context)
-    -> Set<String>
+  private static func names(_ reader: MessageReader, at context: MessageReader.Context) -> [String]
   {
-    Set([context.row.message.id, reader.messageID].compactMap(\.self))
+    [context.row.message.id, reader.messageID].compactMap(\.self)
   }
 
   private typealias Saved = [String: (revision: Int, records: [InvitationEvent])]
 
-  private func read() async throws -> Saved {
-    try await store.invitationEvents().mapValues { saved in
+  /// The records of the Mail Profile that has the message.
+  private func read(_ context: MessageReader.Context) async throws -> Saved {
+    let documents = try await store.invitationEvents(beside: context.scope.connection.id.rawValue)
+    var saved = try documents.mapValues { saved in
       let records = try saved.document.map {
-        try JSONDecoder().decode([InvitationEvent].self, from: Data($0.utf8))
+        try decodeDraftValue([InvitationEvent].self, Data($0.utf8))
       }
-      return (saved.revision, records ?? [])
+      return (revision: saved.revision, records: records ?? [])
     }
+    for (mailbox, own) in saved {
+      var records = own.records
+      for (index, record) in records.enumerated() where record.event == nil {
+        records[index].event = await device.event(
+          titled: record.title, at: record.start, in: record.calendar)
+      }
+      guard records != own.records else { continue }
+      // The person can rename or move the event later. Until it is recorded, it is looked up again.
+      let revision = try? await write(records, for: mailbox, expected: own.revision)
+      saved[mailbox] = (revision ?? own.revision, records)
+    }
+    return saved
+  }
+
+  private func write(_ records: [InvitationEvent], for mailbox: String, expected: Int) async throws
+    -> Int
+  {
+    try await store.saveInvitationEvents(
+      String(decoding: try JSONEncoder().encode(records), as: UTF8.self), mailbox: mailbox,
+      expected: expected)
   }
 
   private func held(
-    _ invitation: Invitation, in reader: MessageReader, at context: MessageReader.Context,
-    among saved: Saved
+    _ invitation: Invitation, in reader: MessageReader, among saved: Saved
   ) async -> Place? {
-    let mailbox = context.scope.connection.id.rawValue
+    guard let context = reader.context else { return nil }
+    let names = Self.names(reader, at: context)
     var other: Place?
-    for (id, records) in saved.mapValues(\.records) {
-      for record in records where record.holds(invitation) {
-        guard let calendar = await device.calendar(of: record.event) else { continue }
-        if id == mailbox, !record.message.isDisjoint(with: Self.names(reader, at: context)) {
-          return .added(to: calendar, event: record.event, here: true)
+    for (mailbox, records) in saved.mapValues(\.records) {
+      for record in records where record.shares(invitation) {
+        // A series has this meeting, unless the meeting was left out or deleted.
+        let whole = record.recurrence == nil && invitation.recurrence != nil
+        guard whole || record.recurrence == invitation.recurrence, let event = record.event,
+          let calendar = await device.calendar(
+            of: event, meeting: whole ? invitation.recurrence : nil)
+        else { continue }
+        if mailbox == context.scope.connection.id.rawValue,
+          !Set(record.message).isDisjoint(with: names)
+        {
+          return .added(to: calendar, event: event, here: true)
         }
-        other = .added(to: calendar, event: record.event, here: false)
+        other = .added(to: calendar, event: event, here: false)
       }
     }
     return other

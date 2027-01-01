@@ -1388,9 +1388,13 @@ decides for what cannot be customized in a provided control:
 - **Swift Add to Calendar** ([#1280](https://github.com/unwired-dev/product/issues/1280)): on the Mac
   the system places the popover ([715:208546](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=715-208546))
   and its arrow, centered above the button, so it can reach past the window's trailing edge, where
-  the frame ends it with the button and draws no arrow. Its calendar pop-up is the system's, as in
-  Swift Mac Settings pop-ups below. On iPhone and iPad the open calendar menu is the system's, with a
-  leading checkmark and the calendars under their accounts.
+  the frame ends it with the button and draws no arrow. The system also draws its rim and shadow,
+  which are fainter, and places the open menu with the chosen calendar over the pop-up,
+  whose closed button keeps the system's padding and is 81pt wide for 55pt. On iPhone
+  and iPad the system places the open calendar menu and draws its headings, widths and leading
+  checkmark. iPad's popover has the system's glass and shadow. iPhone's sheet has the system's
+  height, scale, dimming and grabber, as the Swift Calendar sheets below. Where a second line would
+  hold a single word, such as "affected." in C2 (716:250821), the system moves one more word to it.
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
