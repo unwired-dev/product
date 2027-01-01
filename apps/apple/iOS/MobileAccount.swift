@@ -550,7 +550,7 @@
     @State private var deleting = false
     #if PILOT_TESTING
       @State private var page: Page? = QuietSample.selected == nil ? nil : .notifications
-      @State private var refused = UserDefaults.standard.string(forKey: "RefusedMailbox").map {
+      @State private var refused = UserDefaults.standard.string(forKey: "RefusedMailbox").flatMap {
         MailboxScope.Connection.ID(rawValue: $0)
       }
     #else
@@ -1566,6 +1566,8 @@
             .task(id: reveal) {
               guard let reveal, let refused else { return }
               proxy.scrollTo(refused, anchor: .center)
+              // At large text sizes the row alone can fill the screen.
+              proxy.scrollTo("password.\(refused)", anchor: .center)
               if reveal == .authorizationRequired { self.refused = nil }
             }
         }
@@ -2182,6 +2184,7 @@
           }.buttonStyle(.plain)
         }
       }.accessibilityLabel(text("mailboxes.enterPassword", ["address": repair.setup.address]))
+        .id("password.\(repair.id)")
     }
 
     @ViewBuilder private func emailAccounts(_ account: AccountSession) -> some View {

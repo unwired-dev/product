@@ -90,7 +90,8 @@ final class PilotSignInTests: XCTestCase {
       defer { app.terminate() }
       let accounts = app.descendants(matching: .any)["Email Accounts"].firstMatch
       XCTAssertTrue(accounts.waitForExistence(timeout: 30))
-      accounts.tap()
+      // The middle of a wrapped row can fall beside its text at this size.
+      accounts.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
       let enter = app.buttons["Enter the Password for mara@novak.cz Again"]
       XCTAssertTrue(enter.waitForExistence(timeout: 10))
       // The page slides in on iPhone.
