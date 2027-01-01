@@ -283,8 +283,7 @@ import SwiftUI
       case .edit:
         let draft = try await outbox.undo(
           entry, profile: profile, acknowledgingUnknown: uncertain)
-        // The composer marks the address to correct.
-        if let reason = uncarried(entry) { openRefused(draft, reason) } else { open(draft) }
+        openReturned(draft, of: entry)
       case .retry:
         let (draft, next) = try await outbox.retry(
           entry, profile: profile, acknowledgingUnknown: uncertain)
@@ -293,9 +292,9 @@ import SwiftUI
           // The person may have moved on while Send checked the message.
           if folder == .outbox, selection == entry.id { selection = next.id }
         case .failure(let reason):
-          if let reason = await refusal(reason) {
+          if let reason = await outbox.outcome(of: reason) {
             changed = false
-            if reason is UnconfirmedSend {
+            if reason is UnconfirmedSend || reason is UnconfirmedSave {
               unsent = (draft, reason)
             } else {
               explain(reason, draft)
@@ -346,30 +345,32 @@ import SwiftUI
         if inOutbox { say(result) }
       } else {
         refusal = (entry, action)
-        if action != .retry { unsaved = error as? UnconfirmedSave }
+        unsaved = error as? UnconfirmedSave
       }
     }
     working.remove(entry.id)
     await reload()
     // Storage can say only now what became of a save whose reply was lost.
     if let unsent {
-      if let reason = await refusal(unsent.reason) {
+      let reason = await outbox.outcome(of: unsent.reason)
+      changed = reason == nil
+      if reason is UnconfirmedSave {
+        refusal = (entry, action)
+      } else if let reason {
         explain(reason, unsent.draft)
-      } else {
-        changed = true
       }
     }
     if let unsaved, await outbox.confirms(unsaved) {
       changed = true
       if refusal?.entry == entry { refusal = nil }
+      if let draft = unsaved.restored { openReturned(draft, of: entry) }
     }
     return (changed, undone)
   }
 
-  /// Why Try Again did not send the Draft again, or nil if it did.
-  private func refusal(_ reason: any Error) async -> (any Error)? {
-    guard let send = reason as? UnconfirmedSend else { return reason }
-    return await outbox.outcome(of: send)
+  /// The composer marks the address to correct.
+  private func openReturned(_ draft: Draft, of entry: OutboxEntry) {
+    if let reason = uncarried(entry) { openRefused(draft, reason) } else { open(draft) }
   }
 
   private func explain(_ reason: any Error, _ draft: Draft) {
@@ -472,7 +473,7 @@ import SwiftUI
           case .retry:
             let (draft, next) = try await outbox.retry(
               entry, profile: profile, acknowledgingUnknown: uncertain)
-            if case .failure(let reason) = next, let reason = await refusal(reason) {
+            if case .failure(let reason) = next, let reason = await outbox.outcome(of: reason) {
               refused.append((draft, reason))
               continue
             }
@@ -484,7 +485,7 @@ import SwiftUI
           changed += 1
         } catch {
           left.insert(entry.id)
-          if action != .retry, let save = error as? UnconfirmedSave { unconfirmed.append(save) }
+          if let save = error as? UnconfirmedSave { unconfirmed.append(save) }
         }
       }
       await settle(
@@ -543,10 +544,14 @@ import SwiftUI
         left.subtract(save.removed)
       }
       for (draft, reason) in refused {
-        if let reason = await refusal(reason) {
-          if unsent == nil { unsent = (draft, reason) }
-        } else {
+        guard let reason = await outbox.outcome(of: reason) else {
           changed += 1
+          continue
+        }
+        if let save = reason as? UnconfirmedSave {
+          left.formUnion(save.removed)
+        } else if unsent == nil {
+          unsent = (draft, reason)
         }
       }
       left = picks == picked ? leave(left) : []

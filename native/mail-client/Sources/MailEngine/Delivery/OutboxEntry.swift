@@ -114,6 +114,9 @@ extension DraftDocument {
     }
   }
 
+  /// Every message that was not sent yet, in Drafts or the Outbox.
+  var messages: [Draft] { get throws { try drafts + entries.map(\.draft) } }
+
   private var cleanup: [DeliveryCleanup] {
     get throws {
       guard let values = delivery["deliveryCleanup"] else { return [] }

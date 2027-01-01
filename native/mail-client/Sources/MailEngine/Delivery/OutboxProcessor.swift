@@ -14,15 +14,21 @@ package struct UnconfirmedSend: Error { let entry: OutboxEntry }
 
 /// Storage did not say whether it deleted these, or returned one of them to Drafts as `restored`.
 package struct UnconfirmedSave: Error {
-  package let removed: Set<Draft.ID>
-  let restored: Draft?
+  let deleted: [Draft]
+  /// Every message that storage held before a deletion.
+  var known = Set<Draft.ID>()
+  package var restored: Draft?
+  package var removed: Set<Draft.ID> { Set(deleted.map(\.id)) }
 
   func isSaved(in document: DraftDocument) throws -> Bool {
-    let kept =
-      if let restored { document.drafts.contains(restored) } else {
-        !document.drafts.contains { removed.contains($0.id) }
-      }
-    return try kept && !removed.contains(where: document.hasDelivery)
+    let removed = removed
+    guard try !removed.contains(where: document.hasDelivery) else { return false }
+    if let restored { return document.drafts.contains(restored) }
+    // Another window can have returned one to Drafts under a new ID, so it was not deleted.
+    return try !document.messages.contains { left in
+      removed.contains(left.id)
+        || !known.contains(left.id) && deleted.contains { $0.sameText(as: left) }
+    }
   }
 }
 
@@ -314,7 +320,7 @@ package struct UnconfirmedSave: Error {
     } catch {
       guard let restored = attempted, (try? vault.profile(restored.connection)) == profile
       else { throw error }
-      let save = UnconfirmedSave(removed: [entry.id], restored: restored)
+      let save = UnconfirmedSave(deleted: [entry.draft], restored: restored)
       guard let document = try? await repository.read().document else { throw save }
       guard (try? save.isSaved(in: document)) == true else { throw error }
     }
@@ -351,8 +357,13 @@ package struct UnconfirmedSave: Error {
       draft = try await undo(entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
     } catch {
       replaced[key] = nil
-      retryRefused?()
-      throw error
+      defer { retryRefused?() }
+      guard let save = error as? UnconfirmedSave, let restored = save.restored else { throw error }
+      // If storage did return the message, it waits in Drafts and was not sent again.
+      #if os(macOS)
+        sendRefusals[restored.id] = (restored, DraftFailure.unavailable)
+      #endif
+      return (restored, .failure(save))
     }
     do {
       // An edit made since the message returned no longer matches, so it is not sent.
@@ -381,18 +392,23 @@ package struct UnconfirmedSave: Error {
     }
   }
 
-  /// What became of a Send that storage did not confirm: nil if it was saved. The reason stays
-  /// unconfirmed while storage cannot be read, or has neither this attempt nor its Draft. Another
-  /// window can have sent the same Draft meanwhile.
-  package func outcome(of send: UnconfirmedSend) async -> (any Error)? {
-    guard let document = try? await repository.read().document else { return send }
+  /// Why Try Again did not send the message, or nil if it did. The reason stays unconfirmed while
+  /// storage cannot be read. So does one of a Send of which storage has neither this attempt nor
+  /// its Draft, because another window can have sent the same Draft meanwhile, and one of a message
+  /// that did not return to Drafts.
+  package func outcome(of reason: any Error) async -> (any Error)? {
+    if let save = reason as? UnconfirmedSave {
+      return await confirms(save) ? DraftFailure.unavailable : save
+    }
+    guard let send = reason as? UnconfirmedSend, let document = await repository.settled()
+    else { return reason }
     if document.drafts.contains(send.entry.draft) { return DraftFailure.unavailable }
     return (try? document.entries.contains { send.entry.matches($0) }) == true ? nil : send
   }
 
   /// Whether storage proves to have what it did not confirm.
   package func confirms(_ save: UnconfirmedSave) async -> Bool {
-    guard let document = try? await repository.read().document,
+    guard let document = await repository.settled(),
       (try? save.isSaved(in: document)) == true
     else { return false }
     for id in save.removed { retryAt[id] = nil }

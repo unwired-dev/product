@@ -1668,6 +1668,33 @@
       #expect(!model.changeReduced)
     }
 
+    // Gmail has not even saved its part when another window discards the one of the IMAP server.
+    @Test func anArchiveDiscardedInPartBeforeItIsSavedIsNotAnnouncedWhole() async throws {
+      let gmail = Gmail(count: 1), store = IMAPFixture(account: gmail.scope.account.id)
+      let imap = MailboxWorker(mailbox: store, profile: "personal"), save = Gate()
+      defer { save.open() }
+      let workers = [await gmail.worker(), imap]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let model = InboxModel(workers: workers)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { Set(model.selectable.map(\.thread.scope)).count == 2 }
+      await gmail.duringCommit { try? await save.hold() }
+      var announced = false
+      model.runSelecting(.selectAll)
+      model.changeSelection(.archive) { announced = true }
+      await save.entered()
+      try await waitUntil {
+        try? await imap.reconnect()
+        return await imap.savedCoverage().changes.count == 1
+      }
+      let stopped = try #require(await imap.savedCoverage().changes.first)
+      try await imap.recover(stopped.token, .discard)
+      save.open()
+      try await waitUntil { !model.saving && model.changeReduced }
+      #expect(!announced && !model.confirmsChange)
+    }
+
     // The IMAP server stops its move first, and Gmail answers last. What the person discards
     // meanwhile has nothing left to report, unless it was another change of that mailbox.
     @Test(arguments: [false, true])
@@ -2472,28 +2499,101 @@
       #expect(window.changes == (folder == .outbox ? 2 : 1))
     }
 
-    // Storage saves the last one without saying so, and cannot be read until the list is.
+    // The first deletion is not saved. Another window edits that message before storage answers.
+    @Test func aMessageThatAnotherWindowMovedToDraftsIsNotDeleted() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault, first = outgoing.entries[0]
+      var writes = 0
+      vault.interrupt = { _ in
+        writes += 1
+        guard writes == 1 else { return false }
+        vault.beforeRead = {
+          _ = try await vault.reopen().undo(first, profile: "personal")
+          throw DraftFailure.unavailable
+        }
+        return true
+      }
+      window.pickAll(.deleteSelected)
+      try await waitUntil { !window.announced.isEmpty }
+      #expect(window.announced == ["Deleted 1 of 2 messages"])
+      let left = try #require(outgoing.drafts.first)
+      #expect(outgoing.drafts.count == 1 && outgoing.entries.isEmpty)
+      #expect(left.subject == first.draft.subject && left.id != first.id)
+    }
+
+    // Try Again first returns the message to Drafts. Storage does not say whether it saved that.
+    @Test(arguments: [1, 2], [false, true])
+    func aMessageThatTryAgainOnlyReturnedToDraftsSaysSo(count: Int, saved: Bool) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(Array(["One", "Two"].prefix(count)), .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, vault = window.vault, first = outgoing.entries[0]
+      var writes = 0
+      vault.lostWrite = saved
+      vault.interrupt = { _ in
+        writes += 1
+        if writes == 1 {
+          vault.beforeRead = {
+            vault.beforeRead = { throw DraftFailure.unavailable }
+            throw DraftFailure.unavailable
+          }
+        }
+        return writes == 1
+      }
+      window.pickAll(.sendAgain)
+      try await waitUntil {
+        writes >= count * 2 - 1 && outgoing.working.isEmpty
+          && (saved ? !window.refused.isEmpty : outgoing.selecting?.chosen == [first.id])
+          && window.announced.count == (saved && count == 1 ? 0 : 1)
+      }
+      #expect(
+        window.announced
+          == (count == 2
+            ? ["Sending 1 of 2 messages again"]
+            : saved ? [] : ["Couldn’t return “One” to Drafts."]))
+      #expect(outgoing.entries.filter { $0.state == .waiting }.count == count - 1)
+      #expect(outgoing.entries.contains(first) != saved)
+      guard saved else { return #expect(window.refused.isEmpty && outgoing.drafts.isEmpty) }
+      #expect(outgoing.drafts == window.refused && window.opened.isEmpty)
+      // The Draft still says why until its composer has.
+      outgoing.open(try #require(outgoing.drafts.first))
+      #expect(window.refused.count == 2 && window.opened.isEmpty)
+    }
+
+    // Storage saves the last one without saying so, and cannot be read until the list is. With
+    // `again`, it cannot be read after that either.
     @Test(
       arguments: [
         (MacInbox.Command.sendAgain, 4, 2, "Sending %d of %d messages again"),
         (.moveToDrafts, 2, 1, "Moved %d of %d messages to Drafts"),
         (.deleteSelected, 2, 1, "Deleted %d of %d messages"),
-      ], [1, 2])
+      ], [(1, false), (1, true), (2, false), (2, true)])
     func aSaveThatOnlyTheListConfirmsCounts(
-      _ kind: (command: MacInbox.Command, write: Int, reads: Int, said: String), count: Int
+      _ kind: (command: MacInbox.Command, write: Int, reads: Int, said: String),
+      _ run: (count: Int, again: Bool)
     ) async throws {
       let window = try await Window()
       defer { window.close() }
+      let count = run.count
       try await window.send(Array(["One", "Two"].prefix(count)), .tooLarge)
       await window.show(.outbox)
       let said = String(format: kind.said, count, count)
       try await expectLate(
-        window, kind.command, write: kind.write * count / 2, reads: kind.reads,
+        window, kind.command, write: kind.write * count / 2, reads: kind.reads, again: run.again,
         said: kind.command == .moveToDrafts && count == 1
           ? [] : [count == 1 ? said.replacing("messages", with: "message") : said])
+      // One message that returned to Drafts opens there.
+      let opens = kind.command == .moveToDrafts && count == 1
+      #expect(window.opened == (opens ? window.outgoing.drafts : []))
+      #expect(window.opened.count == (opens ? 1 : 0))
     }
 
-    @Test func aDeletionOfDraftsThatOnlyTheListConfirmsCounts() async throws {
+    @Test(arguments: [false, true])
+    func aDeletionOfDraftsThatOnlyTheListConfirmsCounts(again: Bool) async throws {
       let window = try await Window()
       defer { window.close() }
       for _ in 0..<2 {
@@ -2503,31 +2603,36 @@
       }
       await window.show(.drafts)
       try await expectLate(
-        window, .deleteSelected, write: 1, reads: 1, said: ["Deleted 2 of 2 drafts"])
+        window, .deleteSelected, write: 1, reads: 1, again: again,
+        said: ["Deleted 2 of 2 drafts"])
     }
 
     private func expectLate(
-      _ window: Window, _ command: MacInbox.Command, write: Int, reads: Int, said: [String]
+      _ window: Window, _ command: MacInbox.Command, write: Int, reads: Int, again: Bool,
+      said: [String]
     ) async throws {
       let outgoing = window.outgoing, vault = window.vault
       var spoken = [String](), writes = 0
       outgoing.announce = { spoken.append($0) }
       vault.lostWrite = true
-      func refuse(_ reads: Int) {
+      // The list reads storage twice.
+      var answers = Array(repeating: false, count: reads) + (again ? [true, true, false] : [])
+      func answer() {
         vault.beforeRead = {
-          if reads > 1 { refuse(reads - 1) }
-          throw DraftFailure.unavailable
+          let answered = answers.removeFirst()
+          if !answers.isEmpty { answer() }
+          if !answered { throw DraftFailure.unavailable }
         }
       }
       vault.interrupt = { _ in
         writes += 1
-        if writes == write { refuse(reads) }
+        if writes == write { answer() }
         return writes == write
       }
       window.pickAll(command)
       try await waitUntil {
-        writes >= write && vault.beforeRead == nil && outgoing.working.isEmpty
-          && outgoing.selecting == nil && window.announced.count >= said.count
+        writes >= write && answers.count <= (again ? 1 : 0) && outgoing.working.isEmpty
+          && outgoing.selecting == nil && window.announced.count + window.opened.count >= 1
       }
       #expect(window.announced == said && spoken.isEmpty && window.refused.isEmpty)
       #expect(outgoing.partial == nil && outgoing.refused == nil)

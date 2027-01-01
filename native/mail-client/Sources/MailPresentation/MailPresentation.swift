@@ -1465,9 +1465,12 @@ import Observation
       report(outcome.failures.keys.map(Optional.some), from: window)
       // Undo still belongs to the last change that went through.
       if outcome.changed > 0, let action {
+        // The person can have discarded part of it while another mailbox still saved its own.
+        _ = await last.undo.offered()
+        let reduced = await last.undo.reduced
         last.action = action
         last.command = command
-        last.reduced = false
+        last.reduced = reduced
         last.selection = unread.map { (outcome.changed, $0) }
         // Before the next command can start. No list shows the star, where mail went or how many
         // messages changed, so a search does not end them.
@@ -1476,7 +1479,7 @@ import Observation
           case .star, .move: true
           default: unread != nil
           }
-        if !command.refused, unseen || self.window === window {
+        if !command.refused, !reduced, unseen || self.window === window {
           if unseen || action == .restore { last.confirm(command) }
           then?()
         }
