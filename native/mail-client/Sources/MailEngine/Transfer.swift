@@ -16,7 +16,8 @@ struct Transfer: Codable, Equatable, Sendable {
   // The destination before the first copy, so a copy it already held, such as the same message
   // delivered to both accounts, is never taken for this move's. In an IMAP folder only a copy at
   // or above `uidNext` is ours, in Gmail only a message added after `history`, and in a Microsoft
-  // folder only a message `held` does not name.
+  // folder only a message `held` does not name. For the Inbox, `held` names the copies in every
+  // Microsoft folder, because a Mail Rule of another device can move the new one.
   struct Mark: Codable, Equatable, Sendable {
     var uidValidity, uidNext: UInt32?
     var history: String?
@@ -157,7 +158,8 @@ extension MailboxWorker {
   func copyMark(_ folder: String, messageID: String) async throws -> Transfer.Mark {
     if let graph {
       // A folder Microsoft no longer has is a definite refusal.
-      guard let held = try await graph.copies(messageID, in: folder) else {
+      guard let held = try await graph.copies(messageID, in: folder == "INBOX" ? nil : folder)
+      else {
         throw TransferFailure.refused
       }
       return .init(held: held)
@@ -197,7 +199,8 @@ extension MailboxWorker {
   {
     if let graph {
       guard let held = mark.held else { throw TransferFailure.renumbered }
-      guard let found = try await graph.copies(messageID, in: folder) else {
+      guard let found = try await graph.copies(messageID, in: folder == "INBOX" ? nil : folder)
+      else {
         throw MailboxFailure.unavailable
       }
       let ours = found.filter { !held.contains($0) }
@@ -225,7 +228,35 @@ extension MailboxWorker {
     }
     try matches.validate(limit: 2)
     guard matches.uidValidity == uidValidity else { throw TransferFailure.renumbered }
-    return matches.uids.filter { $0 >= uidNext }.min().map(Transfer.Copy.uid)
+    if let uid = matches.uids.filter({ $0 >= uidNext }).min() { return .uid(uid) }
+    if folder == "INBOX", try await holdsElsewhere(messageID, imap) {
+      throw TransferFailure.renumbered
+    }
+    return nil
+  }
+
+  // A Mail Rule of another device can move the copy out of the Inbox. Nothing links it to the
+  // APPEND there, so the person decides instead of a second copy. Sent can hold the same message
+  // because this address wrote it.
+  private func holdsElsewhere(_ messageID: String, _ imap: IMAPReader) async throws -> Bool {
+    try await imap.session { session in
+      for folder in try await session.listing().folders
+      where folder.selectable && folder.name != "INBOX"
+        && Set(folder.roles).isDisjoint(with: ["sent", "drafts", "all"])
+      {
+        do {
+          let found: IMAPReader.Matches = try await session.read(
+            .sent(folder.name, messageID: messageID))
+          if found.total > 0 { return true }
+        } catch IMAPFailure.missingFolder {
+          continue
+        } catch IMAPFailure.rejected {
+          // As above, a refused search proves nothing.
+          throw MailboxFailure.unavailable
+        }
+      }
+      return false
+    }
   }
 
   // The read state, star and received date come along where the destination keeps them; labels
@@ -610,7 +641,7 @@ extension MailboxWorker {
       }
       guard let mark = item.mark else { throw MailboxFailure.invalidated }
       if copy == nil {
-        try await target.expectImport(of: item.message)
+        try await target.expectImport(item.id, of: item.message)
         copy = try await target.appendCopy(
           bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
         if copy == nil {
@@ -623,12 +654,12 @@ extension MailboxWorker {
       return try await replace(renumbered, with: item)
     } catch IMAPFailure.missingFolder, IMAPFailure.rejected, TransferFailure.refused {
       // A definite refusal: the destination took nothing, and the source stays where it was.
-      try await target.forgetImport(of: item.message)
+      try await target.forgetImport(item.id)
       return try await refuse(item)
     }
     guard let copy, let mark = item.mark else { throw MailboxFailure.unavailable }
     try await target.settleCopy(copy, of: item.message)
-    try await target.settleImport(copy, of: item.message, mark: mark, in: folder)
+    try await target.settleImport(item.id, copy, mark: mark, in: folder)
     let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {
@@ -699,14 +730,17 @@ extension IMAPState {
 
 // Microsoft as a destination. Graph's import is a beta API that only the vault calls.
 extension GraphReader {
-  // This folder's messages with the Message-ID, at most nine. Nil when the folder is gone.
-  func copies(_ messageID: String, in folder: String) async throws -> [String]? {
+  // The messages with the Message-ID in this folder, or in all if it is nil, at most nine. Nil when
+  // the folder is gone.
+  func copies(_ messageID: String, in folder: String?) async throws -> [String]? {
     let quoted = "internetMessageId eq '<\(messageID.replacing("'", with: "''"))>'"
     guard let filter = quoted.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
       throw MailboxFailure.unavailable
     }
     let reply = try await request(
-      .read(Self.root + Self.path(folder) + "/messages?$select=id&$top=10&$filter=" + filter))
+      .read(
+        Self.root + (folder.map { Self.path($0) + "/" } ?? "")
+          + "messages?$select=id&$top=10&$filter=" + filter))
     if reply.status == 404 { return nil }
     let page: Page<ID> = try decode(reply)
     guard page.next == nil, page.value.count < 10, page.value.allSatisfy({ Self.valid($0.id) })

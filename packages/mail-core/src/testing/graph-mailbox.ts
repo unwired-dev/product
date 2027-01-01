@@ -713,7 +713,7 @@ export function createSyntheticGraph({
 
   // A folder's messages with one Message-ID, as the Outbox looks for a message it sent in Sent
   // Items, or a move for the copy it imported.
-  const copies = (url: URL, folder: string) => {
+  const copies = (url: URL, folder?: string) => {
     const id = /^internetMessageId eq '(?<id>.+)'$/u.exec(
       url.searchParams.get('$filter') ?? '',
     )?.groups?.id;
@@ -721,7 +721,7 @@ export function createSyntheticGraph({
       value: [...messages.values()]
         .filter(
           (each) =>
-            each.folder === folder &&
+            (folder === undefined || each.folder === folder) &&
             each.internetMessageId !== undefined &&
             each.internetMessageId === id?.replaceAll("''", "'"),
         )
@@ -798,10 +798,10 @@ export function createSyntheticGraph({
         url.pathname,
       )?.groups?.folder;
     if (
-      folder !== undefined &&
+      (folder !== undefined || url.pathname === '/v1.0/me/messages') &&
       url.searchParams.get('$filter')?.startsWith('internetMessageId') === true
     ) {
-      return copies(url, decodeURIComponent(folder));
+      return copies(url, folder && decodeURIComponent(folder));
     }
     return (
       folderMessages(url) ??

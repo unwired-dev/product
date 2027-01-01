@@ -208,6 +208,22 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(pending?.map(\.message.uid) == [4])
 }
 
+// The reply to the APPEND is lost, and a Mail Rule of another device archives the copy. Nothing
+// proves which message it is now, so the person decides and no second copy is made.
+@Test func aCopyThatARuleMovedStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  let id = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  try await source.reconnect()
+  let stopped = try await source.read().1.transfers?.first
+  #expect(stopped?.id == id && stopped?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // Without a Message-ID no copy could be proven ours, so nothing is appended or trashed.
 @Test func messageWithoutMessageIDStaysAtTheSource() async throws {
   let (gmail, source, icloud, target) = try await connections()
@@ -807,6 +823,31 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await !gmail.state("950").contains("INBOX"))
 }
 
+// Two moves of mail with the same sender and subject can overlap. The end of one leaves the copy of
+// the other, whose reply was lost, out of the rules.
+@Test func overlappingImportsEachKeepTheirExclusion() async throws {
+  let gmail = Gmail(count: 1)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  let message = InboxMessage(
+    id: "1", thread: nil, sender: "Pat", address: "pat@example.org", subject: "Status",
+    preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil, attachment: nil, list: nil)
+  let (lost, done) = (UUID(), UUID())
+  for id in [lost, done] { try await target.expectImport(id, of: message) }
+  try await target.settleImport(
+    done, .gmail(.init(id: "900", thread: "900")), mark: .init(history: "1"), in: "INBOX")
+  await gmail.deliver("901", from: "pat@example.org", subject: "Status")
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.state("901").contains("INBOX"))
+}
+
 // The import lands but its reply is lost, and the app restarts. Gmail's history since the mark
 // names the copy, so nothing is imported again and the source goes to Trash once.
 @Test func interruptedImportResumesWithoutAnotherImport() async throws {
@@ -1095,6 +1136,31 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     #expect(await outlook.imports == 1)
     #expect(await server.moved == ["3 INBOX -> Bin"])
     #expect(try await restarted.permitsTransferUndo(id))
+  }
+
+  // As above, but a Mail Rule of another device archives the copy before this one finds it.
+  @Test(.hangLimit) func anOutlookImportThatARuleMovedIsFound() async throws {
+    let (gmail, source, _, _) = try await connections()
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
+        epoch: "1", generation: "1"))
+    defer { Task { await outlook.close() } }
+    let target = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await target.refresh()
+    await outlook.grantImport()
+    await outlook.loseImport()
+    let (inbox, row) = try await firstRow(source)
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    #expect(await gmail.state("1").contains("INBOX"))
+    let graph = try #require(await target.graph)
+    let copy = try #require(try await graph.copies("trip@example.org", in: nil)?.first)
+    _ = try await outlook.graph(.move(message: copy, folder: "archive"))
+    #expect(try await graph.copies("trip@example.org", in: "INBOX") == [])
+    try await source.reconnect()
+    #expect(await outlook.imports == 1)
+    #expect(await gmail.state("1").contains("TRASH"))
   }
 
   // A Gmail message imports into an Outlook folder whose account holds the grant.

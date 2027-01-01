@@ -191,6 +191,8 @@ extension IMAPReader {
     case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused, partial
     // Refused because the message is now a Draft. `partial` when a verified copy remains.
     case draft(partial: Bool)
+    // A rule's Mark as Read whose reply was lost: the message is read, by the rule or the person.
+    case uncertain
   }
   private struct Selected: Decodable { let uidValidity: UInt32 }
   private struct Receipt: Decodable {
@@ -329,11 +331,11 @@ extension IMAPReader {
         if draft { return .draft(partial: !missingCopy) }
         return missingCopy ? .refused : .partial
       }
-      // The person read it before the rule's first change was sent.
-      if let rule = item.rule, rule.read == .no, item.attempts == 0,
+      // The person read it, unless an earlier Mark as Read lost its reply.
+      if let rule = item.rule, rule.read == .no,
         source.contains(where: { $0.lowercased() == "\\seen" })
       {
-        return .refused
+        return item.action.kind == .read && item.attempts > 0 ? .uncertain : .refused
       }
       if let flag = item.action.flag {
         // After a lost reply, the rule's own mark then does not look like the person's.

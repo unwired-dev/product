@@ -243,7 +243,9 @@
     private let rule: MailRule
     var name: String
     var all: Bool
-    var mailbox: MailRule.Mailbox?
+    var mailbox: MailRule.Mailbox? {
+      didSet { if mailbox != oldValue, !chosen.isEmpty { adapt() } }
+    }
     var conditions: [Line<MailRule.Condition>]
     var actions: [Line<MailRule.Action>]
     private(set) var mailboxes = [RuleSettings.Mailbox]()
@@ -307,11 +309,21 @@
         if let mailbox = await RuleSettings.Mailbox(connection) { found.append(mailbox) }
       }
       mailboxes = found
-      // A new rule starts with an action that a mailbox can do.
-      if isNew, actions.count == 1, actions[0].value == .move(to: ""),
-        found.allSatisfy(\.folders.isEmpty)
-      {
-        actions[0].value = .read
+      if isNew { adapt() }
+    }
+
+    /// Replaces what the chosen mailboxes cannot do. An action whose folder or label they lack waits
+    /// for another name.
+    private func adapt() {
+      for index in actions.indices {
+        let action = actions[index].value
+        if !kinds(for: .read).contains(action.kind) {
+          actions[index].value = .read
+        } else if !chosen.contains(where: {
+          (action.kind == .label ? $0.labels : $0.folders).contains(action.name)
+        }) {
+          actions[index].value = .init(action.kind)
+        }
       }
     }
 

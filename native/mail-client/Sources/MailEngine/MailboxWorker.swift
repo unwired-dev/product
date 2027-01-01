@@ -1558,8 +1558,9 @@ public actor MailboxWorker {
         isRestored(labels)
           || undoesNotSpam && !labels.contains("INBOX") && !labels.contains("SPAM")
           || head.rule != nil && !labels.contains("INBOX")
-          // The person read it before the rule's first change was sent.
-          || head.rule?.read == .no && !sent && !labels.contains("UNREAD")
+          // The person read it. Only a rule's own Mark as Read can look the same.
+          || head.rule?.read == .no && !(sent && head.action.kind == .read)
+            && !labels.contains("UNREAD")
       }
       let alreadyRestored = labels.map(isRestored) == true
       let leaveInPlace = labels.map(leaves) == true
@@ -1850,7 +1851,8 @@ public actor MailboxWorker {
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
           let arrivals = try await runRules(
-            on: step.arrivals, since: since, started: started, in: &state)
+            on: step.arrivals, since: since, started: started, relists: step.restart,
+            done: step.done, in: &state)
           try await commit(state, over: base)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
@@ -1867,7 +1869,8 @@ public actor MailboxWorker {
   /// nor loses what they do. `since` is when the Inbox was last listed whole, nil if never. Returns
   /// the arrivals to announce.
   private func runRules(
-    on arrivals: [InboxMessage], since: String?, started: String, in state: inout InboxState
+    on arrivals: [InboxMessage], since: String?, started: String, relists: Bool = false,
+    done: Bool = false, in state: inout InboxState
   ) async throws -> [InboxMessage] {
     guard let rules, !quarantined else { return arrivals }
     // A provider lists mail that was moved in like new mail.
@@ -1875,15 +1878,25 @@ public actor MailboxWorker {
       state.settle([], recent: Self.arrivalCutoff(started))
       return arrivals
     }
-    guard !arrivals.isEmpty || state.ruleRun?.waiting.isEmpty == false else { return arrivals }
+    if relists {
+      var run = state.ruleRun ?? RuleRun()
+      run.relisting = true
+      state.ruleRun = run
+    }
+    let known = Set(arrivals.map(\.id))
+    let found = done ? state.relisted(since: cutoff).filter { !known.contains($0.id) } : []
+    guard !arrivals.isEmpty || !found.isEmpty || state.ruleRun?.waiting.isEmpty == false else {
+      return arrivals
+    }
     let current: [MailRule]?
     do { current = try await rules() } catch {
       try Task.checkCancellation()
       current = nil
     }
-    return state.run(
-      current, on: arrivals, since: cutoff, owner: owner, roles: Set(roles.values),
+    let new = state.run(
+      current, on: arrivals + found, since: cutoff, owner: owner, roles: Set(roles.values),
       choices: imap?.transport.imapChoices ?? [:])
+    return new.filter { known.contains($0.id) }
   }
 
   /// Mail received before the last refresh is not new. Five minutes allow for a provider's clock.
@@ -1897,27 +1910,27 @@ public actor MailboxWorker {
 
   /// A message moved here from another mailbox is not new, though the provider reports it so. Saved
   /// before the copy is made. A move that never ends stops counting after a month.
-  func expectImport(of message: InboxMessage) async throws {
+  func expectImport(_ id: UUID, of message: InboxMessage) async throws {
     guard rules != nil else { return }
     let until = Date(timeIntervalSince1970: Double(now()) / 1000).addingTimeInterval(30 * 86_400)
       .ISO8601Format(.init(includingFractionalSeconds: true))
     let key = RuleRun.Import.key(message)
     try await update { state in
       var run = state.ruleRun ?? RuleRun()
-      run.imports = (run.imports.filter { $0.key != key } + [.init(key: key, until: until)])
+      run.imports =
+        (run.imports.filter { $0.id != id } + [.init(id: id, key: key, until: until)])
         .suffix(50)
       state.ruleRun = run
     }
   }
 
-  func forgetImport(of message: InboxMessage) async throws {
+  func forgetImport(_ id: UUID) async throws {
     guard rules != nil else { return }
-    let key = RuleRun.Import.key(message)
-    try await update { $0.ruleRun?.imports.removeAll { $0.key == key } }
+    try await update { $0.ruleRun?.imports.removeAll { $0.id == id } }
   }
 
   func settleImport(
-    _ copy: Transfer.Copy, of message: InboxMessage, mark: Transfer.Mark, in folder: String
+    _ move: UUID, _ copy: Transfer.Copy, mark: Transfer.Mark, in folder: String
   ) async throws {
     guard rules != nil else { return }
     let id =
@@ -1926,10 +1939,9 @@ public actor MailboxWorker {
       case .graph(let id): id
       case .uid(let uid): "\(mark.uidValidity ?? 0).\(uid).\(folder)"
       }
-    let key = RuleRun.Import.key(message)
     try await update {
       $0.settle([id], recent: "~")
-      $0.ruleRun?.imports.removeAll { $0.key == key }
+      $0.ruleRun?.imports.removeAll { $0.id == move }
     }
   }
 
@@ -2460,7 +2472,8 @@ extension MailboxWorker {
         failedFolders.remove(view)
         trimViews(&state)
         let arrivals = try await runRules(
-          on: step.arrivals, since: since, started: started, in: &state)
+          on: step.arrivals, since: since, started: started,
+          relists: view == "INBOX" && step.expired, done: view == "INBOX" && step.done, in: &state)
         try await commit(state, over: base)
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
@@ -3099,6 +3112,7 @@ extension MailboxWorker {
     let settling: IMAPState.Settlement? =
       switch outcome {
       case .applied(let copy): .init(item: head, absent: false, moved: copy)
+      case .uncertain: .init(item: head, absent: false, moved: nil)
       case .absent: .init(item: head, absent: true, moved: nil)
       case .draft: .init(item: head, absent: false, moved: nil, draft: true)
       case .copied, .refused, .partial: nil
@@ -3143,7 +3157,8 @@ extension MailboxWorker {
         switch outcome {
         case .refused, .partial: current.abandonRule(after: head)
         case .applied where head.action.kind == .read && !claimed:
-          current.ruleMarkedRead(head.message.id, head.attempts == 0 ? .yes : .maybe)
+          current.ruleMarkedRead(head.message.id, .yes)
+        case .uncertain where !claimed: current.ruleMarkedRead(head.message.id, .maybe)
         default: break
         }
       }

@@ -169,6 +169,35 @@ private final class Rules: Sendable {
   #expect(state.imap?.pending == nil)
 }
 
+// The first Mark as Read never reached the server. The second did, so the rule can take it back.
+@Test func imapRuleTakesBackARetriedRead() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  let (base, saved) = try await worker.read()
+  var state = saved
+  let message = try #require(state.messages.first)
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive, .read)], on: [message],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  _ = try await store.commit(
+    document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
+  let marks = Mutex([Bool]())
+  await store.beforeRequest {
+    guard case .mark(_, .seen, let set) = $0 else { return }
+    if marks.withLock({
+      $0.append(set); return $0.count == 1
+    }) {
+      throw MailboxFailure.unavailable
+    }
+  }
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.refuseMoves()
+  try await worker.reconnect()
+  #expect(marks.withLock { $0 } == [true, true, false])
+}
+
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.
 @Test func aLateRuleLeavesMailThatWasFiled() async throws {
   let gmail = Gmail(count: 1)
@@ -269,6 +298,23 @@ private final class Rules: Sendable {
     let saved = try await snapshot(inbox)
     #expect(saved.rows.contains { $0.message.subject == "Itinerary" && $0.message.unread })
     #expect(saved.pending == 0)
+  }
+
+  // Microsoft forgets a delta that nobody followed for long.
+  @Test(.hangLimit) func graphRulesCatchUpAfterTheDeltaExpires() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .read)
+    arrival.conditions = [.init(field: .subject, value: "Arrival")]
+    let worker = Rules([arrival]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("expire")
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.rows.contains { $0.message.subject == "Arrival" && !$0.message.unread })
+    #expect(saved.pending == 1)
   }
 
   @Test(.hangLimit) func graphRuleMovesAnArrival() async throws {
@@ -549,6 +595,38 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   #expect(await gmail.state("10") == ["INBOX"])
 }
 
+// A rule that never marks mail as read cannot have read this message.
+@Test func aRetriedMoveLeavesMailThatThePersonRead() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.failWrites(1)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await gmail.change(["10"], to: ["INBOX"], event: "labelsRemoved")
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX"])
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
+// A device can be away for longer than Gmail keeps its history.
+@Test func rulesCatchUpAfterTheHistoryExpires() async throws {
+  let gmail = Gmail(count: 2)
+  let rules = Rules([rule("All", from: "@", .archive)])
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  // The list ends in one launch and the refresh in the next.
+  await gmail.failCommit()
+  _ = try? await rules.worker(gmail).refresh(allowBackfill: { false })
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["UNREAD"])
+  #expect(await gmail.effects == 1)
+}
+
 // An attempt that was not sent and one whose reply was lost look the same after a relaunch, and the
 // person can have read the message meanwhile.
 @Test(arguments: [false, true]) func aRuleNeverTakesBackAReadThatMayBeThePersons(sent: Bool)
@@ -636,10 +714,15 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
   }
   state = try #require(state.imap).snapshot()
   #expect(!state.messages.contains { $0.id == old.id })
+  // The person is moving another message away, so the full window shows one less.
+  let other = try #require(state.imap?.cache("INBOX")?.messages.last)
+  try state.imap?.enqueue(.archive, id: UUID(), message: other, owner: owner, choices: [:])
+  state = try #require(state.imap).snapshot()
+  #expect(state.messages.count == 199)
   _ = state.run(
     [rule("Status", from: "pat@example.org", .archive)], on: [], owner: owner, roles: [],
     choices: [:])
-  #expect(state.imap?.pending?.map(\.message.id) == [old.id])
+  #expect(state.imap?.pending?.map(\.message.id) == ["7.299.INBOX", old.id])
 }
 
 @Test func imapMailOfSeveralSendersMatchesNoSender() async throws {

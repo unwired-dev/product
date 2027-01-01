@@ -71,7 +71,10 @@ transaction.
   action records the destination folder's `UIDVALIDITY` and `UIDNEXT`. A copy
   counts as this move's only when it has that `UIDVALIDITY`, the same
   `Message-ID` and a UID at or above the recorded `UIDNEXT`, or when the
-  server's `APPENDUID` names it. A copy the destination already held, such as
+  server's `APPENDUID` names it. A Mail Rule on another device can take a copy
+  out of the Inbox before its lost reply is reconciled. If the Inbox lacks the
+  copy but another folder, other than Sent, Drafts and All Mail, holds the
+  `Message-ID`, the move stops as user-action-required. A copy the destination already held, such as
   the same message delivered to both accounts, is never mistaken for it.
   The other destinations follow the same rule
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
@@ -90,7 +93,8 @@ transaction.
     import the action records the IDs of the folder's messages with the same
     `Message-ID`. A copy counts as this move's only when the import's reply
     names it, or it is the one such message in the folder that the record
-    does not name.
+    does not name. A move to the Inbox records and searches every folder,
+    because a Mail Rule on another device can take the copy out of the Inbox.
 - **Failure and partial copies.** An interrupted or ambiguous attempt
   reconciles before it retries: if the destination holds this move's copy, it
   is not appended again and the source is trashed once. A changed

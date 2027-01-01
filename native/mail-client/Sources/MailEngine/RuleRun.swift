@@ -16,6 +16,7 @@ struct RuleRun: Codable, Equatable {
   /// A message that is being moved here from another mailbox. The copy can arrive before the move
   /// knows its ID, and a rule that moved it would hide it from the move, which then makes another.
   struct Import: Codable, Equatable {
+    let id: UUID
     let key, until: String
 
     static func key(_ message: InboxMessage) -> String {
@@ -38,6 +39,9 @@ struct RuleRun: Codable, Equatable {
   /// for.
   var waiting = [Arrival]()
   var imports = [Import]()
+  /// The provider no longer knew what changed, so the Inbox is being listed again. Arrivals are then
+  /// found in that list.
+  var relisting = false
   var profile: String?
 
   static let limit = 500
@@ -114,10 +118,23 @@ extension InboxState {
   private func stillNew(_ waiting: [RuleRun.Arrival]) -> [RuleRun.Arrival] {
     guard !waiting.isEmpty else { return [] }
     let rows = Dictionary(projectedWindow.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    let saved = imap?.cache("INBOX")?.messages.map(\.id) ?? messages.map(\.id)
     return waiting.compactMap { arrival in
-      guard let row = rows[arrival.message.id] else { return messages.count >= 200 ? arrival : nil }
+      let id = arrival.message.id
+      guard let row = rows[id] else {
+        return saved.count >= 200 && !saved.contains(id) ? arrival : nil
+      }
       guard row.unread, row.inView("INBOX") else { return nil }
       return .init(message: row, original: arrival.original)
+    }
+  }
+
+  /// What a finished new listing shows of the mail that came since `cutoff`.
+  mutating func relisted(since cutoff: String) -> [InboxMessage] {
+    guard ruleRun?.relisting == true else { return [] }
+    ruleRun?.relisting = false
+    return projectedWindow.filter {
+      $0.unread && $0.inView("INBOX") && $0.receivedAt >= cutoff
     }
   }
 
