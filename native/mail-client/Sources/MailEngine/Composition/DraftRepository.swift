@@ -79,8 +79,9 @@ struct Recovery: Codable {
     /// The tokens of the records that its window wrote or was given. Until this text is stored, they
     /// are what a relaunch has of it.
     var records = Set<String>()
-    /// The writes of its window that got no reply. Storage can have kept the record of one of them.
-    var writes = [Draft]()
+    /// The texts of these records and of the writes that got no reply. Storage can have kept one of
+    /// those, and the record of another window can have the same text.
+    var recorded = [Draft]()
     /// Its Draft and, until that has a record, the ones that its window moved from. The same text in
     /// another Draft is unrelated.
     let ids: Set<Draft.ID>
@@ -89,8 +90,9 @@ struct Recovery: Codable {
     }
 
     func needs(_ version: Draft, token: String) -> Bool {
-      records.contains(token) || writes.contains(version)
-        || ids.contains(version.id) && edit.sameText(as: version)
+      records.contains(token)
+        || ids.contains(version.id)
+          && ([edit] + recorded).contains { $0.sameText(as: version) }
     }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
@@ -214,7 +216,7 @@ struct Recovery: Codable {
   /// brought that Draft back after its first end. The commit that saves the text or ends the Draft
   /// consumes them, because the app can end right after it.
   private func outdatedRecords(
-    changing changed: [Draft], in document: DraftDocument
+    changing changed: [Draft], in document: DraftDocument, consuming: Consuming
   ) async throws -> Set<String> {
     guard !holders.accountEnded else { return [] }
     changed.forEach(holders.learn)
@@ -222,7 +224,9 @@ struct Recovery: Codable {
     for write in holders.orphaning { _ = await write.result }
     let records = try await records()
     settleClaims()
-    return Set(holders.obsolete.keys).union(
+    // That can have given another record to the window of this commit.
+    let own = consuming(tokens(of: records))
+    return own.union(holders.obsolete.keys).union(
       records.values.filter { record in
         guard record.orphaned == true, let text = record.version.fingerprint else { return false }
         guard let stored = document.drafts.first(where: { $0.id == record.version.id })
@@ -291,10 +295,13 @@ struct Recovery: Codable {
     try DraftDocument.removals(in: await vault.read().document)
   }
 
+  /// The tokens that a commit consumes. It gets the records once they are read for the commit.
+  typealias Consuming = ([(version: Draft, token: String)]?) -> Set<String>
+
   // The closure may be replayed once, so it only changes the supplied document. Each attempt asks
   // again which records to consume, because another window can save meanwhile.
   func update<T>(
-    consuming: () -> Set<String> = { [] }, closingEmpty: EmptyDraftClose? = nil,
+    consuming: Consuming = { _ in [] }, closingEmpty: (() -> EmptyDraftClose)? = nil,
     validating: (@MainActor () async throws -> Void)? = nil,
     _ change: (inout DraftDocument) throws -> T
   ) async throws -> (Int, T) {
@@ -303,7 +310,7 @@ struct Recovery: Codable {
       try await validating?()
       var document = opened.document
       let result = try change(&document)
-      var consumed = consuming()
+      var consumed = consuming(nil)
       // An identical peer Save can still leave this editor's older checkpoint to consume.
       if consumed.isEmpty && document.drafts == opened.document.drafts
         && document.synced == opened.document.synced
@@ -314,9 +321,8 @@ struct Recovery: Codable {
       let encoded = try document.encode()
       let changed = opened.document.drafts.filter { !document.drafts.contains($0) }
       if document.drafts != opened.document.drafts {
-        consumed.formUnion(try await outdatedRecords(changing: changed, in: document))
-        // That can have given another record to this window.
-        consumed.formUnion(consuming())
+        consumed.formUnion(
+          try await outdatedRecords(changing: changed, in: document, consuming: consuming))
       }
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
@@ -335,7 +341,7 @@ struct Recovery: Codable {
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
-          consuming: consumed, closingEmpty: closingEmpty)
+          consuming: consumed, closingEmpty: closingEmpty?())
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         for draft in document.drafts where !opened.document.drafts.contains(draft) {
@@ -468,7 +474,7 @@ struct Recovery: Codable {
         let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
         text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
-        text.writes = writes.filter { text.ids.contains($0.id) }
+        text.recorded = (records.values + writes).filter { text.ids.contains($0.id) }
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: text))
         storing.append(text)
@@ -875,7 +881,7 @@ struct Recovery: Codable {
   }
 
   func save(
-    _ edit: Draft, base: Draft, profile: String, consuming: () -> Set<String>,
+    _ edit: Draft, base: Draft, profile: String, consuming: Consuming,
     policy: DraftSession.SavePolicy
   ) async throws -> DraftRevision {
     try edit.validate()
@@ -911,10 +917,11 @@ struct Recovery: Codable {
   }
 
   func discard(
-    _ base: Draft, profile: String, consuming: () -> Set<String>,
+    _ base: Draft, profile: String, consuming: Consuming,
     ifLastEditor editor: DraftSession?
   ) async throws {
-    _ = try await update(consuming: consuming, closingEmpty: editor?.emptyClose) { document in
+    let closingEmpty = editor.map { editor in { editor.emptyClose } }
+    _ = try await update(consuming: consuming, closingEmpty: closingEmpty) { document in
       guard try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
       // An empty Close must leave the stored base available to recover another window's edits.
       if let editor, readers[base.id] != nil || otherEditor(of: base.id, besides: editor) != nil {
@@ -963,18 +970,22 @@ struct Recovery: Codable {
 
   /// The recovery records of a Draft and of the Drafts it moved from.
   func recorded(_ ids: Set<Draft.ID>) async throws -> [(version: Draft, token: String)] {
-    try await records().values.compactMap { record in
-      guard ids.contains(record.version.id), let token = record.token else { return nil }
-      return (record.version, token)
-    }
+    tokens(of: try await records()).filter { ids.contains($0.version.id) }
   }
 
-  /// This window writes the text now, so a record with it is no longer the write of another one. It
-  /// replaces the record of a window with other text, which writes its own again later.
+  private func tokens(of records: [Draft.ID: Recovery]) -> [(version: Draft, token: String)] {
+    records.values.compactMap { record in record.token.map { (record.version, $0) } }
+  }
+
+  /// This window writes the text now, so a record with it is no longer the write of another one.
   func claim(_ edit: Draft, for editor: DraftSession) {
-    for other in editors.compactMap(\.value) where other !== editor {
-      other.disclaim(edit)
-    }
+    replaceRecords(with: edit, of: editor)
+    for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
+  }
+
+  /// A Draft has one record. A window with other text writes its own again later.
+  func replaceRecords(with edit: Draft, of editor: DraftSession) {
+    for other in editors.compactMap(\.value) where other !== editor { other.loseRecord(to: edit) }
   }
 
   /// Another open window that needs the record of this version.
@@ -994,9 +1005,11 @@ struct Recovery: Codable {
   }
 
   /// Whether another open window may need the record of this version.
-  func mayBeShared(_ version: Draft, besides editor: DraftSession) -> Bool {
+  func mayBeShared(
+    _ version: Draft, besides editor: DraftSession, replacing edit: Draft? = nil
+  ) -> Bool {
     editors.compactMap(\.value).contains {
-      $0 !== editor && !$0.closed && $0.mayShare(version)
+      $0 !== editor && !$0.closed && $0.mayShare(version, replacing: edit)
     }
   }
 
@@ -1056,7 +1069,8 @@ struct Recovery: Codable {
       // New Message stores an empty Draft before its first edit, so the recovery held
       // everything. Remove that Draft with the record unless another window still has it.
       if let base = record.base, base.isBlank {
-        _ = try await update(consuming: { [token] }, closingEmpty: (id, [token])) { document in
+        _ = try await update(consuming: { _ in [token] }, closingEmpty: { (id, [token]) }) {
+          document in
           guard readers[id] == nil,
             !editors.lazy.compactMap(\.value).contains(where: { !$0.closed && $0.value.id == id })
           else { return }

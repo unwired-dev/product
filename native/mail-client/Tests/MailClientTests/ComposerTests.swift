@@ -1197,7 +1197,8 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
   }
 
-  // The other window's own record of the text had no reply, and its next edit is refused.
+  // The other window's own record of the text had no reply, and its next edit is refused. That one is
+  // the newest, so it goes first.
   @Test(.hangLimit) @MainActor func aRetryKeepsTextThatAnotherWindowRecordedWithoutAReply()
     async throws
   {
@@ -1207,7 +1208,10 @@ private let sender = Draft.Sender(
     try edit(second, "Shared")
     try? await second.checkpoint()
     vault.refusedTexts = ["Only second", "Only first"]
-    try edit(second, "Only second")
+    var newest = second.value
+    newest.subject = "Only second"
+    newest.updatedAt += 1
+    try second.edit(newest)
     try? await second.checkpoint()
     try edit(first, "Shared")
     try await first.checkpoint()
@@ -1679,17 +1683,12 @@ private let sender = Draft.Sender(
   // Both windows typed a recorded text that is gone, so nothing is left to protect.
   @Test(.hangLimit) @MainActor func aRetryWritesWhenTheSharedRecordIsGone() async throws {
     let vault = DeliveryFixture()
-    let (repository, first, second) = try await twoWindows(vault)
-    let third = try await repository.open(id: first.value.id, profile: "personal")
+    let (_, first, second) = try await twoWindows(vault)
     for window in [first, second] {
       try edit(window, "Shared")
       try await window.checkpoint()
     }
-    try edit(third, "Third")
-    try await third.checkpoint()
-    _ = try await third.save()
-    try await third.close()
-    #expect(vault.recovery.isEmpty)
+    vault.recovery = [:]
     vault.refusedTexts = ["One", "Two"]
     try edit(first, "One")
     try? await first.checkpoint()

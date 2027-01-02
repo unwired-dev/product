@@ -207,6 +207,8 @@ public struct UnsavedDraft {
         found.append((edit, record.token))
         throw SessionFailure.locked
       }
+      // Two writes can overlap. The one that completes last has the record.
+      repository.replaceRecords(with: edit, of: self)
       unconfirmed.removeAll { $0.id == edit.id }
       found.removeAll { $0.version.id == edit.id }
       checkpoints.removeAll { $0.version.id == edit.id }
@@ -270,16 +272,20 @@ public struct UnsavedDraft {
     guard !unconfirmed.isEmpty,
       let records = try? await repository.recorded(Set(unconfirmed.map(\.id)))
     else { return }
+    confirmWrites(in: records)
+  }
+
+  private func confirmWrites(in records: [(version: Draft, token: String)]) {
     found += records.filter { unconfirmed.contains($0.version) }
     unconfirmed.removeAll()
   }
 
-  func disclaim(_ edit: Draft) {
-    unconfirmed.removeAll { $0 == edit }
-    // The same text again takes nothing from this window.
-    if let text = unsaved(in: edit.id), !text.sameText(as: edit),
-      records.values.contains(where: { $0.id == edit.id })
-    {
+  func disclaim(_ edit: Draft) { unconfirmed.removeAll { $0 == edit } }
+
+  /// Another window writes this text, which takes the record of this window, also one that still has no
+  /// reply. The same text again takes nothing.
+  func loseRecord(to edit: Draft) {
+    if let text = unsaved(in: edit.id), !text.sameText(as: edit), needed.contains(edit.id) {
       gaveWay = true
     }
   }
@@ -303,7 +309,7 @@ public struct UnsavedDraft {
     guard let shared = records[token] ?? version,
       isOwn || hides || records.values.contains(where: { $0.sameContent(as: shared) })
     else { return .waits }
-    return repository.mayBeShared(shared, besides: self) ? .waits : .writes
+    return repository.mayBeShared(shared, besides: self, replacing: edit) ? .waits : .writes
   }
 
   /// Takes text that the editor could not report before. That is no new typing, so it gets a retry.
@@ -323,12 +329,21 @@ public struct UnsavedDraft {
 
   /// Like `shares`, but also asks the editor, for a retry that is about to replace or remove the
   /// record. An undone edit answers only after its cleanup. An editor that cannot report its text,
-  /// for example during a Save, may need the record.
-  func mayShare(_ version: Draft) -> Bool {
+  /// for example during a Save, may need the record. `edit` is the text that the retry writes instead.
+  func mayShare(_ version: Draft, replacing edit: Draft? = nil) -> Bool {
     guard ids.contains(version.id), !hasStored(version) else { return false }
     guard cleanup == nil else { return true }
     askEditor()
+    if let edit, letsPass(edit, replacing: version) { return hidesText }
     return hidesText || shares(version)
+  }
+
+  /// This window only keeps the record until its own newer text replaces it. Two such windows would
+  /// wait for each other, so the newest text goes first.
+  private func letsPass(_ edit: Draft, replacing version: Draft) -> Bool {
+    guard value.id == edit.id, timer == nil, !value.sameText(as: version) else { return false }
+    return value.sameText(as: edit) || value.updatedAt <= edit.updatedAt
+      || repository.hasEnded(value) || repository.givesWay(value, of: self)
   }
 
   /// This window has the unsaved text of the version, also after a move to a conflict copy.
@@ -429,8 +444,10 @@ public struct UnsavedDraft {
   /// The tokens of the records that a Save or Discard consumes, also those of the Drafts that this
   /// window moved from. The cleanup after the commit gives a record that another window needs to that
   /// window.
-  private func unsharedRecords() -> Set<String> {
-    Set(records.filter { repository.otherEditor(needing: $1, besides: self) == nil }.keys)
+  /// `read` is what storage has right before the commit. It answers for the writes without a reply.
+  private func unsharedRecords(_ read: [(version: Draft, token: String)]? = nil) -> Set<String> {
+    if let read { confirmWrites(in: read) }
+    return Set(records.filter { repository.otherEditor(needing: $1, besides: self) == nil }.keys)
   }
 
   package enum SavePolicy { case allowAdoption, displayed, send }
@@ -447,7 +464,8 @@ public struct UnsavedDraft {
     let saved: DraftRevision
     do {
       saved = try await repository.save(
-        value, base: base, profile: profile, consuming: unsharedRecords, policy: policy)
+        value, base: base, profile: profile, consuming: { self.unsharedRecords($0) },
+        policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await writeCheckpoint(value, base: base)
@@ -486,7 +504,7 @@ public struct UnsavedDraft {
       // Discarding the original would leave the copy that replaced it.
       guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
       try await repository.discard(
-        base, profile: profile, consuming: unsharedRecords,
+        base, profile: profile, consuming: { self.unsharedRecords($0) },
         ifLastEditor: action == .empty ? self : nil)
     }
     if action == .saved { try? await clearCheckpoints() } else { try await clearCheckpoints() }

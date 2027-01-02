@@ -1900,6 +1900,160 @@ func aWindowRecordsItsTextAgainOnceTheNewerOneIsGone(saved: Bool) async throws {
   #expect(!first.closed)
 }
 
+// Both windows recorded the same text, so the record is the second one's. The first one has newer text,
+// which storage refuses, and the second one undid it, when the removal of a mailbox closes them.
+@Test(arguments: [false, true]) @MainActor
+func aRemovalKeepsTheEarlierTextOfAWindowInTheRecordOfAnother(copies: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "First"
+  for window in [first, second] {
+    try window.edit(edit)
+    try await window.checkpoint()
+  }
+  edit.subject = "Second"
+  try first.edit(edit)
+  try second.edit(draft)
+  if copies { repository.follow(draft, to: copy) }
+  vault.refuseJournal = true
+  let next = DraftRepository(vault, automaticSync: false)
+  next.autosaveDelay = .seconds(600)
+  next.keepAssets(of: repository)
+  next.adopt([first, second].compactMap { $0.retire() }, replacing: repository)
+  #expect(await !next.finishAdopting())
+  func offered() async throws -> [String] {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .map(\.subject)
+  }
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Second"])
+  #expect(try await offered() == ["First"])
+  vault.refuseJournal = false
+  #expect(await next.finishAdopting())
+  #expect(try await offered() == ["Second"])
+}
+
+// The second window wrote its text before the first one had a reply, so the first one did not know yet
+// that it had a record to lose.
+@Test(arguments: [false, true]) @MainActor
+func aWindowRecordsItsTextAgainAfterAnUnansweredWrite(overlaps: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  for (window, subject) in [(first, "First"), (second, "Second")] {
+    var edit = draft
+    edit.subject = subject
+    try window.edit(edit)
+  }
+  if overlaps {
+    var (isWriting, isWaiting, isDone) = (false, false, false)
+    vault.beforeJournal = {
+      isWriting = true
+      vault.beforeJournal = {
+        isWaiting = true
+        try await waitUntil { isDone }
+      }
+      try await waitUntil { isWaiting }
+    }
+    let write = Task {
+      try await first.checkpoint()
+      isDone = true
+    }
+    try await waitUntil { isWriting }
+    try await second.checkpoint()
+    try await write.value
+  } else {
+    vault.loseJournalReply = true
+    await #expect(throws: SessionFailure.locked) { try await first.checkpoint() }
+    try await second.checkpoint()
+  }
+  _ = try await second.save()
+  try await second.close()
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .map(\.subject) == ["First"]
+  }
+  #expect(!first.closed)
+}
+
+// Both windows recorded the same text and have newer text, which storage refused. Neither waits for the
+// other one to let go of that record.
+@Test(arguments: [false, true]) @MainActor
+func twoWindowsDoNotWaitForEachOther(same: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  try await repository.open(id: draft.id, profile: "personal").close(discard: true)
+  var edit = draft
+  edit.subject = "First"
+  for window in [first, second] {
+    try window.edit(edit)
+    try await window.checkpoint()
+  }
+  vault.refuseJournal = true
+  for (window, subject) in [(first, same ? "Newest" : "Newer"), (second, "Newest")] {
+    edit.subject = subject
+    edit.updatedAt += 1
+    try window.edit(edit)
+    try? await window.checkpoint()
+  }
+  vault.refuseJournal = false
+  repository.retryAutosaves()
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .map(\.subject) == ["Newest"]
+  }
+  #expect(!first.closed && !second.closed)
+}
+
+// Storage kept the undone text without a reply, and could not tell so when the window ended. The commit
+// reads the records again.
+@Test(arguments: [DraftSession.Close.saved, .discard, .empty]) @MainActor
+func anUndoneTextWithoutAReplyEndsInTheSameCommit(_ end: DraftSession.Close) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let window = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "First"
+  try window.edit(edit)
+  vault.loseJournalReply = true
+  await #expect(throws: SessionFailure.locked) { try await window.checkpoint() }
+  try window.edit(draft)
+  // Only the commit can remove a record.
+  vault.refuseForget = true
+  vault.afterRecoveries = { throw DraftFailure.unavailable }
+  if end == .saved {
+    edit.subject = "Second"
+    try window.edit(edit)
+    _ = try await window.save()
+  } else {
+    try await window.close(end)
+  }
+  #expect(vault.afterRecoveries == nil)
+  #expect(vault.recovery.isEmpty)
+  let stored = try await repository.list(profile: "personal").map(\.draft.subject)
+  #expect(stored == (end == .saved ? ["Second"] : []))
+}
+
 // Storage did not remove the undone text of a window of the original. A window that moved to the
 // conflict copy had the same text, and no longer needs that record either.
 @Test @MainActor func anUndoneTextIsRemovedOnceAMovedWindowStoredIt() async throws {
