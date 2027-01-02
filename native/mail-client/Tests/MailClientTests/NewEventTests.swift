@@ -126,6 +126,42 @@ import Testing
     #expect(replaced().newEvent == nil)
   }
 
+  /// A notification can show another Mail Profile while Google may have the event.
+  @Test func anOpenEventOutlivesAnotherProfilesEvent() async throws {
+    let first = try await page(window: "one")
+    let now = now
+    func shown(_ profile: String) -> CalendarPage {
+      CalendarPage(
+        first.calendars, profile: profile, name: { "" }, suggesting: nil,
+        catalog: InterfaceCatalog(), window: "one", present: { try await $0() }, now: { now })
+    }
+    first.compose()
+    let event = try #require(first.newEvent)
+    let work = shown("work")
+    work.compose()
+    #expect(shown("default").newEvent === event)
+    #expect(await event.add())
+    #expect(shown("default").newEvent == nil && shown("work").newEvent === work.newEvent)
+  }
+
+  /// The form can go away with its window or its account, without being closed.
+  @Test func anAbandonedEventIsReleased() async throws {
+    for window in ["one", nil] {
+      weak var event: NewEvent?
+      weak var calendars: Calendars?
+      do {
+        let page = try await page(window: "one")
+        page.compose()
+        event = page.newEvent
+        calendars = page.calendars
+        page.calendars.forgetEntering(in: "two")
+        #expect(page.newEvent != nil)
+        page.calendars.forgetEntering(in: window)
+      }
+      #expect(event == nil && calendars == nil)
+    }
+  }
+
   @Test func aTimedEventNamesTheZoneOfItsHours() async throws {
     let page = try await page()
     let event = NewEvent(page, now: now)

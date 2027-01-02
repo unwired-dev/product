@@ -495,6 +495,7 @@ import SwiftUI
 
   func windowWillClose(_ notification: Notification) {
     closed = true
+    mail?.calendars.forgetEntering(in: token.uuidString)
     inbox?.closeReader()
     composer?.tearDown()
     printing?.cancel()

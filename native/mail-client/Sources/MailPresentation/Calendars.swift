@@ -53,9 +53,15 @@ public typealias CalendarSignIn =
   /// The choice that last left each calendar out. Its events are gone, also from what a window showed
   /// before, even when it is chosen again.
   private(set) var dropped: [PersonalCalendar.ID: Int] = [:]
-  /// The event that each window is entering. Every window starts over when the account's mailboxes
-  /// change, and an event that the provider may have must be sent again with the same ID.
-  @ObservationIgnored var entering: [String: NewEvent] = [:]
+  struct Place: Hashable {
+    let window: String
+    let profile: String
+  }
+
+  /// The event that each window is entering for each Mail Profile. A window starts over when it shows
+  /// another Profile or the account's mailboxes change, and an event that the provider may have must
+  /// be sent again with the same ID.
+  @ObservationIgnored var entering: [Place: NewEvent] = [:]
 
   public init(
     _ operations: any CalendarOperations, invitations: InvitationCalendar? = nil,
@@ -70,6 +76,13 @@ public typealias CalendarSignIn =
   /// Deletes what this device still holds of connections that are gone, such as those of a removed
   /// Mail Profile. What fails is tried again with the next change or launch.
   public func clean() { Task { try? await library.clean() } }
+
+  /// Drops what a closed window was entering, or every window once the account leaves the device.
+  public func forgetEntering(in window: String? = nil) {
+    for (place, event) in entering where window == nil || place.window == window {
+      event.page.newEvent = nil
+    }
+  }
 
   func isReading(_ profile: String, _ days: DateInterval?) -> Bool {
     reading.keys.contains { $0.profile == profile && $0.days == days }
@@ -296,7 +309,7 @@ public typealias CalendarSignIn =
   var profileName: String { name() }
   /// The Google address that sign-in suggests.
   let suggested: String?
-  private let window: String?
+  private let place: Calendars.Place?
   private let present: CalendarSignIn
   private let showsEvents: Bool
   private let now: () -> Date
@@ -355,8 +368,8 @@ public typealias CalendarSignIn =
   var newEvent: NewEvent? {
     // A page that was replaced has no say any more.
     didSet {
-      guard let window, (newEvent ?? oldValue)?.page === self else { return }
-      calendars.entering[window] = newEvent
+      guard let place, (newEvent ?? oldValue)?.page === self else { return }
+      calendars.entering[place] = newEvent
     }
   }
   /// What an alert says about a change that failed.
@@ -379,9 +392,8 @@ public typealias CalendarSignIn =
     self.showsEvents = showsEvents
     self.present = present
     self.now = now
-    self.window = window
-    guard let window, let event = calendars.entering[window], event.page.profile == profile
-    else { return }
+    place = window.map { .init(window: $0, profile: profile) }
+    guard let place, let event = calendars.entering[place] else { return }
     (chosen, snapshot, held) = (event.page.chosen, event.page.snapshot, event.page.held)
     event.page = self
     newEvent = event

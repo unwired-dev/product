@@ -362,7 +362,10 @@ import SwiftUI
       return model
     }
 
-    private var calendars: (account: MailboxScope.Account, model: Calendars)?
+    private var calendars: (account: MailboxScope.Account, model: Calendars)? {
+      // It is replaced only when the account changed.
+      didSet { oldValue?.model.forgetEntering() }
+    }
     /// Stays when the deletion of the account is refused, because it knows what it could not record.
     private var invitations: InvitationCalendar?
 
@@ -380,6 +383,8 @@ import SwiftUI
       calendars = (account, model)
       return model
     }
+
+    func discarded(window: String) { calendars?.model.forgetEntering(in: window) }
 
     private func openInstallation() async {
       guard adapter == nil else { return }

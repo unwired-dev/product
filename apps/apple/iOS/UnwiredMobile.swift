@@ -58,6 +58,12 @@ struct UnwiredMobile: App {
       return true
     }
 
+    func application(
+      _ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>
+    ) {
+      for window in sessions { session.discarded(window: window.persistentIdentifier) }
+    }
+
     private func schedule(_ id: String) {
       // Detached, because BackgroundTasks says not to submit from the main thread, which this
       // target's default isolation would otherwise run it on.
