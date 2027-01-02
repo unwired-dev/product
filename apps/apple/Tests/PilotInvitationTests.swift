@@ -283,14 +283,16 @@ final class PilotInvitationTests: XCTestCase {
     capture.name = "Moved in Calendar"
     capture.lifetime = .keepAlways
     add(capture)
-    event.firstMatch.tap()
+    // iPad has the details open, and another tap closes them.
+    let delete = calendar.buttons["Delete Event"]
+    if !delete.exists { event.firstMatch.tap() }
+    let date = ".*(7 Nov|Nov(ember)? 7).*"
     let day = calendar.staticTexts.matching(
-      NSPredicate(
-        format: "value CONTAINS '7 Nov' OR value CONTAINS 'Nov 7' OR value CONTAINS 'November 7'"))
+      NSPredicate(format: "value MATCHES %@ OR label MATCHES %@", date, date))
     XCTAssertTrue(day.firstMatch.waitForExistence(timeout: 10))
 
     // Deleted there, the event does not come back.
-    calendar.buttons["Delete Event"].tap()
+    delete.tap()
     let sure = calendar.buttons["delete-alert-button"].firstMatch
     XCTAssertTrue(sure.waitForExistence(timeout: 5))
     sure.tap()
