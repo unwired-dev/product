@@ -955,11 +955,7 @@ extension MailboxWorker {
       // A message that a pending change takes out of the Inbox is still saved mail.
       includeCached(allFolders ? state.projectedWindow : state.projected, folder: "INBOX")
       let listed = state.removedIDs.union(found.map(\.message.id))
-      // What was kept can be of any folder, whose history can have learned more about it.
-      for row in state.snoozedMail ?? [] where !listed.contains(row.id) {
-        let folder = state.isGraph ? row.labels.first { changed[$0] != nil } : nil
-        includeCached([row], folder: folder ?? "INBOX")
-      }
+      for row in state.keptMail where !listed.contains(row.id) { include(row, folder: "INBOX") }
       sent.subtract(draftsInSent)
       unsent.subtract(sent)
       for (message, folder, draft) in found where !draft || !sent.contains(message.id) {

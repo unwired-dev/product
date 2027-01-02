@@ -2418,7 +2418,7 @@ public actor MailboxWorker {
           let since = state.synchronizedAt
           settleSaved(&state)
           let step = try await gmail.advance(
-            &state, initial: base.document == nil, skipping: failedFolders)
+            &state, initial: base.document == nil, skipping: failedFolders, snoozed: snoozedThreads)
           if let failed = step.failed {
             // A single unavailable view leaves its saved rows readable.
             failedFolders.insert(failed)
@@ -3145,9 +3145,7 @@ extension MailboxWorker {
         let step: GraphReader.Step
         do {
           step = try await graph.advance(
-            &state, view: view, roles: roles,
-            snoozed: snoozes.revision < 0
-              ? nil : Set((snoozes.value + snoozeChanges.map(\.snooze)).map(\.thread)))
+            &state, view: view, roles: roles, snoozed: snoozedThreads)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
@@ -3265,7 +3263,7 @@ extension MailboxWorker {
       if shown.contains(view.label) { return true }
       guard spare > 0 else {
         // Snoozed still lists what the folder has.
-        if view.listing == nil { state.keepAside(view.messages) }
+        state.keepAside(view.messages)
         return false
       }
       spare -= 1

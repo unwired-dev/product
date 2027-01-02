@@ -880,7 +880,8 @@ Mail in a Drafts, Spam or Trash folder does not stand for the Thread there, nor 
 Until older mail is read, the mailbox's own document keeps the snoozed mail that newer mail pushes
 out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
 it later. When their change history expired, a new list does not say whether that mail still exists,
-so the sync asks for each message. It also keeps snoozed mail that another client moves to an
+so the sync asks for each message. It also asks Microsoft where a snoozed message went that left a
+folder, and keeps it when that is another opened folder. It also keeps snoozed mail that another client moves to an
 opened Microsoft folder and that its 200 newest messages leave out, then or later, or whose folder
 gives up its place among the eight cached ones. Junk and Trash keep none, and a deleted folder's mail
 goes with it, also what was downloaded as older mail. What was read of a message in its new folder

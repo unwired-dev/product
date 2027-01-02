@@ -181,6 +181,12 @@ extension MailboxWorker {
     }
   }
 
+  /// The Threads that are or were snoozed, or nil while that is unknown.
+  var snoozedThreads: Set<String>? {
+    snoozes.revision < 0
+      ? nil : Set((snoozes.value + snoozeChanges.map(\.snooze)).map(\.thread))
+  }
+
   private func report(snoozes failure: MailboxFailure?) {
     guard snoozeFailure != failure else { return }
     snoozeFailure = failure
@@ -355,9 +361,10 @@ extension MailboxWorker {
       state.graphHistory?.progress(limited: state.labelsLimited == true).complete
       ?? state.history?.displayed.complete
     let listed = Set(state.messages.map(\.id))
-    // Microsoft's folders are read one after another, so the Inbox can still list what moved.
+    // Microsoft's folders are read one after another, and Gmail's lists anew when its history
+    // expired, so the Inbox can still list what moved.
     rows.removeAll {
-      complete == true || listed.contains($0.id) && (!state.isGraph || $0.inView("INBOX"))
+      complete == true || listed.contains($0.id) && $0.inView("INBOX")
     }
     let rest = rows.partition { !kept.contains($0.id) && !snoozed.contains($0.conversation) }
     let (held, leaving) = (Array(rows[..<rest]), Array(rows[rest...]))
@@ -628,10 +635,20 @@ extension InboxState {
       let listed = Set((imap.cache("INBOX")?.messages ?? []).map(\.id))
       return imap.visible((imap.snoozedMail ?? []).filter { !listed.contains($0.id) })
     }
-    guard let snoozedMail else { return [] }
+    guard snoozedMail != nil else { return [] }
     let listed = removedIDs.union(projected.map(\.id))
-    return snoozedMail.filter { !listed.contains($0.id) && !moving($0.id) && $0.left != true }
+    return keptMail.filter { !listed.contains($0.id) && !moving($0.id) }
       .map(project).filter { $0.inView("INBOX") }
+  }
+
+  /// What was kept for Snoozed of Gmail or Microsoft mail. The history of its Microsoft folder can
+  /// learn first that a message changed or left.
+  var keptMail: [InboxMessage] {
+    (snoozedMail ?? []).compactMap { row in
+      let history = graphHistory?.folders.first { row.inView($0.folder) }?.history
+      if let change = history?.changes.last(where: { $0.id == row.id }) { return change.message }
+      return row.left == true ? nil : row
+    }
   }
 
   /// The Inbox without the mail that is known to have left it. History can also learn of that before

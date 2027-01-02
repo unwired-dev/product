@@ -561,9 +561,11 @@ extension GmailReader {
     state.history?.record(ids, rows: rows)
   }
 
-  func advance(_ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [])
-    async throws -> Step
-  {
+  /// `snoozed` are the snoozed Threads, or nil while they are unknown.
+  func advance(
+    _ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [],
+    snoozed: Set<String>?
+  ) async throws -> Step {
     let checkpoint = state.checkpoint
     guard let start = checkpoint.historyId else { throw MailboxFailure.invalidated }
     if initial || checkpoint.kind == "backfill" {
@@ -587,7 +589,7 @@ extension GmailReader {
     if let index = listed,
       var view = state.views?[index], var listing = view.listing
     {
-      let restart: Bool
+      let restart: Bool, before = view.messages
       do {
         restart = try await list(view.label, messages: &view.messages, listing: &listing).restart
       } catch MailboxFailure.unavailable {
@@ -595,6 +597,9 @@ extension GmailReader {
       }
       view.listing = restart || listing.pageToken != nil ? listing : nil
       state.views?[index] = view
+      // History, which is read on from this listing, says what became of the mail that it left out.
+      let kept = Set(view.messages.map(\.id))
+      state.keepAside(before.filter { !kept.contains($0.id) })
       state.notificationHistoryId = state.notificationHistoryId ?? start
       if view.listing == nil, let id = UInt64(listing.historyId), id < (UInt64(start) ?? 0) {
         state.checkpoint = .init(historyId: listing.historyId)
@@ -607,6 +612,11 @@ extension GmailReader {
       let profile = try await profile()
       state.history?.restart()
       state.history?.total = profile.messagesTotal
+      // No later history says what became of this mail, and the new lists can leave it out.
+      let saved = Dictionary(
+        (state.messages + (state.views ?? []).flatMap(\.messages)).map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first })
+      state.keepAside(saved.values.filter { snoozed?.contains($0.conversation) == true })
       try await checkAside(&state)
       state.checkpoint = .init(kind: "backfill", historyId: profile.historyId, seen: [])
       state.notificationHistoryId = String(

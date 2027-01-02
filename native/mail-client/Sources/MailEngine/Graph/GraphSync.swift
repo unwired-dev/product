@@ -121,9 +121,9 @@ extension GraphReader {
     }
     // Microsoft does not say where a message went that left the folder.
     let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
-      .filter { $0.inView(view) }.map(\.id)
+      .filter { $0.inView(view) }
     // A new listing does not say whether the folder still has what it has no place for.
-    let checked = relisted ? Set(aside) : ids.intersection(aside)
+    let checked = relisted ? Set(aside.map(\.id)) : ids.intersection(aside.map(\.id))
     if relisted { updated = try await changed(checked, view: view, roles: roles).rows }
     // What is here now has left the folder that it was kept for.
     let found = checked.union(updated.map(\.id)).union(relisted ? window : [])
@@ -135,6 +135,14 @@ extension GraphReader {
       state.setAside(updated.filter { $0.inView("ALL_MAIL") }, replacing: found)
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
+    // An opened folder can be listed anew without the older mail that was moved there.
+    let saved = state.cachedIDs.union(state.asideIDs)
+    let gone = (before + aside).filter {
+      !saved.contains($0.id) && snoozed?.contains($0.conversation) == true
+    }
+    let opened = Set((state.views ?? []).map(\.label)).subtracting([view])
+    state.keepAside(
+      try await placed(Set(gone.map(\.id)), views: opened, roles: roles).map(\.row))
     return Step(
       done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,
       changed: ids, left: left, removed: page?.removed ?? [], versions: versions)

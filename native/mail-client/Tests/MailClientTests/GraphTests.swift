@@ -1448,7 +1448,7 @@
   }
 
   enum ArchivedElsewhere: CaseIterable {
-    case belowNewerMail, duringASync, duringASyncOfAFullInbox
+    case belowNewerMail, duringASync, duringASyncOfAFullInbox, beforeTheDeltaExpired
     case beforeNewerMail, beforeANewListing, beforeOtherFolders
   }
 
@@ -1462,7 +1462,7 @@
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let races = when == .duringASync || when == .duringASyncOfAFullInbox
-    let fills = when == .belowNewerMail || races
+    let fills = when == .belowNewerMail || when == .beforeTheDeltaExpired || races
     if fills { try await store.command("fillArchive") }
     try await worker.refresh(allowBackfill: { false })
     let inbox = try await worker.open(profile: "personal")
@@ -1480,6 +1480,7 @@
     } else {
       try await store.command("move")
     }
+    if when == .beforeTheDeltaExpired { try await store.command("expire") }
     try await worker.refresh(allowBackfill: { false })
     #expect(try await snoozed() == ["Itinerary"])
     if when == .duringASyncOfAFullInbox { try await store.command("crowd") }
@@ -1601,6 +1602,40 @@
     let other = folders?.first { $0.folder == "INBOX" }
     #expect(other?.history.changes.contains { $0.id == row.message.id } == false)
     repeat { #expect(try await snoozed() == 0) } while try await next.backfillStep()
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphUnsnoozedMailThatHistorySawLeaveStaysOutOfTheInbox() async throws {
+    let store = try Outlook(messages: 200, pageSize: 50, junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    func rows(_ view: MailboxSelection) async throws -> [MailboxProjection.Row] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows
+        .filter { $0.message.subject == "Itinerary" }
+    }
+    func history() async throws -> GraphHistory.Folder? {
+      try await worker.read().1.graphHistory?.folders.first { $0.folder == "INBOX" }
+    }
+    let row = try #require(try await rows(.inboxes).first)
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("crowd")
+    try await worker.refresh(allowBackfill: { false })
+    while try await history()?.link == nil { #expect(try await worker.backfillStep()) }
+    #expect(try await rows(.snoozed).count == 1)
+    try await store.command("junk")
+    // The next start asks for the changes of every folder again before it downloads more.
+    let next = MailboxWorker(mailbox: store, profile: "personal")
+    while try await history()?.history.changes.contains(where: {
+      $0.id == row.message.id && $0.message == nil
+    }) != true { try #require(try await next.backfillStep()) }
+    let unread = await worker.unreadInbox()
+    try await collections.snooze(row, nil)
+    #expect(try await rows(.inboxes).isEmpty)
+    #expect(await worker.unreadInbox() == unread)
   }
 
   @Test(.hangLimit) @MainActor func graphJunkListsNoSnoozedMailBelowItsNewest() async throws {

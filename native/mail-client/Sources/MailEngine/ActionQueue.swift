@@ -322,8 +322,7 @@ struct InboxState: Codable, Sendable {
     for index in views?.indices ?? 0..<0 {
       guard var view = views?[index] else { continue }
       let next = merge(view.messages, view: view.label)
-      // Gmail has yet to say whether it still has what a new listing did not reach.
-      if next.rows.count == 200 && view.listing == nil {
+      if next.rows.count == 200 {
         let kept = Set(next.rows.map(\.id))
         keepAside(view.messages.filter { !kept.contains($0.id) && !ids.contains($0.id) })
       }

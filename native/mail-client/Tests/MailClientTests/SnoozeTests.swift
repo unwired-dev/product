@@ -1190,7 +1190,8 @@ func openWindowListsADueThreadThatItsWindowHasNoPlaceFor() async throws {
   await mac.close()
 }
 
-@Test @MainActor func snoozedListsWhatNewerMailPushedOutOfAllMail() async throws {
+@Test(arguments: [false, true]) @MainActor
+func snoozedListsWhatNewerMailPushedOutOfAllMail(atOnce: Bool) async throws {
   let gmail = Gmail(count: 200)
   for id in ["1", "2"] {
     await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
@@ -1204,13 +1205,33 @@ func openWindowListsADueThreadThatItsWindowHasNoPlaceFor() async throws {
   await gmail.change(["2"], to: ["TRASH"], event: "labelsAdded")
   for id in ["300", "301"] {
     await gmail.deliver(id, from: "jonas@example.org", subject: "Climbing")
-    try await mac.worker.refresh(allowBackfill: { false })
+    if !atOnce { try await mac.worker.refresh(allowBackfill: { false }) }
   }
+  try await mac.worker.refresh(allowBackfill: { false })
   let all = try await mac.worker.read().1.views?.first { $0.label == "ALL_MAIL" }
   #expect(all?.messages.count == 200 && all?.messages.contains { $0.id == "1" } == false)
   #expect(try await mac.ids(.snoozed) == ["1"])
   while try await mac.worker.backfillStep() {}
   #expect(try await mac.ids(.snoozed) == ["1"])
+  await mac.close()
+}
+
+@Test(arguments: [false, true]) @MainActor
+func snoozedListsWhatWasArchivedBeforeGmailsHistoryExpired(deleted: Bool) async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  await gmail.change(["2"], to: [], event: "labelsRemoved")
+  await gmail.expire()
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  if deleted { await gmail.change(["2"], to: nil, event: "messagesDeleted") }
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == (deleted ? [] : ["2"]))
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == (deleted ? [] : ["2"]))
   await mac.close()
 }
 
