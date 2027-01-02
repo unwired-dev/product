@@ -492,7 +492,9 @@ not listed again for them. In the Swift apps, a message in the Inbox also keeps 
 addresses in its To and Cc, which only
 [Mail Rules](architecture/product/organization.md#mail-rules) read. Downloaded history and queued
 changes leave them out. They stay as long as the saved row, or its copy that waits for the rules,
-which an interrupted refresh can keep until a later one finishes. They are saved beside the rows,
+which an interrupted refresh can keep until a later one finishes. Another read, such as a download of
+older mail, can find first that the message left, and need not drop them. A waiting copy that a full
+Inbox list no longer shows can stay until the rules can be read. They are saved beside the rows,
 because an older build refuses a row with a field it does not know, and such a build keeps them until
 this one saves the mailbox again. A To or Cc line that is
 malformed anywhere gives none. Both are kept as the rest of the row is: in the encrypted device-local
