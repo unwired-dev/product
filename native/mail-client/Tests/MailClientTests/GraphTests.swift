@@ -1363,6 +1363,56 @@
     #expect(try await snoozed() == [oldest.message.id])
   }
 
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLosesWhatWasDeletedBeforeTheDeltaExpired(pushedOut: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    try await store.command("burst")
+    if pushedOut { try await worker.refresh(allowBackfill: { false }) }
+    #expect(try await snoozed() == 1)
+    try await store.command("delete")
+    try await store.command("expire")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == 0)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphSnoozeEndsAtAReplyThatAnotherProcessSavesDuringASync() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await waitUntil { await !worker.snoozesUnexamined }
+    try await store.command("read")
+    await store.raceRead("delta") {
+      try await store.command("reply")
+      try await MailboxWorker(mailbox: store, profile: "personal")
+        .refresh(allowBackfill: { false })
+      try await store.command("moveReply")
+    }
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+    #expect(rows.contains { $0.message.subject == "Itinerary" })
+    #expect(!rows.contains { $0.message.subject == "Re: Itinerary" })
+  }
+
   @Test(.hangLimit) @MainActor
   func graphReplyBelowTheWindowEndsASnoozeBeforeHistoryIsRead() async throws {
     let store = try Outlook(messages: 200, pageSize: 50)

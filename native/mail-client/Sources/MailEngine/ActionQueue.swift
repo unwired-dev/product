@@ -275,6 +275,8 @@ struct InboxState: Codable, Sendable {
     messages = rows
   }
 
+  var asideIDs: Set<String> { Set(((snoozedMail ?? []) + (leavingMail ?? [])).map(\.id)) }
+
   /// Keeps mail for Snoozed, in place of what it has of these messages.
   mutating func setAside(_ rows: [InboxMessage], replacing ids: Set<String> = []) {
     let known = ids.union(rows.map(\.id))

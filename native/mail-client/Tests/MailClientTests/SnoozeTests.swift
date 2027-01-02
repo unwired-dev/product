@@ -861,6 +861,25 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await mac.close()
 }
 
+@Test(arguments: [false, true]) @MainActor
+func snoozedLosesWhatWasDeletedBeforeGmailsHistoryExpired(pushedOut: Bool) async throws {
+  let gmail = Gmail(count: 200)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  for id in ["1", "2"] { try await mac.store.snooze(mac.row(id), .reply) }
+  for id in ["300", "301"] {
+    await gmail.deliver(id, from: "jonas@example.org", subject: "Climbing")
+  }
+  if pushedOut { try await mac.worker.refresh(allowBackfill: { false }) }
+  await gmail.change(["1"], to: nil, event: "messagesDeleted")
+  await gmail.expire()
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  await mac.close()
+}
+
 @Test(.hangLimit, arguments: [false, true]) @MainActor
 func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws {
   let gmail = Gmail(count: 200)
@@ -1292,6 +1311,39 @@ private func relaunchEndsASnoozeThatOlderMailAnswered(obstacle: Obstacle) async 
   if obstacle != .signedOutAndLocked {
     try await waitUntil { try await second.snoozes().document?.contains(#""ended":true"#) == true }
   }
+  await phone.close()
+}
+
+@Test(.hangLimit) @MainActor
+func endOfASnoozeIsSavedOnceWhileOtherMailCannotBeRead() async throws {
+  func gmail(_ connection: MailboxScope.Connection.ID?, _ thread: [String]) async throws -> Gmail {
+    let gmail = Gmail(count: 450, connection: connection)
+    for id in thread {
+      await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+    }
+    let device = try Device(gmail)
+    try await device.worker.refresh()
+    while try await device.worker.backfillStep() {}
+    await device.close()
+    return gmail
+  }
+  let first = try await gmail(nil, ["440"])
+  let mac = try Device(first)
+  for id in ["20", "440"] {
+    try await mac.store.snooze(#require(mac.all().first { $0.message.id == id }), .reply)
+  }
+  await mac.close()
+
+  let second = try await gmail(first.scope.connection.id, ["440", "445"])
+  await second.keep(snoozes: mac.vault.open(.snoozes))
+  await second.loseFiles(true)
+  await second.refuseSnoozes(true)
+  let phone = try Device(second)
+  _ = try await phone.worker.open(profile: "personal")
+  try await waitUntil { await phone.worker.published?.snoozesAnswered?.count == 1 }
+  let saved = try await second.readLocally().revision.number
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(try await second.readLocally().revision.number == saved)
   await phone.close()
 }
 

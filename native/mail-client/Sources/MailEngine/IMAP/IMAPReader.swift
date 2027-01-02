@@ -353,6 +353,8 @@ struct IMAPReader: Sendable {
       let found = try await present(outside)
       let gone = Set(outside.filter { found[$0.uid] == nil }.map(\.id))
       state.arrivals?.removeAll { $0.id.map(gone.contains) == true }
+      // History can list the same messages since before they left the folder and came back.
+      for row in outside { changes[row.uid] = found[row.uid].map { .flags(of: $0) } ?? .departed }
       // Another client can have changed them meanwhile.
       let current = Dictionary(
         uniqueKeysWithValues: (messages + found.values).map { ($0.id, $0) })

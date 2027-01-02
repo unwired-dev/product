@@ -935,6 +935,29 @@ private func imapSnoozedShowsThatAMovedMessageWasRead() async throws {
   #expect(try await !worker.row(1, .snoozed, in: inbox).message.unread)
 }
 
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+private func imapSnoozedShowsThatAMessageWasReadWhileItWasInTheInbox(listed: Bool) async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [300], "Archive": Set(1...201), "Spam": [], "Trash": [],
+  ])
+  // The history of Archive still has it unread.
+  await server.move(1, from: "Archive", to: "INBOX")
+  await server.see(1)
+  try await worker.refresh(allowBackfill: { false })
+  await server.fail("Archive")
+  try await archiveSnoozed(1, with: worker, in: inbox, store: store)
+  #expect(try await !worker.row(1, .snoozed, in: inbox).message.unread)
+  if listed {
+    await server.fail(nil)
+    _ = try await worker.folder("Archive", in: inbox)
+    #expect(try await !worker.row(1, .snoozed, in: inbox).message.unread)
+  }
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  #expect(await worker.published?.imap?.arrivals?.isEmpty != false)
+  #expect(try await !worker.row(1, .snoozed, in: inbox).message.unread)
+}
+
 @Test(.hangLimit) @MainActor
 private func imapSnoozedFindsAMovedMessageThatNoCountShows() async throws {
   let (server, worker, inbox, store) = try await keptUIDs(
@@ -1284,6 +1307,26 @@ private func imapSnoozeEndsAtAReplyThatAnotherProcessSaved(
   await server.move(3, from: "INBOX", to: "Archive")
   if scheduled { try await phone.scheduledRefresh() } else { try await phone.refresh() }
   #expect(try await phone.uids(.inboxes, in: window) == [1, 2])
+}
+
+@Test(.hangLimit) @MainActor
+private func imapSnoozeEndsAtAReplyThatAnotherProcessSavesAsASyncBegins() async throws {
+  let (server, worker, window, store) = try await keptUIDs([
+    "INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": [],
+  ])
+  try await store.snooze(worker.row(2, .inboxes, in: window), .reply)
+  try await waitUntil { await !worker.snoozesUnexamined }
+  let gate = Gate()
+  defer { gate.open() }
+  await server.holdLookup(gate)
+  let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+  await gate.entered()
+  await server.deliver(3...3, answering: 2)
+  try await MailboxWorker(mailbox: server, profile: "personal").refresh()
+  await server.move(3, from: "INBOX", to: "Archive")
+  gate.open()
+  try await refresh.value
+  #expect(try await worker.uids(.inboxes, in: window) == [1, 2])
 }
 
 @Test(.hangLimit) @MainActor

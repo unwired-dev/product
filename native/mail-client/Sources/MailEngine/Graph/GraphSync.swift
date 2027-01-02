@@ -30,7 +30,7 @@ extension GraphReader {
     var next = InboxState.Checkpoint(kind: "graph-listing")
     var rows = before, arrivals = [InboxMessage]()
     var listed = [InboxMessage](), updated = [InboxMessage]()
-    var done = false, ids = Set<String>()
+    var done = false, ids = Set<String>(), relisted = false
     if let page, checkpoint?.kind == "graph-current" {
       let changed = try await changed(page.ids, view: view, roles: roles)
       ids = page.ids
@@ -62,6 +62,7 @@ extension GraphReader {
       // Keep that round's final link to cover mail arriving during the relist.
       rows = try await listing(view, roles: roles).rows
       listed = rows
+      relisted = true
       if let page {
         next = .init(kind: "graph-current", link: page.link, lists: view == "INBOX" ? true : nil)
       }
@@ -80,8 +81,10 @@ extension GraphReader {
       let inbox = Set(rows.map(\.id))
       let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
         .filter { $0.inView("INBOX") }.map(\.id)
-      state.setAside(
-        updated.filter { !inbox.contains($0.id) }, replacing: ids.intersection(aside))
+      // A new listing does not say whether the Inbox still has what it has no place for.
+      let checked = relisted ? Set(aside) : ids.intersection(aside)
+      if relisted { updated = try await changed(checked, view: view, roles: roles) }
+      state.setAside(updated.filter { !inbox.contains($0.id) }, replacing: checked)
       state.checkpoint = next
     } else {
       guard let index else { throw MailboxFailure.invalidated }

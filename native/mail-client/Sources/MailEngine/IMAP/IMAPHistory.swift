@@ -484,6 +484,12 @@ extension IMAPReader {
           history.segments.replaceSubrange(index...index, with: segment)
         }
         history.departed?.removeAll { departed.contains($0) }
+        // One that left and came back before history knew can have changed meanwhile.
+        let moved = Set((state.arrivals ?? []).compactMap(\.id))
+        for row in rows where listed.contains(row.uid) && moved.contains(row.id) {
+          history.missed?.removeAll { $0.uid == row.uid }
+          history.missed = (history.missed ?? []) + [.init(uid: row.uid, revision: .flags(of: row))]
+        }
         rows.removeAll { listed.contains($0.uid) }
       }
       // A row that stays still needs what its segment missed.

@@ -501,6 +501,16 @@ extension GmailReader {
     return false
   }
 
+  /// A new listing does not say whether Gmail still has the mail that it has no place for.
+  private func checkAside(_ state: inout InboxState, besides checked: Set<String> = [])
+    async throws
+  {
+    let ids = state.asideIDs.subtracting(checked)
+    let rows = try await fetch(ids)
+    state.setAside(rows.filter { $0.inView("ALL_MAIL") }, replacing: ids)
+    state.history?.record(ids, rows: rows)
+  }
+
   func advance(_ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [])
     async throws -> Step
   {
@@ -511,8 +521,10 @@ extension GmailReader {
       var listing = InboxState.View.Listing(
         historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
       var rows = state.messages
+      let aside = state.asideIDs
       let restart = try await list("INBOX", messages: &rows, listing: &listing)
       state.replaceInbox(rows)
+      try await checkAside(&state, besides: aside)
       state.notificationHistoryId = state.notificationHistoryId ?? id
       state.checkpoint =
         restart || listing.pageToken != nil
@@ -545,6 +557,7 @@ extension GmailReader {
       let profile = try await profile()
       state.history?.restart()
       state.history?.total = profile.messagesTotal
+      try await checkAside(&state)
       state.checkpoint = .init(kind: "backfill", historyId: profile.historyId, seen: [])
       state.notificationHistoryId = String(
         max(UInt64(observed) ?? 0, UInt64(profile.historyId) ?? 0))

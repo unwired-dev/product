@@ -878,7 +878,8 @@ its last Inbox message was archived, and its search and folders keep it. Mail in
 Trash folder does not stand for the Thread there, nor does its copy in a server's `\All` folder.
 Until older mail is read, the mailbox's own document keeps the snoozed mail that newer mail pushes
 out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
-it later. Other mail that a commit pushes out is kept until the next commit, because it can be
+it later. When their change history expired, a new list does not say whether that mail still exists,
+so the sync asks for each message. Other mail that a commit pushes out is kept until the next commit, because it can be
 snoozed while the first one is being saved, and until the Snoozes were read once. Lists leave it out unless it is snoozed, also when a
 Snooze of it cannot be saved. The snoozed mail includes mail whose Snooze ended before newer mail
 took its place, such as while the app was closed. Every view and search reads it as saved mail, and
@@ -906,9 +907,9 @@ notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has
 the end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker
 therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could
-read only some of it, or when mail was being saved as the Snooze came. A sync waits for
-that before it asks the provider, whose answer can take the reply out of the Inbox, and compares
-again when another process saved mail since the last comparison. The worker saves an end found this way in
+read only some of it, or when mail was being saved as the Snooze came. A commit can take a reply out
+of the Inbox that another process saved. Each commit therefore first compares the Snoozes with
+exactly the saved mail that it replaces, unless that was compared before. The worker saves an end found this way in
 the Snooze document also while the mailbox waits for a new sign-in and cannot be written. The Gmail
 document keeps the history ID of the last message that Gmail added to each Thread in the Inbox, for
 at most 1,000 Threads, and not for messages that the first listing or the recovery of an expired

@@ -1088,9 +1088,14 @@ public actor MailboxWorker {
     }
     // A Snooze that is being saved still reads the mail it was chosen for, and this could bring its
     // answer. Saving one asks no server.
-    while !snoozeChanges.isEmpty {
-      await withCheckedContinuation { awaitingSnoozes.append($0) }
-    }
+    var compared: Int
+    repeat {
+      while !snoozeChanges.isEmpty {
+        await withCheckedContinuation { awaitingSnoozes.append($0) }
+      }
+      compared = snoozes.revision
+      await compareSnoozes(with: base)
+    } while !snoozeChanges.isEmpty || snoozes.revision != compared
     var state = state
     let cached = state.cachedIDs
     let adopted = previews
@@ -1102,7 +1107,6 @@ public actor MailboxWorker {
     for item in state.pending ?? [] { try state.validate(item.message) }
     try keepSnoozed(in: &state, over: base, downloaded: downloaded)
     answerSnoozes(in: &state, files: files ?? [:])
-    let compared = snoozes.revision
     defer {
       // One that came during the save was compared only with the mail before it.
       if snoozes.revision != compared {
@@ -2170,7 +2174,6 @@ public actor MailboxWorker {
     try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
     await loadSnoozes()
-    if imap == nil { await compareSnoozes() }
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
       if !scheduled && !windows.isEmpty { _ = await savedInbox() }
@@ -3324,7 +3327,6 @@ extension MailboxWorker {
   {
     for attempt in 0...2 {
       do {
-        if folder == "INBOX" { await compareSnoozes() }
         let (base, state) = try await read()
         guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
         var (next, arrivals, changes) = try await imap.synchronize(

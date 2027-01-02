@@ -398,11 +398,13 @@ extension MailboxWorker {
           candidates, state: state, coverage: &coverage, window: inbox.id)
         for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []
         where snoozed[row.conversation] != nil {
-          // A virtual folder's copy could be changed while the message itself waits.
+          // A virtual folder's copy could be changed while the message itself waits. History can
+          // list the message itself since before it left the folder and came back.
           let copies = candidates.filter { $0.value.imap?.repeats(message) == true }
           guard
-            copies.values.allSatisfy({
-              $0.imap.map { coverage.virtualFolders.contains($0.folder) } == true
+            copies.allSatisfy({ id, copy in
+              id == row.id
+                || copy.imap.map { coverage.virtualFolders.contains($0.folder) } == true
             })
           else { continue }
           for id in copies.keys { candidates[id] = nil }

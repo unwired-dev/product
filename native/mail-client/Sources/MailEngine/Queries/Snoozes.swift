@@ -391,13 +391,33 @@ extension MailboxWorker {
     await examination.value
   }
 
-  /// A sync can take a saved reply out of the Inbox, also one that another process saved.
-  func compareSnoozes() async {
-    guard !snoozes.value.isEmpty else { return }
-    if let saved = try? await mailbox.readLocally(), saved.revision.number != snoozesCompared {
-      snoozesUnexamined = true
+  /// A commit can take a saved reply out of the Inbox, also one that another process saved. This
+  /// reads exactly the mail that the commit replaces.
+  func compareSnoozes(with base: MailboxDocument) async {
+    guard !snoozes.value.isEmpty,
+      snoozesUnexamined || base.revision.number != snoozesCompared, base.document != nil,
+      let state = try? imap != nil
+        ? IMAPState.decode(base.document).snapshot()
+        : InboxState.decode(base.document, owner: owner, graph: graph != nil)
+    else { return }
+    // What the provider has answered is saved also when nobody waits for it any more.
+    let whole = await Task { await noteEnds(in: claimingSnoozed(state)).whole }.value
+    if whole { snoozesCompared = base.revision.number }
+  }
+
+  /// Notes the Snoozes that this saved mail ends, and says whether all of it could be read.
+  private func noteEnds(in state: InboxState) async -> (found: Bool, whole: Bool) {
+    let active = active(in: state)
+    guard let since = active.map(\.receivedAt).min() else { return (false, true) }
+    guard let (rows, whole) = try? await inboxMail(of: state, since: since) else {
+      return (false, false)
     }
-    await examineSnoozes()
+    let mail = SnoozeMail(rows.map(\.message), state, imap: rows.compactMap(\.imap))
+    let ends = active.filter(mail.answers).filter { snooze in
+      isOpen(snooze) && !snoozesEnded.contains(where: snooze.isSame)
+    }
+    snoozesEnded += ends
+    return (!ends.isEmpty, whole)
   }
 
   private func examineSavedSnoozes() async {
@@ -410,26 +430,23 @@ extension MailboxWorker {
         (read, saved) = (document.revision.number, state)
       }
       guard let state = saved.map(claimingSnoozed) else { return snoozesUnexamined = true }
-      let active = active(in: state)
-      var failed = false
-      do {
-        if let since = active.map(\.receivedAt).min() {
-          let (rows, whole) = try await inboxMail(of: state, since: since)
-          let mail = SnoozeMail(rows.map(\.message), state, imap: rows.compactMap(\.imap))
-          snoozesEnded += active.filter(mail.answers).filter(isOpen)
-          failed = !whole
-        }
-      } catch { failed = true }
-      if failed { snoozesUnexamined = true } else { snoozesCompared = read }
+      let (found, whole) = await noteEnds(in: state)
+      if whole { snoozesCompared = read } else { snoozesUnexamined = true }
       // A commit can have replaced the history that this could not read.
-      let again = !failed || latest.revision > read
-      if !snoozesEnded.isEmpty {
+      let again = whole || latest.revision > read
+      if found {
         // The mailbox can be waiting for a new sign-in, which keeps it from being saved.
         republish()
         snoozesChanged()
+      }
+      if !snoozesEnded.isEmpty {
         await saveEnds()
-        // The mailbox keeps what the document could not.
-        if !snoozesEnded.isEmpty { try? await update { _ in } }
+        // The mailbox keeps what the document could not. It is saved once, as each publication
+        // examines again while some mail cannot be read.
+        let noted = (published?.snoozesAnswered ?? []) + (state.snoozesAnswered ?? [])
+        if snoozesEnded.contains(where: { ended in !noted.contains(where: ended.isSame) }) {
+          try? await update { _ in }
+        }
       }
       if !again { return }
     }
