@@ -278,13 +278,15 @@ final class PilotInvitationTests: XCTestCase {
     let event = calendar.descendants(matching: .any).matching(
       NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review"))
     XCTAssertTrue(event.firstMatch.waitForExistence(timeout: 15))
+    XCTAssertEqual(event.count, 1)
     let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     capture.name = "Moved in Calendar"
     capture.lifetime = .keepAlways
     add(capture)
     event.firstMatch.tap()
     let day = calendar.staticTexts.matching(
-      NSPredicate(format: "label CONTAINS '7 Nov' OR label CONTAINS 'Nov 7'"))
+      NSPredicate(
+        format: "value CONTAINS '7 Nov' OR value CONTAINS 'Nov 7' OR value CONTAINS 'November 7'"))
     XCTAssertTrue(day.firstMatch.waitForExistence(timeout: 10))
 
     // Deleted there, the event does not come back.
