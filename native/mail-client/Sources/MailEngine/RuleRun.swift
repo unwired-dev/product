@@ -144,6 +144,14 @@ extension InboxState {
     for index in (transfers ?? []).indices { transfers?[index].message.addressees = nil }
   }
 
+  /// A Gmail list can be the first to show that mail left the Inbox.
+  mutating func settle(departed: Set<String>) {
+    rules?.settle(left: departed)
+    for i in messages.indices where departed.contains(messages[i].id) {
+      messages[i].addressees = nil
+    }
+  }
+
   /// IMAP's `messages` leave out mail that a queued change moves away.
   var savedInbox: [InboxMessage] { imap?.cache("INBOX")?.messages.map(\.row) ?? messages }
 

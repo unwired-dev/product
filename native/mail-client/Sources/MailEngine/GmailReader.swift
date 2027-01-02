@@ -53,6 +53,9 @@ struct GmailReader: Sendable {
     let rows: [InboxMessage]
     let versions: [String: String]
     let next: String?
+
+    /// Listed mail that is not in the Inbox, or is gone by now.
+    var departed: Set<String> { ids.subtracting(rows.filter { $0.inView("INBOX") }.map(\.id)) }
   }
 
   struct Delta {
@@ -498,7 +501,7 @@ extension GmailReader {
     let address =
       #/((?:"(?:\\.|[^"\\])*+"|[^\s"<>,;:@()\[\]\\]++))\s*+@\s*+(\[[^\[\]\\]*+\]|[^\s"<>,;:@()\[\]\\.]++(?:\.[^\s"<>,;:@()\[\]\\.]++)*+)/#
     let named = Regex {
-      #/(?:"(?:\\.|[^"\\])*+"|[^"<>:;,()])*+<\s*+/#
+      #/(?:"(?:\\.|[^"\\])*+"|[^"<>:;,()\[\]\\])*+<\s*+/#
       address
       #/\s*+>/#
     }
@@ -516,7 +519,7 @@ extension GmailReader {
     var found = [String]()
     var grouped = false
     while true {
-      if take(#/\s*+(?:"(?:\\.|[^"\\])*+"|[^"<>@:;,()])++:/#) != nil {
+      if take(#/\s*+(?:"(?:\\.|[^"\\])*+"|[^"<>@:;,()\[\]\\])++:/#) != nil {
         guard !grouped else { return [] }
         grouped = true
       }
@@ -550,12 +553,12 @@ extension GmailReader {
 
   private func list(
     _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing
-  ) async throws -> (restart: Bool, versions: [String: String]) {
+  ) async throws -> (restart: Bool, versions: [String: String], departed: Set<String>) {
     let filter = ["ALL_MAIL", "ARCHIVED"].contains(label) ? nil : label
     guard let page = try await page(label: filter, token: listing.pageToken) else {
       listing.pageToken = nil
       listing.seen = []
-      return (true, [:])
+      return (true, [:], [])
     }
     let merged =
       (messages.filter { !page.ids.contains($0.id) } + page.rows.filter { $0.inView(label) })
@@ -571,7 +574,7 @@ extension GmailReader {
       messages = Array(verified.prefix(200))
       listing.pageToken = nil
     }
-    return (false, page.versions)
+    return (false, page.versions, page.departed)
   }
 
   func advance(_ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [])
@@ -584,8 +587,10 @@ extension GmailReader {
       var listing = InboxState.View.Listing(
         historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
       var rows = state.messages
-      let (restart, versions) = try await list("INBOX", messages: &rows, listing: &listing)
+      let (restart, versions, departed) = try await list(
+        "INBOX", messages: &rows, listing: &listing)
       state.replaceInbox(rows)
+      state.settle(departed: departed)
       state.notificationHistoryId = state.notificationHistoryId ?? id
       state.checkpoint =
         restart || listing.pageToken != nil
@@ -600,7 +605,9 @@ extension GmailReader {
     {
       let restart: Bool
       do {
-        restart = try await list(view.label, messages: &view.messages, listing: &listing).restart
+        let listed = try await list(view.label, messages: &view.messages, listing: &listing)
+        restart = listed.restart
+        state.settle(departed: listed.departed)
       } catch MailboxFailure.unavailable {
         return Step(failed: view.label)
       }

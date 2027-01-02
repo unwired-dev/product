@@ -221,10 +221,12 @@ struct InboxState: Codable, Sendable {
       else { throw MailboxFailure.invalidated }
       try state.validate(item.message)
     }
+    // An older build keeps those of mail that has left since.
+    let left = Set(state.messages.filter { $0.left == true }.map(\.id))
+    let addressees = state.addressees?.filter { !left.contains($0.key) }
     for i in state.messages.indices {
-      state.messages[i].addressees = state.addressees?[state.messages[i].id]
+      state.messages[i].addressees = addressees?[state.messages[i].id]
     }
-    let addressees = state.addressees
     state.rules?.restoreAddressees { addressees?[$0.message.id] }
     state.addressees = nil
     return state

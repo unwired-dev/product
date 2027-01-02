@@ -1828,6 +1828,12 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
   (["To": " :mara+receipts@example.org;"], false),
   (["To": "Pat) <pat@example.org>, mara+receipts@example.org"], false),
   (["To": "Team): mara+receipts@example.org;"], false),
+  (["To": "Pat] <pat@example.org>, mara+receipts@example.org"], false),
+  (["To": "Pat\\ <pat@example.org>, mara+receipts@example.org"], false),
+  (["To": "Team]: mara+receipts@example.org;"], false),
+  (["To": "\"[Team]\" <mara+receipts@example.org>"], true),
+  (["To": "\"mara\\+receipts\"@example.org"], true),
+  (["To": "\"mara+receipts@example.org\\\"\"@example.net"], false),
   (["To": "pat@example.org,\nmara+receipts@example.org"], false),
   (["To": "pat@example.org (work\n), mara+receipts@example.org"], false),
   (["To": "alerts@[IPv6:2001:db8::1], , mara+receipts@example.org,"], true),
@@ -1971,19 +1977,54 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   #expect(await store.read().document?.ranges(of: "addressees").count == 1)
 }
 
-// Older mail is still loading when another device archives mail that waits for the rules.
-@Test func olderMailDropsWaitingMailThatLeft() async throws {
+// Older mail is still loading when another device archives or deletes mail that waits for the rules.
+@Test(arguments: [false, true])
+func olderMailDropsWaitingMailThatLeft(deleted: Bool) async throws {
+  let (gmail, worker) = try await waiting()
+  // Gmail can delete a message after it listed it.
+  await gmail.duringMetadata {
+    await gmail.change(
+      ["10"], to: deleted ? nil : ["UNREAD"], event: deleted ? "messagesDeleted" : "labelsRemoved")
+  }
+  _ = try await worker.backfillStep()
+  #expect(try await worker.read().1.rules?.waiting.isEmpty == true)
+  #expect(try await gmail.read().document?.contains("mara@example.org") == false)
+}
+
+// The app can quit between the list of a label and the history that follows it.
+@Test func aLabelListDropsWaitingMailThatLeft() async throws {
+  let (gmail, worker) = try await waiting()
+  let base = try await gmail.read()
+  var state = try await worker.read().1
+  state.views = [
+    .init(
+      label: "ALL_MAIL", messages: [],
+      listing: .init(historyId: try #require(state.checkpoint.historyId), seen: []))
+  ]
+  _ = try await gmail.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+  let listed = Mutex<String?>(nil)
+  await gmail.beforeHistory {
+    let document = try? await gmail.read().document
+    listed.withLock { $0 = document }
+  }
+  try await worker.refresh(allowBackfill: { false })
+  let document = try #require(listed.withLock { $0 })
+  #expect(document.contains("ALL_MAIL") && !document.contains("mara@example.org"))
+}
+
+/// A mailbox whose only message waits for the rules.
+private func waiting() async throws -> (Gmail, MailboxWorker) {
   let gmail = Gmail(count: 1)
   let worker = Rules(nil).worker(gmail)
   try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["1"], to: nil, event: "messagesDeleted")
   await gmail.deliver(
     "10", from: "info@alza.cz", subject: "Receipt", addressed: ["To": "mara@example.org"])
   try await worker.refresh(allowBackfill: { false })
   #expect(try await worker.read().1.rules?.waiting.count == 1)
-  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
-  _ = try await worker.backfillStep()
-  #expect(try await worker.read().1.rules?.waiting.isEmpty == true)
-  #expect(try await gmail.read().document?.contains("mara@example.org") == false)
+  return (gmail, worker)
 }
 
 // Gmail refuses the person's star while the message waits for the rules.
@@ -2510,7 +2551,7 @@ func conditionsReadOnlyOnePlainAddress(text: String, valid: Bool) {
 }
 
 // The cached window can lag behind the history, which then knows first that a message left the Inbox.
-@Test func graphHistoryDropsTheRecipientsOfMailThatLeft() {
+@Test func graphHistoryDropsTheRecipientsOfMailThatLeft() throws {
   var message = InboxMessage(
     id: "1", thread: nil, sender: "Pat", address: "pat@example.org", subject: "Lunch", preview: "",
     receivedAt: "2026-09-01T00:00:00Z", labels: ["INBOX"], recipients: nil, attachment: nil,
@@ -2535,6 +2576,15 @@ func conditionsReadOnlyOnePlainAddress(text: String, valid: Bool) {
     rules: .init(waiting: [.init(message: message)]))
   state.adopt(left)
   #expect(state.rules?.waiting.isEmpty == true && state.rules?.handled == ["1"])
+  // An older build marks the row, and keeps what it does not know.
+  message.left = true
+  state.messages = [message]
+  let saved = try state.encoded(over: nil)
+  #expect(saved.contains("mara@example.org"))
+  let owner = MailboxOwner(MacInboxFixture.personal.scope, profile: "personal")
+  let opened = try InboxState.decode(saved, owner: owner, graph: true)
+  #expect(opened.messages.count == 1)
+  #expect(try !opened.encoded(over: saved).contains("mara@example.org"))
 }
 
 @Test func conditionsMatchWhatTheyName() {

@@ -83,7 +83,9 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
   /// Servers and senders quote a part before the @ that has odd dots, which a person types without
   /// the quotes.
   static func address(_ text: String) -> String? {
-    let plain = text.replacing(#/^"([^"]*)"@/#) { "\($0.1)@" }
+    let plain = text.replacing(#/^"((?:\\.|[^"\\])*+)"@/#) {
+      $0.1.replacing(#/\\(.)/#) { $0.1 } + "@"
+    }
     return isAddress(plain) ? plain : nil
   }
 
