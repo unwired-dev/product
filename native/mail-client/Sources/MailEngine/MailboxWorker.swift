@@ -154,6 +154,8 @@ public actor MailboxWorker {
   /// Saved mail that is older than these Snoozes can have ended them.
   var snoozesUnexamined = false
   var examiningSnoozes = false
+  /// The Snoozes that they ended, until the Snooze document says so.
+  var snoozesEnded = [ThreadSnooze]()
   // The account's badge, which counts this Inbox.
   nonisolated let snoozeObserver = Mutex<(@Sendable () -> Void)?>(nil)
   var categoryFailure: MailboxFailure?

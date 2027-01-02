@@ -867,9 +867,12 @@ moment, ends the Snooze at once, and so does mail that Gmail adds later with an 
 commit that saves such a message also notes the end in the mailbox's own document, even when only
 history keeps the message. The note stays until the Snooze document has the end, and the next sync
 sends it. A Snooze can also reach a device after its answer. The worker therefore compares each new
-Snooze once with all saved Inbox mail, and repeats that when it could not read some. The Gmail
-document keeps what Gmail added with an earlier date, at most the last 1,000 such messages, because
-their dates do not tell that they are new. Older mail that returns to the Inbox does not end a
+Snooze once with all saved Inbox mail, and repeats that when it could not read some. It saves an end
+found this way in the Snooze document also while the mailbox waits for a new sign-in and cannot be
+written. The Gmail document keeps the history ID of the last message that Gmail added to each Thread
+in the Inbox, for at most 1,000 Threads, because that message can leave the Inbox before the Snooze
+arrives, or have an earlier date. Other providers give no such order, so there a Snooze that arrives
+after its reply has left the Inbox stays. Older mail that returns to the Inbox does not end a
 Snooze. The mail provider never learns of a Snooze, and nothing notifies the person when one is due
 yet ([#851](https://github.com/unwired-dev/product/issues/851)).
 

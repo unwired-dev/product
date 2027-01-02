@@ -286,6 +286,27 @@ extension MailboxWorker {
   #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == Array(1...260))
 }
 
+@Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Spam": [], "Trash": []])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  // It comes after the window was read and before history is.
+  await server.deliver(3...3, answering: 2)
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: .max).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 2 }), .reply)
+  #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == [1])
+
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == [1])
+  await server.deliver(4...4, answering: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == [1, 2, 3, 4])
+}
+
 @Test(arguments: [MailboxSelection.Role.archive, .spam, .trash], [true, false])
 private func imapListsMailThatKeptItsUID(role: MailboxSelection.Role, named: Bool) async throws {
   let server = KeptUIDServer(

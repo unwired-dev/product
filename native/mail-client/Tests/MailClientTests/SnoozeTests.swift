@@ -466,11 +466,11 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   await mac.close()
 }
 
-@Test(arguments: [false, true]) @MainActor func snoozeThatArrivesAfterItsReplyEnds(
-  relaunched: Bool
-) async throws {
+@Test(arguments: [false, true], [false, true])
+@MainActor func snoozeThatArrivesAfterItsReplyEnds(archived: Bool, relaunched: Bool) async throws {
   let gmail = Gmail(count: 1)
-  await gmail.received("9", at: 4)
+  // The date of one that stays in the Inbox does not tell that it is new.
+  if !archived { await gmail.received("9", at: 4) }
   await gmail.deliver("5", from: "ana@example.org", subject: "Lisbon", thread: "trip")
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
@@ -478,11 +478,11 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   try await mac.store.synchronizeSnoozes()
   await mac.close()
 
-  // The phone has the reply, with its earlier date, before it has the Snooze.
+  // The phone has the reply before it has the Snooze.
   var phone = try Device(gmail)
   await gmail.deliver("9", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
   try await phone.worker.refresh(allowBackfill: { false })
-  await gmail.change(["9"], to: ["INBOX"], event: "labelsRemoved")
+  await gmail.change(["9"], to: archived ? [] : ["INBOX"], event: "labelsRemoved")
   try await phone.worker.refresh(allowBackfill: { false })
   if relaunched {
     await phone.close()
@@ -491,13 +491,15 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   }
   phone.vault.records = mac.vault.records
   try await phone.store.synchronizeSnoozes()
-  #expect(try await phone.ids(.inboxes) == ["5", "9", "1"])
+  #expect(try await phone.ids(.inboxes) == (archived ? ["5", "1"] : ["5", "9", "1"]))
   await phone.close()
 }
 
-@Test(arguments: [false, true]) @MainActor func relaunchEndsASnoozeThatOlderMailAnswered(
-  unreadable: Bool
-) async throws {
+private enum Obstacle: CaseIterable { case none, unreadableHistory, signedOut, signedOutAndLocked }
+
+@Test(arguments: Obstacle.allCases) @MainActor
+private func relaunchEndsASnoozeThatOlderMailAnswered(obstacle: Obstacle) async throws {
+  let unreadable = obstacle == .unreadableHistory
   func gmail(_ connection: MailboxScope.Connection.ID?, _ thread: [String]) async throws -> Gmail {
     let gmail = Gmail(count: 450, connection: connection)
     for id in thread {
@@ -519,6 +521,9 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   let second = try await gmail(first.scope.connection.id, ["20", "30"])
   await second.keep(snoozes: mac.vault.open(.snoozes))
   await second.loseFiles(unreadable)
+  // A mailbox that waits for a new sign-in lists its saved mail and saves nothing.
+  await second.useCache(obstacle == .signedOut || obstacle == .signedOutAndLocked)
+  await second.refuseSnoozes(obstacle == .signedOutAndLocked)
   let phone = try Device(second)
   _ = try await phone.worker.open(profile: "personal")
   if unreadable {
@@ -528,6 +533,9 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   }
   try await waitUntil { try await phone.ids(.snoozed).isEmpty }
   #expect(try await Set(phone.all().map(\.message.id)).isSuperset(of: ["20", "30"]))
+  if obstacle != .signedOutAndLocked {
+    try await waitUntil { try await second.snoozes().document?.contains(#""ended":true"#) == true }
+  }
   await phone.close()
 }
 

@@ -426,8 +426,7 @@ struct GmailReader: Sendable {
         guard let history = added[row.id], history > boundary, row.inView("INBOX") else {
           return nil
         }
-        return GmailArrival(
-          message: row.id, thread: row.conversation, receivedAt: row.receivedAt, history: history)
+        return GmailArrival(message: row.id, thread: row.conversation, history: history)
       }
       .sorted { $0.history < $1.history }, more: more)
   }

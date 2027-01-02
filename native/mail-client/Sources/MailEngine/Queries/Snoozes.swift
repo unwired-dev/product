@@ -70,29 +70,21 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 
 /// A message that Gmail added to the Inbox, and the history ID it has for that.
 struct GmailArrival: Codable, Equatable, Sendable {
-  let message, thread, receivedAt: String
+  let message, thread: String
   let history: UInt64
 }
 
-/// What Gmail added with a date no later than the mail it already had. The dates do not tell that
-/// it is new to a Snooze from another device, which can arrive after it.
-struct LateArrivals: Codable, Equatable, Sendable {
-  var newest = ""
-  var arrivals = [GmailArrival]()
-}
-
 extension InboxState {
-  /// Call it before the changes are applied, which can take the newest message away.
+  /// Keeps the latest arrival of each Thread. The message can leave the Inbox before a Snooze that
+  /// it ends comes from another device, and its date alone does not tell that it was new.
   mutating func note(_ added: [GmailArrival]) {
-    var late = lateArrivals ?? LateArrivals()
-    late.newest = max(late.newest, messages.map(\.receivedAt).max() ?? "")
-    for arrival in added {
-      if arrival.receivedAt <= late.newest { late.arrivals.append(arrival) }
-      late.newest = max(late.newest, arrival.receivedAt)
+    guard !added.isEmpty else { return }
+    var latest = [String: GmailArrival]()
+    for arrival in (gmailArrivals ?? []) + added
+    where latest[arrival.thread].map({ $0.history <= arrival.history }) != false {
+      latest[arrival.thread] = arrival
     }
-    // One message dated far ahead makes all later mail late.
-    late.arrivals = late.arrivals.suffix(1000)
-    lateArrivals = late
+    gmailArrivals = latest.values.sorted { $0.history < $1.history }.suffix(1000)
   }
 }
 
@@ -166,6 +158,7 @@ extension MailboxWorker {
     let own = document.snoozes.filter { $0.belongs(to: self) }
     let first = snoozes.revision < 0, changed = own != snoozes.value
     snoozes = (stored.revision, own)
+    snoozesEnded.removeAll { !isOpen($0) }
     guard changed else { return }
     snoozesUnexamined = true
     republish()
@@ -193,21 +186,28 @@ extension MailboxWorker {
     }
   }
 
+  private func isOpen(_ snooze: ThreadSnooze) -> Bool {
+    snoozes.value.contains { $0.ended != true && $0.isSame(as: snooze) }
+  }
+
+  /// What mail ended and the Snooze document may not say yet.
+  private func answered(in state: InboxState?) -> [ThreadSnooze] {
+    let noted = state?.snoozesAnswered ?? []
+    return noted + snoozesEnded.filter { ended in !noted.contains(where: ended.isSame) }
+  }
+
   /// The Snoozes that still hide a Thread, as far as the saved mail has noted.
   private func active(in state: InboxState) -> [ThreadSnooze] {
     guard !snoozes.value.isEmpty else { return [] }
-    let time = Double(now())
-    return snoozes.value.filter { snooze in
-      snooze.isActive(at: time)
-        && state.snoozesAnswered?.contains(where: snooze.isSame) != true
-    }
+    let time = Double(now()), answered = answered(in: state)
+    return snoozes.value.filter { $0.isActive(at: time) && !answered.contains(where: $0.isSame) }
   }
 
   /// The Snoozes in force, by the Thread each one hides.
   func snoozed(in state: InboxState) -> [String: ThreadSnooze] {
     let active = active(in: state)
     guard !active.isEmpty else { return [:] }
-    let mail = SnoozeMail(state.projected, late: state.lateArrivals)
+    let mail = SnoozeMail(state.projected, state.gmailArrivals)
     var result = [String: ThreadSnooze]()
     for snooze in active where !mail.answers(snooze) {
       let thread = mail.thread(of: snooze)
@@ -227,13 +227,10 @@ extension MailboxWorker {
   /// only history keeps the answer, and it can leave before the Snooze document says so.
   func answerSnoozes(in state: inout InboxState, files: [String: String]) {
     guard snoozes.revision >= 0 else { return }
-    var answered = (state.snoozesAnswered ?? []).filter { answered in
-      snoozes.value.contains { $0.ended != true && $0.isSame(as: answered) }
-    }
+    var answered = answered(in: state).filter(isOpen)
     let active = active(in: state)
     if !active.isEmpty {
-      answered += active.filter(
-        SnoozeMail(state.inboxMail(files), late: state.lateArrivals).answers)
+      answered += active.filter(SnoozeMail(state.inboxMail(files), state.gmailArrivals).answers)
     }
     state.snoozesAnswered = answered.isEmpty ? nil : answered
   }
@@ -250,9 +247,15 @@ extension MailboxWorker {
       if let since = active.map(\.receivedAt).min() {
         do {
           let rows = try await inboxMail(of: state, since: since)
-          let answered = active.filter(SnoozeMail(rows, late: state.lateArrivals).answers)
+          let answered = active.filter(SnoozeMail(rows, state.gmailArrivals).answers)
           if !answered.isEmpty {
-            try await update { $0.snoozesAnswered = ($0.snoozesAnswered ?? []) + answered }
+            // The mailbox can be waiting for a new sign-in, which keeps it from being saved.
+            snoozesEnded += answered.filter(isOpen)
+            republish()
+            snoozesChanged()
+            await saveEnds()
+            // The mailbox keeps what the document could not.
+            if !snoozesEnded.isEmpty { try? await update { _ in } }
           }
         } catch {
           // A commit can have replaced the history that this read.
@@ -264,12 +267,13 @@ extension MailboxWorker {
     }
   }
 
-  /// Saves the ends in the Snooze document, and Private Sync sends them later. The mailbox keeps
-  /// them until then, so its next commit tries again.
+  /// Saves the ends in the Snooze document, and Private Sync sends them later. They are kept until
+  /// then, and the next commit of the mailbox tries again.
   func saveEnds() async {
     guard let store = mailbox as? any SnoozeStore else { return }
     for _ in 0...2 {
-      guard let answered = published?.snoozesAnswered, let stored = try? await store.snoozes(),
+      let answered = answered(in: published)
+      guard !answered.isEmpty, let stored = try? await store.snoozes(),
         var document = try? stored.document.map({ try decode(Snoozes.self, $0) })
       else { return }
       var ends = false
@@ -288,7 +292,7 @@ extension MailboxWorker {
 
   /// What mail ended and the document may not say yet, for the record.
   func answeredSnoozes() -> [ThreadSnooze] {
-    (published?.snoozesAnswered ?? []).map {
+    answered(in: published).map {
       var snooze = $0
       snooze.ended = true
       return snooze
@@ -297,11 +301,9 @@ extension MailboxWorker {
 
   /// Saved Inbox mail with at least all that is as new as `since`. Throws when some cannot be read.
   private func inboxMail(of state: InboxState, since: String) async throws -> [InboxMessage] {
-    if let imap = state.imap {
-      // The window has the newest UIDs, and a message that moved here can be older than those.
-      if imap.cache("INBOX")?.whole == true { return state.projected }
-    } else if ["current", "graph-current"].contains(state.checkpoint.kind),
-      state.checkpoint.refillUntil == nil,
+    // Only Gmail changes its window and its history together. The history of another provider can
+    // have a reply before the window does.
+    if state.imap == nil, state.checkpoint.kind == "current",
       // A pending change can hide mail of a full window.
       state.messages.count < 200 || state.messages.last.map({ $0.receivedAt < since }) == true
     {
@@ -335,10 +337,10 @@ extension MailboxWorker {
 /// was snoozed at finds it first.
 private struct SnoozeMail {
   private var threads = [String: String](), listed = [String: [InboxMessage]]()
-  private let late: [GmailArrival]
+  private let arrivals: [GmailArrival]
 
-  init(_ mail: [InboxMessage], late: LateArrivals?) {
-    self.late = late?.arrivals ?? []
+  init(_ mail: [InboxMessage], _ arrivals: [GmailArrival]?) {
+    self.arrivals = arrivals ?? []
     for message in mail {
       threads[message.id] = message.conversation
       listed[message.conversation, default: []].append(message)
@@ -349,7 +351,7 @@ private struct SnoozeMail {
   func answers(_ snooze: ThreadSnooze) -> Bool {
     let thread = thread(of: snooze)
     return listed[thread]?.contains { snooze.isAnswered(by: $0) } == true
-      || late.contains { $0.thread == thread && snooze.isAnswered(by: $0) }
+      || arrivals.contains { $0.thread == thread && snooze.isAnswered(by: $0) }
   }
 }
 
