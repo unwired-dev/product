@@ -136,17 +136,25 @@ struct SnoozeNotice<Change: View>: View {
       .padding(.vertical, MailSpacing.m).padding(.horizontal, 14)
       .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
     #else
-      VStack(alignment: .leading, spacing: MailSpacing.xs) {
+      VStack(alignment: .leading, spacing: MailSpacing.xs * scale) {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-          symbol.foregroundStyle(colors.secondary)
+          symbol.font(.footnote).foregroundStyle(colors.secondary)
           Text(catalog.snoozedUntil(snooze)).fontWeight(.medium)
         }
-        detail
+        detail.lineHeight(compact ? nil : .multiple(factor: 18.0 / 15))
         actions.fontWeight(compact ? .regular : .semibold)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(compact ? 12 : 13.8)
       .background(colors.quiet, in: .rect(cornerRadius: compact ? MailRadius.card : 11.5))
+    #endif
+  }
+
+  private var scale: CGFloat {
+    #if os(macOS)
+      1
+    #else
+      compact ? 1 : MailScale.ipadList
     #endif
   }
 
@@ -158,11 +166,29 @@ struct SnoozeNotice<Change: View>: View {
   }
 
   private var actions: some View {
-    HStack(spacing: MailSpacing.s) {
+    HStack(spacing: MailSpacing.s * scale) {
       Button(catalog.text("snooze.end"), action: end)
       change
     }
   }
+}
+
+/// A line of small text that starts with a clock.
+struct ClockLine: View {
+  let text: String
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "clock").font(symbol).frame(width: 14).accessibilityHidden(true)
+      Text(text)
+    }
+  }
+
+  #if os(macOS)
+    private let symbol = Font.subheadline
+  #else
+    private let symbol = Font.caption2
+  #endif
 }
 
 /// Choose Date & Time…: the system's calendar and time. Days before today cannot be chosen, and
@@ -197,15 +223,34 @@ public struct SnoozeDatePicker: View {
       let passed = date <= max(timeline.date, checked)
       VStack(alignment: .leading, spacing: MailSpacing.m) {
         heading
-        picker(from: Calendar.autoupdatingCurrent.startOfDay(for: timeline.date))
+        DatePicker(
+          catalog.text("snooze.until"), selection: $date,
+          in: Calendar.autoupdatingCurrent.startOfDay(for: timeline.date)...,
+          displayedComponents: .date
+        )
+        .datePickerStyle(.graphical).labelsHidden().tint(colors.accent)
+        .frame(maxWidth: .infinity)
+        HStack {
+          Text(catalog.text("snooze.time")).accessibilityHidden(true)
+          Spacer()
+          DatePicker(
+            catalog.text("snooze.time"), selection: $date, displayedComponents: .hourAndMinute
+          )
+          #if os(macOS)
+            .datePickerStyle(.stepperField)
+          #endif
+          .labelsHidden()
+        }
+        .padding(.leading, compact ? 5 : 0)
         if passed {
           Label(catalog.text("snooze.timePassed"), systemImage: "exclamationmark.triangle.fill")
             .font(caption).foregroundStyle(colors.destructive)
         }
         if !compact { colors.separator.frame(height: 1) }
-        Label(catalog.snoozeZone(at: date), systemImage: "clock")
+        ClockLine(text: catalog.snoozeZone(at: date))
           .font(caption).foregroundStyle(colors.secondary)
           .fixedSize(horizontal: false, vertical: true)
+          .padding(.leading, compact ? 5 : 0).padding(.bottom, compact ? MailSpacing.xs : 0)
         if compact { confirm(passed: passed) } else { buttons(passed: passed) }
       }
       .onChange(of: passed) {
@@ -250,21 +295,6 @@ public struct SnoozeDatePicker: View {
   #if os(macOS)
     private let caption = Font.subheadline
     private var heading: some View { title }
-
-    @ViewBuilder private func picker(from first: Date) -> some View {
-      DatePicker(
-        catalog.text("snooze.until"), selection: $date, in: first..., displayedComponents: .date
-      )
-      .datePickerStyle(.graphical).labelsHidden().frame(maxWidth: .infinity)
-      HStack {
-        Text(catalog.text("snooze.time")).accessibilityHidden(true)
-        Spacer()
-        DatePicker(
-          catalog.text("snooze.time"), selection: $date, displayedComponents: .hourAndMinute
-        )
-        .datePickerStyle(.stepperField).labelsHidden()
-      }
-    }
   #else
     private var caption: Font { .footnote }
 
@@ -283,11 +313,6 @@ public struct SnoozeDatePicker: View {
       } else {
         title
       }
-    }
-
-    private func picker(from first: Date) -> some View {
-      DatePicker(catalog.text("snooze.until"), selection: $date, in: first...)
-        .datePickerStyle(.graphical).labelsHidden().tint(colors.accent)
     }
   #endif
 }
@@ -444,6 +469,7 @@ struct SnoozeButton: ButtonStyle {
     let request: SnoozeRequest
     @State private var choosing: Bool
     @State private var height: CGFloat = 400
+    @State private var bottom: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -468,7 +494,8 @@ struct SnoozeButton: ButtonStyle {
             times
           }
         }
-        .padding(.horizontal, MailSpacing.l).padding(.top, 28).padding(.bottom, MailSpacing.l)
+        .padding(.horizontal, MailSpacing.l).padding(.top, choosing ? 30 : 37)
+        .padding(.bottom, choosing ? MailSpacing.xl : 27)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
@@ -476,7 +503,14 @@ struct SnoozeButton: ButtonStyle {
         }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .presentationDetents([.height(height)]).presentationDragIndicator(.visible)
+      // The page's own bottom space covers the Home indicator's.
+      .ignoresSafeArea(edges: .bottom)
+      .onGeometryChange(for: CGFloat.self) {
+        $0.safeAreaInsets.bottom
+      } action: {
+        bottom = $0
+      }
+      .presentationDetents([.height(height - bottom)]).glassSheet(colors)
     }
 
     private func move(to calendar: Bool) {
@@ -498,7 +532,7 @@ struct SnoozeButton: ButtonStyle {
       }
       return VStack(spacing: 14) {
         Text(catalog.text("snooze.until")).font(.headline).accessibilityAddTraits(.isHeader)
-          .padding(.bottom, MailSpacing.xs)
+          .padding(.bottom, MailSpacing.s)
         VStack(spacing: 0) {
           ForEach(offered, id: \.0) { time, date in
             row(

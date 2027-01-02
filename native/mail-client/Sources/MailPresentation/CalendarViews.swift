@@ -115,7 +115,7 @@ private struct CalendarPresentation: ViewModifier {
 extension View {
   #if os(iOS)
     /// The frames' sheet, whose glass is lighter in Light and opaque in Dark.
-    func calendarSheet(_ colors: MailColors) -> some View {
+    func glassSheet(_ colors: MailColors) -> some View {
       presentationDragIndicator(.visible).presentationBackground {
         Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
           .overlay(colors.scheme == .dark ? colors.panel : colors.sheetGlassShade)
@@ -220,7 +220,7 @@ struct CalendarConsent: View {
     #if os(macOS)
       .frame(width: 370).fixedSize(horizontal: false, vertical: true)
     #else
-      .calendarSheet(colors)
+      .glassSheet(colors)
     #endif
   }
 

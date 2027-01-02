@@ -1318,15 +1318,24 @@ decides for what cannot be customized in a provided control:
   heights and secondary color, where the frames (98:49855, 98:50282) hang it below at 311pt; this
   is the More menu's decision ([#4655](https://github.com/unwired-dev/product/issues/4655)). On the
   Mac the rows with a time are 36pt and the others 24pt for the frames' (87:13840) 40pt and 28pt,
-  and the title has AppKit's section color. Both leave out a time that has passed or that repeats
+  and the title has AppKit's section color. The systems also set the symbols' size, column and ink,
+  the ink of the labels, the color of AppKit's second lines, and the menus' glass, corners and
+  shadow. Both leave out a time that has passed or that repeats
   another row, and add Unsnooze for a snoozed Thread. iPad's Pin, Snooze and More share one toolbar
   item, because as three they are wider than the pane and the system would hide the last two.
 - **Swift Snooze notice:** SwiftUI does not leave a last word alone on its line, so “the” moves
-  down beside “server.” ([#851](https://github.com/unwired-dev/product/issues/851)).
+  down beside “server.” ([#851](https://github.com/unwired-dev/product/issues/851)). iPhone has no
+  frame for the reader's notice, so it takes the iPad's (98:50673) at the iPhone list notice's 13pt,
+  with Regular buttons as on the Mac. The iPad frames draw that text at 1.15 times the size.
 - **Swift Snooze calendar:** Choose Date & Time… has no frame, so it follows #2831's R4 frames
   (2550:164056, 2550:166773, 2550:172015) with the system's calendar: AppKit's keeps its 139 × 148pt,
   and SwiftUI's sets its own day size and draws the chosen day black, or white in Dark, whatever the
-  tint. The Mac's popover hangs from the toolbar without an arrow, as Message Zoom does.
+  tint. SwiftUI's calendar is also taller, so iPad's popover is 102pt higher than the frame, and the
+  system draws the time in a capsule. The Mac's popover hangs from the toolbar without an arrow, as
+  Message Zoom does. The systems place both popovers and draw their material, corners and shadow.
+- **Swift Snooze sheet:** the system draws the iPhone sheet's grabber and dims the page behind it as
+  Swift Calendar says, and scales the sheet to 386/402 of its size. The frame (95:5604) starts
+  Choose Date & Time… 4pt after the other labels, because its symbol is wider. The app lines them up.
 - **Swift account pages:** the first mailbox is a sheet over an empty, inactive Inbox on
   iPad, which draws only the controls the Swift Inbox has: no Edit or List/Chat
   View Toggle, 44pt sidebar rows, and Hide Sidebar where the Inbox frames
@@ -1641,8 +1650,8 @@ app follows under the issue named:
 - **Mac bulk selection:** the approved Bulk Selection and Bulk Undo frames
   count Threads, such as 3 Threads Selected; the Mac list shows message rows, so
   the app counts Messages until Thread rows ship in #846. The pane's Snooze…
-  waits for #851, which brings snoozing to the Mac. The pane's hint leaves out
-  “Every action can be undone”, since Pin and Unpin offer no Undo. Above the
+  waits for a later part of #851, because Snooze takes one Thread at a time. The
+  pane's hint leaves out “Every action can be undone”, since Pin and Unpin offer no Undo. Above the
   pane, the toolbar holds only Archive and Delete, the changes every selected
   message takes; the frame's Move, Reply and More groups act on one message.
   The two buttons sit at the toolbar's trailing edge, where the reader toolbar

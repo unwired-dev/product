@@ -1100,12 +1100,12 @@ struct MailWindow<Document: View, Settings: View>: View {
               #if os(iOS)
                 if showHint, let mobile { commandHint(mobile.catalog) }
                 if compact, listsSnoozed, !searching, !rows.isEmpty, let mobile {
-                  Label(mobile.catalog.text("snooze.note"), systemImage: "clock")
+                  ClockLine(text: mobile.catalog.text("snooze.note"))
                     .font(.footnote).foregroundStyle(colors.secondary)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                     .padding(.horizontal, MailSpacing.m)
                     .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
-                    .padding(.bottom, MailSpacing.s)
+                    .padding(.top, 7).padding(.bottom, 1)
                 }
               #endif
               #if os(iOS)
