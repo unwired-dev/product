@@ -16,10 +16,6 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   /// Gmail, which can still report the others as added. IMAP's Message-IDs are here too, also that of
   /// `message`, because a message that returns to the Inbox gets another ID.
   var beside: [String]?
-  /// Those of IMAP whose Message-ID was not known yet, as the React Native client can save them.
-  var unidentified: [String]?
-  /// Those of IMAP that have no usable Message-ID.
-  var nameless: [String]?
   /// Gmail's history ID then. What Gmail added after it is new, whenever it was dated.
   var history: String?
   /// Milliseconds since 1970. Nil waits for a new message alone.
@@ -53,7 +49,7 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 
   /// A provider can date messages to the second, so one of the same moment can be new. Older mail
   /// that returns to the Inbox is not, nor is the snoozed message itself, to which IMAP then gives
-  /// another ID. `returned` is whether this can be such a one. Gmail lists the person's own message
+  /// another ID. `returned` is whether this is such a one. Gmail lists the person's own message
   /// as sent and in the Inbox when it is also addressed to them.
   func isAnswered(by other: InboxMessage, returned: @autoclosure () -> Bool) -> Bool {
     guard !other.labels.contains("SENT") else { return false }
@@ -80,13 +76,6 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
     (message, receivedAt) = (newer.message, newer.receivedAt)
     let others = Set(known).subtracting([message]).sorted()
     beside = others.isEmpty ? nil : others
-    // Mail of another second cannot be taken for a reply of this one.
-    func both(_ ids: KeyPath<Self, [String]?>) -> [String]? {
-      let older = older.receivedAt == newer.receivedAt ? older[keyPath: ids] : nil
-      let all = Set((newer[keyPath: ids] ?? []) + (older ?? [])).sorted()
-      return all.isEmpty ? nil : all
-    }
-    (unidentified, nameless) = (both(\.unidentified), both(\.nameless))
   }
 
   /// The later change wins. A new message ends a Snooze without a time of its own, so that it ends
@@ -350,15 +339,7 @@ extension MailboxWorker {
     let active = active(in: state)
     if !active.isEmpty {
       let rows = state.imap == nil ? [] : historyRows(IMAPState.Message.self, in: files)
-      let mail = SnoozeMail(state.inboxMail(files), state, imap: rows)
-      let ended = active.filter(mail.answers)
-      answered += ended
-      // Only all saved mail tells whether a message that this cannot see is still there.
-      if active.contains(where: { snooze in
-        !ended.contains(where: snooze.isSame) && mail.doubts(snooze)
-      }) {
-        snoozesUnexamined = true
-      }
+      answered += active.filter(SnoozeMail(state.inboxMail(files), state, imap: rows).answers)
     }
     state.snoozesAnswered = answered.isEmpty ? nil : answered
   }
@@ -370,9 +351,8 @@ extension MailboxWorker {
     examiningSnoozes = true
     defer { examiningSnoozes = false }
     while snoozesUnexamined, let state = published {
-      let read = latest.revision
+      let revision = snoozes.revision, read = latest.revision
       let active = active(in: state)
-      snoozesUnexamined = false
       do {
         if let since = active.map(\.receivedAt).min() {
           let rows = try await inboxMail(of: state, since: since)
@@ -380,7 +360,6 @@ extension MailboxWorker {
           snoozesEnded += active.filter(mail.answers).filter(isOpen)
         }
       } catch {
-        snoozesUnexamined = true
         // A commit can have replaced the history that this read.
         if latest.revision > read { continue }
         return
@@ -393,6 +372,7 @@ extension MailboxWorker {
         // The mailbox keeps what the document could not.
         if !snoozesEnded.isEmpty { try? await update { _ in } }
       }
+      if snoozes.revision == revision { snoozesUnexamined = false }
     }
   }
 
@@ -446,10 +426,7 @@ extension MailboxWorker {
   /// What a new Snooze of a listed message's Thread says of the mail that is not new to it. That is
   /// the mail of the moment it was chosen, so a reply that comes before it is saved still ends it.
   func anchor(of message: InboxMessage, for snooze: ThreadSnooze) async throws
-    -> (
-      message: InboxMessage, beside: [String]?, unidentified: [String]?, nameless: [String]?,
-      history: String?
-    )
+    -> (message: InboxMessage, beside: [String]?, history: String?)
   {
     let state: InboxState
     if let shown = snoozeChanges.first(where: { $0.snooze.isSame(as: snooze) })?.state {
@@ -462,21 +439,13 @@ extension MailboxWorker {
       of: state, since: state.history?.ahead == true ? nil : message.receivedAt)
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
     let thread = mail.filter { $0.message.conversation == message.conversation }
-    guard let newest = thread.first?.message else { return (message, nil, nil, nil, history) }
+    guard let newest = thread.first?.message else { return (message, nil, history) }
     let beside =
       [thread.first?.imap?.messageID].compactMap(\.self)
       + thread.dropFirst()
       .filter { history != nil || $0.message.receivedAt == newest.receivedAt }
       .flatMap { [$0.message.id, $0.imap?.messageID].compactMap(\.self) }
-    let unnamed = thread.compactMap(\.imap).filter {
-      $0.messageID == nil && $0.row.receivedAt == newest.receivedAt
-    }
-    let unidentified = unnamed.filter(\.unidentified).map(\.id)
-    let nameless = unnamed.filter { $0.nameless == true }.map(\.id)
-    return (
-      newest, beside.isEmpty ? nil : beside, unidentified.isEmpty ? nil : unidentified,
-      nameless.isEmpty ? nil : nameless, history
-    )
+    return (newest, beside.isEmpty ? nil : beside, history)
   }
 }
 
@@ -505,38 +474,16 @@ private struct SnoozeMail {
   func answers(_ snooze: ThreadSnooze) -> Bool {
     let thread = thread(of: snooze)
     return listed[thread]?.contains { message in
-      snooze.isAnswered(
-        by: message, returned: repeats(message, of: snooze) || replaces(message, in: snooze))
+      snooze.isAnswered(by: message, returned: returned(message, to: snooze))
     } == true
       || arrivals.contains { $0.thread == thread && snooze.isAnswered(by: $0) }
   }
-  /// Whether a message is taken for one that the Snooze knew only because this mail lacks that one.
-  func doubts(_ snooze: ThreadSnooze) -> Bool {
-    listed[thread(of: snooze)]?.contains { message in
-      snooze.isAnswered(by: message, returned: repeats(message, of: snooze))
-        && replaces(message, in: snooze)
-    } == true
-  }
-  private func row(_ message: InboxMessage) -> IMAPState.Message? {
+  /// Whether a message with another ID is one that the Snooze knew. Only IMAP gives it one. One
+  /// without a Message-ID cannot tell, and hiding a reply is worse than listing the Thread early.
+  private func returned(_ message: InboxMessage, to snooze: ThreadSnooze) -> Bool {
     let saved = (imap?.cache("INBOX")?.messages ?? []) + (imap?.snoozedMail ?? []) + history
-    return saved.first { $0.id == message.id }
-  }
-  /// Whether a message with another ID has the Message-ID of one that the Snooze knew.
-  private func repeats(_ message: InboxMessage, of snooze: ThreadSnooze) -> Bool {
-    row(message)?.messageID.map { snooze.beside?.contains($0) == true } == true
-  }
-  /// Whether a message with another ID can be one that the Snooze knew and that is gone. Only IMAP
-  /// gives it one.
-  private func replaces(_ message: InboxMessage, in snooze: ThreadSnooze) -> Bool {
-    guard imap != nil else { return false }
-    let row = row(message)
-    var known = snooze.unidentified ?? []
-    if row?.messageID == nil {
-      known += snooze.nameless ?? []
-      // Its own Message-ID can be the one that is not known yet.
-      if row?.nameless != true { known += [snooze.message] }
-    }
-    return known.contains { threads[$0] == nil }
+    let name = saved.first { $0.id == message.id }?.messageID
+    return name.map { snooze.beside?.contains($0) == true } == true
   }
 }
 
@@ -671,9 +618,7 @@ extension MailCollections {
     if change.ended != true {
       let anchor = try await worker.anchor(of: message, for: change)
       (change.message, change.receivedAt) = (anchor.message.id, anchor.message.receivedAt)
-      (change.beside, change.unidentified) = (anchor.beside, anchor.unidentified)
-      change.nameless = anchor.nameless
-      change.history = anchor.history
+      (change.beside, change.history) = (anchor.beside, anchor.history)
     }
     try await edit { snoozes in
       let prior = snoozes.snoozes.first {
