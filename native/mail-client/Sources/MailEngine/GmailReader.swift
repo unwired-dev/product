@@ -57,7 +57,8 @@ struct GmailReader: Sendable {
     let id: String
     let ids: Set<String>
     let rows, arrivals: [InboxMessage]
-    /// Messages that were put into the Inbox after they came, such as out of Spam.
+    /// Messages that were put into the Inbox after they came, such as out of Spam, marked as unread or
+    /// had a label taken off.
     let moved: Set<String>
     let versions: [String: String]
     let more: Bool
@@ -78,9 +79,11 @@ struct GmailReader: Sendable {
         let labelIds: [String]?
         /// The message was put into the Inbox or marked as unread, which no rule overrides.
         var renews: Bool { labelIds?.contains { ["INBOX", "UNREAD"].contains($0) } == true }
+        /// Gmail's own labels have other IDs.
+        var hasCustom: Bool { labelIds?.contains { $0.hasPrefix("Label_") } == true }
       }
-      let messagesAdded, messagesDeleted, labelsRemoved: [Entry]?
-      let labelsAdded: [Labels]?
+      let messagesAdded, messagesDeleted: [Entry]?
+      let labelsAdded, labelsRemoved: [Labels]?
     }
     let historyId: String
     let history: [Record]?
@@ -436,6 +439,8 @@ struct GmailReader: Sendable {
       changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
       moved.formUnion((record.labelsAdded ?? []).filter(\.renews).map(\.message.id))
       changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
+      // Another device's rule can have applied the label, and the person took it off.
+      moved.formUnion((record.labelsRemoved ?? []).filter(\.hasCustom).map(\.message.id))
       if id > boundary { added.formUnion(arrivals) }
     }
     let (rows, versions) = try await fetch(changed.subtracting(deleted))

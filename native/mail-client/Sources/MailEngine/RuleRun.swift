@@ -11,6 +11,8 @@ struct RuleRun: Codable, Equatable {
     /// left alone. After a lost reply nobody knows who did: the rules finish their work, so that the
     /// message does not stay in the Inbox as read, but never mark it as unread.
     var read = Read.no
+    /// The ID of that Mark as Read. A list from before the rule is done can still show it.
+    var reader: String?
     /// The provider's version of the message when the rules took it, or after their last change to it.
     /// Another one means that the message was changed elsewhere since. Nil for IMAP.
     var version: String?
@@ -444,10 +446,25 @@ extension InboxState {
 
 extension InboxState {
   /// The rest of the rule's work is on a message that the rule itself marked as read.
-  mutating func ruleMarkedRead(_ id: String, _ read: RuleRun.Origin.Read) {
+  mutating func ruleMarkedRead(_ id: String, _ read: RuleRun.Origin.Read, by reader: String) {
     for i in (pending ?? []).indices where pending?[i].message.id == id {
       pending?[i].rule?.read = read
+      pending?[i].rule?.reader = reader
     }
+  }
+
+  /// The person chose Mark as Read after the rule's own was sent. The rest of the rule then leaves the
+  /// message and does not take the read back. Returns whether anything of the rule was left.
+  mutating func claimRuleRead(_ id: String) -> Bool {
+    if imap != nil { return imap?.claimRuleRead(id) == true }
+    var claimed = false
+    for i in (pending ?? []).indices
+    where pending?[i].message.id == id && pending?[i].ruleRead != nil {
+      pending?[i].rule?.read = .no
+      pending?[i].rule?.reader = nil
+      claimed = true
+    }
+    return claimed
   }
 
   /// The rest of the rule's work is on the message as this device left it, also while the message waits
@@ -473,19 +490,22 @@ extension InboxState {
   /// A rule does all of its work or leaves the message new. After a refusal the rest is not sent,
   /// and a message that a rule already marked as read is unread again. The person's later Mark as Read
   /// or Unread stands, and so does a move out of the Inbox. After the person `reversed` what the rule
-  /// did, the message stays as it is. Returns the rule's Mark as Read that is no longer sent.
-  mutating func abandonRule(after head: Pending, reversed: Bool = false) -> [UUID] {
+  /// did, the message stays as it is. Returns the rule's Mark as Read that no longer holds, unless the
+  /// person has set the read state since.
+  mutating func abandonRule(after head: Pending, reversed: Bool = false) -> [String] {
     for i in (pending ?? []).indices
     where pending?[i].claimed == true && pending?[i].message.id == head.message.id {
       pending?[i].rule = nil
     }
     let dropped = (pending ?? []).filter { $0.rule != nil && $0.message.id == head.message.id }
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
-    let reads = dropped.filter { $0.action.kind == .read }.map(\.id)
+    guard !setsRead(head.message.id) else { return [] }
+    let reads =
+      dropped.filter { $0.action.kind == .read }.map(\.id.uuidString)
+      + [head.ruleRead].compactMap(\.self)
     guard !reversed, head.rule?.read == .yes, head.action.kind != .unread,
       pending?.contains(where: {
-        $0.message.id == head.message.id
-          && ([.read, .unread].contains($0.action.kind) || $0.action.remove.contains("INBOX"))
+        $0.message.id == head.message.id && $0.action.remove.contains("INBOX")
       }) != true
     else { return reads }
     // Still a rule's change, so it leaves a Draft and mail that has left the Inbox alone.
@@ -499,24 +519,47 @@ extension InboxState {
 
 extension IMAPState {
   /// As for Gmail's and Microsoft's queue.
-  mutating func ruleMarkedRead(_ id: String, _ read: RuleRun.Origin.Read) {
+  mutating func ruleMarkedRead(_ id: String, _ read: RuleRun.Origin.Read, by reader: String) {
     for i in (pending ?? []).indices where pending?[i].message.id == id {
       pending?[i].rule?.read = read
+      pending?[i].rule?.reader = reader
     }
   }
 
-  mutating func abandonRule(after head: Intent, reversed: Bool = false) {
+  mutating func claimRuleRead(_ id: String) -> Bool {
+    var claimed = false
+    for i in (pending ?? []).indices
+    where pending?[i].message.id == id && pending?[i].ruleRead != nil {
+      pending?[i].rule?.read = .no
+      pending?[i].rule?.reader = nil
+      claimed = true
+    }
+    return claimed
+  }
+
+  mutating func abandonRule(after head: Intent, reversed: Bool = false) -> [String] {
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
+    let later = (pending ?? []).filter { $0.message.id == head.message.id }
+    guard !later.contains(where: { [.read, .unread].contains($0.action.kind) }) else { return [] }
+    // Its Mark as Read comes before its move, so none waits after `head`.
+    let reads = [head.ruleRead].compactMap(\.self)
     guard !reversed, head.rule?.read == .yes, head.action.kind != .unread,
-      pending?.contains(where: {
-        $0.message.id == head.message.id
-          && ([.read, .unread].contains($0.action.kind) || $0.action.destination != nil)
-      }) != true
-    else { return }
+      !later.contains(where: { $0.action.destination != nil })
+    else { return reads }
     pending?.append(
       Intent(
         id: UUID().uuidString, action: .init(kind: .unread, destination: nil),
         message: head.message, attempts: 0, quiet: true, spamUndo: true, owner: head.owner,
         rule: head.rule))
+    return reads
   }
+}
+
+extension Pending {
+  /// The rule's Mark as Read that was sent before this change, which takes it back if it is refused.
+  var ruleRead: String? { action.kind == .unread ? nil : rule?.reader }
+}
+
+extension IMAPState.Intent {
+  var ruleRead: String? { action.kind == .unread ? nil : rule?.reader }
 }

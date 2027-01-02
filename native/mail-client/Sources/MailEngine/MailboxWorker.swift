@@ -544,6 +544,12 @@ public actor MailboxWorker {
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
+    for change in state.pending ?? [] {
+      if let read = change.ruleRead { result.reads[change.message.id] = read }
+    }
+    for change in state.imap?.pending ?? [] {
+      if let read = change.ruleRead { result.reads[change.message.id] = read }
+    }
     for read in state.pending ?? [] where read.silent && read.action.kind == .read {
       result.reads[read.message.id] = read.id.uuidString
     }
@@ -1463,22 +1469,24 @@ public actor MailboxWorker {
     var unclaimed: ReadClaim {
       shown.map { refusedReads[message]?.contains($0) == true } == true ? .refused : .none
     }
-    guard var published, !claim(&published).isEmpty else { return unclaimed }
+    guard var published, !claim(&published).isEmpty || published.claimRuleRead(message) else {
+      return unclaimed
+    }
     // The commit that settles the read sees the claim, or this one finds the read gone. That can be
     // before the reply to this one, so who hears of a refusal is known first.
     var asked = Set<String>()
     claiming.insert(token)
     defer { claiming.remove(token) }
     do {
-      let reads = try await update { state in
-        let ids = claim(&state)
+      let claimed = try await update { state in
+        let ids = claim(&state), sent = state.claimRuleRead(message)
         for id in ids {
           claimedReads[id, default: [:]][token] = .init(subscription: inbox.id, report: report)
         }
         asked.formUnion(ids)
-        return ids
+        return sent || !ids.isEmpty
       }
-      return reads.isEmpty ? unclaimed : .claimed
+      return claimed ? .claimed : unclaimed
     } catch {
       // The claim can be saved without its reply. The mailbox has then read it before the automatic
       // read settled, even if others have saved since.
@@ -1707,6 +1715,8 @@ public actor MailboxWorker {
     first?.quiet = head.quiet
     first?.claimed = head.claimed
     first?.claims = head.claims
+    // The person can have claimed the Mark as Read that the rule sent before it.
+    first?.rule = head.rule
     guard first != head else { return }
     if head.attempts.isEmpty, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
@@ -1719,6 +1729,8 @@ public actor MailboxWorker {
     first?.quiet = head.quiet
     first?.claimed = head.claimed
     first?.claims = head.claims
+    // The person can have claimed the Mark as Read that the rule sent before it.
+    first?.rule = head.rule
     guard first != head else { return }
     if head.attempts == 0, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
@@ -1838,10 +1850,10 @@ public actor MailboxWorker {
           // replay later edits over it. The next sync picks up a lost reply.
           try await update(excluded: (head.id, true)) { state in
             try requireHead(head, state)
-            state.pending?.removeFirst()
+            let removed = state.pending?.removeFirst()
             // After a refusal there is nothing to reverse. An uncertain write keeps its Undo.
             if head.refused == true { state.pending?.removeAll { $0.undoes == head.id } }
-            if head.rule != nil { abandonRule(after: head, in: &state) }
+            if head.rule != nil { abandonRule(after: removed ?? head, in: &state) }
           }
           return
         default: throw failure
@@ -2009,11 +2021,12 @@ public actor MailboxWorker {
             current.pending?.removeAll { $0.undoes == head.id }
           }
           if head.rule != nil, head.refused == true || discarding || reversed {
-            abandonRule(after: head, reversed: reversed, in: &current)
+            abandonRule(after: sent ?? head, reversed: reversed, in: &current)
           } else if head.rule != nil, sent?.claimed != true {
             if !head.attempts.isEmpty {
               if head.action.kind == .read {
-                current.ruleMarkedRead(head.message.id, confirmed ? .yes : .maybe)
+                current.ruleMarkedRead(
+                  head.message.id, confirmed ? .yes : .maybe, by: head.id.uuidString)
               }
               current.ruleChanged(head.message.id, to: version)
             }
@@ -2070,13 +2083,20 @@ public actor MailboxWorker {
     }
   }
 
-  /// A Mark as Read of the rule that is dropped leaves the message unread, as a refused one does.
+  /// A Mark as Read of the rule that is dropped or taken back leaves the message unread, as a refused
+  /// one does.
   private func abandonRule(
     after head: Pending, reversed: Bool = false, in state: inout InboxState
   ) {
-    let reads = state.abandonRule(after: head, reversed: reversed).map(\.uuidString)
-    guard !reads.isEmpty, !state.setsRead(head.message.id) else { return }
-    refusedReads[head.message.id, default: []].formUnion(reads)
+    let reads = state.abandonRule(after: head, reversed: reversed)
+    if !reads.isEmpty { refusedReads[head.message.id, default: []].formUnion(reads) }
+  }
+
+  private func abandonRule(
+    after head: IMAPState.Intent, reversed: Bool = false, in state: inout IMAPState
+  ) {
+    let reads = state.abandonRule(after: head, reversed: reversed)
+    if !reads.isEmpty { refusedReads[head.message.id, default: []].formUnion(reads) }
   }
 
   /// Whether a rule still does something to the message after `head`, or can once it is read.
@@ -3573,8 +3593,8 @@ extension MailboxWorker {
         try await changeIMAP(excluded: UUID(uuidString: head.id).map { ($0, true) }) { state in
           guard state.pending?.first?.id == blockedMove.id, state.pending?.first?.blocked == true
           else { throw MailboxFailure.invalidated }
-          state.pending?.removeFirst()
-          if head.rule != nil { state.abandonRule(after: head) }
+          let removed = state.pending?.removeFirst()
+          if head.rule != nil { abandonRule(after: removed ?? head, in: &state) }
         }
       }
     }
@@ -3677,12 +3697,13 @@ extension MailboxWorker {
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
       if head.rule != nil {
         switch outcome {
-        case .refused, .partial: current.abandonRule(after: head)
-        case .absent, .left, .draft: current.abandonRule(after: head, reversed: true)
+        case .refused, .partial: abandonRule(after: sent ?? head, in: &current)
+        case .absent, .left, .draft:
+          abandonRule(after: sent ?? head, reversed: true, in: &current)
         case .applied where head.action.kind == .read && sent?.claimed != true:
-          current.ruleMarkedRead(head.message.id, .yes)
+          current.ruleMarkedRead(head.message.id, .yes, by: head.id)
         case .uncertain where sent?.claimed != true:
-          current.ruleMarkedRead(head.message.id, .maybe)
+          current.ruleMarkedRead(head.message.id, .maybe, by: head.id)
         default: break
         }
       }

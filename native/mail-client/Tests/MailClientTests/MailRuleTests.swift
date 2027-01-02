@@ -1175,6 +1175,23 @@ func aRuleLeavesLabelledMailThatThePersonTookBack(lost: Bool, returned: Bool) as
   #expect(try await worker.read().1.pending?.isEmpty != false)
 }
 
+// The iPhone applied the label and the person took it off, both before the Mac saw the message. Gmail
+// says so on the page of its history that names the message or on the next.
+@Test(arguments: [false, true])
+func aRuleLeavesMailWhoseLabelWasTakenOffElsewhere(together: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .label("Work"))]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", labels: ["INBOX", "UNREAD", "Label_2"])
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsRemoved")
+  if together { await gmail.joinHistory() }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+}
+
 // Mail came into Spam, and the person moved it to the Inbox before the Mac saw it. Gmail names it as
 // new mail and says later that it was moved, on the same page of its history or on the next.
 @Test(arguments: [false, true]) func aRuleLeavesMailMovedOutOfSpam(together: Bool) async throws {
@@ -1431,6 +1448,68 @@ func markAsReadAsksAgainAfterARulesReadIsDropped(reversed: Bool) async throws {
   try await worker.reconnect()
   #expect(await gmail.state("10").contains("UNREAD"))
   #expect(try await worker.claimRead("10", in: inbox, shown: shown) == .refused)
+}
+
+// Gmail took the rule's Mark as Read and refuses the move after it. A list from before that still shows
+// the message as read when the person chooses Mark as Read, after the refusal or while the move is sent.
+@Test(arguments: [false, true])
+func markAsReadOutlastsARuleThatTakesItsReadBack(sending: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .read, .archive)]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let shown = try #require(await worker.savedCoverage().reads["10"])
+  await gmail.beforeReply {
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    await gmail.duringWrite {
+      #expect(await worker.savedCoverage().reads["10"] == shown)
+      guard sending else { return }
+      let claim = try? await worker.claimRead("10", in: inbox, shown: shown)
+      #expect(claim == .claimed)
+    }
+  }
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == (sending ? ["INBOX"] : ["INBOX", "UNREAD"]))
+  #expect(try await snapshot(inbox).pending == 0)
+  if !sending {
+    #expect(try await worker.claimRead("10", in: inbox, shown: shown) == .refused)
+  }
+}
+
+@Test(arguments: [false, true])
+func imapMarkAsReadOutlastsARuleThatTakesItsReadBack(sending: Bool) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (base, saved) = try await worker.read()
+  var state = saved
+  let message = try #require(state.messages.first)
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive, .read)], on: [message],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  _ = try await store.commit(
+    document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
+  let shown = try #require(await worker.savedCoverage().reads[message.id])
+  await store.refuseMoves()
+  let marks = Mutex([Bool]())
+  await store.beforeRequest {
+    if case .mark(_, .seen, let set) = $0 { marks.withLock { $0.append(set) } }
+    guard case .move = $0 else { return }
+    #expect(await worker.savedCoverage().reads[message.id] == shown)
+    guard sending else { return }
+    let claim = try? await worker.claimRead(message.id, in: inbox, shown: shown)
+    #expect(claim == .claimed)
+  }
+  try await worker.reconnect()
+  #expect(marks.withLock { $0 } == (sending ? [true] : [true, false]))
+  #expect(try await snapshot(inbox).pending == 0)
+  if !sending {
+    #expect(try await worker.claimRead(message.id, in: inbox, shown: shown) == .refused)
+  }
 }
 
 // The message was starred or filed elsewhere first, so the rule leaves it. Meanwhile the person makes

@@ -428,8 +428,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func change(_ ids: [String], to value: [String]?, event: String) {
     head += 1
     let entries = ids.map { id -> [String: Any] in
-      let added = (value ?? []).filter { labels[id]?.contains($0) != true }
-      return ["message": ["id": id], "labelIds": added]
+      let old = labels[id] ?? [], new = value ?? []
+      let (from, to) = event == "labelsRemoved" ? (new, old) : (old, new)
+      return ["message": ["id": id], "labelIds": to.filter { !from.contains($0) }]
     }
     for id in ids {
       labels[id] = value

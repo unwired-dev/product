@@ -250,12 +250,12 @@ extension MailboxWorker {
     let ours = matches.uids.filter { $0 >= uidNext }
     guard ours.count <= 1 else { throw TransferFailure.renumbered }
     if let inbox {
+      // The server can renumber the Inbox after the search, whose UID then names another message.
+      guard inbox.uidValidity == uidValidity else { throw TransferFailure.renumbered }
       guard !ours.isEmpty else {
         // A rule can have taken the copy out since. Only if nothing came into the Inbox, by its next
         // UID after the search, was no copy made.
-        guard inbox.uidValidity == uidValidity, inbox.uidNext == uidNext else {
-          throw TransferFailure.renumbered
-        }
+        guard inbox.uidNext == uidNext else { throw TransferFailure.renumbered }
         return nil
       }
       // Another move can have brought the one in the Inbox, after a rule took this move's copy out.

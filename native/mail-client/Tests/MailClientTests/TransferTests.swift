@@ -324,6 +324,25 @@ func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throw
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// The copy is found, and then the server renumbers the Inbox, so its UID no longer names the copy.
+@Test func anInboxRenumberedAfterTheSearchStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "INBOX")
+  let searched = Mutex(false)
+  await icloud.beforeRequest {
+    if case .sent("INBOX", _) = $0 { searched.withLock { $0 = true } }
+    if case .examine("INBOX") = $0, searched.withLock({ $0 }) { await icloud.reset(to: 99) }
+  }
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // As above, but the server lists the folder and then does not open it.
 @Test func aFolderThatCannotBeSearchedStopsTheMove() async throws {
   let (gmail, source, icloud, target) = try await connections()
