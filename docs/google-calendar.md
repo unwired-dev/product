@@ -75,7 +75,8 @@ do not show. Times use the device's time zone; an all-day event keeps its dates.
 ## Where it is
 
 Calendar follows Pins in the sidebar and in iPhone's Mailboxes. iPhone shows a
-week to choose a day from and the rest of that week as a list. iPad and Mac
+week to choose a day from and the rest of that week as a list, or one day where a large
+iPhone in landscape has room for the sidebar. iPad and Mac
 show a [week or a day](#the-week-on-ipad-and-mac). iPad opens the month and the calendars from
 the button beside the month's name, and Mac keeps them in the middle column. On iPad an event shorter than 44pt
 also takes touches from the free space around it, and the small month keeps the

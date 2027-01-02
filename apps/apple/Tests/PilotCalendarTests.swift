@@ -88,6 +88,22 @@ final class PilotCalendarTests: XCTestCase {
     capture("week-event")
   }
 
+  /// A large iPhone in landscape is as wide as an iPad, and its week has no approved design.
+  @MainActor func testIPhoneOffersNoWeekInLandscape() throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
+    let app = launch("connected")
+    defer {
+      XCUIDevice.shared.orientation = .portrait
+      app.terminate()
+    }
+    openCalendar(app)
+    XCTAssertTrue(event(app).waitForExistence(timeout: 10))
+    XCUIDevice.shared.orientation = .landscapeLeft
+    XCTAssertTrue(event(app).waitForExistence(timeout: 5))
+    capture("landscape")
+    XCTAssertFalse(app.buttons["Week"].exists)
+  }
+
   @MainActor func testTheCalendarKeepsThePaletteAndNewMessage() throws {
     let app = launch("connected")
     defer { app.terminate() }

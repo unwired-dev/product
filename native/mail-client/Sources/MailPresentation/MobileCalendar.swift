@@ -240,7 +240,7 @@
     }
   }
 
-  /// iPad's week or day, beside Mailboxes.
+  /// iPad's week or day, beside Mailboxes. A large iPhone in landscape shows a day here too.
   struct PadCalendar: View {
     @Bindable var page: CalendarPage
     /// Brings Mailboxes back. Nil while they show.
@@ -293,7 +293,7 @@
               .frame(maxWidth: .infinity, alignment: .leading)
           }
           .layoutPriority(-1)
-          layouts(colors)
+          if UIDevice.current.userInterfaceIdiom == .pad { layouts(colors) }
           Button {
             change(from: nil) { page.day = page.today }
           } label: {
