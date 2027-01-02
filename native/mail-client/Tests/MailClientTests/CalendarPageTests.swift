@@ -350,6 +350,29 @@ extension CalendarConnection {
     #expect(first.notices.count == 1 && second.notices.isEmpty)
   }
 
+  @Test(arguments: ["mara@example.invalid", "connections"])
+  func aMonthThatWasReadSettlesTheFailureOfItsWeek(missing: String) async throws {
+    let page = await page()
+    page.layout = .week
+    let week = page.reading.days
+    google.state.withLock { $0.failures[missing] = SessionFailure.offline }
+    await page.calendars.refresh(profile: "personal", days: week, force: true)
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
+    #expect(!page.notices.isEmpty)
+    page.layout = .month
+    await page.refresh()
+    page.layout = .week
+    await page.reload()
+    #expect(page.reading.days == week && page.notices.isEmpty && !page.unreadable)
+    // A later failure of the week is said again.
+    google.state.withLock { $0.failures[missing] = SessionFailure.offline }
+    await page.calendars.refresh(profile: "personal", days: week, force: true)
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
+    #expect(!page.notices.isEmpty)
+  }
+
   @Test func aDeclinedEventStaysOut() async {
     let page = await page()
     #expect(page.events(on: today).map(page.title) == ["Standup"])

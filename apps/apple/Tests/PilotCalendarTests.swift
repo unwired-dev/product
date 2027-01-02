@@ -205,6 +205,7 @@ final class PilotCalendarTests: XCTestCase {
     let pad = UIDevice.current.userInterfaceIdiom == .pad
     let month = pad ? app.buttons["Month"].firstMatch : app.buttons[monthName(.now)].firstMatch
     XCTAssertTrue(month.waitForExistence(timeout: 10))
+    XCTAssertTrue(event(app).waitForExistence(timeout: 10))
     month.tap()
     XCTAssertTrue(dayButton(.now, in: app).waitForExistence(timeout: 5))
     var shown = Date.now

@@ -18,6 +18,13 @@ public typealias CalendarSignIn =
     /// Nil reads only the lists of calendars.
     let days: DateInterval?
     let choice: Int
+
+    /// Whether this also read what the other asked for. Every read has the lists of calendars.
+    func covers(_ other: Read) -> Bool {
+      guard profile == other.profile else { return false }
+      guard let period = other.days else { return true }
+      return days.map { $0.start <= period.start && period.end <= $0.end } ?? false
+    }
   }
 
   private struct Edit {
@@ -109,8 +116,16 @@ public typealias CalendarSignIn =
         guard !Task.isCancelled else { return }
         if failures == nil { unopened.insert(read) }
         if let failures, read.choice == choice {
-          if let days { failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures }
-          unopened.subtract([read, Read(profile: profile, days: nil, choice: choice)])
+          if let days {
+            // It also read the shorter periods within it, such as the weeks of a month.
+            for (earlier, missed) in failed[profile, default: [:]]
+            where read.covers(Read(profile: profile, days: earlier, choice: choice)) {
+              let still = missed.intersection(failures)
+              failed[profile]?[earlier] = still.isEmpty ? nil : still
+            }
+            failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
+          }
+          unopened = unopened.filter { !read.covers($0) }
         }
         attempts[read] = instant()
         reading[read] = nil
