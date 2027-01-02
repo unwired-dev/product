@@ -390,7 +390,10 @@ extension MailboxWorker {
     }
     if match == nil, !byConversation {
       if view == .snoozed {
-        candidates = candidates.filter { snoozed[$0.value.message.conversation] != nil }
+        let removed = state.removedIDs
+        candidates = candidates.filter {
+          snoozed[$0.value.message.conversation] != nil && !removed.contains($0.key)
+        }
         candidates = try await withoutRemovedCopies(
           candidates, state: state, coverage: &coverage, window: inbox.id)
         for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []

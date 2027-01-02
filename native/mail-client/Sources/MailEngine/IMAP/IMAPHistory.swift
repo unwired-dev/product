@@ -420,8 +420,6 @@ extension IMAPReader {
         state.mailboxes[box].cache.remember(removed)
         state.mailboxes[box].cache.messages.removeAll { removedIDs.contains($0.id) }
       }
-      state.snoozedMail?.removeAll { removedIDs.contains($0.id) }
-      state.leavingMail?.removeAll { removedIDs.contains($0.id) }
       history.bodies?.removeAll { removedIDs.contains($0) }
       if kept.isEmpty {
         history.segments.remove(at: index)

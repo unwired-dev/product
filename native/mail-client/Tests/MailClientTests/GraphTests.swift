@@ -1318,6 +1318,28 @@
     #expect(try await listed(.snoozed).isEmpty)
   }
 
+  @Test(.hangLimit, arguments: ["SPAM", "TRASH"]) @MainActor
+  func graphSnoozedLeavesOutMailThatJustLeftTheInbox(folder: String) async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder(folder, in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count == 1)
+    // The Inbox is read first, so its saved row stays until the next synchronization.
+    await store.raceRead("delta") { try await store.command(folder == "SPAM" ? "junk" : "delete") }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.folder(folder, in: inbox).map(\.message.subject) == ["Itinerary"])
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.isEmpty)
+  }
+
   @Test(.hangLimit, arguments: ["reply", "expire"]) @MainActor
   func graphSnoozedListsWhatNewerMailPushedOutOfTheWindow(arrival: String) async throws {
     let store = try Outlook(messages: 200, pageSize: 50)
