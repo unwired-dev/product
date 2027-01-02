@@ -31,6 +31,7 @@ struct DesktopContent: View {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1) }
                 .environment(current.writing.list(inbox.profile))
+                .environment(\.invitationCalendar, current.calendars.invitations)
                 .environment(\.showsSidebar, built)
                 #if PILOT_TESTING
                   .transformEnvironment(\.dynamicTypeSize) { size in

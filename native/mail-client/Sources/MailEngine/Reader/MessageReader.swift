@@ -315,6 +315,12 @@ public actor MessageReader {
     try check()
   }
 
+  /// Throws once the message is no longer on the screen. Asks nobody.
+  package func requireOpen() async throws {
+    if let next = binding.withLock(\.next) { try await next.requireOpen() }
+    try check()
+  }
+
   /// Checks the same access for a link, without letting the backend learn that one was used.
   private func requireCurrentLocally() async throws {
     try check()

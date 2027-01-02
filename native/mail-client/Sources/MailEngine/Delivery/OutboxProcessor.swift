@@ -55,6 +55,7 @@ package struct UnconfirmedSend: Error {}
     @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
     /// Whose meeting each answered message was about, or nil for one that is gone.
     @ObservationIgnored var organizers = [[String]: String?]()
+    @ObservationIgnored var readingOrganizers = [[String]: SharedWork<String?>]()
   }
   private(set) var live = LiveRequests()
   /// The account's refused messages, which outlive this Outbox.

@@ -134,6 +134,7 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
     settings.merge!(
       'PRODUCT_BUNDLE_IDENTIFIER' => identifier,
       'GENERATE_INFOPLIST_FILE' => 'YES',
+      'INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription' => 'Unwired adds invitations you choose to your calendar and keeps them up to date when the organizer changes them.',
       'CURRENT_PROJECT_VERSION' => distribution ? ENV.fetch('UNWIRED_BUILD_NUMBER') : '1',
       'MARKETING_VERSION' => version || '1.0',
       'SWIFT_VERSION' => '6.0',

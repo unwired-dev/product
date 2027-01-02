@@ -72,7 +72,7 @@ private struct Manifest: Decodable {
     func exportSnapshot() -> (address: String, snapshot: MailboxDocument) {
       ("me@example.test", read())
     }
-    func exportBody(id: String) -> String? { nil }
+    func exportBody(id: String) throws -> String? { try body(id: id, readOnly: true) }
   }
 
   @Test func cachedMailSnapshotIncludesSavedGraphAndIMAPFolders() async throws {

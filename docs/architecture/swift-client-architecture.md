@@ -1434,6 +1434,9 @@ On an 11-inch iPad only, `-MobileFixture invitation` checks in both orientations
 time and the response address wrap to a second line under a short message. On iPhone and iPad,
 `-MobileFixture response` answers the invitation from an iCloud mailbox through the app's own Outbox.
 Its in-memory mail server takes Accept, never confirms Maybe and refuses Decline.
+With `-DeviceCalendarFixture device` another test allows access in the system's alert, adds the
+invitation to the simulator's own calendar and opens it in Calendar.
+A third refuses access and checks that the card says so and still takes a response.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.
@@ -1821,9 +1824,13 @@ the original UID and decodes calendar addresses once for matching and delivery.
 The mobile reader shows the meeting and response above the message body.
 A different organizer zone adds a second time. Responses use the open
 mailbox only, including in All Inboxes. Changing the selection invalidates
-the old card’s actions. The [J1 decision](https://github.com/unwired-dev/product/issues/4290#issuecomment-7822761053)
-leaves Add to Calendar to #1280 and automatic organizer changes to #1281.
-Reading an invitation or responding requires no Calendar access.
+the old card’s actions. Reading an invitation or responding requires no Calendar access.
+[InvitationCalendar](../../native/mail-client/Sources/MailEngine/Calendars/InvitationCalendar.swift)
+[adds an invitation](../invitation-responses.md#add-to-calendar) when the person asks. One per
+account serves all its windows and adds one event at a time, so that two windows cannot add a
+meeting twice. Only
+[AppleDeviceCalendars](../../native/mail-client/Sources/AppleAdapters/AppleDeviceCalendars.swift)
+uses EventKit. Automatic organizer changes are #1281.
 As in the maintained reader, a cancellation without a meeting start falls back
 to the unreadable invitation state and offers no reply. A newer IMAP answer
 supersedes unsent older revisions of the same occurrence. Gmail and Graph
@@ -2177,7 +2184,9 @@ launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
 Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
 whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
 Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
-leave Work without a mailbox and check Manage Profiles. With `UNWIRED_MAC_DESIGN=sign-in`
+leave Work without a mailbox and check Manage Profiles. `UNWIRED_MAC_DESIGN=invitation` opens the
+iPad invitation frames' Gmail mailbox, and `-DeviceCalendarFixture` picks the
+[device calendar's state](../invitation-responses.md#add-to-calendar). With `UNWIRED_MAC_DESIGN=sign-in`
 the iCloud mailbox's server refuses the password, and Email Accounts also lists a refused IMAP and a
 refused Microsoft mailbox. The password form refuses every password. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send
