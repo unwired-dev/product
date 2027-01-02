@@ -216,7 +216,7 @@ extension InvitationEvent {
       changes = (changes ?? []).map { $0.meeting == meeting ? change : $0 }
     } else if meeting == nil {
       self.stamp = latest
-    } else if let event = current(meeting) {
+    } else if let event = current(meeting), latest == stamp {
       record(
         InvitationChange(
           meeting: meeting, sequence: invitation.sequence, stamp: latest, event: event, was: nil,

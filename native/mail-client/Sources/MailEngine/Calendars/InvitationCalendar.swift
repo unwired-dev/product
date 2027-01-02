@@ -77,10 +77,13 @@ public actor InvitationCalendar {
     self.store = store
   }
 
-  /// Drops what a mailbox that was removed was still to record, also from an addition that still runs.
+  /// Drops what a mailbox that was removed was still to record and what was read from it, also from an addition that still runs.
   public func forget(_ mailbox: MailboxScope.Connection.ID) async {
     _ = await last?.result
     pending[mailbox.rawValue] = nil
+    unread[mailbox.rawValue] = nil
+    read = read.filter { $0.key.scope.connection.id != mailbox }
+    failures = failures.filter { $0.key.scope.connection.id != mailbox }
   }
 
   public func changes() async -> AsyncStream<Void> { await device.changes() }
@@ -106,7 +109,7 @@ public actor InvitationCalendar {
         of: Mail(
           invitation: invitation, sender: row.message.address,
           names: Self.names(reader, at: context),
-          junk: await context.worker.isJunk(row.message), offline: false),
+          junk: await context.worker.isJunk(row.message), offline: false, opened: true),
         at: context.scope)
     }
   }
@@ -117,6 +120,8 @@ public actor InvitationCalendar {
     let sender: String
     let names: [String]
     let junk, offline: Bool
+    /// Whether the person opened it, and a synchronization did not find it.
+    let opened: Bool
 
     var fromOrganizer: Bool { sender.lowercased() == invitation.organizer.lowercased() }
     var changesCalendar: Bool {
@@ -207,7 +212,7 @@ public actor InvitationCalendar {
       else { continue }
       let mail = Mail(
         invitation: invitation, sender: message.address, names: [message.id], junk: false,
-        offline: offline)
+        offline: offline, opened: false)
       // One that cannot be applied does not stand in for an earlier one that can.
       if mail.counts {
         mails.append((mail, message))
@@ -241,16 +246,19 @@ public actor InvitationCalendar {
       guard !Task.isCancelled else { return }
       let (mail, message) = mails[index]
       let waits = unread.contains(message.address.lowercased())
+      let versions = mails.filter { Meeting($0.mail.invitation) == Meeting(mail.invitation) }
       // Nothing tells which of these the organizer wrote last, so the calendar keeps what it has.
-      let others = mails.filter {
-        Meeting($0.mail.invitation) == Meeting(mail.invitation) && $0.mail.contradicts(mail)
+      // While the last version waits, the person can also open an earlier one.
+      let unclear = (waits ? versions : [mails[index]]).last { version in
+        versions.contains { $0.mail.contradicts(version.mail) }
       }
-      guard others.isEmpty else {
-        for (_, message) in others + [mails[index]] { wait(for: message) }
+      if let unclear {
+        let all = [unclear] + versions.filter { $0.mail.contradicts(unclear.mail) }
+        for (_, message) in all { wait(for: message) }
         _ = try? await inTurn { [self] in
           // What waits is made before these, but not while another message can contradict it.
-          if !waits { try await finish(at: scope) { $0.shares(mail.invitation) } }
-          try await holdBack(others.map(\.mail) + [mail], at: scope)
+          if !waits { try await finish(at: scope, opened: false) { $0.concerns(mail.invitation) } }
+          try await holdBack(all.map(\.mail), at: scope)
           return .nowhere
         }
         continue
@@ -277,25 +285,27 @@ public actor InvitationCalendar {
         saved[mailbox]?.records[index].searched = to
       }
       try await settle(&saved, at: scope)
-      // What only another mailbox recorded waits for a synchronization of that one.
-      let own = Set(saved[mailbox]?.records.map(\.event) ?? [])
-      try await finish(at: scope) {
-        own.contains($0.event) && !unread.contains($0.organizer.lowercased())
+      try await finish(at: scope, opened: false) {
+        !unread.contains($0.organizer.lowercased())
       }
       return .nowhere
     }
   }
 
   /// Makes the changes that a calendar did not save, or that were interrupted. Their messages can
-  /// have left the Inbox. Throws once the mailbox was removed, whose changes are not made anymore.
+  /// have left the Inbox. What only another mailbox recorded waits for a synchronization of that one,
+  /// unless the person `opened` a message. Throws once the mailbox was removed, whose changes are not
+  /// made anymore.
   private func finish(
-    at scope: MailboxScope, _ concerns: (InvitationEvent) -> Bool
+    at scope: MailboxScope, opened: Bool, _ concerns: (InvitationEvent) -> Bool
   ) async throws {
     var tried: [(event: DeviceEvent.ID, change: InvitationChange)] = []
     while true {
       var saved = try await read(scope)
+      let own = Set(saved[scope.connection.id.rawValue]?.records.map(\.event) ?? [])
       // A series before its single meetings, which have other names once it has moved.
-      let waiting = saved.sorted { $0.key < $1.key }.flatMap(\.value.records).filter(concerns)
+      let waiting = saved.sorted { $0.key < $1.key }.flatMap(\.value.records)
+        .filter { (opened || own.contains($0.event)) && concerns($0) }
         .flatMap { record in
           (record.changes ?? []).filter {
             $0.waits && ($0.meeting == nil || record.change(nil)?.waits != true)
@@ -338,24 +348,27 @@ public actor InvitationCalendar {
         var place: Place?
         for record in known.records {
           let change = Self.change(of: record, by: mail, held: true)
-          guard let calendar = record.calendar, let was = change.was else { continue }
+          // As far as is known, the series never had this meeting.
+          guard change.meeting == nil || change.was != nil else { continue }
           // The message can have left the Inbox once access is back.
           Self.each(record.event, in: &saved) { $0.record(change) }
+          // An older version of the app did not record what the card tells.
+          guard let calendar = record.calendar, let was = change.was else { continue }
           place = place ?? .update(.accessOff(calendar: calendar, was: was))
         }
         try await settle(&saved, at: scope)
-        if let place { return place }
+        return place ?? (invitation.cancelled ? none : .accessOff)
       }
       return invitation.cancelled ? Self.removal(of: invitation, in: known.records) : .accessOff
     case .on: break
     }
 
     let waiting = recorded.values.flatMap(\.records).contains { record in
-      record.shares(invitation) && record.changes?.contains { $0.pending == true } == true
+      record.concerns(invitation) && record.changes?.contains { $0.pending == true } == true
     }
     if waiting {
       // What the organizer sent before this is made first, because this can depend on it.
-      try await finish(at: scope) { $0.shares(invitation) }
+      try await finish(at: scope, opened: mail.opened) { $0.concerns(invitation) }
       recorded = try await read(scope)
       let known = Self.known(invitation, in: recorded)
       let blocked = known.records.filter {

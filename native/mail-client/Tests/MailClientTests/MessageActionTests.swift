@@ -6116,6 +6116,13 @@ private let movedMeeting = invitation.replacing("20261103T120000", with: "202611
     "DURATION:PT1H",
     with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000")
 
+/// One meeting of `weekly`, as the series has it.
+private func meeting(_ start: String) -> String {
+  invitation.replacing("20261103T120000", with: start).replacing(
+    "DURATION:PT1H",
+    with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:\(start)")
+}
+
 private let hour = 3_600_000.0
 
 @Test(.hangLimit) @MainActor
@@ -7039,9 +7046,42 @@ func anotherMailboxDoesNotMakeAChangeBeforeEveryMessageIsRead(shared: Bool) asyn
   #expect(await device.events[event]?.event == before.event)
 }
 
-/// The app read both versions, and only a third message is missing.
-@Test(.hangLimit) @MainActor
-func openingOneOfTwoVersionsMakesNeitherWhileAnotherCouldNotBeRead() async throws {
+/// The mailbox beside it has another meeting of the series, or one while this one has the series.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anUpdateInAnotherMailboxMakesNoChangeThatWaits(series: Bool) async throws {
+  let (beside, _, letters, observing) = try await openInvitation(
+    meeting("20261117T120000"), in: .microsoft)
+  defer { observing.cancel() }
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(beside, titled: "Project review", to: "work")
+  let other = try #require(await device.events.keys.first)
+  let added = series ? weekly : meeting("20261110T120000")
+  _ = try await calendar.add(mail.open(added), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first { $0.key != other })
+  await device.setWritable(false)
+  let change =
+    series
+    ? weekly.replacing("SEQUENCE:1", with: "SEQUENCE:2")
+      .replacing("SUMMARY:Project review", with: "SUMMARY:Retro") : cancelled(added)
+  _ = try await calendar.place(of: mail.open(change))
+  await device.setWritable(true)
+  let worker = try #require(beside.context).worker
+  await letters.receive(
+    meeting("20261117T120000").replacing("SEQUENCE:1", with: "SEQUENCE:3")
+      .replacing("SUMMARY:Project review", with: "SUMMARY:Planning"), from: "pat@example.org")
+  await letters.commitUnrelated()
+  _ = try await worker.open(profile: "personal")
+  await InvitationCalendar(device, store: store).catchUp(worker, offline: false)
+  #expect(await device.events[event]?.event == before.event)
+  #expect(await device.events[other]?.event.title == "Planning")
+}
+
+/// The app read both versions, maybe also a later one, and only another message is missing.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func openingOneOfTwoVersionsMakesNeitherWhileAnotherCouldNotBeRead(later: Bool) async throws {
   let (reader, _, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let worker = try #require(reader.context).worker
@@ -7049,7 +7089,8 @@ func openingOneOfTwoVersionsMakesNeitherWhileAnotherCouldNotBeRead() async throw
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
   let versions = [stamped(cancelled(invitation), 1), stamped(revised(invitation), 1)]
-  for (index, version) in (versions + [invitation]).enumerated() {
+  let others = [invitation] + (later ? [revised(invitation, sequence: 3)] : [])
+  for (index, version) in (versions + others).enumerated() {
     await letters.receive(version, day: 2 + index, from: "pat@example.org")
   }
   await letters.commitUnrelated()
@@ -7123,6 +7164,43 @@ func aMeetingIsCancelledWithItsSeriesAfterItsEarlierChangeIsOpenedAgain() async 
   _ = try await calendar.place(of: mail.open(stamped(cancelled(movedMeeting), 3)))
   #expect(
     await device.events[event]?.event.skipped == [before.event.start.at + 168 * hour])
+}
+
+/// The organizer sent the meeting before its series, and cancels it in the version of the series.
+@Test(.hangLimit) @MainActor
+func aMeetingIsCancelledWithItsSeriesAfterAnEarlierCopyIsOpened() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(stamped(weekly, 4)), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let second = meeting("20261110T120000")
+  _ = try await calendar.place(of: mail.open(stamped(second, 1)))
+  #expect(await device.saves == 0)
+  _ = try await calendar.place(of: mail.open(stamped(cancelled(second, sequence: 1), 4)))
+  #expect(
+    await device.events[event]?.event.skipped == [before.event.start.at + 168 * hour])
+}
+
+/// Its record does not tell what the card shows, but the cancellation must not be lost.
+@Test(.hangLimit) @MainActor
+func aCancellationWithoutAccessWaitsForAnEventOfAnOlderVersion() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  _ = try await InvitationCalendar(device, store: ScenarioInvitationEvents())
+    .add(reader, titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  let record =
+    #"[{"uid":"event-1","organizer":"pat@example.org","sequence":1,"message":["m"],"event":{"local":"\#(event.local)","calendar":"work","account":""}}]"#
+  let calendar = InvitationCalendar(
+    device, store: ScenarioInvitationEvents(["gmail": (1, record)]))
+  await device.set(.off)
+  #expect(try await calendar.place(of: mail.open(cancelled(invitation))) == .cancelled)
+  await device.set(.on)
+  await calendar.catchUp(try #require(reader.context).worker, offline: false)
+  #expect(await device.events.isEmpty)
 }
 
 /// The app could not record that it was about to save the first change, so it did not.
