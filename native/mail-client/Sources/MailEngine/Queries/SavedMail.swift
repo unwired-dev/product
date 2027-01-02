@@ -313,7 +313,7 @@ extension MailboxWorker {
       candidates = earlier.rows
     } else {
       candidates = try await savedRows(
-        state, window: inbox.id, allFolders: view == .pins,
+        state, window: inbox.id, allFolders: view.isProductOwned,
         scan: scan, changes: first, previous: previous, coverage: &coverage
       ) { message in
         if message.left == true && message.folder == "INBOX" && message.id == match?.id {
@@ -338,14 +338,20 @@ extension MailboxWorker {
     }
     if match == nil, !byConversation {
       if view == .snoozed {
-        candidates = candidates.filter { snoozed[$0.value.message.conversation] != nil }
-        // One row stands for its Thread. A search names the message that matched.
-        if query == nil {
-          candidates = Dictionary(
-            Dictionary(grouping: candidates.values, by: \.message.conversation).values
-              .compactMap { $0.min { InboxMessage.newer($0.message, $1.message) } }
-              .map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
-        }
+        let threads = Dictionary(
+          grouping: candidates.values.filter {
+            snoozed[$0.message.conversation] != nil && !$0.message.isDraft
+              && !$0.message.inView("SPAM") && !$0.message.inView("TRASH")
+          }, by: \.message.conversation)
+        // A Thread lists its Inbox mail, or its other mail once all of that was archived. One row
+        // stands for it, but a search names the message that matched.
+        candidates = Dictionary(
+          threads.values.flatMap { rows in
+            let inbox = rows.filter { $0.message.inView("INBOX") }
+            let listed = inbox.isEmpty ? rows : inbox
+            guard query == nil else { return listed }
+            return listed.min { InboxMessage.newer($0.message, $1.message) }.map { [$0] } ?? []
+          }.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
       } else if !coverage.hidden.isEmpty {
         candidates = candidates.filter {
           !coverage.hidden.contains($0.value.message.conversation)
@@ -703,9 +709,10 @@ extension MailboxWorker {
   }
 
   /// With `changes`, what the history says has changed also applies when none of its pages is read.
+  /// With `since`, it can leave out older mail.
   func savedRows(
     _ state: InboxState, window: UUID, allFolders: Bool, scan: Bool, changes: Bool = false,
-    previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage,
+    since: String? = nil, previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage,
     hidden: ((IMAPState.Message) -> Void)? = nil
   ) async throws -> [String: Row] {
     let folders = coverage.folders
@@ -727,6 +734,7 @@ extension MailboxWorker {
         if let pass = current.pass(folder) {
           for index in pass.segments.indices.prefix(coverage.revealed).dropFirst(start) {
             try Task.checkCancellation()
+            if let since, let newest = pass.segments[index].newest, newest < since { continue }
             do {
               guard let store else { throw MailboxFailure.unavailable }
               // An unrequested FETCH could save a UID in two segments of the React Native app, which
@@ -804,14 +812,19 @@ extension MailboxWorker {
           let key = folder ?? "ALL_MAIL"
           if scan {
             // Search both passes and out-of-page changes before they are scrollable.
-            for segment in (history.previous?.segments ?? []) + history.current.segments {
-              try Task.checkCancellation()
-              do {
-                guard let store else { throw MailboxFailure.unavailable }
-                for row in try await segment.read(from: store) { saved[row.id] = row }
-              } catch MailboxFailure.unavailable, is DecodingError {
-                coverage.missed(key)
-                if state.isGraph { coverage.draftsUnknown = true }
+            for pass in [history.previous, history.current] {
+              for segment in pass?.segments ?? [] {
+                try Task.checkCancellation()
+                do {
+                  guard let store else { throw MailboxFailure.unavailable }
+                  let rows = try await segment.read(from: store)
+                  for row in rows { saved[row.id] = row }
+                  // A pass lists its newest mail first.
+                  if let since, let last = rows.last, last.receivedAt < since { break }
+                } catch MailboxFailure.unavailable, is DecodingError {
+                  coverage.missed(key)
+                  if state.isGraph { coverage.draftsUnknown = true }
+                }
               }
             }
             for change in history.changes { saved[change.id] = change.message }

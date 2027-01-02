@@ -1236,7 +1236,9 @@ struct MailWindow<Document: View, Settings: View>: View {
           #endif
           .overlay {
             if listsSnoozed, !searching, !model.isSearch, snapshot.rows.isEmpty {
-              emptyList("clock", catalog.text("snooze.emptyDetail"))
+              let unread = snapshot.coverage.contains { $0.snoozeFailure != nil }
+              emptyList(
+                "clock", catalog.text(unread ? "snooze.listFailed" : "snooze.emptyDetail"))
             }
           }
         }

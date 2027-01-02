@@ -11,14 +11,14 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   var epoch: String?
   let profile, thread: String
   /// The Thread's newest Inbox message when it was snoozed. A later one ends the Snooze.
-  let message, receivedAt: String
+  var message, receivedAt: String
   /// The Thread's other Inbox messages of that same moment, which are not new either.
   var beside: [String]?
   /// Gmail's history ID then. What Gmail added after it is new, whenever it was dated.
   var history: String?
   /// Milliseconds since 1970. Nil waits for a new message alone.
   let until: Double?
-  let changedAt: Double
+  var changedAt: Double
   /// Names this change, also for two devices that made theirs at the same moment.
   let change: String
   var ended: Bool?
@@ -142,29 +142,54 @@ extension MailboxProjection.Row {
 extension MailboxWorker {
   nonisolated var formerEpochs: [String] { (mailbox as? any SnoozeStore)?.formerEpochs ?? [] }
 
-  /// The saved Snoozes, which another process may have changed.
+  /// The saved Snoozes, which another process may have changed. A failure keeps the last ones, and
+  /// the next refresh reads them again.
   func loadSnoozes() async {
-    guard let store = mailbox as? any SnoozeStore, let stored = try? await store.snoozes() else {
-      return
+    guard let store = mailbox as? any SnoozeStore else { return }
+    do { adopt(snoozes: try await store.snoozes()) } catch {
+      if error != .cancelled { report(snoozes: error) }
     }
-    adopt(snoozes: stored)
+  }
+
+  private func report(snoozes failure: MailboxFailure?) {
+    guard snoozeFailure != failure else { return }
+    snoozeFailure = failure
+    republish()
   }
 
   /// Lists the mailbox again when its Snoozes changed. An older document changes nothing.
   func adopt(snoozes stored: StoredPreferences) {
-    guard stored.revision > snoozes.revision,
-      let document = try? stored.document.map({ try decode(Snoozes.self, $0) }) ?? Snoozes()
-    else { return }
+    guard stored.revision >= snoozes.revision else { return }
+    guard stored.revision > snoozes.revision else { return report(snoozes: nil) }
+    guard let document = try? stored.document.map({ try decode(Snoozes.self, $0) }) ?? Snoozes()
+    else { return report(snoozes: .unavailable) }
     let own = document.snoozes.filter { $0.belongs(to: self) }
     let first = snoozes.revision < 0, changed = own != snoozes.value
     snoozes = (stored.revision, own)
     snoozesEnded.removeAll { !isOpen($0) }
+    snoozeChanges.removeAll { change in own.contains { $0.isSame(as: change.snooze) } }
+    report(snoozes: nil)
     guard changed else { return }
     snoozesUnexamined = true
     republish()
     if !first { snoozesChanged() }
     awaitDue()
     Task { await examineSnoozes() }
+  }
+
+  /// Lists a change before it is saved.
+  func begin(_ snooze: ThreadSnooze) {
+    snoozeChanges.append((snooze, published))
+    republish()
+  }
+
+  /// Leaves a change to the document, which has it unless it could not be saved. Later ones stay.
+  func finish(_ snooze: ThreadSnooze) {
+    guard let index = snoozeChanges.firstIndex(where: { $0.snooze.isSame(as: snooze) }) else {
+      return
+    }
+    snoozeChanges.remove(at: index)
+    republish()
   }
 
   /// The badge counts the Inbox, which no refresh changed.
@@ -206,12 +231,15 @@ extension MailboxWorker {
   /// The Snoozes in force, by the Thread each one hides.
   func snoozed(in state: InboxState) -> [String: ThreadSnooze] {
     let active = active(in: state)
-    guard !active.isEmpty else { return [:] }
-    let mail = SnoozeMail(state.projected, state.gmailArrivals)
+    guard !active.isEmpty || !snoozeChanges.isEmpty else { return [:] }
+    let mail = SnoozeMail(state.presentInbox, state.gmailArrivals)
     var result = [String: ThreadSnooze]()
     for snooze in active where !mail.answers(snooze) {
       let thread = mail.thread(of: snooze)
       if result[thread].map(snooze.replaces) != false { result[thread] = snooze }
+    }
+    for (snooze, _) in snoozeChanges {
+      result[mail.thread(of: snooze)] = snooze.ended == true ? nil : snooze
     }
     return result
   }
@@ -301,32 +329,42 @@ extension MailboxWorker {
 
   /// Saved Inbox mail with at least all that is as new as `since`. Throws when some cannot be read.
   private func inboxMail(of state: InboxState, since: String) async throws -> [InboxMessage] {
-    // Only Gmail changes its window and its history together. The history of another provider can
-    // have a reply before the window does.
-    if state.imap == nil, state.checkpoint.kind == "current",
-      // A pending change can hide mail of a full window.
-      state.messages.count < 200 || state.messages.last.map({ $0.receivedAt < since }) == true
-    {
-      return state.projected
-    }
+    // History can have a reply before the window does.
     var coverage = MailboxProjection.Coverage(scope: scope)
     coverage.folders = ["INBOX"]
     coverage.revealed = .max
     let rows = try await savedRows(
-      state, window: UUID(), allFolders: false, scan: true, previous: nil, coverage: &coverage)
+      state, window: UUID(), allFolders: false, scan: true, since: since, previous: nil,
+      coverage: &coverage)
     guard coverage.failedFolders.isEmpty else { throw MailboxFailure.unavailable }
-    return rows.values.map(\.message).sorted(by: InboxMessage.newer)
+    let removed = state.removedIDs
+    return rows.values.map(\.message).filter { !removed.contains($0.id) }
+      .sorted(by: InboxMessage.newer)
   }
 
-  /// What a new Snooze of a listed message's Thread says of the mail that is not new to it.
-  func anchor(of message: InboxMessage) async throws
+  /// What a new Snooze of a listed message's Thread says of the mail that is not new to it. That is
+  /// the mail of the moment it was chosen, so a reply that comes before it is saved still ends it.
+  func anchor(of message: InboxMessage, for snooze: ThreadSnooze) async throws
     -> (message: InboxMessage, beside: [String]?, history: String?)
   {
-    let state: InboxState
-    if let published { state = published } else { state = try await read(displayOnly: true).1 }
+    var state: InboxState
+    if let shown = snoozeChanges.first(where: { $0.snooze.isSame(as: snooze) })?.state {
+      state = shown
+    } else {
+      state = try await read(displayOnly: true).1
+    }
+    var read = -1
+    var mail: [InboxMessage]?
+    while mail == nil {
+      do { mail = try await inboxMail(of: state, since: message.receivedAt) } catch {
+        // A commit can have replaced the history that this read.
+        try Task.checkCancellation()
+        guard latest.revision > read, let published else { throw error }
+        (state, read) = (published, latest.revision)
+      }
+    }
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
-    let thread = try await inboxMail(of: state, since: message.receivedAt)
-      .filter { $0.conversation == message.conversation }
+    let thread = (mail ?? []).filter { $0.conversation == message.conversation }
     guard let newest = thread.first else { return (message, nil, history) }
     let beside = thread.dropFirst().filter { $0.receivedAt == newest.receivedAt }.map(\.id)
     return (newest, beside.isEmpty ? nil : beside, history)
@@ -356,6 +394,28 @@ private struct SnoozeMail {
 }
 
 extension InboxState {
+  /// Microsoft's folders are read one after another, so a message that moves to Junk or Trash
+  /// meanwhile is listed there and still in the Inbox.
+  var removedIDs: Set<String> {
+    Set(
+      (views ?? []).filter { ["SPAM", "TRASH"].contains($0.label) }.flatMap { view in
+        view.messages.filter { $0.inView(view.label) }.map(\.id)
+      })
+  }
+
+  /// The Inbox without the mail that is known to have left it. History can also learn of that before
+  /// the window does.
+  var presentInbox: [InboxMessage] {
+    let removed = removedIDs
+    let inbox = graphHistory?.folders.first { $0.folder == "INBOX" }
+    let changes = Dictionary(
+      (inbox?.history.changes ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    return projected.filter { row in
+      !removed.contains(row.id)
+        && !(changes[row.id].map { $0.message == nil } ?? (row.left == true))
+    }
+  }
+
   /// The Inbox mail in the window, in the changes since history was read, and in new history files.
   fileprivate func inboxMail(_ files: [String: String]) -> [InboxMessage] {
     func rows<Row: Decodable>(_: Row.Type) -> [Row] {
@@ -373,18 +433,15 @@ extension InboxState {
     var saved = [String: InboxMessage]()
     for message in rows(InboxMessage.self) + messages { saved[message.id] = message }
     for change in history?.changes ?? [] { saved[change.id] = change.message }
-    return saved.values.filter { !moving($0.id) }.map(project).filter { $0.inView("INBOX") }
+    let removed = removedIDs
+    return saved.values.filter { $0.left != true && !moving($0.id) && !removed.contains($0.id) }
+      .map(project).filter { $0.inView("INBOX") }
   }
 }
 
 extension MailCollections {
   /// Hides the Thread from the Inbox, or brings it back with nil.
   public func snooze(_ row: MailboxProjection.Row, _ snooze: Snooze?) async throws {
-    // One reads older mail before it is saved. A later one waits, so that it also wins.
-    try await snoozeChanges.run { try await change(row, snooze) }
-  }
-
-  private func change(_ row: MailboxProjection.Row, _ snooze: Snooze?) async throws {
     guard let worker = workers.first(where: { $0.scope == row.id.thread.scope }) else {
       throw SyncFailure.rejected
     }
@@ -397,21 +454,40 @@ extension MailCollections {
         throw SnoozeTimePassed()
       }
     }
-    let anchor =
-      snooze == nil ? (row.message, nil, nil) : try await worker.anchor(of: row.message)
-    // A Thread whose parts were joined is still snoozed under its earlier identity.
-    let record = row.source.snooze?.thread ?? thread.thread
+    let change = ThreadSnooze(
+      connection: thread.scope.connection.id, epoch: thread.scope.connection.epoch,
+      profile: profile,
+      // A Thread whose parts were joined is still snoozed under its earlier identity.
+      thread: row.source.snooze?.thread ?? thread.thread, message: row.message.id,
+      receivedAt: row.message.receivedAt, until: until,
+      changedAt: (Date().timeIntervalSince1970 * 1000).rounded(.down), change: UUID().uuidString,
+      ended: snooze == nil ? true : nil)
+    await worker.begin(change)
+    do {
+      // One reads older mail before it is saved. A later one waits, so that it also wins.
+      try await snoozeChanges.run { try await save(change, of: row.message, in: worker) }
+    } catch {
+      await worker.finish(change)
+      throw error
+    }
+    await worker.finish(change)
+  }
+
+  private func save(
+    _ change: ThreadSnooze, of message: InboxMessage, in worker: MailboxWorker
+  ) async throws {
+    var change = change
+    if change.ended != true {
+      let anchor = try await worker.anchor(of: message, for: change)
+      (change.message, change.receivedAt) = (anchor.message.id, anchor.message.receivedAt)
+      (change.beside, change.history) = (anchor.beside, anchor.history)
+    }
     try await edit { snoozes in
-      let prior = snoozes.snoozes.first { $0.belongs(to: worker) && $0.thread == record }
-      let time = (Date().timeIntervalSince1970 * 1000).rounded(.down)
-      snoozes.merge([
-        ThreadSnooze(
-          connection: thread.scope.connection.id, epoch: thread.scope.connection.epoch,
-          profile: profile, thread: record, message: anchor.0.id,
-          receivedAt: anchor.0.receivedAt, beside: anchor.1, history: anchor.2, until: until,
-          changedAt: max(time, (prior?.changedAt ?? 0) + 1), change: UUID().uuidString,
-          ended: snooze == nil ? true : nil)
-      ])
+      let prior = snoozes.snoozes.first {
+        $0.belongs(to: worker) && $0.thread == change.thread
+      }
+      change.changedAt = max(change.changedAt, (prior?.changedAt ?? 0) + 1)
+      snoozes.merge([change])
     }
   }
 

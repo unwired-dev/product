@@ -142,6 +142,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var synchronizedAt: Date?
     /// Why saved Categories could not be read or saved. Category views may then miss mail.
     public internal(set) var categoryFailure: MailboxFailure?
+    /// Why the saved Snoozes could not be read.
+    package internal(set) var snoozeFailure: MailboxFailure?
     var downloading = false
     var pages = 0
     package var revision: Int?
@@ -232,7 +234,15 @@ extension InboxState {
       isGraph
       ? graphViews.union(custom) : Set(custom + ["ALL_MAIL", "ARCHIVED", "SENT", "SPAM", "TRASH"])
     switch view {
-    case .inboxes, .snoozed: return ["INBOX"]
+    case .inboxes: return ["INBOX"]
+    case .snoozed:
+      // A snoozed Thread can leave the Inbox, and it stays in Snoozed.
+      if let folders {
+        return folders.filter { Set($0.roles).isDisjoint(with: ["junk", "trash", "flagged"]) }
+          .map(\.name)
+      }
+      guard isGraph else { return ["ALL_MAIL"] }
+      return ["INBOX"] + offered.subtracting(["INBOX", "SPAM", "TRASH"]).sorted()
     case .pins:
       if let folders { return folders.map(\.name) }
       return ["INBOX"] + offered.sorted().filter { $0 != "INBOX" }
@@ -274,7 +284,7 @@ extension MailboxProjection.Coverage {
   }
 
   package var sync: Sync {
-    if let failure { return .unreadable(failure) }
+    if let failure = failure ?? snoozeFailure { return .unreadable(failure) }
     // Nothing else recovers before the grant does.
     if syncFailure == .authorizationRequired { return .refused }
     if !failedFolders.isEmpty { return .failed }

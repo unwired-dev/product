@@ -33,6 +33,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var document: String?
   var savedSnoozes: StoredPreferences = (0, nil)
   var refusesSnoozes = false
+  var snoozeFailure: MailboxFailure?
   let formerEpochs: [String]
   private var revision = 0
   private var files = [String: String]()

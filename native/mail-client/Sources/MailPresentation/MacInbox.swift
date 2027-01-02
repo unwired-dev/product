@@ -291,7 +291,6 @@
     public var pinsChanged: () -> Void = {}
     private var pins: Set<MailboxProjection.PinID>?
     private var pinning = false
-    private var snoozing = false
     public var selectedID: MailboxProjection.ID? {
       coversMail ? nil : model.selected?.id
     }
@@ -385,9 +384,7 @@
     public func snooze(_ snooze: Snooze?) {
       guard let collections, allows(.snooze), let row = model.selected else { return }
       let model = model
-      snoozing = true
       Task {
-        defer { snoozing = false }
         do {
           try await collections.snooze(row, snooze)
           catalog.announceSnooze(snooze)
@@ -541,7 +538,7 @@
       let folder = saved?.selected?.folder.flatMap { $0 == "INBOX" ? nil : $0 }
       let anyFolder =
         switch start {
-        case .pins, .unified: true
+        case .pins, .snoozed, .unified: true
         default: false
         }
       if resolved, anyFolder || folder == start.folder {
@@ -607,7 +604,7 @@
         // Pins and Unified Mailboxes name the folder the selected message was listed from.
         var listed = folder
         switch destination {
-        case .pins: listed = snapshot.rows.first { $0.id == id }?.folder
+        case .pins, .snoozed: listed = snapshot.rows.first { $0.id == id }?.folder
         case .unified:
           listed = snapshot.listedSaved.first { $0.id == id }?.folder ?? coverage?.folders.first
         default: break
@@ -807,7 +804,7 @@
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
       case .snooze:
-        !snoozing && collections != nil && selectedID != nil
+        collections != nil && selectedID != nil
           && model.selected.map(model.canSnooze) == true
       case .star: model.selected.map(model.canStar) == true
       case .spam: model.selected.map(model.canSpam) == true

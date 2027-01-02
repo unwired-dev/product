@@ -81,7 +81,7 @@
         if (!\(junk)) graph.withoutFolder('junkemail')
         if (!\(moveFolders)) graph.withoutFolder('archive')
         const travel = \(moveFolders) ? graph.createFolder('Travel', graph.createFolder('Work')) : null
-        const item = graph.deliver({subject:'Itinerary', categories:['Work'],
+        const item = graph.deliver({subject:'Itinerary', conversation:'plans', categories:['Work'],
           body:{contentType:'html', content:'<p>Synthetic body.</p><img src="cid:ordinary">'},
           attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]},
             {name:'ordinary.png', contentType:'image/png', contentId:'ordinary', bytes:[4,5]}]})
@@ -92,7 +92,7 @@
         let deliverAfterDelta = false
         let purged = false
         let draft = false
-        let unsent
+        let unsent, reply
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
           try {
@@ -172,6 +172,8 @@
             }
             if (command === 'move') graph.move(item,'archive')
             if (command === 'junk') graph.move(item,'junkemail')
+            if (command === 'reply') reply = graph.deliver({subject:'Re: Itinerary', conversation:'plans'})
+            if (command === 'moveReply') graph.move(reply,'archive')
             if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
             if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
@@ -1273,6 +1275,43 @@
     while try await worker.backfillStep() {}
     while try await worker.prefetchStep() {}
     #expect(await store.body(id: row.id, readOnly: true) == nil)
+  }
+
+  @Test(.hangLimit) @MainActor func graphSnoozeIgnoresAReplyThatHistorySawLeave() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    try await store.command("reply")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    // The Inbox still lists the reply when history learns that it left.
+    try await store.command("moveReply")
+    while try await worker.backfillStep() {}
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    func listed(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+        .filter { $0.hasSuffix("Itinerary") }
+    }
+    #expect(try await listed(.snoozed) == ["Itinerary"])
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    #expect(try await listed(.inboxes).isEmpty)
+    // A snoozed Thread stays in Snoozed when its last Inbox message is archived.
+    try await store.command("move")
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    #expect(try await listed(.snoozed).count == 1)
+    try await store.command("reply")
+    try await worker.refresh()
+    #expect(try await listed(.inboxes) == ["Re: Itinerary"])
+    #expect(try await listed(.snoozed).isEmpty)
   }
 
   @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {

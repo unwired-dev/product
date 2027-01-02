@@ -162,25 +162,12 @@ extension MailboxWorker {
   private func bodyAdmission(_ state: InboxState, _ revision: Int, _ instant: Int64)
     -> BodyAdmission
   {
-    // Microsoft's folders are read one after another, so a message that moves to Junk or Trash
-    // meanwhile is listed there and still in the Inbox.
-    let removed = Set(
-      (state.views ?? []).filter { ["SPAM", "TRASH"].contains($0.label) }.flatMap { view in
-        view.messages.filter { $0.inView(view.label) }.map(\.id)
-      })
-    // History can also learn that a message left the Inbox before its cached row goes.
-    let inbox = state.graphHistory?.folders.first { $0.folder == "INBOX" }
-    let changes = Dictionary(
-      (inbox?.history.changes ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-    func left(_ row: InboxMessage) -> Bool {
-      changes[row.id].map { $0.message == nil } ?? (row.left == true)
-    }
     // Search and Categories hear of all the bodies together, at the end, but a search that starts
     // before then must not use the text that one replaced.
     return BodyAdmission(
       revision: .init(scope: scope, number: revision),
-      inbox: state.projected.filter { !removed.contains($0.id) && !left($0) }, selected: instant,
-      now: instant, changed: { [weak self] in await self?.savedAhead($0) })
+      inbox: state.presentInbox, selected: instant, now: instant,
+      changed: { [weak self] in await self?.savedAhead($0) })
   }
 
   private func savedAhead(_ id: String) {

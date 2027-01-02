@@ -286,6 +286,23 @@ extension MailboxWorker {
   #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == Array(1...260))
 }
 
+@Test @MainActor private func imapSnoozedListsAnArchivedMessage() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": []])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  let row = try #require(rows.first { $0.source.imap?.uid == 4 })
+  try await store.snooze(row, .reply)
+  try await worker.organize(.archive, row.source, in: inbox)
+  try await worker.reconnect()
+  try await worker.refresh()
+  #expect(try await worker.uids(.snoozed, in: inbox) == [4])
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+}
+
 @Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {
   let server = KeptUIDServer(["INBOX": [1, 2], "Spam": [], "Trash": []])
   let worker = MailboxWorker(mailbox: server, profile: "personal")

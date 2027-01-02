@@ -112,7 +112,11 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
 extension Gmail: SnoozeStore {
   func keep(snoozes: StoredPreferences) { savedSnoozes = snoozes }
   func refuseSnoozes(_ refuses: Bool) { refusesSnoozes = refuses }
-  func snoozes() async throws(MailboxFailure) -> StoredPreferences { savedSnoozes }
+  func failSnoozes(_ failure: MailboxFailure?) { snoozeFailure = failure }
+  func snoozes() async throws(MailboxFailure) -> StoredPreferences {
+    if let snoozeFailure { throw snoozeFailure }
+    return savedSnoozes
+  }
   func saveSnoozes(_ document: String, expected: Int) async throws(MailboxFailure) -> Int {
     guard !refusesSnoozes else { throw .locked }
     guard savedSnoozes.revision == expected else { throw .conflict }
@@ -441,6 +445,7 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   await gmail.loseFiles(true)
   await #expect(throws: MailboxFailure.unavailable) { try await mac.store.snooze(older, .reply) }
   await gmail.loseFiles(false)
+  #expect(try await mac.all().contains { $0.id == older.id })
   try await mac.store.snooze(older, .reply)
   let document = try #require(mac.vault.open(.snoozes).document)
   #expect(try decode(Snoozes.self, document).snoozes.map(\.message) == ["30"])
@@ -448,7 +453,8 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   await mac.close()
 }
 
-@Test @MainActor func laterUnsnoozeWinsOverASnoozeThatReadsOlderMail() async throws {
+@Test(arguments: [false, true]) @MainActor
+func laterUnsnoozeWinsOverASnoozeThatReadsOlderMail(failing: Bool) async throws {
   let gmail = Gmail(count: 450)
   let mac = try Device(gmail)
   try await mac.worker.refresh()
@@ -457,13 +463,121 @@ func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async
   let gate = await gmail.holdNextSegment()
   let snoozing = Task { try await mac.store.snooze(row, .reply) }
   await gate.entered()
+  // Each change is listed before it is saved.
+  func isListed() async throws -> Bool { try await mac.all().contains { $0.id == row.id } }
+  #expect(try await !isListed())
   let ending = Task { try await mac.store.snooze(row, nil) }
-  await Task.yield()
+  try await waitUntil { try await isListed() }
+  await gmail.loseFiles(failing)
   gate.open()
-  try await snoozing.value
+  if failing {
+    await #expect(throws: MailboxFailure.unavailable) { try await snoozing.value }
+    await gmail.loseFiles(false)
+  } else {
+    try await snoozing.value
+  }
+  #expect(try await isListed())
   try await ending.value
+  #expect(try await isListed())
   #expect(try await mac.ids(.snoozed).isEmpty)
   await mac.close()
+}
+
+@Test @MainActor func snoozeKnowsAReplyThatOnlyHistoryHas() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.deliver("3", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  // It comes after the window was read and before history is.
+  await gmail.deliver("4", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  while try await mac.worker.backfillStep() {}
+  try await mac.store.snooze(mac.row("3"), .reply)
+  try await mac.worker.refresh()
+  #expect(try await mac.ids(.inboxes) == ["2", "1"])
+  await gmail.deliver("5", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  try await mac.worker.refresh()
+  #expect(try await mac.ids(.inboxes) == ["5", "4", "3", "2", "1"])
+  await mac.close()
+}
+
+@Test @MainActor func snoozedListsAThreadThatLeftTheInbox() async throws {
+  let gmail = Gmail(count: 2)
+  for id in ["3", "4"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  try await mac.store.snooze(mac.row("4"), .until(tonight))
+  // Another client archives it, one message at a time.
+  await gmail.change(["4"], to: [], event: "labelsRemoved")
+  try await mac.worker.refresh()
+  #expect(try await mac.ids(.snoozed) == ["3"])
+  await gmail.change(["3"], to: [], event: "labelsRemoved")
+  try await mac.worker.refresh()
+  #expect(try await mac.ids(.snoozed) == ["4"])
+  #expect(try await mac.row("4", in: .snoozed).snooze == .until(tonight))
+  #expect(try await Set(mac.ids(.snoozed, query: "lisbon")) == ["3", "4"])
+  await gmail.change(["3", "4"], to: ["TRASH"], event: "labelsAdded")
+  try await mac.worker.refresh()
+  #expect(try await mac.ids(.snoozed).isEmpty)
+  await mac.close()
+}
+
+@Test @MainActor func snoozedListsAThreadWhoseArchiveWaits() async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let inbox = try await mac.worker.open(profile: "personal")
+  let row = try #require(
+    await mac.worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+      .first { $0.message.id == "2" })
+  try await mac.store.snooze(row, .reply)
+  // No history has it yet, and Gmail does not answer.
+  await gmail.failRequests(.unavailable)
+  _ = try await mac.worker.archive(row.source, in: inbox)
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  await mac.close()
+}
+
+@Test(arguments: [false, true]) @MainActor
+func unreadableSnoozesAreNotAnEmptyList(damaged: Bool) async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  let saved = mac.vault.open(.snoozes)
+  await mac.close()
+
+  func fail() async {
+    if damaged {
+      await gmail.keep(snoozes: (saved.revision + 1, "{"))
+    } else {
+      await gmail.failSnoozes(.locked)
+    }
+  }
+  func failure(_ device: Device) async throws -> MailboxFailure? {
+    try await device.window.project(.snoozed).coverage.first?.snoozeFailure
+  }
+  await fail()
+  let relaunched = try Device(gmail)
+  _ = try await relaunched.worker.open(profile: "personal")
+  #expect(try await failure(relaunched) == (damaged ? .unavailable : .locked))
+  #expect(await relaunched.worker.unreadInbox() == nil)
+  // The next refresh reads them again.
+  await gmail.failSnoozes(nil)
+  await gmail.keep(snoozes: saved)
+  try await relaunched.worker.refresh(allowBackfill: { false })
+  #expect(try await failure(relaunched) == nil)
+  #expect(try await relaunched.ids(.snoozed) == ["2"])
+  #expect(await relaunched.worker.unreadInbox() == 1)
+  // What was read before stays in force.
+  await fail()
+  try await relaunched.worker.refresh(allowBackfill: { false })
+  #expect(try await failure(relaunched) != nil)
+  #expect(try await relaunched.ids(.inboxes) == ["1"])
+  #expect(await relaunched.worker.unreadInbox() == 1)
+  await relaunched.close()
 }
 
 @Test(arguments: [false, true], [false, true])

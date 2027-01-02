@@ -150,6 +150,10 @@ public actor MailboxWorker {
   let assignmentChanges = WaitLine()
   // This connection's Snoozes, in the Product Account's own document. No revision until it is read.
   var snoozes: (revision: Int, value: [ThreadSnooze]) = (-1, [])
+  /// Why they could not be read last. The ones before stay in force.
+  var snoozeFailure: MailboxFailure?
+  /// Changes that are being saved, oldest first, with the mail each was chosen for.
+  var snoozeChanges = [(snooze: ThreadSnooze, state: InboxState?)]()
   var snoozeDue: Task<Void, Never>?
   /// Saved mail that is older than these Snoozes can have ended them.
   var snoozesUnexamined = false
@@ -487,6 +491,7 @@ public actor MailboxWorker {
       try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0)
     }
     result.categoryFailure = categoryFailure
+    result.snoozeFailure = snoozeFailure
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
       // Some servers give the Inbox itself one of these roles.
@@ -547,6 +552,8 @@ public actor MailboxWorker {
       if !windows.isEmpty {
         publish(state, revision: base.revision, cacheOnly: base.cacheOnly, status: status)
       }
+      // Without the Snoozes, no count says what the Inbox has.
+      if snoozes.revision < 0, snoozeFailure != nil { return (status, nil) }
       return (status, inbox(state).count { $0.unread })
     } catch {
       // A scheduled read can lose protected storage after a window opened.

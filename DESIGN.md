@@ -1335,6 +1335,8 @@ decides for what cannot be customized in a provided control:
 - **Swift Snooze sheet:** the system draws the iPhone sheet's grabber and dims the page behind it as
   Swift Calendar says, and scales the sheet to 386/402 of its size. The frame (95:5604) starts
   Choose Date & Time… 4pt after the other labels, because its symbol is wider. The app lines them up.
+- **Swift Snoozed without its list:** when the saved Snoozes cannot be read, an empty Snoozed says so
+  in place of its empty text, with the same symbol and layout. No frame shows this.
 - **Swift account pages:** the first mailbox is a sheet over an empty, inactive Inbox on
   iPad, which draws only the controls the Swift Inbox has: no Edit or List/Chat
   View Toggle, 44pt sidebar rows, and Hide Sidebar where the Inbox frames
