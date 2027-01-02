@@ -86,7 +86,9 @@ extension InboxState {
   /// what is too old to be taken for an arrival. Arrivals that wait for the rules are still new.
   mutating func settle(_ ids: [String], recent: String = "") {
     let waiting = Set((ruleRun?.waiting ?? []).map(\.message.id))
-    let keys = messages.filter {
+    // IMAP's `messages` leave out mail that a queued change moves away.
+    let saved = imap?.cache("INBOX")?.messages.map(\.row) ?? messages
+    let keys = saved.filter {
       $0.receivedAt >= recent && $0.draft != true && !waiting.contains($0.id)
     }.map(ruleKey)
     guard !(ids + keys).isEmpty else { return }

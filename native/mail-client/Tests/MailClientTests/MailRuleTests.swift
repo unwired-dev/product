@@ -206,17 +206,27 @@ func rulesLeaveMailFromBeforeTheUpdate(importing: Bool) async throws {
   #expect(await gmail.state("20000") == ["UNREAD"])
 }
 
-// An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
-@Test(arguments: ["<reply@example.org>", "<new@example.org>"])
-func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String) async throws {
+// An app from before Mail Rules saved the Inbox. Then the person moved the message away, elsewhere or in
+// that app, and back.
+@Test(arguments: ["<reply@example.org>", "<new@example.org>"], [false, true])
+func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, queued: Bool) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
-  try await MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
-    .refresh(allowBackfill: { false })
-  await store.present(messageID, uid: 90)
+  let older = MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+  try await older.refresh(allowBackfill: { false })
+  if queued {
+    let inbox = try await older.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    try await older.organize(.archive, row, in: inbox)
+  }
   let worker = Rules([rule("Status", from: "pat@example.org", .archive)])
     .worker(store, now: Date(timeIntervalSince1970: 2))
   let inbox = try await worker.open(profile: "personal")
+  if queued {
+    try await worker.reconnect()
+    #expect(try await snapshot(inbox).rows.isEmpty)
+  }
+  await store.present(messageID, uid: 90)
   try await worker.refresh(allowBackfill: { false })
   #expect(try await snapshot(inbox).pending == (messageID == "<new@example.org>" ? 1 : 0))
 }
@@ -1002,10 +1012,10 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     #expect(rules.announced.withLock { $0 }.isEmpty)
   }
 
-  // An app from before Mail Rules quit during its first listing. The person then archived a message it
-  // had saved, and took it back after the update.
-  @Test(.hangLimit) func graphRuleLeavesSavedMailThatReturnsAfterAnInterruptedFirstListing()
-    async throws
+  // An app from before Mail Rules quit during its first listing. The person archived a message it had
+  // saved, elsewhere or in that app, and took it back after the update.
+  @Test(.hangLimit, arguments: [false, true])
+  func graphRuleLeavesSavedMailThatReturnsAfterAnInterruptedFirstListing(queued: Bool) async throws
   {
     let store = try Outlook(messages: 4, pageSize: 50)
     defer { Task { await store.close() } }
@@ -1026,9 +1036,19 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     _ = try await store.commit(
       document: String(decoding: JSONEncoder().encode(state), as: UTF8.self),
       expectedRevision: base.revision)
-    try await store.command("move")
+    if queued {
+      let inbox = try await older.open(profile: "personal")
+      let row = try #require(
+        try await snapshot(inbox).rows.first { $0.message.subject == "Itinerary" })
+      try await older.organize(.archive, row, in: inbox)
+    } else {
+      try await store.command("move")
+    }
     let worker = Rules([itinerary]).worker(store, now: now)
     let inbox = try await worker.open(profile: "personal")
+    try await worker.reconnect()
+    let sent = try await snapshot(inbox)
+    #expect(sent.rows.contains { $0.message.subject == "Itinerary" } == !queued)
     try await worker.refresh(allowBackfill: { false })
     try await store.command("moveBack")
     try await worker.refresh(allowBackfill: { false })

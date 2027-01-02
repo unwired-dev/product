@@ -964,6 +964,8 @@ public actor MailboxWorker {
           throw MailboxFailure.invalidated
         }
         try check(base)
+        // The change can take mail out of the saved Inbox.
+        settleSaved(&state)
         let result = try change(&state)
         var files: [String: String]?
         if let settling, let store = mailbox as? any GmailHistoryStore {
@@ -1917,7 +1919,7 @@ public actor MailboxWorker {
           if catalog == nil { catalog = try await gmail.labels() }
           if let catalog { state.adopt(catalog) }
           let since = state.synchronizedAt
-          settleSaved(&state, since: since)
+          settleSaved(&state)
           let step = try await gmail.advance(
             &state, initial: base.document == nil, skipping: failedFolders)
           if let failed = step.failed {
@@ -2019,11 +2021,13 @@ public actor MailboxWorker {
 
   /// An app from before Mail Rules saved this Inbox, so none of its mail is new, also if it is listed
   /// again. If that app never finished a refresh, its newest message tells when it listed the Inbox.
-  private func settleSaved(_ state: inout InboxState, since: String?) {
+  private func settleSaved(_ state: inout InboxState) {
     guard rules != nil, state.ruleRun?.began == nil else { return }
     // The list that follows can leave out saved mail that returns later, so remember it here.
     guard !state.unlisted else { return state.settle([]) }
-    guard let since = since ?? state.messages.map(\.receivedAt).max() else { return }
+    let refreshed =
+      state.imap.map { $0.cache("INBOX")?.synchronizedAt } ?? state.synchronizedAt
+    guard let since = refreshed ?? state.messages.map(\.receivedAt).max() else { return }
     state.settle([], recent: Self.arrivalCutoff(since))
     var run = state.ruleRun ?? RuleRun()
     run.began = since
@@ -2594,7 +2598,7 @@ extension MailboxWorker {
           continue
         }
         let since = state.synchronizedAt
-        settleSaved(&state, since: since)
+        settleSaved(&state)
         let step: GraphReader.Step
         do {
           step = try await graph.advance(
@@ -3149,7 +3153,7 @@ extension MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-        settleSaved(&state, since: state.imap?.cache("INBOX")?.synchronizedAt)
+        settleSaved(&state)
         guard let current = state.imap else { throw MailboxFailure.unavailable }
         var (next, arrivals, changes) = try await imap.synchronize(
           current, folder: folder, started: started)
