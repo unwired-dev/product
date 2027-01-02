@@ -518,6 +518,18 @@ public struct UnsavedDraft {
     return texts.union(texts.map { RecordedText(id: value.id, digest: $0.digest) })
   }
 
+  /// The texts that this window recorded before a move and replaced with later text since, with that
+  /// text. `accepted` means that storage is known to have taken the later one.
+  var replacedTexts: (texts: [RecordedText], later: Draft, accepted: Bool)? {
+    let accepted = records.values + [shared].compactMap(\.self)
+    let all = accepted + unconfirmed
+    guard let later = all.max(by: { $0.updatedAt < $1.updatedAt }) else { return nil }
+    let older = all.filter {
+      $0.id != value.id && $0.updatedAt < later.updatedAt && !$0.sameMessage(as: later)
+    }
+    return (older.compactMap(\.recordedText), later, accepted.contains(later))
+  }
+
   /// A relaunch needs the record of this version for the text of this window. After a move, only
   /// until the conflict copy has a record. Its editor can have text that it did not report yet.
   func needsRecord(of version: Draft) -> Bool {

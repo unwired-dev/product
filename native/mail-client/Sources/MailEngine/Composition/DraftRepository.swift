@@ -138,9 +138,9 @@ struct Recovery: Codable {
     /// The recorded texts of closed editors that could not report their text. Their records may still
     /// have to say that the Draft is gone.
     var unreported = Set<RecordedText>()
-    /// Recorded texts that closed editors took along to a conflict copy, and that copy. Their records
-    /// are still those of the original.
-    var moved = [RecordedText: Draft.ID]()
+    /// Recorded texts that closed editors took along to a conflict copy. Their records are still those
+    /// of the original.
+    var moved = [RecordedText: Move]()
     /// The recovery records being written that offer their text without its Draft.
     var orphaning = [Task<String, Error>]()
 
@@ -159,6 +159,14 @@ struct Recovery: Codable {
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
   var requested = false
+
+  private struct Move {
+    let copy: Draft.ID
+    /// The text with which the same window replaced this one later.
+    var later: Data?
+    /// When it typed that text, if storage took it. The copy can have newer text of another window since.
+    var since = Double.infinity
+  }
 
   private struct WeakEditor { weak var value: DraftSession? }
   private struct WeakUnsaved { weak var value: Unsaved? }
@@ -514,12 +522,22 @@ struct Recovery: Codable {
       var claims = [String: Draft]()
       var unanswered = [Draft]()
       var needed = Set<RecordedText>()
-      var (moved, unmoved) = ([RecordedText: Draft.ID](), Set<RecordedText>())
-      func need(_ texts: Set<RecordedText>, for id: Draft.ID) {
+      var (moved, unmoved) = ([RecordedText: Move](), Set<RecordedText>())
+      // Another window can still have a text that this one replaced.
+      let keepNeeded = { (first: Move, second: Move) in first.later == nil ? first : second }
+      @MainActor func need(_ session: DraftSession) {
+        let (id, texts) = (session.base.id, session.recordedTexts)
         needed.formUnion(texts)
-        for text in texts {
-          if text.id == id { unmoved.insert(text) } else { moved[text] = id }
+        unmoved.formUnion(texts.filter { $0.id == id })
+        var moves = [RecordedText: Move]()
+        for text in texts where text.id != id { moves[text] = Move(copy: id) }
+        if let (texts, later, accepted) = session.replacedTexts {
+          let since = accepted ? later.updatedAt : .infinity
+          for text in texts {
+            moves[text] = Move(copy: id, later: later.recordedText?.digest, since: since)
+          }
         }
+        moved.merge(moves, uniquingKeysWith: keepNeeded)
       }
       @MainActor func add(_ text: Unsaved) {
         holders.unsaved.removeAll { $0.value == nil }
@@ -542,7 +560,7 @@ struct Recovery: Codable {
           continue
         }
         guard let edit = draft.edit else {
-          need(texts, for: base.id)
+          need(draft.session)
           if let text = draft.session.value.recordedText { needed.insert(text) }
           await offerCheckpoint(of: base.id)
           continue
@@ -552,23 +570,11 @@ struct Recovery: Codable {
         let wasSaved = holders.hasText(edit)
         // A completed Save moved the base to this edit or to its conflict copy.
         let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
-        // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
-        let isStored = { (text: Draft) in
-          records.values.contains { $0.id == text.id }
-            && !draft.session.repository.isOrphaned(text)
-        }
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
-          let newest = draft.session.newestRecord.flatMap { $0.id == base.id ? $0 : nil }
-          // Its last record can have text that this edit does not. The ones from before a move are older.
-          if let newest, isStored(newest) {
-            need(texts.filter { $0.id == base.id }, for: base.id)
-            claims.merge(records.filter { $1.id != base.id }) { $1 }
-            unanswered += writes.filter { $0.id != base.id }
-          } else {
-            need(texts, for: base.id)
-          }
+          // Its last record can have text that this edit does not.
+          need(draft.session)
           // Another window can have replaced or removed that record since.
-          if let text = newest, !holders.hasText(text) {
+          if let text = draft.session.newestRecord, text.id == base.id, !holders.hasText(text) {
             let recorded = Unsaved(text, base: base)
             recorded.wasRecorded = true
             add(recorded)
@@ -581,7 +587,11 @@ struct Recovery: Codable {
           if draft.hidesText { await offerCheckpoint(of: base.id) }
           continue
         }
-        let text = Unsaved(edit, base: base, ids: isStored(edit) ? [edit.id] : draft.session.ids)
+        // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
+        let isStored =
+          records.values.contains { $0.id == edit.id }
+          && !draft.session.repository.isOrphaned(edit)
+        let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
         text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
         text.recorded = texts.filter { text.ids.contains($0.id) }
@@ -601,7 +611,7 @@ struct Recovery: Codable {
       unstored = []
       // Another window can have the same text in the original.
       unmoved.formUnion(storing.compactMap(\.edit.recordedText))
-      holders.moved.merge(moved.filter { !unmoved.contains($0.key) }) { $1 }
+      holders.moved.merge(moved.filter { !unmoved.contains($0.key) }, uniquingKeysWith: keepNeeded)
       if !holders.unanswered.isEmpty { _ = try? await records() }
       holders.unreported.formUnion(needed)
       await storeUnreported()
@@ -627,12 +637,18 @@ struct Recovery: Codable {
   /// is gone or a text of another window competes with it.
   private func storeUnreported() async {
     guard !holders.unreported.isEmpty, let records = try? await records() else { return }
+    let all = storing
     storing.removeAll { text in
       guard text.wasRecorded, let record = records[text.edit.id], let token = record.token,
         holders.claims[token] == nil, isNew(record.version)
       else { return false }
-      return record.version.sameMessage(as: text.edit)
-        || record.version.updatedAt >= text.edit.updatedAt
+      // The record of another window can have the same text from an earlier time. That only matters
+      // against other text.
+      return record.version.updatedAt >= text.edit.updatedAt
+        || record.version.sameMessage(as: text.edit)
+          && !all.contains {
+            $0.edit.id == text.edit.id && !isKnown($0) && !$0.edit.sameMessage(as: text.edit)
+          }
     }
     let competes = { (record: Recovery) in
       self.storing.contains { $0.edit.id == record.version.id && !self.isKnown($0) }
@@ -738,25 +754,34 @@ struct Recovery: Codable {
     return true
   }
 
-  /// A text that a conflict copy has, or that is offered for it, is not offered for the original too. Its
-  /// record there is only needed until the copy has one.
+  /// A text that a conflict copy has, or that is offered for it, is not offered for the original too. Nor
+  /// is one that its window replaced with later text of the copy. Its record there is only needed until
+  /// the copy has one.
   private func settleMoves() {
-    guard refused.isEmpty, storing.isEmpty else { return }
-    for (text, copy) in holders.moved {
+    guard refused.isEmpty, storing.isEmpty, holders.unreported.isEmpty else { return }
+    // The original can have to store its text again first.
+    let waits = { (text: RecordedText) in
+      self.unstored.contains { $0.edit.recordedText == text }
+    }
+    for (text, move) in holders.moved where !waits(text) {
       guard let record = recovery(of: text.id), let token = record.token, record.stored == nil,
         record.version.recordedText == text
       else { continue }
       var moved = record.version
-      (moved.id, moved.conflict) = (copy, true)
-      guard holders.hasText(moved) || recovery(of: copy)?.version.sameMessage(as: moved) == true
-      else { continue }
+      (moved.id, moved.conflict) = (move.copy, true)
+      let offered = recovery(of: move.copy)?.version
+      let digest = offered?.recordedText?.digest
+      let isOffered =
+        digest == text.digest
+        || offered.map { digest == move.later || $0.updatedAt >= move.since } == true
+      guard isOffered || holders.hasText(moved) else { continue }
       holders.claims[token] = record.version
-      for unsaved in unstored
-      where unsaved.edit.id == copy && unsaved.edit.recordedText?.digest == text.digest {
-        unsaved.records.insert(token)
+      for unsaved in unstored where unsaved.edit.id == move.copy {
+        let other = unsaved.edit.recordedText?.digest
+        if other == text.digest || isOffered && other == digest { unsaved.records.insert(token) }
       }
     }
-    holders.moved = [:]
+    holders.moved = holders.moved.filter { waits($0.key) }
   }
 
   /// Finds out who still needs the records of closed windows. A relaunch needs them for a text that is

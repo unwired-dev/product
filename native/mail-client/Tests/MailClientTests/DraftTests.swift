@@ -3067,6 +3067,69 @@ func aRemovalOffersNoMovedTextThatTheCopyHad(ended: Bool) async throws {
   #expect(try await relaunched(vault) == ["Kept"])
 }
 
+/// Why storage cannot tell yet that the copy has the newer text.
+enum LateCopy: CaseIterable { case lostReply, discarded }
+
+// The same while the record of the copy cannot replace the older one yet.
+@Test(arguments: LateCopy.allCases) @MainActor
+func aRemovalOffersNoOlderTextOnceTheCopyHasItsRecord(_ late: LateCopy) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Older", at: 2, in: first)
+  try await first.checkpoint()
+  first.follow(draft, to: copy)
+  try type("Kept", at: 3, in: first)
+  vault.loseJournalReply = late == .lostReply
+  vault.refuseForget = true
+  try? await first.checkpoint()
+  vault.refuseForget = false
+  try #require(Set(vault.recovery.keys) == [draft.id, copy.id])
+  try first.edit(copy)
+  if late == .discarded {
+    let second = try await repository.open(id: copy.id, profile: "personal")
+    vault.refuseJournal = true
+    try await second.close(discard: true)
+  }
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([first.retire(copy, hidesText: true)].compactMap(\.self), replacing: repository)
+  if late == .discarded {
+    #expect(await !next.finishAdopting())
+    // Until storage takes the text of the copy, the older one is all that a relaunch has.
+    #expect(try await relaunched(vault) == ["Older"])
+    vault.refuseJournal = false
+  }
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Kept"])
+  #expect(try await relaunched(vault) == ["Kept"])
+  try await next.discardRecovery(id: copy.id, profile: "personal")
+  #expect(try await relaunched(vault).isEmpty)
+}
+
+// The first window typed its text last, but the record with the same text is the older one of another
+// window. So a third window with text from between must not replace it.
+@Test @MainActor func aRemovalKeepsTheOrderOfATextThatTwoWindowsRecorded() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  try type("Final", at: 2, in: second)
+  try type("Middle", at: 3, in: third)
+  try type("Final", at: 4, in: first)
+  try await first.checkpoint()
+  try await second.checkpoint()
+  try first.edit(draft)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt(
+    [first.retire(draft, hidesText: true), second.retire(), third.retire()].compactMap(\.self),
+    replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Final"])
+  #expect(try await relaunched(vault) == ["Final"])
+}
+
 // The other window discarded the copy, and storage is full. The record of the copy cannot say yet that
 // its Draft is gone, so until then a relaunch has only the one of the original.
 @Test @MainActor func aRemovalKeepsTheOlderRecordOfADiscardedCopy() async throws {
