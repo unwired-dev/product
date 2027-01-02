@@ -719,6 +719,13 @@ struct Recovery: Codable {
         if isOutdated() { return await store(texts) }
         return true
       }
+      // An earlier adoption can have stored newer text of another window.
+      if !isKnown(unsaved), let record = try await records()[edit.id], let token = record.token,
+        holders.claims[token] == nil, isNew(record.version),
+        record.version.updatedAt > edit.updatedAt
+      {
+        return await store(texts + [Unsaved(record.version, base: record.base ?? record.version)])
+      }
       // The Draft can be gone. Text that it never had is offered anyway.
       if case .failure = opened, !unsaved.wasSaved { orphans.insert(edit.id) }
       let document = try opened.get()

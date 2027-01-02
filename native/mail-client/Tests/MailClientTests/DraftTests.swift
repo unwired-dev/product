@@ -3181,6 +3181,27 @@ func aRemovalOffersNoTextThatAMovedWindowReplaced(_ write: MovedWrite, peer: Cop
   #expect(try await relaunched(vault).isEmpty)
 }
 
+// The editor of the first window opened too late for the removal, so its older text comes back after the
+// newer text of the other window is stored.
+@Test(arguments: [false, true]) @MainActor
+func textTakenBackLateLeavesANewerRecord(ended: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: first)
+  try type("Newer", at: 3, in: second)
+  if ended {
+    try await repository.open(id: draft.id, profile: "personal").close(discard: true)
+  }
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([try #require(second.retire())], replacing: repository)
+  #expect(await next.finishAdopting())
+  next.takeBack(first.retire())
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Newer"])
+  #expect(try await relaunched(vault) == ["Newer"])
+}
+
 // The first window typed its text last, but the record with the same text is the older one of another
 // window. So a third window with text from between must not replace it.
 @Test @MainActor func aRemovalKeepsTheOrderOfATextThatTwoWindowsRecorded() async throws {
