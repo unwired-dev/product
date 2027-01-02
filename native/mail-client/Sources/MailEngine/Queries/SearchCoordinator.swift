@@ -1024,21 +1024,13 @@ extension SearchCoordinator {
   }
 
   /// Returns false when the mailbox turned out to be locked.
-  /// With a `revision`, this device's files are enough for what was already open.
-  private func locate(locally: Bool, showing revision: Int? = nil, token: UUID) async throws
-    -> Bool
-  {
+  private func locate(locally: Bool, token: UUID) async throws -> Bool {
     guard let request = holding, let source = sources[request.scope] else { return true }
     for _ in 0...1 {
       try check(token)
       do {
         var row = try await source.worker.located(
           request.id, thread: request.thread, in: source.inbox, locally: locally)
-        if let revision, row?.readerRevision != revision {
-          // As for a list, mail that was saved since then waits for the server's check.
-          row = try await source.worker.located(
-            request.id, thread: request.thread, in: source.inbox)
-        }
         var match: MailboxWorker.Found?
         if row == nil, let found = heldMatch {
           let listed = try await source.worker.list(
@@ -1315,14 +1307,15 @@ extension SearchCoordinator {
           if shownRevisions[scope] == snapshot.revision.number { unsaved = scope }
           // Protected storage can become unreadable without a new revision.
           if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }
-          // A held message read from this revision is still current.
-          let open = held.first?.source
-          if open?.searchRevision != snapshot.revision.number
-            || open?.snooze != open.flatMap({ snapshot.snoozed[$0.message.conversation] })
+          // A Snooze is no commit of the mailbox, which would read these again. A held message read
+          // from this revision is still current.
+          if holding?.scope == scope, let open = held.first?.source,
+            open.searchRevision == snapshot.revision.number
           {
+            held[0].source.snooze = snapshot.snoozed[open.message.conversation]
+          } else {
             changed = scope
           }
-          // A Snooze is no commit of the mailbox, which would list the answer again.
           for index in answers[scope]?.rows.indices ?? 0..<0 {
             guard let thread = answers[scope]?.rows[index].message.conversation else { continue }
             answers[scope]?.rows[index].snooze = snapshot.snoozed[thread]
@@ -1475,10 +1468,8 @@ extension SearchCoordinator {
             reload.append(status.scope)
           }
         } while !reload.isEmpty || checks > 0
-        let openRevision = changed == unsaved && heldMatch == nil ? heldRevision : nil
         if let changed, holding?.scope == changed,
-          try await !locate(
-            locally: !listed || openRevision != nil, showing: openRevision, token: token)
+          try await !locate(locally: !listed, token: token)
         {
           locked.append(changed)
         }

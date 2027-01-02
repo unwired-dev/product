@@ -41,10 +41,10 @@ private let start: Int64 = 1_797_242_410_000
   }
 
   /// Keeps the list open, for `next`.
-  func open(_ view: MailboxSelection = .inboxes, pages: Int = 0) {
+  func open(_ view: MailboxSelection = .inboxes, query: String = "", pages: Int = 0) {
     watch = Task { [window, shown, weak self] in
       try await window.observe(
-        view, pins: { [] }, initialPages: pages, openResult: { nil }
+        view, pins: { [] }, query: query, initialPages: pages, openResult: { nil }
       ) { projection, _ in
         self?.latest = projection
         shown.continuation.yield(projection)
@@ -428,6 +428,32 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await mac.next { $0.row(row.id)?.snooze == .until(tonight) }
   try await mac.store.snooze(row, nil)
   await mac.next { $0.rows.map(\.message.id) == ["3"] }
+  server.open()
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func openSearchOfSnoozedFindsWhatIsSnoozedWhileTheServerIsSlow()
+  async throws
+{
+  // Bodies that other tests save in the same account would have this search read its own again.
+  let gmail = Gmail(count: 3, account: #function)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable") }
+  let row = try await mac.row("2"), other = try await mac.row("3")
+  try await mac.store.snooze(mac.row("1"), .reply)
+  mac.open(.snoozed, query: "timetable")
+  await mac.next {
+    $0.rows.map(\.message.id) == ["1"] && $0.coverage.first?.searchPending == false
+  }
+  let server = Gate()
+  defer { server.open() }
+  await gmail.beforeDeviceCheck { try? await server.hold() }
+  // Its body is among those that this search has not asked for. The other one has none.
+  try await mac.store.snooze(other, .reply)
+  try await mac.store.snooze(row, .reply)
+  await mac.next { $0.rows.map(\.message.id).sorted() == ["1", "2"] }
   server.open()
   await mac.close()
 }

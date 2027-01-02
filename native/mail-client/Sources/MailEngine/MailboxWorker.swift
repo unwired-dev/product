@@ -976,7 +976,7 @@ public actor MailboxWorker {
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
     try keepSnoozed(in: &state, over: base)
-    answerSnoozes(in: &state, files: files ?? [:])
+    let unsure = answerSnoozes(in: &state, files: files ?? [:])
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
@@ -1001,6 +1001,7 @@ public actor MailboxWorker {
       if absent { excludeFromUndo(rejection) }
       rejected = rejection
     }
+    if unsure { snoozesUnexamined = true }
     // What was saved: an IMAP state shows its moves to other connections from its own document.
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
     // A later commit under way can have taken the message of later text out of the cached views.

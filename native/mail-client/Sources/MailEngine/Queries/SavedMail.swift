@@ -440,6 +440,11 @@ extension MailboxWorker {
         result.bodyWrites = writes
         if let known = earlier?.bodies, unchanged, known.asked.isSuperset(of: ids) {
           saved = known.saved
+        } else if locally, let known = earlier?.bodies, unchanged {
+          // No body was saved since the server's check. Reading those of the mail that a Snooze adds
+          // tells which are there.
+          read = true
+          saved = known.saved.union(Set(ids).subtracting(known.asked))
         } else {
           read = true
           // No text outlives its body, also when this search leaves out the message or another

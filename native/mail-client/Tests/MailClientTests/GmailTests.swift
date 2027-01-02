@@ -154,9 +154,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var savesWhileListing = false
   /// Each list of the saved bodies then meets a save in another mailbox of the account.
   func saveWhileListing() { savesWhileListing = true }
-  func savedBodies(_ ids: [String]) throws -> Set<String> {
+  func savedBodies(_ ids: [String]) async throws -> Set<String> {
     if savesWhileListing { BodyWrites.add(in: scope.account) }
     deviceChecks += 1
+    await onDeviceCheck?()
     bodyLists += 1
     try requireUnlocked()
     guard bodyListFailures == 0 else {

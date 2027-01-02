@@ -102,6 +102,12 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
     next = uids.upperBound + 1
   }
 
+  /// A message that answers another one and that no device has read yet.
+  func file(_ uid: UInt32, in folder: String, answering message: UInt32) {
+    folders[folder]?.insert(uid)
+    replies[uid] = message
+  }
+
   // The folders that were opened to read their newest messages.
   private(set) var opened = [String]()
   private var unavailable: String?
@@ -137,6 +143,7 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
     }
     return try stored()
   }
+  func readLocally() throws(MailboxFailure) -> MailboxDocument { try stored() }
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     if locked { throw .locked }
@@ -233,6 +240,8 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
       // As the vault does.
       guard (1...200).contains(count), total > 0 else { throw MailboxFailure.unavailable }
       return try json(["messages": rows(open.sorted().suffix(count))])
+    case .envelopes(let uids):
+      return try json(["messages": rows(uids.filter(open.contains))])
     case .from(let uid): return try json(["messages": rows(open.filter { $0 >= uid })])
     case .flags(let uids):
       return try json([
@@ -757,6 +766,48 @@ private func imapSnoozeOutlivesANewUIDOfAnotherMessageOfItsMoment(deep: Bool) as
   await server.deliver(261...261, answering: 2)
   try await next.refresh()
   #expect(try await next.uids(.snoozed, in: window).isEmpty)
+}
+
+@Test @MainActor private func imapSnoozeKnowsAReplyOfItsMomentBelowMuchNewerMail() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": [],
+  ])
+  try await store.snooze(worker.row(2, .inboxes, in: inbox), .reply)
+  // Only older history has the snoozed message when its reply is saved.
+  await server.deliver(3...3, answering: 2)
+  await server.receive(3, with: 2)
+  await server.deliver(10...266, answering: 1)
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  try await waitUntil { try await worker.uids(.snoozed, in: inbox).isEmpty }
+}
+
+@Test @MainActor private func openIMAPMessageThatOnlyItsServerHasFollowsASnooze() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [1, 2], "Filed": [], "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let row = try await worker.row(2, .inboxes, in: inbox)
+  try await store.snooze(row, .reply)
+  // An invitation that the Outbox answers opens without a saved copy.
+  await server.file(3, in: "Filed", answering: 2)
+  let window = try SearchCoordinator(
+    account: server.scope.account, profile: "personal", workers: [worker])
+  var shown = MailboxProjection()
+  let observing = Task {
+    try await window.observe(.inboxes, pins: { [] }, openResult: { nil }) { list, _ in
+      shown = list
+    }
+  }
+  defer { observing.cancel() }
+  try await waitUntil { shown.rows.count == 1 }
+  let id = try #require(
+    await window.hold("7.3.Filed", thread: false, in: server.scope, online: true))
+  try await waitUntil { shown.row(id)?.snooze == .reply }
+  let gate = Gate()
+  defer { gate.open() }
+  await server.holdLookup(gate)
+  try await store.snooze(row, nil)
+  try await waitUntil { shown.row(id).map { $0.snooze == nil } == true && shown.rows.count == 2 }
 }
 
 @Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {

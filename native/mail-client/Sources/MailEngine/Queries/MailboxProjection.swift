@@ -61,7 +61,7 @@ public struct MailboxProjection: Sendable {
     /// The mailbox revision this row was listed at, so that its open reader follows later commits.
     /// The Inbox's first page lists rows that need none.
     package var readerRevision: Int? { source.searchRevision }
-    fileprivate(set) var source: MailboxWorker.Row
+    var source: MailboxWorker.Row
     /// A mail server's match. Only the saved copy of a message can change.
     package fileprivate(set) var found: Bool
     /// A search read its saved body after the servers' matches showed, so it is listed below them.
