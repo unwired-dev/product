@@ -596,6 +596,31 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await mac.close()
 }
 
+@Test(.hangLimit) @MainActor
+func openWindowListsADueThreadThatItsWindowHasNoPlaceFor() async throws {
+  let gmail = Gmail(count: 200)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("1"), .until(soon))
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  try await mac.worker.refresh(allowBackfill: { false })
+  let unread = try #require(await mac.worker.savedInbox().unread)
+  mac.open()
+  await mac.next { $0.rows.count == 200 && !$0.rows.contains { $0.message.id == "1" } }
+  mac.wait(until: tonight)
+  let due = try #require(await mac.next { $0.rows.last?.message.id == "1" })
+  #expect(due.rows.count == 201)
+  #expect(await mac.worker.savedInbox().unread == unread + 1)
+  // The list changes it as any other mail.
+  let inbox = try await mac.worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.last)
+  #expect(row.message.id == "1")
+  _ = try await mac.worker.archive(row, in: inbox)
+  await mac.next { $0.rows.count == 200 && !$0.rows.contains { $0.message.id == "1" } }
+  await mac.close()
+}
+
 @Test @MainActor func snoozedThreadOutlivesItsTrashedMessage() async throws {
   let gmail = Gmail(count: 200)
   for id in ["1", "2"] {

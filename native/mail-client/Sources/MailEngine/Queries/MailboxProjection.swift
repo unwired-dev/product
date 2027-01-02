@@ -324,16 +324,21 @@ extension MailboxProjection {
     return row.message.inView("TRASH") ? .trash : row.message.inView("SPAM") ? .spam : nil
   }
 
+  /// Whether a change of the message can be saved. One that waits to move takes no other.
+  private func changes(_ row: Row) -> Bool {
+    !row.found && !row.source.moving && !mayBeDraft(row)
+  }
+
   /// Whether a change of its read state or star can be saved now.
   package func takesFlags(_ row: Row) -> Bool {
-    !row.found && !row.source.moving && !mayBeDraft(row)
+    changes(row)
       && coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       }
   }
 
   package func canRestore(_ row: Row) -> Bool {
-    guard removed(row) != nil, !row.found, !row.message.isDraft, !mayBeDraft(row),
+    guard removed(row) != nil, changes(row), !row.message.isDraft,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope })
     else { return false }
     return !status.cacheOnly && status.failure == nil && status.canRestore
@@ -341,9 +346,8 @@ extension MailboxProjection {
 
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, !row.found, !row.source.moving,
-      !row.message.isDraft,
-      !mayBeDraft(row), !row.message.inView("TRASH"), !row.message.inView("SPAM")
+      !status.cacheOnly, status.failure == nil, changes(row), !row.message.isDraft,
+      !row.message.inView("TRASH"), !row.message.inView("SPAM")
     else { return nil }
     if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
     if status.graph && row.message.isLegacySentDraft { return nil }
@@ -552,7 +556,7 @@ extension MailboxProjection {
   }
 
   package func canArchive(_ row: Row) -> Bool {
-    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
+    changes(row) && row.message.inView("INBOX")
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
@@ -560,8 +564,7 @@ extension MailboxProjection {
   /// because Move to Inbox takes it out. Gmail and Microsoft offer only their own labels and
   /// folders, never the Inbox.
   package func destinations(for row: Row) -> [GmailLabel] {
-    guard !row.found, !mayBeDraft(row),
-      row.message.inView("INBOX") || removalSource(row) != nil,
+    guard changes(row), row.message.inView("INBOX") || removalSource(row) != nil,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil
     else { return [] }
@@ -574,7 +577,7 @@ extension MailboxProjection {
   /// Whether the message's own mailbox lets it go to another connection: once copied, it must be
   /// able to go to Trash.
   package func canTransfer(_ row: Row) -> Bool {
-    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
+    changes(row) && row.message.inView("INBOX")
       && coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && $0.canTrash
       }

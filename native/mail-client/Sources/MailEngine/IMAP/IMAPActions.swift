@@ -169,11 +169,16 @@ extension IMAPState {
       arrive(item.message, in: folder, as: target)
     }
     if settlement.departed { snoozedMail?.removeAll { $0.id == id } }
-    snoozedMail = snoozedMail?.map { message in
-      guard message.id == id else { return message }
+    func settled(_ message: Message) -> Message {
       var message = message
       if settlement.draft { message.draft = true } else { item.action.apply(to: &message) }
       return message
+    }
+    snoozedMail = snoozedMail?.map { $0.id == id ? settled($0) : $0 }
+    arrivals = arrivals?.map { arrival in
+      var arrival = arrival
+      if arrival.id == id { arrival.message = settled(arrival.message) }
+      return arrival
     }
     for i in mailboxes.indices {
       if settlement.absent && mailboxes[i].name == "INBOX" {

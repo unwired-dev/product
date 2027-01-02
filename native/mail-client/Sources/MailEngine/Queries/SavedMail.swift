@@ -354,6 +354,17 @@ extension MailboxWorker {
         revision: coverage.revision, cacheOnly: coverage.cacheOnly, folders: coverage.folders,
         rows: candidates, bodies: earlier?.bodies)
     }
+    if match != nil || byConversation {
+      // Snoozed lists what moved before its new folder does, and opens and reports it from here.
+      for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []
+      where message.folder == folder && candidates[row.id] == nil
+        && snoozed[row.conversation] != nil
+      {
+        candidates[row.id] = Row(
+          window: inbox.id, message: row, imap: message, folder: folder,
+          searchRevision: coverage.revision)
+      }
+    }
     if let match {
       candidates = matching(
         match.id, thread: match.thread, in: candidates, imap: state.imap,

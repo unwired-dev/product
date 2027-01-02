@@ -182,6 +182,19 @@ struct IMAPState: Codable, Sendable {
       let parts = id?.split(separator: ".", maxSplits: 2) ?? []
       return parts.count == 3 && UInt32(parts[0]) == validity ? UInt32(parts[1]) : nil
     }
+
+    /// The message in its new folder, if the server said which UID it has there.
+    var moved: Message? {
+      guard let id, let validity = id.split(separator: ".").first.flatMap({ UInt32($0) }),
+        let uid = uid(at: validity)
+      else { return nil }
+      return Message(
+        id: id, folder: folder, uidValidity: validity, uid: uid, sender: message.sender,
+        address: message.address, subject: message.subject, preview: message.preview,
+        receivedAt: message.receivedAt, unread: message.unread, flagged: message.flagged,
+        draft: message.draft, messageID: message.messageID, nameless: message.nameless,
+        thread: message.thread ?? message.id, attachment: message.attachment, list: message.list)
+    }
   }
   var version = 1
   var folders = [Folder]()

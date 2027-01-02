@@ -254,9 +254,11 @@ extension MailboxWorker {
 
   /// The Inbox without the Threads that are snoozed.
   func inbox(_ state: InboxState) -> [InboxMessage] {
-    let snoozed = snoozed(in: state)
-    return snoozed.isEmpty
-      ? state.projected : state.projected.filter { snoozed[$0.conversation] == nil }
+    let snoozed = snoozed(in: state), unlisted = state.unlistedInbox
+    let inbox =
+      unlisted.isEmpty
+      ? state.projected : (state.projected + unlisted).sorted(by: InboxMessage.newer)
+    return snoozed.isEmpty ? inbox : inbox.filter { snoozed[$0.conversation] == nil }
   }
 
   /// Of the mail that left the newest Inbox mail, keeps what is snoozed until older mail was read,
@@ -440,16 +442,18 @@ extension IMAPState {
   }
 
   /// The mail that waits to move to these folders, or moved there since they were read, as its new
-  /// folder is to list it.
+  /// folder is to list it. What the server gave a new UID has it already.
   func movingRows(into folders: [String]) -> [(Message, InboxMessage, String)] {
     let moves =
       (pending ?? []).compactMap { item in item.action.destination.map { (item.message, $0) } }
-      + (arrivals ?? []).map { ($0.message, $0.folder) }
-    return moves.filter { folders.contains($0.1) }.map { message, folder in
+      + (arrivals ?? []).map { ($0.moved ?? $0.message, $0.folder) }
+    return moves.filter { folders.contains($0.1) }.compactMap { message, folder in
       var message = message
       message.thread = relocated(message.thread ?? message.id)
+      if message.folder == folder { return visible([message]).first.map { (message, $0, folder) } }
       let row = message.row
-      return (message, row.withLabels(["imap:" + folder] + row.labels.dropFirst()), folder)
+      let label = folder == "INBOX" ? folder : "imap:" + folder
+      return (message, row.withLabels([label] + row.labels.dropFirst()), folder)
     }
   }
 }
@@ -462,6 +466,18 @@ extension InboxState {
       (views ?? []).filter { ["SPAM", "TRASH"].contains($0.label) }.flatMap { view in
         view.messages.filter { $0.inView(view.label) }.map(\.id)
       })
+  }
+
+  /// The Inbox mail that was kept for Snoozed and that the window has no place for.
+  var unlistedInbox: [InboxMessage] {
+    if let imap {
+      let listed = Set((imap.cache("INBOX")?.messages ?? []).map(\.id))
+      return imap.visible((imap.snoozedMail ?? []).filter { !listed.contains($0.id) })
+    }
+    guard let snoozedMail else { return [] }
+    let listed = removedIDs.union(projected.map(\.id))
+    return snoozedMail.filter { !listed.contains($0.id) && !moving($0.id) && $0.left != true }
+      .map(project).filter { $0.inView("INBOX") }
   }
 
   /// The Inbox without the mail that is known to have left it. History can also learn of that before

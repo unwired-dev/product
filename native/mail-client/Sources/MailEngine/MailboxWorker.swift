@@ -27,15 +27,25 @@ public actor MailboxWorker {
       if let imap {
         guard let state = state.imap else { return nil }
         if moving {
-          return state.pending?.contains {
+          let waits = state.pending?.contains {
             $0.message.id == message.id && $0.action.destination == folder
-          } == true ? message : nil
+          }
+          // The server need not say which UID it gave the message.
+          let arrived = state.arrivals?.contains {
+            $0.id == nil && $0.message.id == message.id && $0.folder == folder
+          }
+          return waits == true || arrived == true ? message : nil
         }
         guard !state.visible([imap]).isEmpty else { return nil }
         if searchRevision != nil { return message }
-        return state.cache(imap.folder)?.messages.first(where: { $0.id == message.id })?.row
+        let window = state.cache(imap.folder)?.messages ?? []
+        return (window + (state.snoozedMail ?? [])).first { $0.id == message.id }?.row
       }
-      if let cached = state.projected.first(where: message.identifies) { return cached }
+      if let cached = state.projected.first(where: message.identifies)
+        ?? state.unlistedInbox.first(where: message.identifies)
+      {
+        return cached
+      }
       if let folder, let view = state.views?.first(where: { $0.label == folder }),
         let row = view.messages.first(where: message.identifies)
       {
@@ -770,7 +780,7 @@ public actor MailboxWorker {
     for role in ["archive", "trash", "junk", "sent", "drafts"] {
       imapRoles[role] = resolved?.unique(role)
     }
-    let inbox = folderState?.cache("INBOX")?.messages
+    let inbox = folderState.map { ($0.cache("INBOX")?.messages ?? []) + ($0.snoozedMail ?? []) }
     for (id, window) in windows {
       window.yield(
         Snapshot(
