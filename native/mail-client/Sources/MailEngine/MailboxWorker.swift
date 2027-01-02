@@ -1938,12 +1938,12 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
-          // A list of the Inbox can come between two pages, so it does not end the wait. The last
-          // step of every synchronization reads the history.
-          let more = rules != nil && step.history?.more != false
+          // A list of the Inbox can come between two pages or follow the last, so it does not end the
+          // wait. The last step of every synchronization reads the history.
+          let more = rules != nil && !step.done
           versions.merge(step.versions) { first, _ in first }
           if rules != nil, let moved = step.history?.moved {
-            state.settle(moved: moved, among: step.arrivals)
+            state.settle(moved: moved)
           }
           let earlier =
             more ? [] : state.stillNew(held.map { .init(message: $0) }).map(\.message)
@@ -1994,6 +1994,12 @@ public actor MailboxWorker {
     if run.relisting != nil {
       run.listed = (run.listed ?? [:]).merging(versions) { first, _ in first }
       state.ruleRun = run
+    }
+    if !more { state.settleWaiting() }
+    // By now the rules know of all mail in the Inbox, so none of it is new when it returns, is marked
+    // as unread or is listed again.
+    defer {
+      if !more, state.ruleRun?.relisting == nil { state.settle([], recent: cutoff) }
     }
     let versions = run.listed ?? versions
     let known = Set(arrivals.map(\.id))

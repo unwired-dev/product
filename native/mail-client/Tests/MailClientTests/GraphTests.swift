@@ -176,6 +176,7 @@
             if (command === 'returnArrival') {
               graph.restore(arrival); returned++; modified = '2026-09-01T01:00:00Z'
             }
+            if (command === 'fileArrival') graph.move(arrival,'archive')
             if (command === 'junk') graph.move(item,'junkemail')
             if (command === 'several') senders = [{name:'From',
               value:'Pat <pat@example.org>, Casey <casey@example.org>'}]

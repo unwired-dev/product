@@ -154,14 +154,23 @@ extension InboxState {
     return arrivals.filter { !taken.contains($0.id) }
   }
 
-  /// Gmail says which mail was put into the Inbox after it came. Only mail that can be taken for an
-  /// arrival is remembered, now or when the Inbox is listed again.
-  mutating func settle(moved: Set<String>, among arrivals: [InboxMessage]) {
-    let new = (arrivals + (ruleRun?.waiting ?? []).map(\.message) + messages).map(\.id)
-    let ids = moved.intersection(new)
-    guard !ids.isEmpty else { return }
+  /// Gmail says which mail was put into the Inbox after it came. The saved Inbox need not hold it yet.
+  mutating func settle(moved: Set<String>) {
+    guard !moved.isEmpty else { return }
     var run = ruleRun ?? RuleRun()
-    run.handle(ids.sorted())
+    run.handle(moved.sorted())
+    ruleRun = run
+  }
+
+  /// Waiting mail that was read or has left the Inbox is no longer new, also if it returns.
+  mutating func settleWaiting() {
+    guard var run = ruleRun, !run.waiting.isEmpty else { return }
+    let new = stillNew(run.waiting)
+    let ids = Set(new.map(\.message.id))
+    run.handle(
+      run.waiting.filter { !ids.contains($0.message.id) }
+        .map { Self.ruleKey($0.message, $0.original) })
+    run.waiting = new
     ruleRun = run
   }
 

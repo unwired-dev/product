@@ -655,7 +655,9 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   #expect(await gmail.effects == 0)
 }
 
-@Test func waitingMailOutlastsTheInboxWindow() async throws {
+// With `filed`, one leaves the full window elsewhere, which is then listed again. That one still looks
+// like mail below the window, and is checked when the rule's change is sent.
+@Test(arguments: [false, true]) func waitingMailOutlastsTheInboxWindow(filed: Bool) async throws {
   let gmail = Gmail(count: 1)
   let rules = Rules(nil)
   try await rules.worker(gmail).refresh(allowBackfill: { false })
@@ -663,6 +665,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     await gmail.deliver(String(id), from: "info@alza.cz", subject: "Receipt")
   }
   try await rules.worker(gmail).refresh(allowBackfill: { false })
+  if filed { await gmail.change(["255"], to: ["UNREAD"], event: "labelsRemoved") }
   rules.current.withLock { $0 = [rule("Receipts", .archive)] }
   let worker = rules.worker(gmail)
   let inbox = try await worker.open(profile: "personal")
@@ -774,6 +777,32 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     try await store.command("refill")
     try await worker.refresh(allowBackfill: { false })
     #expect(try await snapshot(inbox).pending == (several ? 0 : 1))
+  }
+
+  // The message waited for the rules, and the Mac saw the person file it before they could be read, or
+  // as they were.
+  @Test(.hangLimit, arguments: [false, true])
+  func graphRuleLeavesWaitingMailThatReturns(readable: Bool) async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .archive)
+    arrival.conditions = [.init(field: .subject, value: "New arrival")]
+    let rules = Rules(nil)
+    let worker = rules.worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("refill")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("fileArrival")
+    if readable { rules.current.withLock { $0 = [arrival] } }
+    try await worker.refresh(allowBackfill: { false })
+    rules.current.withLock { $0 = [arrival] }
+    try await store.command("returnArrival")
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.rows.contains { $0.message.subject == "New arrival" && $0.message.unread })
+    #expect(saved.pending == 0)
   }
 
   // The app quits after that new list is saved. Another device then does what the rule asks, and the
@@ -1155,6 +1184,43 @@ func rulesCatchUpAfterTheHistoryExpires(actions: [MailRule.Action], again: Bool)
   try await worker.refresh(allowBackfill: { false })
   await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
   try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
+// The full Inbox did not show the message that the person moved out of Spam until other mail left.
+@Test func rulesLeaveMailMovedOutOfSpamBelowTheSavedInbox() async throws {
+  let gmail = Gmail(count: 2)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt", labels: ["SPAM", "UNREAD"])
+  for id in 100..<300 {
+    await gmail.deliver(String(id), from: "pat@example.org", subject: "Lunch")
+  }
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.read().1.messages.contains { $0.id == "10" })
+  await gmail.change((100..<150).map(String.init), to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.read().1.messages.contains { $0.id == "10" })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+}
+
+// The message came as read, and the person marked it as unread before Gmail forgot its history.
+@Test func rulesLeaveMailMarkedUnreadBeforeTheHistoryExpires() async throws {
+  let gmail = Gmail(count: 2)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt", labels: ["INBOX"])
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
   await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
   await gmail.expire()
   try await worker.refresh(allowBackfill: { false })
