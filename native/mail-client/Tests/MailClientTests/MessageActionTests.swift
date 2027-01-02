@@ -3705,11 +3705,14 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
   #expect(try await worker.search("status", in: inbox).isEmpty)
 
-  try await save(nil)
-  try await worker.reconnect()
-  row = try await match()
-  await #expect(throws: MailboxFailure.unavailable) {
-    try await worker.presentation(row, in: inbox) { Letters() }
+  // No history, and one that was downloaded again once its server no longer had the message.
+  for validity: UInt32? in [nil, 7] {
+    try await save(validity)
+    try await worker.reconnect()
+    row = try await match()
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await worker.presentation(row, in: inbox) { Letters() }
+    }
   }
   await worker.close(inbox)
 }

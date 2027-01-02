@@ -348,7 +348,7 @@ extension MailboxWorker {
     guard imap != nil, let store = mailbox as? any IMAPBodyStore else { return (nil, nil) }
     let access = try await bodyAccess(row, in: inbox)
     guard !access.cacheOnly else { return (nil, nil) }
-    if access.admission != nil, let copy = try await cachedBody(row.message.id),
+    if access.admission != nil, await lists(row), let copy = try await cachedBody(row.message.id),
       copy.attachments != nil, copy.headers?.isComplete == true
     {
       return (nil, copy)
@@ -491,8 +491,10 @@ extension MailboxWorker {
         saved.map { content($0.body, cache, keepsCalendar: !$0.complete) }
       }
       // The saved mail can have changed meanwhile, and need not name what the server's search found.
-      if imap != nil, try await bodyAccess(row, in: inbox).admission == nil {
-        throw MailboxFailure.unavailable
+      if imap != nil {
+        guard await lists(row), try await bodyAccess(row, in: inbox).admission != nil else {
+          throw MailboxFailure.unavailable
+        }
       }
       // Text-only entries can be read offline. Retry missing parts on newer
       // entries, and refresh legacy addressing before enabling responses.

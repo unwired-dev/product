@@ -906,7 +906,7 @@ public actor MailboxWorker {
   }
 
   /// Whether the saved mail names an IMAP message that a search found on the server. Otherwise
-  /// nothing would remove its body.
+  /// nothing would remove its body, and one that stayed can be of a message that is gone.
   func lists(_ row: Row) async -> Bool {
     guard row.found, row.imap != nil, let state = published?.imap,
       let store = mailbox as? any GmailHistoryStore
