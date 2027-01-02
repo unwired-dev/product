@@ -292,6 +292,7 @@ func aRuleTakesMailThatNewerMailPushedOutOfAListing(nextReceived: Int) async thr
   var run = RuleRun()
   run.handle(["first"])
   for number in 1..<500 { run.handle(["message \(number)", "7.\(number).INBOX"]) }
+  run.trim()
   #expect(run.handled.contains("first"))
 }
 
@@ -346,6 +347,8 @@ private enum Departure: CaseIterable {
   case moved, downloaded
   /// As `elsewhere`, and the older app saw it leave. With `unnamed`, it did not save its Message-ID.
   case departed, unnamed
+  /// It came while the older app last refreshed, and then that app moved it and read the destination.
+  case filed
 }
 
 extension IMAPState {
@@ -365,7 +368,8 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
 {
   let store = IMAPFixture()
   await store.allowMoves()
-  let older = MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+  let refreshed: Int64 = departure == .filed ? 1_000 : 2_000
+  let older = MailboxWorker(mailbox: store, profile: "personal", now: { refreshed })
   if departure == .draft { await store.setFlags(["\\Draft"]) }
   try await older.refresh(allowBackfill: { false })
   await store.setFlags([])
@@ -394,6 +398,10 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
     let message = try #require(state.mailboxes[index].cache.messages.first)
     state.mailboxes[index].cache.messages = []
     state.arrivals = [.init(folder: "Saved", message: message, id: nil)]
+  }
+  if departure == .filed {
+    let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+    state.mailboxes[index].cache.messages = []
   }
   if departure == .history {
     let index = try #require(state.history?.firstIndex { $0.folder == "INBOX" })
@@ -988,18 +996,66 @@ func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
   #expect(rules.announced.withLock { !$0.contains("Lunch") })
 }
 
+// The message waits for the rules. The person reads it elsewhere, and newer mail pushes it out of the
+// full Inbox.
+@Test func imapRuleForgetsWaitingMailThatWasRead() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules(nil).worker(store, now: Date(timeIntervalSince1970: 2))
+  try await worker.refresh(allowBackfill: { false })
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+  let cache = state.mailboxes[index].cache
+  let first = try #require(cache.messages.first)
+  let messages = try (UInt32(3)..<203).map { uid in
+    var fields = try #require(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? [String: Any])
+    fields["uid"] = uid
+    fields["id"] = "7.\(uid).INBOX"
+    return try JSONDecoder().decode(
+      IMAPState.Message.self, from: JSONSerialization.data(withJSONObject: fields))
+  }
+  state.mailboxes[index].cache = .init(
+    uidValidity: cache.uidValidity, uidNext: 203, messages: messages, whole: nil,
+    synchronizedAt: cache.synchronizedAt)
+  state.rules?.waiting = [.init(message: messages[0].row, original: messages[0])]
+  state.rules?.profile = "personal"
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  await store.setFlags(["\\Seen"], in: "INBOX", uid: 3)
+  await store.present("<new@example.org>", uid: 203, received: 3_000)
+  let next = Rules(nil).worker(store, now: Date(timeIntervalSince1970: 2))
+  try await next.refresh(allowBackfill: { false })
+  let imap = try #require(try await next.read().1.imap)
+  #expect(imap.cache("INBOX")?.messages.contains { $0.uid == 3 } == false)
+  #expect(imap.rules?.waiting.map(\.message.id) == ["7.203.INBOX"])
+}
+
 // More mail came than the rules remember, and then the person moved a message out of Spam.
-@Test func aRuleLeavesMovedMailAfterManyArrivals() async throws {
+// With `restored`, the person then moved much older mail into the Inbox too.
+@Test(arguments: [false, true])
+func aRuleLeavesMovedMailAfterManyChanges(restored: Bool) async throws {
   let gmail = Gmail(count: 1)
   let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
-  try await worker.refresh(allowBackfill: { false })
-  for page in 10..<20 {
-    await gmail.change(
-      (page * 100..<(page + 1) * 100).map(String.init), to: ["INBOX", "UNREAD"],
-      event: "messagesAdded")
+  if restored {
+    for page in 10..<20 {
+      await gmail.change(
+        (page * 100..<(page + 1) * 100).map(String.init), to: ["UNREAD"], event: "messagesAdded")
+    }
   }
+  try await worker.refresh(allowBackfill: { false })
+  func fill() async {
+    for page in 10..<20 {
+      await gmail.change(
+        (page * 100..<(page + 1) * 100).map(String.init), to: ["INBOX", "UNREAD"],
+        event: restored ? "labelsAdded" : "messagesAdded")
+    }
+  }
+  if !restored { await fill() }
   await gmail.deliver("2000", from: "info@alza.cz", subject: "Receipt", labels: ["SPAM", "UNREAD"])
   await gmail.change(["2000"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  if restored { await fill() }
   try await worker.refresh(allowBackfill: { false })
   try await worker.reconnect()
   #expect(await gmail.state("2000") == ["INBOX", "UNREAD"])

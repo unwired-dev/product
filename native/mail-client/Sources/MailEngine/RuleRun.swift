@@ -56,8 +56,8 @@ struct RuleRun: Codable, Equatable {
   /// When the first listing of the Inbox began. Until one finishes, mail from before it is not new. For
   /// an Inbox from before Mail Rules, when that was last refreshed.
   var began: String?
-  /// When an app from before Mail Rules last refreshed this Inbox. Mail received by then is not new,
-  /// though that app can have seen it leave.
+  /// When an app from before Mail Rules last finished a refresh of this Inbox, at the latest. Mail
+  /// received by then is not new, though that app can have seen it leave.
   var updated: String?
   var profile: String?
 
@@ -73,10 +73,14 @@ struct RuleRun: Codable, Equatable {
     message.address + " " + message.subject + " " + message.receivedAt
   }
 
-  // IMAP mail that the person moved in has two keys.
+  /// The list is only cut when a refresh ends, because what it read first can matter until then.
   mutating func handle(_ keys: [String]) {
-    handled = Array((handled.filter { !keys.contains($0) } + keys).suffix(2 * Self.limit))
+    let new = Set(keys)
+    handled = handled.filter { !new.contains($0) } + keys
   }
+
+  // IMAP mail that the person moved in has two keys.
+  mutating func trim() { handled = handled.suffix(2 * Self.limit) }
 }
 
 extension InboxState {
@@ -177,8 +181,8 @@ extension InboxState {
     }
     let late = stillNew(run.waiting.filter { !arriving.contains($0.message.id) })
     run.waiting = []
-    // So many can have come that the first ones push what was just handled out of `handled`.
     var seen = Set(run.handled)
+    var handled = [String]()
     var taken = Set<String>()
     let mailbox = MailRule.Mailbox(owner)
     for arrival in late + new {
@@ -189,7 +193,7 @@ extension InboxState {
         + (arrival.original.map { [RuleRun.look($0)] } ?? [])
       guard !keys.contains(where: seen.contains) else { continue }
       seen.insert(key)
-      run.handle([key])
+      handled.append(key)
       let actions = rules.filter {
         $0.accepts(
           message, in: mailbox,
@@ -199,6 +203,7 @@ extension InboxState {
         taken.insert(message.id)
       }
     }
+    run.handle(handled)
     return (late.filter { $0.unannounced == true }.map(\.message) + arrivals)
       .filter { !taken.contains($0.id) }
   }

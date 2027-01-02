@@ -2016,6 +2016,7 @@ public actor MailboxWorker {
     // as unread or is listed again.
     defer {
       if !more, state.ruleRun?.relisting == nil { state.settle([], recent: cutoff) }
+      if !more { state.ruleRun?.trim() }
     }
     let versions = run.listed ?? versions
     let known = Set((arrivals + (state.ruleRun?.waiting ?? []).map(\.message)).map(\.id))
@@ -2054,17 +2055,20 @@ public actor MailboxWorker {
     state.settle(moved, recent: Self.arrivalCutoff(since))
     var run = state.ruleRun ?? RuleRun()
     run.began = since
-    run.updated = since
+    // A refresh is saved with the time it began, and can list mail that came until it ended.
+    run.updated = min(Self.date(since, after: 300), timestamp())
     state.ruleRun = run
   }
 
   /// Mail received before the last refresh is not new. Five minutes allow for a provider's clock.
-  static func arrivalCutoff(_ refreshed: String) -> String {
+  static func arrivalCutoff(_ refreshed: String) -> String { date(refreshed, after: -300) }
+
+  private static func date(_ text: String, after seconds: TimeInterval) -> String {
     let date =
-      (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(refreshed))
-      ?? (try? Date.ISO8601FormatStyle().parse(refreshed))
-    return date?.addingTimeInterval(-300)
-      .ISO8601Format(.init(includingFractionalSeconds: true)) ?? refreshed
+      (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+      ?? (try? Date.ISO8601FormatStyle().parse(text))
+    return date?.addingTimeInterval(seconds)
+      .ISO8601Format(.init(includingFractionalSeconds: true)) ?? text
   }
 
   /// A message moved here from another mailbox is not new, though the provider reports it so. Saved
@@ -3201,9 +3205,16 @@ extension MailboxWorker {
         }
         var saved = next.snapshot()
         if folder == "INBOX" {
+          // Mail that was read or has left the Inbox.
+          let left = (current.cache("INBOX")?.messages ?? []).filter {
+            switch changes[$0.uid] {
+            case .departed, .flags(unread: false, _, _): true
+            default: false
+            }
+          }.map(\.id)
           arrivals = try await runRules(
-            on: arrivals, since: current.cache("INBOX")?.synchronizedAt, started: started,
-            in: &saved)
+            on: arrivals, left: Set(left), since: current.cache("INBOX")?.synchronizedAt,
+            started: started, in: &saved)
         }
         next = saved.imap ?? next
         try await commit(next.snapshot(), over: base, files: files)
