@@ -1939,12 +1939,13 @@ public actor MailboxWorker {
           let more = rules != nil && !step.done
           versions.merge(step.versions) { first, _ in first }
           if rules != nil, let moved = step.moved { state.settle(moved: moved) }
+          // Gmail forgot what changed since the first listing. What that found is not new.
+          if step.expired, since == nil, let began = state.ruleRun?.began {
+            state.settle([], recent: Self.arrivalCutoff(began))
+          }
           let arrivals = try await runRules(
-            on: step.arrivals,
-            // History names mail that came after a first listing that was cut short.
-            since: since ?? (step.moved == nil ? nil : state.ruleRun?.began),
-            started: started, versions: versions, relists: step.restart, more: more,
-            done: step.done, in: &state)
+            on: step.arrivals, since: since, started: started, versions: versions,
+            relists: step.expired, more: more, in: &state)
           try await commit(state, over: base)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
@@ -1958,18 +1959,22 @@ public actor MailboxWorker {
   }
 
   /// Mail Rules join the commit that saves the arrivals. A crash or a conflict then neither repeats
-  /// nor loses what they do. `since` is when the Inbox was last listed whole, nil if never. Arrivals
-  /// wait while `more` of the history follows. Returns the arrivals to announce.
+  /// nor loses what they do. `since` is when the Inbox was last refreshed, nil if never. Arrivals wait
+  /// while `more` of the refresh follows, so that it reads the rules once. Returns the arrivals to
+  /// announce.
   private func runRules(
     on arrivals: [InboxMessage], since: String?, started: String,
     versions: [String: String] = [:], relists: Bool = false, more: Bool = false,
-    done: Bool = false, in state: inout InboxState
+    in state: inout InboxState
   ) async throws -> [InboxMessage] {
     guard let rules, !quarantined else { return arrivals }
-    // A provider lists mail that was moved in like new mail. Gmail's history names what came since its
-    // first listing, which can be listed again before that history is read.
-    guard let since else {
-      if !more { state.settle([], recent: Self.arrivalCutoff(started)) }
+    // Mail that came after the first listing began is new, also if that refresh was cut short. Microsoft
+    // and IMAP report mail that was moved in like new mail. Gmail's history tells, and it names mail
+    // that came while the Inbox was being listed.
+    guard let since = since ?? state.ruleRun?.began else {
+      if graph != nil || imap != nil {
+        state.settle([], recent: Self.arrivalCutoff(started))
+      }
       var run = state.ruleRun ?? RuleRun()
       run.began = run.began ?? started
       state.ruleRun = run
@@ -1992,7 +1997,7 @@ public actor MailboxWorker {
     let versions = run.listed ?? versions
     let known = Set((arrivals + (state.ruleRun?.waiting ?? []).map(\.message)).map(\.id))
     let found =
-      done
+      !more
       ? state.relisted(since: cutoff, profile: owner.profile).filter { !known.contains($0.id) } : []
     guard !arrivals.isEmpty || !found.isEmpty || state.ruleRun?.waiting.isEmpty == false else {
       return arrivals
@@ -2606,10 +2611,13 @@ extension MailboxWorker {
         failedFolders.remove(view)
         trimViews(&state)
         versions.merge(step.versions) { first, _ in first }
-        let arrivals = try await runRules(
-          on: step.arrivals, since: since ?? (step.current ? state.ruleRun?.began : nil),
-          started: started, versions: versions,
-          relists: view == "INBOX" && step.expired, done: view == "INBOX" && step.done, in: &state)
+        // Its last step finds no change. The other folders have no arrivals.
+        var arrivals = [InboxMessage]()
+        if view == "INBOX" {
+          arrivals = try await runRules(
+            on: step.arrivals, since: since, started: started, versions: versions,
+            relists: step.expired, more: rules != nil && !step.done, in: &state)
+        }
         try await commit(state, over: base)
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
@@ -3155,8 +3163,11 @@ extension MailboxWorker {
           next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)
         }
         var saved = next.snapshot()
-        arrivals = try await runRules(
-          on: arrivals, since: current.cache("INBOX")?.synchronizedAt, started: started, in: &saved)
+        if folder == "INBOX" {
+          arrivals = try await runRules(
+            on: arrivals, since: current.cache("INBOX")?.synchronizedAt, started: started,
+            in: &saved)
+        }
         next = saved.imap ?? next
         try await commit(next.snapshot(), over: base, files: files)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.

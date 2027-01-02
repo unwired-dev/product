@@ -19,8 +19,6 @@ extension GraphReader {
     let done, expired: Bool
     var arrivals = [InboxMessage]()
     var changed = Set<String>()
-    /// Whether this step read what changed after the whole folder was listed.
-    var current = false
     /// Microsoft's version of each message that this step read for the Inbox.
     var versions = [String: String]()
   }
@@ -41,18 +39,19 @@ extension GraphReader {
     var rows = before, arrivals = [InboxMessage]()
     var listed = [InboxMessage](), versions = [String: String]()
     var done = false, ids = Set<String>()
+    let edge = max(
+      checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
+    func arrived(_ rows: [InboxMessage]) -> [InboxMessage] {
+      let known = Set(before.map(\.id))
+      return rows.filter { $0.unread && !known.contains($0.id) && $0.receivedAt > edge }
+    }
     if let page, checkpoint?.kind == "graph-current" {
       let changed: [InboxMessage]
       (changed, versions) = try await self.changed(page.ids, view: view, roles: roles)
       ids = page.ids
-      let known = Set(before.map(\.id))
       let merged = before.filter { !page.ids.contains($0.id) } + changed
       rows = Array(merged.sorted(by: InboxMessage.newer).prefix(200))
-      let edge = max(
-        checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
-      if view == "INBOX" {
-        arrivals = changed.filter { $0.unread && !known.contains($0.id) && $0.receivedAt > edge }
-      }
+      if view == "INBOX" { arrivals = arrived(changed) }
       state.graphHistory?.record(view, ids: page.ids, rows: changed)
       if !edge.isEmpty && merged.filter({ $0.receivedAt >= edge }).count < 200 {
         // A newer arrival must wait for its own delta page, even after a restart.
@@ -74,6 +73,8 @@ extension GraphReader {
       listed = rows
       if let page {
         next = .init(kind: "graph-current", link: page.link, lists: view == "INBOX" ? true : nil)
+        // No later change names what came since the first of the two lists.
+        if view == "INBOX" { arrivals = arrived(rows) }
       }
     }
     if !listed.isEmpty,
@@ -92,7 +93,7 @@ extension GraphReader {
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
     return Step(
-      done: done, expired: page == nil && checkpoint?.kind == "graph-current", arrivals: arrivals,
-      changed: ids, current: page != nil && checkpoint?.kind == "graph-current", versions: versions)
+      done: done, expired: page == nil && !initial && checkpoint != nil, arrivals: arrivals,
+      changed: ids, versions: versions)
   }
 }

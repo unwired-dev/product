@@ -471,6 +471,8 @@ extension GmailReader {
   struct Step {
     var done = false
     var restart = false
+    /// Gmail no longer knows what changed, so the Inbox is listed again.
+    var expired = false
     var arrivals = [InboxMessage]()
     var changed = Set<String>()
     /// Gmail's version of each message that this step read for the Inbox.
@@ -557,7 +559,7 @@ extension GmailReader {
       for index in state.views?.indices ?? 0..<0 {
         state.views?[index].listing = .init(historyId: profile.historyId, seen: [])
       }
-      return Step(restart: true)
+      return Step(restart: true, expired: true)
     }
     state.checkpoint = .init(historyId: delta.id)
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
