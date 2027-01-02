@@ -18,6 +18,8 @@
     "packages/mail-core/src/testing/registration-mode.ts",
     // Agents run this script in Figma through use_figma.
     "packages/mail-core/scripts/export-figma-variables.js",
+    // ChildProcess.swift preloads this module with Node's --import flag.
+    "scripts/mail-client-worker.mjs",
     // SwiftPM runs the maintained engine for the pilot comparison.
     "packages/mail-core/scripts/replay-archive.ts",
     // The client apps' Jest suites, and the React Native CLI configuration.
