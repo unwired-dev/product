@@ -9,6 +9,7 @@
     /// The bar's inset does not reach into the navigation stack.
     let end: CGFloat
     @State private var choosing = false
+    @State private var position = ScrollPosition()
     @Environment(\.colorScheme) private var scheme
 
     private var colors: MailColors { MailColors(scheme: scheme) }
@@ -110,7 +111,11 @@
         }
         .padding(.horizontal, MailSpacing.l).padding(.bottom, end + MailSpacing.l)
       }
-      .refreshable { await page.refresh() }
+      .scrollPosition($position).refreshable { await page.refresh() }
+      // The month opens above the list, which can be scrolled far down.
+      .onChange(of: page.isMonthOpen) {
+        if page.isMonthOpen { withAnimation(.snappy) { position.scrollTo(edge: .top) } }
+      }
     }
 
     private func notice(_ notice: CalendarPage.Notice) -> some View {

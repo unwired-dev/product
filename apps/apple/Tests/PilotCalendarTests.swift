@@ -100,7 +100,10 @@ final class PilotCalendarTests: XCTestCase {
     let today = dayButton(.now, in: app)
     XCTAssertTrue(today.waitForExistence(timeout: 10))
     XCTAssertTrue(today.isSelected && month.isSelected)
-    XCTAssertTrue((today.value as? String)?.contains("Q4 roadmap review") == true)
+    // The day is there before its events are read.
+    expectation(
+      for: NSPredicate(format: "value CONTAINS 'Q4 roadmap review'"), evaluatedWith: today)
+    waitForExpectations(timeout: 10)
     capture("month")
     today.tap()
     let review = event(app), attendee = app.staticTexts["Lena Fischer (organizer)"]
@@ -182,6 +185,13 @@ final class PilotCalendarTests: XCTestCase {
     expectation(for: NSPredicate(format: "value == 'Collapsed'"), evaluatedWith: name)
     waitForExpectations(timeout: 5)
     XCTAssertTrue(dayButton(other, in: app).isSelected)
+    // The month opens in view, also from the end of the list.
+    app.swipeUp(velocity: .fast)
+    name.tap()
+    XCTAssertTrue(
+      dayButton(other, in: app).wait(for: \.isHittable, toEqual: true, timeout: 5))
+    capture("month-from-the-end")
+    name.tap()
     app.buttons["Today"].firstMatch.tap()
     XCTAssertTrue(now.waitForExistence(timeout: 5))
     XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 5))
