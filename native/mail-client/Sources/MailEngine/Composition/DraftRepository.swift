@@ -162,9 +162,10 @@ struct Recovery: Codable {
 
   private struct Move {
     let copy: Draft.ID
-    /// The text with which the same window replaced this one later.
+    /// The text with which the same window replaced this one later, as `recordedText` and `fingerprint`.
     var later: Data?
-    /// When it typed that text, if storage took it. The copy can have newer text of another window since.
+    var saved: Data?
+    /// When it typed that text. The copy can have newer text of another window since.
     var since = Double.infinity
   }
 
@@ -531,11 +532,11 @@ struct Recovery: Codable {
         unmoved.formUnion(texts.filter { $0.id == id })
         var moves = [RecordedText: Move]()
         for text in texts where text.id != id { moves[text] = Move(copy: id) }
-        if let (texts, later, accepted) = session.replacedTexts {
-          let since = accepted ? later.updatedAt : .infinity
-          for text in texts {
-            moves[text] = Move(copy: id, later: later.recordedText?.digest, since: since)
-          }
+        if let later = session.newestText {
+          let move = Move(
+            copy: id, later: later.recordedText?.digest, saved: later.fingerprint,
+            since: later.updatedAt)
+          for text in session.textsReplaced(by: later) { moves[text] = move }
         }
         moved.merge(moves, uniquingKeysWith: keepNeeded)
       }
@@ -571,10 +572,10 @@ struct Recovery: Codable {
         // A completed Save moved the base to this edit or to its conflict copy.
         let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
-          // Its last record can have text that this edit does not.
+          // Its last write can have text that this edit does not.
           need(draft.session)
-          // Another window can have replaced or removed that record since.
-          if let text = draft.session.newestRecord, text.id == base.id, !holders.hasText(text) {
+          // Storage can have refused it, and another window can have replaced or removed its record.
+          if let text = draft.session.newestText, text.id == base.id, !holders.hasText(text) {
             let recorded = Unsaved(text, base: base)
             recorded.wasRecorded = true
             add(recorded)
@@ -637,12 +638,6 @@ struct Recovery: Codable {
   /// is gone or a text of another window competes with it.
   private func storeUnreported() async {
     guard !holders.unreported.isEmpty, let records = try? await records() else { return }
-    // Storage took the later text of a moved window after all. Another text can replace it from here on.
-    for (text, move) in holders.moved where move.since == .infinity {
-      guard let version = records[move.copy]?.version, version.recordedText?.digest == move.later
-      else { continue }
-      holders.moved[text]?.since = version.updatedAt
-    }
     let all = storing
     storing.removeAll { text in
       guard text.wasRecorded, let record = records[text.edit.id], let token = record.token,
@@ -780,7 +775,9 @@ struct Recovery: Codable {
       let isOffered =
         digest == text.digest
         || offered.map { digest == move.later || $0.updatedAt >= move.since } == true
-      guard isOffered || holders.hasText(moved) else { continue }
+      // The copy can have been saved with the later text, or discarded with it.
+      let isReplaced = move.saved.map { holders.texts[move.copy]?.contains($0) == true } == true
+      guard isOffered || isReplaced || holders.hasText(moved) else { continue }
       holders.claims[token] = record.version
       for unsaved in unstored where unsaved.edit.id == move.copy {
         let other = unsaved.edit.recordedText?.digest
@@ -1233,15 +1230,6 @@ struct Recovery: Codable {
 
   private func tokens(of records: [Draft.ID: Recovery]) -> [(version: Draft, token: String)] {
     records.values.compactMap { record in record.token.map { (record.version, $0) } }
-  }
-
-  /// Tells the other windows which of their failed writes storage kept, before this one replaces them.
-  func confirmWrites(of id: Draft.ID, besides editor: DraftSession) async {
-    let others = editors.compactMap(\.value).filter {
-      $0 !== editor && $0.unconfirmed.contains { $0.id == id }
-    }
-    guard !others.isEmpty, let records = try? await recorded([id]) else { return }
-    for other in others { other.confirmStored(records) }
   }
 
   /// This window writes the text now, so a record with it is no longer the write of another one.

@@ -3108,17 +3108,22 @@ func aRemovalOffersNoOlderTextOnceTheCopyHasItsRecord(_ late: LateCopy) async th
   #expect(try await relaunched(vault).isEmpty)
 }
 
-/// What the write of the moved window's text to storage did.
-enum MovedWrite: CaseIterable { case stored, lostReply, refused }
+/// What storage did with the text that the moved window gave it last.
+enum MovedWrite: CaseIterable { case stored, lostReply, refused, refusedLater }
 
-// Another window of the copy has newer text, which takes the only record of the copy. The older text of
-// the original is obsolete if storage took the moved one, also when the reply to that write was lost.
-@Test(arguments: MovedWrite.allCases, [false, true]) @MainActor
-func aRemovalOffersNoOlderTextBesideANewerOneOfTheCopy(_ write: MovedWrite, saved: Bool)
-  async throws
+/// What another window of the copy did after that.
+enum CopyPeer: CaseIterable {
+  case none, typed, typedLostReply, recorded, saved, discarded, savedSame, endedSame
+}
+
+// The last text that the moved window gave to storage stands for its hidden input. Whatever storage and
+// the other window did, the older text of the original is obsolete.
+@Test(arguments: MovedWrite.allCases, CopyPeer.allCases) @MainActor
+func aRemovalOffersNoTextThatAMovedWindowReplaced(_ write: MovedWrite, peer: CopyPeer) async throws
 {
   let vault = DraftFixture()
-  let (repository, draft, first, _) = try await twoWindows(vault)
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try await second.close()
   let copy = draft.copyForConflict()
   _ = try await repository.create(copy, profile: "personal")
   try type("Older", at: 2, in: first)
@@ -3129,23 +3134,51 @@ func aRemovalOffersNoOlderTextBesideANewerOneOfTheCopy(_ write: MovedWrite, save
   vault.refuseJournal = write == .refused
   vault.refuseForget = true
   try? await first.checkpoint()
+  if write == .refusedLater {
+    try type("Last", at: 4, in: first)
+    vault.refuseJournal = true
+    try? await first.checkpoint()
+  }
   (vault.refuseForget, vault.refuseJournal) = (false, false)
   try first.edit(copy)
-  let second = try await repository.open(id: copy.id, profile: "personal")
-  try type("Later", at: 4, in: second)
-  if saved { try await second.checkpoint() }
+  first.collectText = { false }
+  let last = write == .refusedLater ? "Last" : "Kept"
+  var (offered, other) = ([last], DraftSession?.none)
+  if peer != .none {
+    let second = try await repository.open(id: copy.id, profile: "personal")
+    let isSame = peer == .savedSame || peer == .endedSame
+    try type(isSame ? "Kept" : "Later", at: 5, in: second)
+    switch peer {
+    case .none, .typed: break
+    // The removal gets no reply to its write of this text.
+    case .typedLostReply: vault.loseJournalReply = true
+    case .recorded: try? await second.checkpoint()
+    case .saved, .savedSame: _ = try await second.save()
+    case .discarded: try await second.close(discard: true)
+    case .endedSame:
+      _ = try await second.save()
+      try await second.close(discard: true)
+    }
+    if [.typed, .typedLostReply, .recorded].contains(peer) {
+      (offered, other) = (["Later"], second)
+    }
+    if isSame, last == "Kept" { offered = [] }
+  }
   let next = DraftRepository(vault, automaticSync: false)
   next.keepAssets(of: repository)
   next.adopt(
-    [first.retire(copy, hidesText: true), second.retire()].compactMap(\.self),
+    [first.retire(copy, hidesText: true), other?.retire()].compactMap(\.self),
     replacing: repository)
+  if peer == .typedLostReply {
+    #expect(await !next.finishAdopting())
+    // The app lists the recoveries after an unlock, which tries again.
+    _ = try await next.recovered(profile: "personal")
+  }
   #expect(await next.finishAdopting())
-  // The last text that storage took from the first window stands for its hidden input.
-  let older = write == .refused ? ["Older"] : []
-  #expect(
-    try await Set(next.recovered(profile: "personal").map(\.subject)) == Set(["Later"] + older))
-  try await next.discardRecovery(id: copy.id, profile: "personal")
-  #expect(try await relaunched(vault) == older)
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == offered)
+  #expect(try await relaunched(vault) == offered)
+  if !offered.isEmpty { try await next.discardRecovery(id: copy.id, profile: "personal") }
+  #expect(try await relaunched(vault).isEmpty)
 }
 
 // The first window typed its text last, but the record with the same text is the older one of another
@@ -3497,8 +3530,6 @@ func aRemovalKeepsTheSameTextOfAnotherComposer(_ difference: ComposerDifference,
   vault.loseJournalReply = true
   await #expect(throws: SessionFailure.locked) { try await first.checkpoint() }
   try type("First", at: 3, in: second)
-  // So the first window has to find out itself what its write did.
-  vault.afterRecoveries = { throw DraftFailure.unavailable }
   try await second.checkpoint()
   var shown = draft
   (shown.copies, shown.updatedAt) = (true, 4)

@@ -53,8 +53,14 @@ public struct UnsavedDraft {
 
   /// Another window can have left an older record to this one later. Text that the Draft has or had
   /// gives way to text that it never had. After a move, the text belongs to the conflict copy.
-  var newestRecord: Draft? {
-    let versions = (checkpoints + found).map(\.version) + [shared].compactMap(\.self)
+  private var newestRecord: Draft? { newest(of: [shared]) }
+
+  /// What stands for the text of an editor that could not report it before its window closed. Nobody
+  /// has to find out what storage did with the last write, because the next repository stores it again.
+  var newestText: Draft? { newest(of: [lastWrite]) }
+
+  private func newest(of others: [Draft?]) -> Draft? {
+    let versions = (checkpoints + found).map(\.version) + others.compactMap(\.self)
     let current = versions.filter { $0.id == value.id }
     var newest = (current.isEmpty ? versions : current).max {
       let (isNew, isNextNew) = (repository.isNew($0), repository.isNew($1))
@@ -119,6 +125,8 @@ public struct UnsavedDraft {
   /// The text of this window that the record of another window had. That window can replace or remove
   /// its record without this one.
   private var shared: Draft?
+  /// The newest text that this window gave to storage, also if storage refused it or did not reply.
+  private var lastWrite: Draft?
   /// Its edit has no record, because the only one is another window's or storage refused the write.
   private(set) var gaveWay = false
   private var staged = [String: DraftAsset]()
@@ -267,7 +275,6 @@ public struct UnsavedDraft {
       repository.askEditorsAgain()
     }
     await confirmWrites()
-    await repository.confirmWrites(of: edit.id, besides: self)
     var edit = edit
     if retrying, hidesText, !hasNewText {
       // Storage may have kept newer text than the last record that this window knows.
@@ -300,12 +307,14 @@ public struct UnsavedDraft {
       if retry == .isShared, let text = edit.recordedText {
         failed.insert(text)
         shared = edit
+        learnWrite(of: edit)
       }
     }
     if changed, !isStored {
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
       if let text = edit.recordedText { failed.insert(text) }
+      learnWrite(of: edit)
       let token: String
       do {
         token = try await repository.journal(edit, base: base, profile: profile)
@@ -333,7 +342,7 @@ public struct UnsavedDraft {
       // Another window can have left the record of the original to this one.
       if !isStored, ids.count > 1 { repository.resumeAutosaves() }
     } else {
-      if !differs, !hidesText { (failed, shared) = ([], nil) }
+      if !differs, !hidesText { (failed, shared, lastWrite) = ([], nil, nil) }
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
@@ -341,6 +350,11 @@ public struct UnsavedDraft {
       // A retry would repeat itself.
       if !retrying, !self.changed { repository.resumeAutosaves() }
     }
+  }
+
+  /// A retry can store an older text again.
+  private func learnWrite(of edit: Draft) {
+    if lastWrite.map({ $0.updatedAt <= edit.updatedAt }) != false { lastWrite = edit }
   }
 
   /// The unsaved text for which this window needs the record of that Draft. After a move, it needs the
@@ -395,15 +409,8 @@ public struct UnsavedDraft {
   }
 
   private func confirmWrites(in records: [(version: Draft, token: String)]) {
-    confirmStored(records)
+    found += records.filter { unconfirmed.contains($0.version) }
     unconfirmed.removeAll()
-  }
-
-  /// A write that is not in storage can still be running.
-  func confirmStored(_ records: [(version: Draft, token: String)]) {
-    let stored = records.filter { unconfirmed.contains($0.version) }
-    found += stored
-    unconfirmed.removeAll { write in stored.contains { $0.version == write } }
   }
 
   func disclaim(_ edit: Draft) { unconfirmed.removeAll { $0 == edit } }
@@ -526,16 +533,11 @@ public struct UnsavedDraft {
     return texts.union(texts.map { RecordedText(id: value.id, digest: $0.digest) })
   }
 
-  /// The texts that this window recorded before a move and replaced with later text since, with that
-  /// text. `accepted` means that storage is known to have taken the later one.
-  var replacedTexts: (texts: [RecordedText], later: Draft, accepted: Bool)? {
-    let accepted = records.values + [shared].compactMap(\.self)
-    let all = accepted + unconfirmed
-    guard let later = all.max(by: { $0.updatedAt < $1.updatedAt }) else { return nil }
-    let older = all.filter {
+  /// The texts that this window recorded before a move and replaced with `later` since.
+  func textsReplaced(by later: Draft) -> [RecordedText] {
+    (records.values + [lastWrite].compactMap(\.self) + unconfirmed).filter {
       $0.id != value.id && $0.updatedAt < later.updatedAt && !$0.sameMessage(as: later)
-    }
-    return (older.compactMap(\.recordedText), later, accepted.contains(later))
+    }.compactMap(\.recordedText)
   }
 
   /// A relaunch needs the record of this version for the text of this window. After a move, only
@@ -666,7 +668,7 @@ public struct UnsavedDraft {
     base = saved.draft
     value = saved.draft
     ids = [saved.draft.id]
-    (failed, shared) = ([], nil)
+    (failed, shared, lastWrite) = ([], nil, nil)
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
