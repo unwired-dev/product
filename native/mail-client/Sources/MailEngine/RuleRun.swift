@@ -65,10 +65,12 @@ struct RuleRun: Codable, Equatable {
 
   // A server gives a returning IMAP message another ID, but keeps when it was received.
   static func key(_ message: IMAPState.Message) -> String {
-    message.messageID.map { $0 + " " + message.receivedAt } ?? look(message)
+    message.messageID.map { $0 + " " + message.receivedAt }
+      ?? look(message) + (message.nameless == true ? " nameless" : "")
   }
 
-  // An Undo or a search result restores a message without its Message-ID.
+  // An Undo or a search result restores a message without its Message-ID. One that surely has none is
+  // never taken for one that has.
   static func look(_ message: IMAPState.Message) -> String {
     message.address + " " + message.subject + " " + message.receivedAt
   }
@@ -242,16 +244,18 @@ extension InboxState {
       (pending ?? []).filter {
         $0.rule == nil
           && !Set($0.action.add + $0.action.remove).isDisjoint(with: ["INBOX", "UNREAD"])
-      }.map { ($0.message.id, $0.message.receivedAt) }
-      + (imap?.pending ?? []).filter {
-        $0.rule == nil
-          && ($0.action.destination != nil || [.read, .unread].contains($0.action.kind))
-      }.map { ($0.message.id, $0.message.receivedAt) }
-      + (transfers ?? []).map { ($0.message.id, $0.message.receivedAt) }
-    guard !changed.isEmpty else { return }
-    settleWaiting(left: Set(changed.map(\.0)), more: true)
-    settle(
-      moved: Set(changed.filter { $0.1 >= recent }.map(\.0)).subtracting(ruleRun?.handled ?? []))
+      }.map(\.message) + (transfers ?? []).map(\.message)
+    // Mail from other folders is recorded when it arrives in the Inbox.
+    let originals = (imap?.pending ?? []).filter {
+      $0.rule == nil && $0.message.folder == "INBOX"
+        && ($0.action.destination != nil || [.read, .unread].contains($0.action.kind))
+    }.map(\.message)
+    guard !changed.isEmpty || !originals.isEmpty else { return }
+    settleWaiting(left: Set(changed.map(\.id) + originals.map(\.id)), more: true)
+    let keys =
+      changed.filter { $0.receivedAt >= recent }.map(\.id)
+      + originals.filter { $0.receivedAt >= recent }.map(RuleRun.key)
+    settle(moved: Set(keys).subtracting(ruleRun?.handled ?? []))
   }
 
   /// The waiting mail that is unread in the Inbox, as far as this device knows. The queue checks

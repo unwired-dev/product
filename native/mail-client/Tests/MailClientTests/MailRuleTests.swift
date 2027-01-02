@@ -2391,6 +2391,19 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
   #expect(state.imap?.pending?.map(\.message.id) == ["7.299.INBOX", old.id])
 }
 
+/// The message as the server gives it another UID.
+private func copy(_ message: IMAPState.Message, uid: UInt32, folder: String = "INBOX") throws
+  -> IMAPState.Message
+{
+  var row = try #require(
+    JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? [String: Any])
+  row["uid"] = uid
+  row["folder"] = folder
+  row["id"] = "\(message.uidValidity).\(uid).\(folder)"
+  return try JSONDecoder().decode(
+    IMAPState.Message.self, from: JSONSerialization.data(withJSONObject: row))
+}
+
 // The message waited for the rules outside the full Inbox. Another app moved it away and back, which gave
 // it another UID.
 @Test(arguments: [false, true])
@@ -2401,12 +2414,7 @@ func imapRuleLeavesWaitingMailThatReturns(readable: Bool) async throws {
   var state = try IMAPState.decode(await store.read().document).snapshot()
   let owner = MailboxOwner(store.scope, profile: "personal")
   let first = try #require(state.imap?.cache("INBOX")?.messages.first)
-  let text = String(decoding: try JSONEncoder().encode(first), as: UTF8.self)
-  let returned = try JSONDecoder().decode(
-    IMAPState.Message.self,
-    from: Data(
-      text.replacing("\"uid\":\(first.uid)", with: "\"uid\":90")
-        .replacing("\"\(first.id)\"", with: "\"7.90.INBOX\"").utf8))
+  let returned = try copy(first, uid: 90)
   _ = state.run(nil, on: [first.row], owner: owner, roles: [], choices: [:])
   state.imap?.mailboxes[0].cache.messages = [returned]
   state = try #require(state.imap).snapshot()
@@ -2430,12 +2438,7 @@ func imapRuleTakesTwoMessagesThatLookTheSame(changed: Bool) async throws {
   var state = try IMAPState.decode(await store.read().document).snapshot()
   var first = try #require(state.imap?.cache("INBOX")?.messages.first)
   first.messageID = nil
-  let text = String(decoding: try JSONEncoder().encode(first), as: UTF8.self)
-  let second = try JSONDecoder().decode(
-    IMAPState.Message.self,
-    from: Data(
-      text.replacing("\"uid\":\(first.uid)", with: "\"uid\":90")
-        .replacing("\"\(first.id)\"", with: "\"7.90.INBOX\"").utf8))
+  let second = try copy(first, uid: 90)
   state.imap?.mailboxes[0].cache.messages = [second, first]
   let owner = MailboxOwner(store.scope, profile: "personal")
   if changed {
@@ -2451,31 +2454,86 @@ func imapRuleTakesTwoMessagesThatLookTheSame(changed: Bool) async throws {
   #expect(state.imap?.pending?.map(\.message.id) == [second.id] + (changed ? [] : [first.id]))
 }
 
-// The two came at the same second with the same sender and subject. The first still waits for the rules.
-@Test func imapRuleTakesMailThatOnlyLooksLikeWaitingMail() async throws {
+// The two came at the same second with the same sender and subject. The first waits for the rules, or the
+// rules took it. Only the second surely has a Message-ID.
+@Test(arguments: [false, true], [false, true])
+func imapRuleTakesMailThatOnlyLooksLikeOtherMail(named: Bool, waits: Bool) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  var first = try #require(state.imap?.cache("INBOX")?.messages.first)
+  first.messageID = named ? "<first@example.org>" : nil
+  first.nameless = named ? nil : true
+  var second = try copy(first, uid: 90)
+  second.messageID = "<second@example.org>"
+  second.nameless = nil
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  let rules = [rule("Status", from: "pat@example.org", .archive)]
+  state.imap?.mailboxes[0].cache.messages = [first]
+  _ = state.run(waits ? nil : rules, on: [first.row], owner: owner, roles: [], choices: [:])
+  state.imap?.mailboxes[0].cache.messages = [second, first]
+  let folders = try #require(state.imap)
+  state = folders.snapshot()
+  _ = state.run(rules, on: [second.row], owner: owner, roles: [], choices: [:])
+  #expect(state.imap?.pending?.map(\.message.id) == [first.id, second.id])
+}
+
+// An online search showed new mail before the Inbox did. The person archived it there, and another app
+// moved it back, which gave it another UID. With `named`, the search result has its Message-ID.
+@Test(arguments: [false, true])
+func imapRuleLeavesMailThatThePersonFiledFromASearch(named: Bool) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
   try await Rules([]).worker(store).refresh(allowBackfill: { false })
   var state = try IMAPState.decode(await store.read().document).snapshot()
   var first = try #require(state.imap?.cache("INBOX")?.messages.first)
   first.messageID = "<first@example.org>"
-  let text = String(decoding: try JSONEncoder().encode(first), as: UTF8.self)
-  let second = try JSONDecoder().decode(
-    IMAPState.Message.self,
-    from: Data(
-      text.replacing("\"uid\":\(first.uid)", with: "\"uid\":90")
-        .replacing("\"\(first.id)\"", with: "\"7.90.INBOX\"")
-        .replacing("<first@", with: "<second@").utf8))
-  #expect(second.messageID == "<second@example.org>")
+  let returned = try copy(first, uid: 90)
+  if !named { first.messageID = nil }
   let owner = MailboxOwner(store.scope, profile: "personal")
-  state.imap?.mailboxes[0].cache.messages = [first]
-  _ = state.run(nil, on: [first.row], owner: owner, roles: [], choices: [:])
-  state.imap?.mailboxes[0].cache.messages = [second, first]
+  state.imap?.mailboxes[0].cache.messages = []
+  try state.imap?.enqueue(.archive, id: UUID(), message: first, owner: owner)
+  state.settleChanged()
+  state.imap?.pending = nil
+  state.imap?.mailboxes[0].cache.messages = [returned]
   state = try #require(state.imap).snapshot()
   _ = state.run(
-    [rule("Status", from: "pat@example.org", .archive)], on: [second.row], owner: owner,
+    [rule("Status", from: "pat@example.org", .archive)], on: [returned.row], owner: owner,
     roles: [], choices: [:])
-  #expect(state.imap?.pending?.map(\.message.id) == [first.id, second.id])
+  #expect(state.imap?.pending == nil)
+}
+
+// A rule archived a message. The person then moves much other new mail from Junk into the Inbox, and
+// another app moves the first message back.
+@Test func imapRuleRemembersMailWhileMuchIsMovedIn() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let first = try #require(state.imap?.cache("INBOX")?.messages.first)
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  let rules = [rule("Status", from: "pat@example.org", .archive)]
+  _ = state.run(rules, on: [first.row], owner: owner, roles: [], choices: [:])
+  #expect(state.imap?.pending?.count == 1)
+  for uid in UInt32(1000)..<1400 {
+    var junk = try copy(first, uid: uid, folder: "Junk")
+    junk.messageID = "<\(uid)@example.org>"
+    state.imap?.pending = [
+      .init(
+        id: UUID().uuidString, action: .init(kind: .move, destination: "INBOX"), message: junk,
+        attempts: 1)
+    ]
+    state.settleChanged()
+    state.imap?.copied(.init(uidValidity: 7, uid: uid))
+  }
+  state.imap?.pending = nil
+  state.ruleRun?.trim()
+  let returned = try copy(first, uid: 90)
+  state.imap?.mailboxes[0].cache.messages = [returned]
+  state = try #require(state.imap).snapshot()
+  _ = state.run(rules, on: [returned.row], owner: owner, roles: [], choices: [:])
+  #expect(state.imap?.pending == nil)
 }
 
 @Test func imapMailOfSeveralSendersMatchesNoSender() async throws {
