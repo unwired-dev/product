@@ -268,14 +268,15 @@ extension InboxState {
     ruleRun = run
   }
 
-  /// Mail that the person marks as read or unread or moves before the rules take it is theirs, also if
-  /// they take that back before a refresh shows it. A list can show an arrival before the provider's
+  /// Mail that the person marks as read or unread, moves or takes a label off before the rules take it
+  /// is theirs, also if they take that back before a refresh shows it. A list can show an arrival before the provider's
   /// changes name it. `recent` leaves out what is too old to be taken for an arrival.
   mutating func settleChanged(recent: String = "") {
     let changed =
       (pending ?? []).filter {
         $0.rule == nil
-          && !Set($0.action.add + $0.action.remove).isDisjoint(with: ["INBOX", "UNREAD"])
+          && ([.move, .unlabel].contains($0.action.kind)
+            || !Set($0.action.add + $0.action.remove).isDisjoint(with: ["INBOX", "UNREAD"]))
       }.map(\.message) + (transfers ?? []).map(\.message)
     // A move into the Inbox can have worked though its reply was lost, also if the person gives it up.
     let originals = (imap?.pending ?? []).filter {
@@ -464,27 +465,35 @@ extension InboxState {
     if let old, rules?.listed?[id] == old { rules?.listed?[id] = version }
   }
 
+  /// Whether a queued change marks the message as read or unread.
+  func setsRead(_ id: String) -> Bool {
+    pending?.contains { $0.message.id == id && [.read, .unread].contains($0.action.kind) } == true
+  }
+
   /// A rule does all of its work or leaves the message new. After a refusal the rest is not sent,
   /// and a message that a rule already marked as read is unread again. The person's later Mark as Read
   /// or Unread stands, and so does a move out of the Inbox. After the person `reversed` what the rule
-  /// did, the message stays as it is.
-  mutating func abandonRule(after head: Pending, reversed: Bool = false) {
+  /// did, the message stays as it is. Returns the rule's Mark as Read that is no longer sent.
+  mutating func abandonRule(after head: Pending, reversed: Bool = false) -> [UUID] {
     for i in (pending ?? []).indices
     where pending?[i].claimed == true && pending?[i].message.id == head.message.id {
       pending?[i].rule = nil
     }
+    let dropped = (pending ?? []).filter { $0.rule != nil && $0.message.id == head.message.id }
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
+    let reads = dropped.filter { $0.action.kind == .read }.map(\.id)
     guard !reversed, head.rule?.read == .yes, head.action.kind != .unread,
       pending?.contains(where: {
         $0.message.id == head.message.id
           && ([.read, .unread].contains($0.action.kind) || $0.action.remove.contains("INBOX"))
       }) != true
-    else { return }
+    else { return reads }
     // Still a rule's change, so it leaves a Draft and mail that has left the Inbox alone.
     pending?.append(
       Pending(
         id: UUID(), owner: head.owner, message: head.message,
         action: .init(.unread), quiet: true, rule: head.rule))
+    return reads
   }
 }
 

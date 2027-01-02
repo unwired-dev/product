@@ -879,6 +879,7 @@ func imapRuleLeavesMailWhenItsFolderChangesRole(action: MailRule.Action, role: S
   await store.allowMoves()
   await store.markInbox(as: "\\Archive")
   await store.markSaved(as: ["\\HasNoChildren"])
+  await store.markFiled(as: "\\HasNoChildren")
   let worker = Rules([]).worker(store)
   try await worker.refresh(allowBackfill: { false })
   var state = try await worker.read().1
@@ -1026,6 +1027,28 @@ func aRuleTakesWaitingMailThatThePersonStarred(elsewhere: Bool) async throws {
   try await worker.reconnect()
   #expect(
     Set(await gmail.state("10")) == (elsewhere ? ["INBOX", "UNREAD", "STARRED"] : ["STARRED"]))
+}
+
+// The message also has the rule's label, and waited for the rules when the person took that label off.
+@Test(arguments: [GmailAction.move(to: "Label_1", from: "Label_2"), .unlabel("Label_2")])
+func aRuleLeavesWaitingMailWhoseLabelThePersonTookOff(action: GmailAction) async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", labels: ["INBOX", "UNREAD", "Label_2"])
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "10" })
+  try await worker.organize(action, row, in: inbox)
+  try await worker.reconnect()
+  let filed = await gmail.state("10")
+  #expect(!filed.contains("Label_2"))
+  rules.current.withLock { $0 = [rule("Receipts", .label("Work"))] }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == filed)
 }
 
 /// The person moves the message to another account and takes that back before a copy is made.
@@ -1380,6 +1403,53 @@ func aRuleLeavesMovedMailAfterManyChanges(restored: Bool) async throws {
   }
   try await worker.reconnect()
   #expect(Set(await gmail.state("10")) == ["INBOX", "UNREAD", "STARRED"])
+  #expect(try await snapshot(inbox).pending == 0)
+}
+
+// A list still shows the message as read, by the rule's Mark as Read that is no longer sent. Either
+// Gmail refused the label before it, or the message was changed elsewhere first.
+@Test(arguments: [false, true])
+func markAsReadAsksAgainAfterARulesReadIsDropped(reversed: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let actions: [MailRule.Action] =
+    reversed ? [.read, .archive] : [.label("Work"), .read, .archive]
+  var receipts = rule("Receipts")
+  receipts.actions = actions
+  let worker = Rules([receipts]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let read = try #require(try await worker.read().1.pending?.first { $0.action.kind == .read })
+  let shown = await worker.savedCoverage().reads["10"]
+  #expect(shown == read.id.uuidString)
+  if reversed {
+    await gmail.change(["10"], to: ["INBOX", "UNREAD", "STARRED"], event: "labelsAdded")
+  } else {
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+  }
+  try await worker.reconnect()
+  #expect(await gmail.state("10").contains("UNREAD"))
+  #expect(try await worker.claimRead("10", in: inbox, shown: shown) == .refused)
+}
+
+// The message was starred or filed elsewhere first, so the rule leaves it. Meanwhile the person makes
+// the rule's Mark as Read theirs.
+@Test(arguments: [["INBOX", "UNREAD", "STARRED"], ["UNREAD"]])
+func aReadThatThePersonClaimsDuringTheCheckIsSent(labels: [String]) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .read, .archive)]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: labels, event: "labelsAdded")
+  await gmail.duringMetadata {
+    let claim = try? await worker.claimRead("10", in: inbox)
+    #expect(claim == .claimed)
+  }
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == labels.filter { $0 != "UNREAD" })
   #expect(try await snapshot(inbox).pending == 0)
 }
 

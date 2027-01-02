@@ -544,10 +544,10 @@ public actor MailboxWorker {
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
-    for read in state.pending ?? [] where read.silent {
+    for read in state.pending ?? [] where read.silent && read.action.kind == .read {
       result.reads[read.message.id] = read.id.uuidString
     }
-    for read in state.imap?.pending ?? [] where read.silent {
+    for read in state.imap?.pending ?? [] where read.silent && read.action.kind == .read {
       result.reads[read.message.id] = read.id
     }
     result.changes = blockedChanges(state)
@@ -1841,7 +1841,7 @@ public actor MailboxWorker {
             state.pending?.removeFirst()
             // After a refusal there is nothing to reverse. An uncertain write keeps its Undo.
             if head.refused == true { state.pending?.removeAll { $0.undoes == head.id } }
-            if head.rule != nil { state.abandonRule(after: head) }
+            if head.rule != nil { abandonRule(after: head, in: &state) }
           }
           return
         default: throw failure
@@ -1858,13 +1858,15 @@ public actor MailboxWorker {
         restores && !labels.contains(head.action.remove[0])
       }
       let sent = !head.attempts.isEmpty
+      // The person can have made the rule's Mark as Read theirs.
+      let automatic = head.rule != nil && head.claimed != true
       let seen = version
       var confirmed = false
       // The message was changed elsewhere since a rule took it. Another device can have done the
       // rule's work, and the person can have taken that back. After an attempt whose reply was lost,
       // the change can be the rule's own, unless the message does not show it.
       func isReversed(_ labels: [String], _ version: String?) -> Bool {
-        guard let rule = head.rule, head.claimed != true, let version else { return false }
+        guard automatic, let rule = head.rule, let version else { return false }
         guard let attempt = head.attempts.last else {
           return rule.version.map { $0 != version } == true
         }
@@ -1875,7 +1877,7 @@ public actor MailboxWorker {
         // Undo of Not Spam leaves mail that has since been filed elsewhere.
         isRestored(labels) || isReversed(labels, version)
           || undoesNotSpam && !labels.contains("INBOX") && !labels.contains("SPAM")
-          || head.rule != nil && !labels.contains("INBOX")
+          || automatic && !labels.contains("INBOX")
           // The person read it. Only a rule's own Mark as Read can look the same.
           || head.rule?.read == .no && !(sent && head.action.kind == .read)
             && !labels.contains("UNREAD")
@@ -1980,6 +1982,8 @@ public actor MailboxWorker {
       ) { current in
         removed = false
         try requireHead(head, current)
+        // The person claimed it during the check, and would not have it left alone.
+        if leaveInPlace, current.pending?.first?.claimed != head.claimed { return false }
         func target(in state: InboxState) -> GmailHistory.Change? {
           let id = head.message.id
           if let row = state.messages.first(where: { $0.id == id }) {
@@ -2005,7 +2009,7 @@ public actor MailboxWorker {
             current.pending?.removeAll { $0.undoes == head.id }
           }
           if head.rule != nil, head.refused == true || discarding || reversed {
-            current.abandonRule(after: head, reversed: reversed)
+            abandonRule(after: head, reversed: reversed, in: &current)
           } else if head.rule != nil, sent?.claimed != true {
             if !head.attempts.isEmpty {
               if head.action.kind == .read {
@@ -2017,12 +2021,9 @@ public actor MailboxWorker {
             // The person's own change, from this device.
             current.ruleChanged(head.message.id, from: seen, to: version)
           }
-          let lost =
-            !discarding && head.refused == true && labels != nil
-            && current.pending?.contains(where: {
-              $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
-            }) != true
-          if lost, sent?.quiet == true {
+          let unset = labels != nil && !current.setsRead(head.message.id)
+          let lost = !discarding && head.refused == true && unset
+          if lost || leaveInPlace && unset, sent?.quiet == true {
             refusedReads[head.message.id, default: []].insert(head.id.uuidString)
           }
           if lost, sent?.claimed == true {
@@ -2067,6 +2068,15 @@ public actor MailboxWorker {
       recovery = nil
       claimedReads[head.id.uuidString] = nil
     }
+  }
+
+  /// A Mark as Read of the rule that is dropped leaves the message unread, as a refused one does.
+  private func abandonRule(
+    after head: Pending, reversed: Bool = false, in state: inout InboxState
+  ) {
+    let reads = state.abandonRule(after: head, reversed: reversed).map(\.uuidString)
+    guard !reads.isEmpty, !state.setsRead(head.message.id) else { return }
+    refusedReads[head.message.id, default: []].formUnion(reads)
   }
 
   /// Whether a rule still does something to the message after `head`, or can once it is read.
