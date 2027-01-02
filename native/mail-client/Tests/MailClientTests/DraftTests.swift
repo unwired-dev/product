@@ -3043,6 +3043,30 @@ func aRemovalOffersNoMovedTextThatTheCopyHad(ended: Bool) async throws {
   #expect(try await relaunched(vault).isEmpty)
 }
 
+// The window recorded newer text with the copy, but storage did not remove its older record of the
+// original. The removal comes before the next try.
+@Test @MainActor func aRemovalOffersNoOlderTextOfAMovedWindow() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Older", at: 2, in: first)
+  try await first.checkpoint()
+  first.follow(draft, to: copy)
+  try type("Kept", at: 3, in: first)
+  vault.refuseForget = true
+  try? await first.checkpoint()
+  vault.refuseForget = false
+  try #require(Set(vault.recovery.keys) == [draft.id, copy.id])
+  try first.edit(copy)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([first.retire(copy, hidesText: true)].compactMap(\.self), replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Kept"])
+  #expect(try await relaunched(vault) == ["Kept"])
+}
+
 // The other window discarded the copy, and storage is full. The record of the copy cannot say yet that
 // its Draft is gone, so until then a relaunch has only the one of the original.
 @Test @MainActor func aRemovalKeepsTheOlderRecordOfADiscardedCopy() async throws {

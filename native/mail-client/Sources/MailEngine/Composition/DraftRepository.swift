@@ -552,11 +552,23 @@ struct Recovery: Codable {
         let wasSaved = holders.hasText(edit)
         // A completed Save moved the base to this edit or to its conflict copy.
         let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
+        // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
+        let isStored = { (text: Draft) in
+          records.values.contains { $0.id == text.id }
+            && !draft.session.repository.isOrphaned(text)
+        }
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
-          // Its last record can have text that this edit does not.
-          need(texts, for: base.id)
+          let newest = draft.session.newestRecord.flatMap { $0.id == base.id ? $0 : nil }
+          // Its last record can have text that this edit does not. The ones from before a move are older.
+          if let newest, isStored(newest) {
+            need(texts.filter { $0.id == base.id }, for: base.id)
+            claims.merge(records.filter { $1.id != base.id }) { $1 }
+            unanswered += writes.filter { $0.id != base.id }
+          } else {
+            need(texts, for: base.id)
+          }
           // Another window can have replaced or removed that record since.
-          if let text = draft.session.newestRecord, text.id == base.id, !holders.hasText(text) {
+          if let text = newest, !holders.hasText(text) {
             let recorded = Unsaved(text, base: base)
             recorded.wasRecorded = true
             add(recorded)
@@ -569,11 +581,7 @@ struct Recovery: Codable {
           if draft.hidesText { await offerCheckpoint(of: base.id) }
           continue
         }
-        // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
-        let isStored =
-          records.values.contains { $0.id == edit.id }
-          && !draft.session.repository.isOrphaned(edit)
-        let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
+        let text = Unsaved(edit, base: base, ids: isStored(edit) ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
         text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
         text.recorded = texts.filter { text.ids.contains($0.id) }
