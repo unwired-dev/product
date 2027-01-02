@@ -610,6 +610,7 @@ struct Recovery: Codable {
     guard let unsaved = ranked.last else { return true }
     let (edit, base) = (unsaved.edit, unsaved.base)
     let isOutdated = { texts.contains(where: \.outdated) }
+    let before = writes[edit.id, default: (0, 0)]
     do {
       // The record can have such text of another window, which is open or closed earlier.
       if isKnown(unsaved), givesWay(unsaved, to: try await records()[edit.id]) {
@@ -617,7 +618,9 @@ struct Recovery: Codable {
         return true
       }
       // An open window or an earlier adoption can have stored newer text of another window.
-      if let record = try await records()[edit.id], isNewer(record, than: unsaved) {
+      let newest = try await records()[edit.id]
+      if await settleWrites(of: edit.id, since: before) { return await store(texts) }
+      if let record = newest, isNewer(record, than: unsaved) {
         if record.token.map(isHeld) == true {
           if isOutdated() { return await store(texts) }
           return true
@@ -642,8 +645,10 @@ struct Recovery: Codable {
       }
       try await readRecovery()
       let recovery = recovery(edit, base: base)
+      let latest = try await records()[edit.id]
+      if await settleWrites(of: edit.id, since: before) { return await store(texts) }
       // A closed window can have stored it already.
-      if let record = try await records()[edit.id], let token = record.token,
+      if let record = latest, let token = record.token,
         record.version == edit,
         record.orphaned == recovery.orphaned
       {
@@ -653,7 +658,9 @@ struct Recovery: Codable {
         return true
       }
       let token = try await record(edit, base: base)
-      if isOutdated() { return await store(texts) }
+      if await settleWrites(of: edit.id, since: before) || isOutdated() {
+        return await store(texts)
+      }
       previous?[edit.id] = self.recovery(edit, base: base, token: token)
     } catch {
       if isOutdated() { return await store(texts) }
@@ -667,6 +674,18 @@ struct Recovery: Codable {
       // The last one is offered.
       unstored += ranked
       offer(unsaved)
+    }
+    return true
+  }
+
+  /// Waits for what the open windows of the Draft store meanwhile. True when its record can be another
+  /// one since.
+  private func settleWrites(of id: Draft.ID, since before: (started: Int, running: Int)) async
+    -> Bool
+  {
+    guard !isIdle(id, since: before) else { return false }
+    for editor in editors.compactMap(\.value) where editor.ids.contains(id) {
+      await editor.settle()
     }
     return true
   }

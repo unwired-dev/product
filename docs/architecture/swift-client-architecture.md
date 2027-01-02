@@ -2333,7 +2333,7 @@ reply. Older text that the window replaced is then not offered, also after a mov
 or when another window saved the last text. A Discard that fails during the removal offers the text
 that the window still has, and none if the person had undone it. Text that a window gives back only
 after the removal does not replace newer text that is already stored, and waits while storage cannot
-be read to compare them. An editor that opened too
+be read to compare them, or while an open window of that Draft is storing its own. An editor that opened too
 late for its window leaves newer text of an open window alone, and offers nothing without unsaved text
 of its own. A text that the person undoes before such input, while its own write still reads, is not stored,
 also when the person goes back to an older unsaved text. After a move to a conflict copy, the next

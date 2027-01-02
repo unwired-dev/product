@@ -4078,6 +4078,38 @@ func anUnchangedEditorThatNoWindowShowsLeavesTheOthersAlone(undone: Bool) async 
   #expect(try await relaunched(vault) == ["Newest"])
 }
 
+// The open window stores newer text after the older one that comes back was compared with the record,
+// or while that one is being written.
+@Test(arguments: [false, true]) @MainActor
+func takenBackTextDoesNotReplaceTextThatIsStoredMeanwhile(writing: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: first)
+  try type("Newer", at: 3, in: second)
+  var (later, started) = (Task<Void, any Error>?.none, false)
+  if writing {
+    vault.beforeJournal = {
+      vault.beforeJournal = {
+        started = true
+        for _ in 0..<100 where vault.recovery.isEmpty { await Task.yield() }
+      }
+      later = Task { try await second.checkpoint() }
+      for _ in 0..<100 where !started { await Task.yield() }
+    }
+  } else {
+    vault.afterRecoveries = { try await second.checkpoint() }
+  }
+  repository.takeBack(first.retire())
+  #expect(await repository.finishAdopting())
+  try await later?.value
+  #expect(started == writing)
+  #expect(try await repository.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault) == ["Newer"])
+  try type("Newest", at: 4, in: second)
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
 // Storage refused the text, and the app becomes active while the person restores it. The retry then
 // has the text until it ends, so the editor waits for it.
 @Test(arguments: [false, true]) @MainActor
