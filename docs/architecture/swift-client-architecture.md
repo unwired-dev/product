@@ -2258,7 +2258,7 @@ report its text. If the Draft ends meanwhile, the text of the record that storag
 as text without its Draft, also when another window wrote that record. Against newer or older text
 of another window, the newest record of such an editor counts as its text, also one that storage kept
 without a reply, input that starts while the retry of the other window reads, or a removal that closes
-both. An edit is never dated before the last one of its Draft, also when the clock was set back, so
+both. A text that the person undoes before such input, while its own write still reads, is not stored. An edit is never dated before the last one of its Draft, also when the clock was set back, so
 the newest text is the one typed last. If storage cannot be read
 then, Quit counts that text as not saved, and the next retry of an autosave or look at the recovered Drafts tries again. If storage refuses to remove a record of a closed window, nothing
 offers it while the app runs, and the next change of a Draft or retry of an autosave removes it,

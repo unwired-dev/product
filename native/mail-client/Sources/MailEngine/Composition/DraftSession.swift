@@ -267,8 +267,9 @@ public struct UnsavedDraft {
       if let text = text(stored: record.version), text.id == edit.id { edit = text }
     }
     let differs = !edit.sameContent(as: base)
-    // Input can have started since. The record stays until the editor can report it.
-    if !retrying, !(differs && repository.isNew(edit)), findsText() {
+    // Input can have started since, also after the person undid this text. The record stays until the
+    // editor can report it.
+    if !retrying, !(differs && repository.isNew(edit) && hasNewText), findsText() {
       gaveWay = differs
       return
     }
@@ -406,7 +407,9 @@ public struct UnsavedDraft {
     let hides = isHidden || version.map { repository.gives($0, wayTo: edit) } == true
     guard
       stillHas(edit)
-        || hidesText && (hides || token.isEmpty || version?.sameContent(as: edit) == true)
+        // The person can have undone this text since.
+        || hidesText && text(stored: version)?.sameContent(as: edit) == true
+          && (hides || token.isEmpty || version?.sameContent(as: edit) == true)
     else { return .waits }
     if hides || token.isEmpty {
       let waits = repository.hasNewerRetry(than: edit, besides: self, stored: version)
@@ -462,7 +465,8 @@ public struct UnsavedDraft {
   /// due autosave of an editor that hides its input does so too when only a record has the text. Its
   /// input can have started since the retries began.
   func retriesNewer(than edit: Draft, stored: Draft?) -> Bool {
-    guard !closed, !busy else { return false }
+    // The record of another Draft can have the same text.
+    guard !closed, !busy, value.id == edit.id else { return false }
     askEditor()
     guard timer == nil || hidesText && !hasNewText, let text = text(stored: stored),
       text.id == edit.id

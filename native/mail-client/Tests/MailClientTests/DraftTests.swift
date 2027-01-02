@@ -2785,6 +2785,77 @@ func aDiscardLeavesTheNewestTextOfAnEditorWithMoreInput(last: LastText, start: I
   #expect(offered == ["Newer"])
 }
 
+// The other Draft has a record with the same text, and its editor holds more input.
+@Test @MainActor func inputInAnotherDraftHoldsUpNoRetry() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let separate = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(separate, profile: "personal")
+  let other = try await repository.open(id: separate.id, profile: "personal")
+  for (window, time) in [(first, 2.0), (second, 3), (other, 4)] {
+    try type("Shared", at: time, in: window)
+    try await window.checkpoint()
+  }
+  var shown = separate
+  (shown.copies, shown.updatedAt) = (true, 5)
+  try other.edit(shown)
+  vault.beforeCommit = { other.collectText = { false } }
+  repository.autosaveDelay = .milliseconds(20)
+  try await second.close(discard: true)
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .contains { $0.id == draft.id && $0.subject == "Shared" }
+  }
+}
+
+// Storage never had the undone text. The person undoes it during the first or second read of the
+// retry, and then starts input that the editor cannot report.
+@Test(arguments: [1, 2]) @MainActor
+func aRetryLeavesATextThatWasUndoneMeanwhile(read: Int) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Refused", at: 3, in: first)
+  vault.journalFailures = [DraftFailure.unavailable]
+  await #expect(throws: DraftFailure.unavailable) { try await first.checkpoint() }
+  repository.autosaveDelay = .milliseconds(20)
+  let undo = {
+    try first.edit(draft)
+    first.collectText = { false }
+  }
+  vault.beforeCommit = {
+    vault.afterRecoveries = read == 1 ? undo : { vault.afterRecoveries = undo }
+  }
+  try await second.close(discard: true)
+  try await waitUntil { first.hidesText }
+  var offered = [String]()
+  try await waitUntil {
+    offered = try await relaunched(vault)
+    return !offered.isEmpty
+  }
+  #expect(offered == ["Kept"])
+}
+
+// The same during an autosave, while it finds out whether storage kept the refused write.
+@Test @MainActor func anAutosaveLeavesATextThatWasUndoneMeanwhile() async throws {
+  let vault = DraftFixture()
+  let (_, draft, first, _) = try await twoWindows(vault)
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Refused", at: 3, in: first)
+  vault.journalFailures = [DraftFailure.unavailable]
+  await #expect(throws: DraftFailure.unavailable) { try await first.checkpoint() }
+  vault.afterRecoveries = {
+    try first.edit(draft)
+    first.collectText = { false }
+  }
+  try await first.checkpoint()
+  #expect(try await relaunched(vault) == ["Kept"])
+  try await first.checkpoint()
+  #expect(try await relaunched(vault) == ["Kept"])
+}
+
 // The Draft is still there, so only the record tells that the other window has newer text.
 @Test(arguments: [LastText.shownBcc, .undone], [false, true]) @MainActor
 func aRemovalKeepsTheNewestTextOfAnEditorWithMoreInput(last: LastText, failing: Bool)
