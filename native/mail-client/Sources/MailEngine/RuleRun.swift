@@ -21,18 +21,36 @@ struct RuleRun: Codable, Equatable {
   struct Import: Codable, Equatable {
     let id: UUID
     let key: String
+    let received: String
+    /// With brackets, as IMAP gives it. Nil for the other providers, whose lists leave it out.
+    let messageID: String?
     var until: String
+    /// The copy in an IMAP Inbox, once known. It can leave and return with another ID before a refresh
+    /// shows it.
+    var copy: String?
+
+    init(
+      _ id: UUID, of message: InboxMessage, messageID: String?, until: String, copy: String? = nil
+    ) {
+      (self.id, key, received) = (id, Self.key(message), message.receivedAt)
+      (self.messageID, self.until, self.copy) = (messageID, until, copy)
+    }
 
     // Each provider names several senders in its own way.
-    static func key(_ message: InboxMessage) -> String {
+    private static func key(_ message: InboxMessage) -> String {
       (message.severalSenders == true ? "" : message.address.lowercased()) + " "
         + message.subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Names one copy, which keeps when the message was received. IMAP drops the fraction of a second.
-    static func exactKey(_ message: InboxMessage) -> String {
-      guard let received = MailboxWorker.instant(message.receivedAt) else { return key(message) }
-      return key(message) + " \(Int(received.timeIntervalSince1970.rounded(.down)))"
+    // IMAP drops the fraction of a second.
+    private static func second(_ text: String) -> Double? {
+      MailboxWorker.instant(text)?.timeIntervalSince1970.rounded(.down)
+    }
+
+    /// The server need not give a Message-ID that this device can read.
+    func matches(_ message: InboxMessage, messageID other: String?) -> Bool {
+      key == Self.key(message) && (messageID == nil || other == nil || messageID == other)
+        && (copy == nil || Self.second(received) == Self.second(message.receivedAt))
     }
   }
 
@@ -154,12 +172,14 @@ extension InboxState {
     }
     run.profile = owner.profile
     let arriving = Set(arrivals.map(\.id))
-    let imports = Set(run.imports.map(\.key))
+    // A copy that the Inbox shows is known by its ID, so what else looks like it is new.
+    run.imports.removeAll { $0.copy.map { inboxMessage($0) != nil } == true }
     let (imported, received) = arrivals.reduce(into: ([InboxMessage](), [InboxMessage]())) {
-      if !imports.isDisjoint(with: [RuleRun.Import.key($1), RuleRun.Import.exactKey($1)]) {
-        $0.0.append($1)
+      let (message, messageID) = ($1, inboxMessage($1.id)?.messageID)
+      if run.imports.contains(where: { $0.matches(message, messageID: messageID) }) {
+        $0.0.append(message)
       } else {
-        $0.1.append($1)
+        $0.1.append(message)
       }
     }
     // What the person is moving into the Inbox is not new either.

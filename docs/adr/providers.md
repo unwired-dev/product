@@ -80,7 +80,9 @@ transaction.
   mail to those three. The action also records the server's folders and which
   of them a rule could use, and stops if either has since changed. It also
   stops if none were recorded, because the server did not list every folder or
-  the app was from before Mail Rules. A copy the
+  the app was from before Mail Rules. If the Inbox holds no copy, it is appended
+  again only while the Inbox still has the recorded `UIDNEXT`, which proves that
+  none was made. Any other new mail there since then also stops the move. A copy the
   destination already held, such as the same message delivered to both accounts,
   is never mistaken for it.
   The other destinations follow the same rule

@@ -234,8 +234,14 @@ extension MailboxWorker {
     }
     // A refused search proves nothing about an earlier APPEND: leave the move unresolved.
     let matches: IMAPReader.Matches
+    let inbox: IMAPReader.Selection?
     do {
-      matches = try await imap.session { try await $0.read(.sent(folder, messageID: messageID)) }
+      (matches, inbox) = try await imap.session {
+        try await (
+          $0.read(.sent(folder, messageID: messageID)),
+          folder == "INBOX" ? $0.read(.examine(folder)) : nil
+        )
+      }
     } catch IMAPFailure.rejected, IMAPFailure.missingFolder {
       throw MailboxFailure.unavailable
     }
@@ -243,10 +249,18 @@ extension MailboxWorker {
     guard matches.uidValidity == uidValidity else { throw TransferFailure.renumbered }
     let ours = matches.uids.filter { $0 >= uidNext }
     guard ours.count <= 1 else { throw TransferFailure.renumbered }
-    // Another move can have brought the one in the Inbox, after a rule took this move's copy out.
-    // Even a confirmed APPEND proves no more when the server does not name its UID.
-    if folder == "INBOX", try await mayHoldElsewhere(messageID, mark, imap) {
-      throw TransferFailure.renumbered
+    if let inbox {
+      guard !ours.isEmpty else {
+        // A rule can have taken the copy out since. Only if nothing came into the Inbox, by its next
+        // UID after the search, was no copy made.
+        guard inbox.uidValidity == uidValidity, inbox.uidNext == uidNext else {
+          throw TransferFailure.renumbered
+        }
+        return nil
+      }
+      // Another move can have brought the one in the Inbox, after a rule took this move's copy out.
+      // Even a confirmed APPEND proves no more when the server does not name its UID.
+      if try await mayHoldElsewhere(messageID, mark, imap) { throw TransferFailure.renumbered }
     }
     return ours.first.map(Transfer.Copy.uid)
   }
@@ -664,7 +678,9 @@ extension MailboxWorker {
       }
       guard let mark = item.mark else { throw MailboxFailure.invalidated }
       if copy == nil {
-        if folder == "INBOX" { try await target.expectImport(item.id, of: item.message) }
+        if folder == "INBOX" {
+          try await target.expectImport(item.id, of: item.message, messageID: messageID)
+        }
         copy = try await target.appendCopy(
           bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
         if copy == nil {
@@ -682,7 +698,7 @@ extension MailboxWorker {
     guard let copy, let mark = item.mark else { throw MailboxFailure.unavailable }
     try await target.settleCopy(copy, of: item.message)
     try await target.settleImport(
-      item.id, copy, of: item.message, mark: mark, in: folder)
+      item.id, copy, of: item.message, messageID: messageID, mark: mark, in: folder)
     let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {

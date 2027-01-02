@@ -2080,27 +2080,30 @@ public actor MailboxWorker {
   /// A message moved here from another mailbox is not new, though the provider reports it so. Saved
   /// before the copy is made. A copy lands within the hour or not at all, and the first refresh that
   /// begins after that lists it, so the move then stops counting, also if nothing ever ends it.
-  func expectImport(_ id: UUID, of message: InboxMessage) async throws {
+  func expectImport(_ id: UUID, of message: InboxMessage, messageID: String) async throws {
     guard rules != nil else { return }
-    let until = date(after: 3600)
-    let key = RuleRun.Import.key(message)
+    let item = RuleRun.Import(
+      id, of: message, messageID: imap == nil ? nil : "<\(messageID)>", until: date(after: 3600))
     try await update { state in
       var run = state.ruleRun ?? RuleRun()
-      run.imports = run.imports.filter { $0.id != id } + [.init(id: id, key: key, until: until)]
+      run.imports = run.imports.filter { $0.id != id } + [item]
       state.ruleRun = run
     }
   }
 
   /// The move ended without a known copy. One can still have landed, and the next refresh then lists
-  /// it, so the message counts as moved here until that refresh.
+  /// it, so the message counts as moved here until that refresh. An IMAP copy can have left before it
+  /// and return later, so there it counts for as long as it could be taken for an arrival.
   func endImport(_ id: UUID) async throws {
     guard try await readable()?.1.ruleRun?.imports.contains(where: { $0.id == id }) == true
     else { return }
     let now = date(after: 0)
     try await update { state in
-      for i in (state.ruleRun?.imports ?? []).indices where state.ruleRun?.imports[i].id == id {
-        state.ruleRun?.imports[i].until = now
-      }
+      guard let i = state.ruleRun?.imports.firstIndex(where: { $0.id == id }),
+        let received = state.ruleRun?.imports[i].received
+      else { return }
+      let until = state.imap == nil ? now : max(now, Self.date(received, after: 300))
+      state.ruleRun?.imports[i].until = until
     }
   }
 
@@ -2110,10 +2113,10 @@ public actor MailboxWorker {
   }
 
   /// A confirmed copy is known by its ID. One in an IMAP Inbox can leave and return with another UID
-  /// before the next refresh, so until then it is also known by its looks and when it was received.
+  /// before a refresh shows it, so until one does it is also known by its looks and when it came.
   func settleImport(
-    _ move: UUID, _ copy: Transfer.Copy, of message: InboxMessage, mark: Transfer.Mark,
-    in folder: String
+    _ move: UUID, _ copy: Transfer.Copy, of message: InboxMessage, messageID: String,
+    mark: Transfer.Mark, in folder: String
   ) async throws {
     guard rules != nil else { return }
     let id =
@@ -2122,13 +2125,13 @@ public actor MailboxWorker {
       case .graph(let id): id
       case .uid(let uid): "\(mark.uidValidity ?? 0).\(uid).\(folder)"
       }
-    let now = date(after: 0)
+    let until = max(date(after: 0), Self.date(message.receivedAt, after: 300))
     try await update {
       $0.settle([id], recent: "~")
       $0.ruleRun?.imports.removeAll { $0.id == move }
       if case .uid = copy, folder == "INBOX" {
         $0.ruleRun?.imports.append(
-          .init(id: move, key: RuleRun.Import.exactKey(message), until: now))
+          .init(move, of: message, messageID: "<\(messageID)>", until: until, copy: id))
       }
     }
   }

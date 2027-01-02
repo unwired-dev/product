@@ -347,7 +347,7 @@ func rulesLeaveMailFromBeforeTheUpdate(importing: Bool) async throws {
   let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
   if importing {
     let other = try #require(try await worker.read().1.messages.first { $0.id == "1" })
-    try await worker.expectImport(UUID(), of: other)
+    try await worker.expectImport(UUID(), of: other, messageID: "other@example.org")
   }
   try await worker.refresh(allowBackfill: { false })
   try await worker.reconnect()
@@ -2530,7 +2530,7 @@ func imapRuleLeavesMailThatThePersonFiledFromASearch(named: Bool) async throws {
 
 // The person moved mail here from another account. Before a refresh shows the copy, another app moves it
 // away and back, which gives it another UID. The server need not read the Message-ID as the move did.
-// Later mail from the same sender with the same subject is new.
+// Other mail from the same sender with the same subject is new, also if it came in the same second.
 @Test(arguments: [false, true])
 func imapRuleLeavesAnImportThatReturns(named: Bool) async throws {
   let store = IMAPFixture()
@@ -2542,20 +2542,90 @@ func imapRuleLeavesAnImportThatReturns(named: Bool) async throws {
   var returned = try copy(first, uid: 91, receivedAt: "2026-12-14T10:00:05.000Z")
   returned.messageID = named ? "<trip@example.org>" : nil
   returned.nameless = named ? nil : true
-  var later = try copy(first, uid: 92, receivedAt: "2026-12-14T10:00:06.000Z")
-  later.messageID = "<later@example.org>"
+  var other = try copy(first, uid: 92, receivedAt: "2026-12-14T10:00:05.000Z")
+  other.messageID = "<other@example.org>"
   let original = try copy(first, uid: 1, receivedAt: "2026-12-14T10:00:05.678Z")
   let id = UUID()
-  try await worker.expectImport(id, of: original.row)
+  try await worker.expectImport(id, of: original.row, messageID: "trip@example.org")
   try await worker.settleImport(
-    id, .uid(90), of: original.row, mark: .init(uidValidity: 7, uidNext: 90), in: "INBOX")
+    id, .uid(90), of: original.row, messageID: "trip@example.org",
+    mark: .init(uidValidity: 7, uidNext: 90), in: "INBOX")
   state = try IMAPState.decode(await store.read().document).snapshot()
-  state.imap?.mailboxes[0].cache.messages = [later, returned]
+  state.imap?.mailboxes[0].cache.messages = [other, returned]
   state = try #require(state.imap).snapshot()
   _ = state.run(
-    [rule("Status", from: "pat@example.org", .archive)], on: [later.row, returned.row],
+    [rule("Status", from: "pat@example.org", .archive)], on: [other.row, returned.row],
     owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
-  #expect(state.imap?.pending?.map(\.message.id) == [later.id])
+  #expect(state.imap?.pending?.map(\.message.id) == [other.id])
+}
+
+// The first refresh shows the copy and new mail that looks the same. Neither has a Message-ID that the
+// device can read, so only the UID tells them apart.
+@Test func imapRuleTakesNewMailThatLooksLikeAnImport() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let first = try #require(state.imap?.cache("INBOX")?.messages.first)
+  func look(_ uid: UInt32) throws -> IMAPState.Message {
+    var message = try copy(first, uid: uid, receivedAt: "2026-12-14T10:00:05.000Z")
+    message.messageID = nil
+    message.nameless = true
+    return message
+  }
+  let (moved, new) = (try look(90), try look(91))
+  try await worker.settleImport(
+    UUID(), .uid(90), of: moved.row, messageID: "trip@example.org",
+    mark: .init(uidValidity: 7, uidNext: 90), in: "INBOX")
+  state = try IMAPState.decode(await store.read().document).snapshot()
+  state.imap?.mailboxes[0].cache.messages = [new, moved]
+  state = try #require(state.imap).snapshot()
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [new.row, moved.row],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  #expect(state.imap?.pending?.map(\.message.id) == [new.id])
+}
+
+// Another device archived the copy before a refresh could show it. The person moves it back after that
+// refresh. With `confirmed` false, the move lost its reply and the person gave it up.
+@Test(arguments: [false, true])
+func imapRuleLeavesAnImportThatReturnsAfterARefresh(confirmed: Bool) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([rule("Status", from: "pat@example.org", .archive)]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  let moved = InboxMessage(
+    id: "1", thread: nil, sender: "Pat", address: "pat@example.org", subject: "status", preview: "",
+    receivedAt: "2026-12-14T10:00:05.678Z", labels: ["INBOX", "UNREAD"], recipients: nil,
+    attachment: nil, list: nil)
+  let id = UUID()
+  try await worker.expectImport(id, of: moved, messageID: "trip@example.org")
+  if confirmed {
+    try await worker.settleImport(
+      id, .uid(90), of: moved, messageID: "trip@example.org",
+      mark: .init(uidValidity: 7, uidNext: 90), in: "INBOX")
+  } else {
+    try await worker.endImport(id)
+  }
+  await store.expungeSource()
+  await store.reportNext(91)
+  let later = Rules([rule("Status", from: "pat@example.org", .archive)])
+    .worker(store, now: Date(timeIntervalSince1970: 1_797_242_430))
+  try await later.refresh(allowBackfill: { false })
+  await store.present("<trip@example.org>", uid: 91, received: 1_797_242_405_000)
+  let last = Rules([rule("Status", from: "pat@example.org", .archive)])
+    .worker(store, now: Date(timeIntervalSince1970: 1_797_242_460))
+  try await last.refresh(allowBackfill: { false })
+  try await last.reconnect()
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.cache("INBOX")?.messages.map(\.uid) == [91])
+  #expect(await store.moved.isEmpty)
+  // New mail still meets the rule.
+  await store.present("<new@example.org>", uid: 92, received: 1_797_242_450_000)
+  try await last.refresh(allowBackfill: { false })
+  try await last.reconnect()
+  #expect(await store.moved == ["92 INBOX -> Saved"])
 }
 
 // Mail from two senders is being moved here from Gmail, and the reply was lost. Gmail names both senders
@@ -2567,15 +2637,15 @@ func imapRuleLeavesAnImportThatReturns(named: Bool) async throws {
   try await worker.refresh(allowBackfill: { false })
   var state = try IMAPState.decode(await store.read().document).snapshot()
   let first = try #require(state.imap?.cache("INBOX")?.messages.first)
-  var original = InboxMessage(
-    id: "1", thread: nil, sender: "pat@example.org, sam@example.org",
-    address: "pat@example.org, sam@example.org", subject: first.subject, preview: "",
-    receivedAt: first.receivedAt, labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil,
-    list: nil)
-  original.severalSenders = true
-  try await worker.expectImport(UUID(), of: original)
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("10", from: "pat@example.org, sam@example.org", subject: first.subject)
+  let source = await gmail.worker()
+  try await source.refresh(allowBackfill: { false })
+  let original = try #require(try await source.read().1.messages.first { $0.id == "10" })
+  try await worker.expectImport(UUID(), of: original, messageID: "trip@example.org")
   state = try IMAPState.decode(await store.read().document).snapshot()
   state.imap?.mailboxes[0].cache.messages[0].severalSenders = true
+  state.imap?.mailboxes[0].cache.messages[0].messageID = "<trip@example.org>"
   state.imap?.rules?.handled = []
   state = try #require(state.imap).snapshot()
   var subject = rule("Status", .archive)

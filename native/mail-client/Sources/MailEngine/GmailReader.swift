@@ -191,7 +191,8 @@ struct GmailReader: Sendable {
         labels: labels, recipients: labels.contains("SENT") ? recipients : nil,
         attachment: header("content-type").lowercased().hasPrefix("multipart/mixed") ? true : nil,
         list: list?.lowercased() ?? "")
-      if headers.count(where: { $0.name.lowercased() == "from" }) > 1 {
+      let senders = headers.filter { $0.name.lowercased() == "from" }
+      if senders.count > 1 || senders.contains(where: { GmailReader.namesSeveral($0.value) }) {
         message.severalSenders = true
       }
       return message

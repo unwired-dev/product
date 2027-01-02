@@ -261,10 +261,10 @@ func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String, older: Bool) 
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
-// A folder is new since the move was saved, so the move does not know what a rule could do with it. The
-// first attempt ended before the APPEND. With `filed`, its reply was lost, a rule moved the copy into the
-// new folder, and that became Sent.
-@Test(arguments: [false, true]) func aNewFolderStopsTheMove(filed: Bool) async throws {
+// A folder is new since the move was saved. The first attempt ended before the APPEND, so nothing can be
+// in that folder. With `filed`, its reply was lost, a rule moved the copy into the new folder, that
+// became Sent, and another move brought the same message into the Inbox.
+@Test(arguments: [false, true]) func aNewFolderStopsAMoveWithALostReply(filed: Bool) async throws {
   let (gmail, source, icloud, target) = try await connections()
   if filed {
     await icloud.loseAppend()
@@ -278,10 +278,26 @@ func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String, older: Bool) 
   try await source.reconnect()
   await icloud.beforeRequest { _ in }
   await icloud.listFolder("New", as: filed ? ["\\Sent"] : [])
-  if filed { await icloud.fileCopies(in: "New") }
+  if filed { await icloud.fileCopies(in: "New", leaving: 50) }
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == (filed ? true : nil))
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX") == filed)
+}
+
+// Saved was Sent when the move was saved and is again. A rule of another device moved the copy there in
+// between, which no list of folders shows.
+@Test func aCopyInAFolderThatWasBrieflyUsableStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.markSaved(as: ["\\Sent"])
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
   try await source.reconnect()
   #expect(try await source.read().1.transfers?.first?.isBlocked == true)
-  #expect(await icloud.appended.count == (filed ? 1 : 0))
+  #expect(await icloud.appended.count == 1)
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
@@ -959,9 +975,11 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
     id: "1", thread: nil, sender: "Pat", address: "pat@example.org", subject: "Status",
     preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil, attachment: nil, list: nil)
   let (lost, done) = (UUID(), UUID())
-  for id in [lost, done] { try await target.expectImport(id, of: message) }
+  for id in [lost, done] {
+    try await target.expectImport(id, of: message, messageID: "s@example.org")
+  }
   try await target.settleImport(
-    done, .gmail(.init(id: "900", thread: "900")), of: message,
+    done, .gmail(.init(id: "900", thread: "900")), of: message, messageID: "s@example.org",
     mark: .init(history: "1"), in: "INBOX")
   await gmail.deliver("901", from: "pat@example.org", subject: "Status")
   try await target.refresh(allowBackfill: { false })
@@ -985,7 +1003,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
       id: "\(number)", thread: nil, sender: "Pat", address: "pat@example.org",
       subject: "Status \(number)", preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil,
       attachment: nil, list: nil)
-    try await target.expectImport(UUID(), of: message)
+    try await target.expectImport(UUID(), of: message, messageID: "s@example.org")
   }
   await gmail.deliver("901", from: "pat@example.org", subject: "Status 0")
   try await target.refresh(allowBackfill: { false })
@@ -1036,7 +1054,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   try await target.refresh(allowBackfill: { false })
   let (inbox, row) = try await firstRow(source)
   let id = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
-  try await target.expectImport(id, of: row.message)
+  try await target.expectImport(id, of: row.message, messageID: "s@example.org")
   await gmail.failRequests(.unavailable)
   for _ in 0..<5 { try await source.reconnect() }
   await gmail.failRequests(nil)
