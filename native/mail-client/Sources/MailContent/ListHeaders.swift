@@ -2,7 +2,7 @@ import Foundation
 import MailDomain
 
 // Same projection as the v2 body cache. Never discover a request in body text.
-package struct ActionHeaders: Codable, Sendable {
+package struct ActionHeaders: Codable, Equatable, Sendable {
   package var from, messageId, listId, listUnsubscribe, listUnsubscribePost: String?
 
   private var replyTo, to, cc, date, inReplyTo, references: String?
@@ -10,6 +10,8 @@ package struct ActionHeaders: Codable, Sendable {
   // Older Swift v2 entries retained From and Message-ID only. A complete parse
   // can legitimately have no To, Cc or Reply-To, so record the distinction.
   private var correspondenceRead: Bool?
+  /// The React Native app, which can read a repeated header differently, does not say this.
+  package var isComplete: Bool { correspondenceRead == true }
 
   package var correspondence: [String: String]? {
     guard
@@ -20,6 +22,15 @@ package struct ActionHeaders: Codable, Sendable {
       "from": from, "reply-to": replyTo, "to": to, "cc": cc, "date": date,
       "message-id": messageId, "in-reply-to": inReplyTo, "references": references,
     ].compactMapValues { $0 }
+  }
+
+  /// A group, a list, a repeated From or an ambiguous display name cannot grant consent.
+  package var sender: String? {
+    guard let from, from.utf8.count <= 998,
+      let match = from.wholeMatch(
+        of: #/(?:[^<>,@]*<([^<>@,\s]+@[^<>@,\s]+)>|([^<>@,\s]+@[^<>@,\s]+))/#)
+    else { return nil }
+    return (match.1 ?? match.2).map(String.init)
   }
 
   package init(_ fields: [String: [String]]) {

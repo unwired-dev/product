@@ -210,7 +210,20 @@ extension AppleMailbox: GmailSource, AttachmentExport {
   }
 }
 
-extension AppleMailbox: WritableBodyStore {
+extension AppleMailbox: IMAPBodyCache {
+  public func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing bodies: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    guard expectedRevision.scope == scope else { throw .invalidated }
+    do {
+      let number = try await access.commit(
+        document: document, expectedRevision: expectedRevision.number,
+        generation: scope.generation, history: history, removing: bodies)
+      return MailboxRevision(scope: scope, number: number)
+    } catch { throw failure(error) }
+  }
+
   public func body(id: String, readOnly: Bool) async throws(MailboxFailure) -> String? {
     do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
   }
