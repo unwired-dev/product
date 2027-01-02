@@ -134,10 +134,18 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     changed()
   }
 
-  /// The person deleted one meeting of a series.
+  /// The person deleted one meeting of a series. As in EventKit, a series without its last meeting
+  /// gets shorter.
   public func delete(_ meeting: Double, of event: DeviceEvent.ID) {
     guard let (series, calendar) = events[event] else { return }
-    events[event] = (series.leavingOut(series.skipped.union([meeting])), calendar)
+    let skipped = series.skipped.union([meeting])
+    events[event] = (
+      DeviceEvent(
+        title: series.title, location: series.location, start: series.start, end: series.end,
+        timeZone: series.timeZone,
+        lastStart: series.starts?.last { !skipped.contains($0) } ?? series.lastStart,
+        skipped: skipped), calendar
+    )
     changed()
   }
 
@@ -194,6 +202,16 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     }
     changed()
     return try find(id, meeting: nil)
+  }
+
+  public func lost(
+    _ event: DeviceEvent.ID, from old: DeviceEvent?, tried: [DeviceEvent], to new: DeviceEvent
+  ) -> Set<Double> {
+    guard let saved = events[moved[event] ?? event]?.event else { return [] }
+    let series = tried.last { $0.sameTime(as: saved) } ?? old ?? saved
+    return Set(
+      saved.skipped.filter { new.start(of: $0, in: series) == nil }
+        .compactMap { (old ?? new).start(after: $0, in: series) })
   }
 
   public func cancel(_ event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)

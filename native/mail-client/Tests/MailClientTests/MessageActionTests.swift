@@ -63,6 +63,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
     text = text.replacing("m1", with: "m2")
       .replacing("1970-01-01", with: "1970-01-16")
   }
+  /// What the message itself has, which a mail list does not always tell.
+  private var sender = "Pat <pat@example.org>"
+  func nameSeveralSenders() { sender = "Pat <pat@example.org>, Sam <sam@example.org>" }
   func replace() { replaced = true }
   func commitUnrelated() { revision += 1 }
   func reviseInvitation() {
@@ -314,8 +317,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
     ]
     values["calendar"] = id == "m1" ? calendar : received[id]
     var headers = [
-      "messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>",
-      "to": "from@example.org", "listUnsubscribePost": "List-Unsubscribe=One-Click",
+      "messageId": "<meeting@example.org>", "from": sender, "to": "from@example.org",
+      "listUnsubscribePost": "List-Unsubscribe=One-Click",
     ]
     headers["listId"] = listID
     headers["listUnsubscribe"] = header
@@ -4436,7 +4439,14 @@ func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   _ calendar: String, in provider: DeliveryProvider = .gmail,
   from sender: String = "pat@example.org", junk: Bool = false, severalSenders: Bool = false
 ) async throws -> (MessageReader, MobileScene, Letters, Task<Void, Never>) {
-  let letters = Letters(provider, calendar: calendar)
+  try await openInvitation(
+    Letters(provider, calendar: calendar), from: sender, junk: junk, severalSenders: severalSenders)
+}
+
+@MainActor private func openInvitation(
+  _ letters: Letters, from sender: String = "pat@example.org", junk: Bool = false,
+  severalSenders: Bool = false
+) async throws -> (MessageReader, MobileScene, Letters, Task<Void, Never>) {
   await letters.send(from: sender, junk: junk, severalSenders: severalSenders)
   let worker = MailboxWorker(mailbox: letters, profile: "personal")
   let (scene, observing) = try await openFirst(
@@ -7319,22 +7329,102 @@ func aLaterSeriesLeavesAContradictedChangeOfItsMeetingUnmade() async throws {
   #expect(await device.meetings[event]?.isEmpty != false)
 }
 
-/// An IMAP message keeps only the first address of its From header.
+/// Two changes of one meeting that nothing tells apart, also not from the series, which has a time
+/// stamp.
+@Test(.hangLimit) @MainActor
+func aContradictedChangeWithoutATimeStampStaysUnmade() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(stamped(weekly, 1))
+  defer { observing.cancel() }
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let moved = movedMeeting.replacing("SEQUENCE:2", with: "SEQUENCE:1")
+  let versions = [moved, moved.replacing("T150000", with: "T170000")]
+  for (index, version) in versions.enumerated() {
+    await letters.receive(version, day: 2 + index, from: "pat@example.org")
+  }
+  await letters.commitUnrelated()
+  let worker = try #require(reader.context).worker
+  _ = try await worker.open(profile: "personal")
+  await calendar.catchUp(worker, offline: false)
+  for version in versions { _ = try? await calendar.place(of: mail.open(version)) }
+  #expect(await device.saves == 0)
+  _ = try await calendar.place(
+    of: mail.open(moved.replacing("SEQUENCE:1", with: "SEQUENCE:2")))
+  #expect(await device.saves == 1)
+}
+
+/// The person deletes the last meeting of a series, which the organizer then leaves out and brings
+/// back, maybe at another time.
 @Test(.hangLimit, arguments: [false, true]) @MainActor
-func aMessageOfSeveralSendersChangesNoCalendar(opened: Bool) async throws {
+func aDeletedMeetingStaysDeletedOnceItsSeriesIsLongerAgain(moved: Bool) async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let third = before.event.start.at + 336 * hour
+  await device.delete(third, of: event)
+  let shorter = weekly.replacing("COUNT=3", with: "COUNT=2")
+  _ = try await calendar.place(of: mail.open(shorter.replacing("SEQUENCE:1", with: "SEQUENCE:2")))
+  #expect(await device.events[event]?.event.skipped == [])
+  if moved {
+    _ = try await calendar.place(
+      of: mail.open(revised(shorter, sequence: 3, to: "20261104T120000")))
+  }
+  _ = try await calendar.place(
+    of: mail.open(
+      moved
+        ? revised(weekly, sequence: 4, to: "20261104T120000")
+        : weekly.replacing("SEQUENCE:1", with: "SEQUENCE:4")))
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.starts?.count == 3 && now.skipped == [third + (moved ? 24 : 0) * hour])
+}
+
+/// The app ends between the calendar's change and its record. Nobody deleted the meeting that the
+/// shorter series does not have.
+@Test(.hangLimit) @MainActor
+func aSeriesThatWasInterruptedGetsItsMeetingBack() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  let shorter = weekly.replacing("COUNT=3", with: "COUNT=2")
+    .replacing("SEQUENCE:1", with: "SEQUENCE:2")
+  await store.refuse(after: 2)
+  _ = try? await calendar.place(of: mail.open(shorter))
+  #expect(await device.events[event]?.event.starts?.count == 2)
+  let next = InvitationCalendar(device, store: store)
+  _ = try await next.place(of: mail.open(shorter))
+  _ = try await next.place(of: mail.open(weekly.replacing("SEQUENCE:1", with: "SEQUENCE:3")))
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.starts?.count == 3 && now.skipped.isEmpty)
+}
+
+/// An IMAP message keeps only the first address of its From header. Microsoft's list does not tell
+/// of several ones outside the Inbox, but the message does.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func aMessageOfSeveralSendersChangesNoCalendar(opened: Bool, listed: Bool) async throws {
   let (reader, _, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
   if opened {
-    let update = try await OpenedInvitations().open(cancelled(invitation), severalSenders: true)
+    let mail = Letters(calendar: cancelled(invitation))
+    if !listed { await mail.nameSeveralSenders() }
+    let (update, _, _, watching) = try await openInvitation(mail, severalSenders: listed)
+    defer { watching.cancel() }
     await #expect(throws: DeviceCalendarFailure.unknownPlace) {
       try await calendar.place(of: update)
     }
   } else {
+    if !listed { await letters.nameSeveralSenders() }
     await letters.receive(
-      cancelled(invitation), day: 3, from: "pat@example.org", severalSenders: true)
+      cancelled(invitation), day: 3, from: "pat@example.org", severalSenders: listed)
     await letters.commitUnrelated()
     let worker = try #require(reader.context).worker
     _ = try await worker.open(profile: "personal")

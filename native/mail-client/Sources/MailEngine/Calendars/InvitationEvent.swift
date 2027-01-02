@@ -21,6 +21,10 @@ struct InvitationEvent: Codable, Equatable {
   /// The meetings that a series did not have, for the same reason. In order, because a record is
   /// read only when it is written again as it was.
   var missing: [Double]?
+  /// The meetings of an earlier version of the series that the calendar no longer had when the
+  /// organizer left them out, so that they do not come back with a later one. In order, and by the
+  /// starts they would have now.
+  var lost: [Double]?
   /// When the organizer wrote the version that was added.
   var stamp: Double?
   /// What was added. Nil in the records of older versions of the app.
@@ -65,6 +69,9 @@ struct InvitationChange: Codable, Equatable {
   /// True while the calendar certainly does not have it, because it was not asked to save it or
   /// refused to.
   var held: Bool?
+  /// Recorded with the meetings that the person had deleted, before the calendar was first asked for
+  /// it. Later a series without its last meeting looks like one that the change made shorter.
+  var checked: Bool?
   /// Whether it was found when the mailbox could be reached again.
   let offline: Bool?
 
@@ -134,6 +141,10 @@ extension InvitationEvent {
   private func latest(_ meeting: Double?) -> InvitationChange? {
     guard let own = change(meeting) else { return nil }
     let series = change(nil).map { ($0.sequence, $0.stamp) } ?? (sequence, stamp)
+    // One that another contradicts stays so until the series certainly is newer.
+    if own.unclear == true, own.sequence == series.0, own.stamp == nil || series.1 == nil {
+      return own
+    }
     return (own.sequence, own.stamp ?? 0) < (series.0, series.1 ?? 0) ? nil : own
   }
 
@@ -255,6 +266,9 @@ extension InvitationEvent {
       // The meetings of a series that moved have other names, and none is on its own.
       others = []
       missing = nil
+      if let event = change.event, let was = change.was {
+        lost = lost?.compactMap { event.start(after: $0, in: was) }
+      }
     }
     changes = others + [change]
     for var next in later {

@@ -125,9 +125,10 @@ extension GraphReader {
     return (body, read)
   }
 
-  /// Nil when the message has no invitation.
+  /// Nil when the message has no invitation, or several senders, which the list does not always tell.
   func calendar(_ id: String) async throws -> String? {
-    let (message, _) = try await message(id)
+    let (message, headers) = try await message(id)
+    guard !headers.severalSenders else { return nil }
     return try await calendar(
       of: message, files: message.hasAttachments == true ? files(id) : [])
   }

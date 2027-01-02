@@ -46,6 +46,8 @@ public actor MessageReader {
   /// if an inline image did not load.
   package nonisolated let attachmentListFailure: MailboxFailure?
   nonisolated let messageID: String?
+  /// A mail list does not always tell this.
+  nonisolated let severalSenders: Bool
   public nonisolated let invitation: Invitation?
   /// The source of the invitation, for a reader that takes over but could not load it.
   package nonisolated let calendar: String?
@@ -88,6 +90,7 @@ public actor MessageReader {
   ) {
     binding = Mutex(Binding(context: context, downloads: downloads, validate: validate))
     messageID = headers?.messageId.flatMap { isMessageID($0) ? $0 : nil }
+    severalSenders = headers?.severalSenders == true
     self.calendar = calendar
     let invitation = try? calendar.map(Invitation.init)
     self.invitation = invitation

@@ -88,8 +88,7 @@ extension DeviceEvent {
   /// When each meeting of a weekly series starts. Nil for a single meeting.
   public var starts: [Double]? {
     guard let lastStart else { return nil }
-    var days = Calendar(identifier: .gregorian)
-    days.timeZone = timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+    let days = days
     let first = Date(timeIntervalSince1970: start.at / 1000)
     return (0..<9999).lazy.compactMap {
       days.date(byAdding: .weekOfYear, value: $0, to: first)
@@ -99,11 +98,28 @@ extension DeviceEvent {
   /// Which meeting of the series `old` became, when the organizer moved the whole series here. A
   /// series that starts some weeks later has lost its first meetings.
   public func start(of old: Double, in series: DeviceEvent) -> Double? {
-    guard let starts, let index = series.starts?.firstIndex(of: old) else { return nil }
+    guard series.starts?.contains(old) == true, let now = start(after: old, in: series) else {
+      return nil
+    }
+    return starts?.contains(now) == true ? now : nil
+  }
+
+  /// The same for a meeting that one of the series does not have, as if both had no end.
+  public func start(after old: Double, in series: DeviceEvent) -> Double? {
+    let week = 604_800_000.0
     // A clock change moves a start by an hour.
     let shift = start.at - series.start.at
-    let weeks = Int((shift + (shift < 0 ? -3_600_000 : 3_600_000)) / 604_800_000)
-    return starts.indices.contains(index - weeks) ? starts[index - weeks] : nil
+    let weeks = Int((shift + (shift < 0 ? -3_600_000 : 3_600_000)) / week)
+    let index = Int(((old - series.start.at) / week).rounded())
+    return days.date(
+      byAdding: .weekOfYear, value: index - weeks, to: Date(timeIntervalSince1970: start.at / 1000)
+    ).map { ($0.timeIntervalSince1970 * 1000).rounded() }
+  }
+
+  private var days: Calendar {
+    var days = Calendar(identifier: .gregorian)
+    days.timeZone = timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+    return days
   }
 
   package func leavingOut(_ skipped: Set<Double>) -> DeviceEvent {
@@ -162,6 +178,12 @@ public protocol DeviceCalendarOperations: Sendable {
     _ event: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, tried: [DeviceEvent],
     to new: DeviceEvent
   ) async throws(DeviceCalendarFailure) -> DeviceEvent.Found?
+  /// The meetings that the person deleted from a series and that `new` does not have, by the starts
+  /// they have in `old`. Only before the calendar is asked for `new`: it can make a series shorter
+  /// when its last meeting is deleted, which then looks the same.
+  func lost(
+    _ event: DeviceEvent.ID, from old: DeviceEvent?, tried: [DeviceEvent], to new: DeviceEvent
+  ) async throws(DeviceCalendarFailure) -> Set<Double>
   /// Removes what its organizer cancelled: the event, or one meeting of it. False if it was gone.
   func cancel(_ event: DeviceEvent.ID, meeting: Double?) async throws(DeviceCalendarFailure) -> Bool
   /// Whether this device still has the calendar, also one that takes no events.

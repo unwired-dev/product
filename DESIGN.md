@@ -1428,6 +1428,8 @@ decides for what cannot be customized in a provided control:
   to the series still applies." and no buttons. The card of one moved meeting keeps its own status with
   Accept, Maybe and Decline, as the owner decided on 2027-01-02, because the organizer asks about that
   meeting. U4 to U8 and U11 draw only the changed rows. The card keeps its other rows and the response.
+  On iPhone the system moves two more words of U9's detail (716:251434) to its last line, which would
+  hold "unchanged." alone.
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in

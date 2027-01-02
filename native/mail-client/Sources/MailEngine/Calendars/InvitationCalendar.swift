@@ -109,7 +109,8 @@ public actor InvitationCalendar {
         of: Mail(
           invitation: invitation, sender: row.message.address,
           names: Self.names(reader, at: context),
-          refused: await context.worker.isJunk(row.message) || row.message.severalSenders == true,
+          refused: await context.worker.isJunk(row.message) || row.message.severalSenders == true
+            || reader.severalSenders,
           offline: false, opened: true),
         at: context.scope)
     }
@@ -330,6 +331,8 @@ public actor InvitationCalendar {
         }
       }
       _ = try? await make(change, to: record, among: &saved, at: scope)
+      change.checked = true
+      tried.append((record.event, change))
     }
   }
 
@@ -604,6 +607,21 @@ public actor InvitationCalendar {
     var found: DeviceEvent.Found?
     var alone: Set<Double> = []
     if let event = change.event {
+      var lost = Set(record.lost ?? [])
+      if change.meeting == nil, change.checked != true,
+        change.was?.starts != nil || event.starts != nil
+      {
+        let now = try await device.lost(
+          record.event, from: change.was, tried: change.tried ?? [], to: event)
+        lost.formUnion(now)
+        var checked = change
+        checked.checked = true
+        Self.each(record.event, in: &saved) {
+          if !lost.isEmpty { $0.lost = lost.sorted() }
+          $0.record(checked)
+        }
+        try await settle(&saved, at: scope)
+      }
       if change.meeting == nil, let starts = event.starts {
         // A series that got longer can have meetings that were added on their own. One that the
         // person deleted does not come back, unless the series already had it.
@@ -616,7 +634,8 @@ public actor InvitationCalendar {
             other.gone != true
               || !had.isEmpty && other.recurrence.map { !had.contains($0) } == true
           }.compactMap(\.recurrence)
-        ).intersection(starts)
+        ).union(lost.compactMap { event.start(after: $0, in: change.was ?? event) })
+          .intersection(starts)
       }
       found = try await device.update(
         record.event, meeting: change.meeting, from: change.was, tried: change.tried ?? [],
@@ -629,7 +648,7 @@ public actor InvitationCalendar {
       throw DeviceCalendarFailure.unknownPlace
     }
     var made = change
-    (made.pending, made.tried, made.held) = (nil, nil, nil)
+    (made.pending, made.tried, made.held, made.checked) = (nil, nil, nil, nil)
     Self.each(record.event, in: &saved) {
       $0.record(made)
       if let found {

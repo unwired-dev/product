@@ -232,6 +232,18 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       event: Self.name(whole, in: calendar), calendar: Self.calendar(calendar), has: true)
   }
 
+  public func lost(
+    _ id: DeviceEvent.ID, from old: DeviceEvent?, tried: [DeviceEvent], to new: DeviceEvent
+  ) throws(DeviceCalendarFailure) -> Set<Double> {
+    guard let (event, _) = try changeable(id, meeting: nil),
+      let series = tried.last(where: { has(event, timesOf: $0) }) ?? old
+        ?? Self.series(event), series.lastStart != nil
+    else { return [] }
+    return Set(
+      gaps(of: event, in: series).0.filter { new.start(of: $0, in: series) == nil }
+        .compactMap { (old ?? new).start(after: $0, in: series) })
+  }
+
   public func cancel(_ id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure) -> Bool {
     guard let (event, _) = try changeable(id, meeting: meeting) else { return false }
     do {

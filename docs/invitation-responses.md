@@ -448,7 +448,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   follows only its own updates, and the cancellation of the whole series.
 - Only what the organizer changed is written: the title, the place or the time. A title or a place
   that the person edited stays until the organizer changes that one too. Alerts, notes and invited
-  people are not touched, nor are the gaps of meetings that the person deleted from a series.
+  people are not touched, nor are the gaps of meetings that the person deleted from a series. A
+  deleted meeting that a shorter version of the series leaves out stays deleted when a later one has
+  it again.
 - Updates are applied when a card with one opens, and after each synchronization of the mailbox,
   also one that a push starts, for messages in the Inbox that were not opened. Unwired then reads
   only mail from the organizers of added events that arrived since it last looked. Only the last

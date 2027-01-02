@@ -723,6 +723,9 @@ struct InvitationCard: View {
     private var heading: Font { .footnote.weight(.semibold) }
     private var titleFont: Font { compact ? .headline : .subheadline.weight(.bold) }
     private var symbol: Font { compact ? .callout : .subheadline }
+    private let headingIcon: CGFloat = 20
+    private var titleLines: CGFloat { compact ? 22 / 17 : 18 / 15 }
+    private let badgeCorners: CGFloat = 8
     private let checkmark = Font.caption2
     private let quiet = Font.Weight.semibold
   #else
@@ -732,6 +735,9 @@ struct InvitationCard: View {
     private let heading = Font.subheadline.weight(.semibold)
     private let titleFont = Font.title3.weight(.semibold)
     private let symbol = Font.title3
+    private let headingIcon: CGFloat = 17
+    private let titleLines: CGFloat = 20 / 15
+    private let badgeCorners: CGFloat = 4
     private let checkmark = Font.caption
     private let quiet = Font.Weight.regular
   #endif
@@ -760,20 +766,19 @@ struct InvitationCard: View {
             ? ("exclamationmark.triangle.fill", .warning)
             : summary.cancelled ? ("xmark", .quiet) : ("calendar", .accent)
           Image(systemName: icon).font(symbol).foregroundStyle(tint(tone))
-            .frame(minWidth: 20).accessibilityHidden(true)
+            .frame(minWidth: headingIcon).accessibilityHidden(true)
           Text(stranger.map { title("updateFrom", ["address": $0]) } ?? summary.heading)
             .foregroundStyle(colors.secondary)
             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
           if let badge {
             Text(badge).foregroundStyle(colors.ink)
               .padding(.horizontal, 8).padding(.vertical, 2)
-              .background(
-                colors.selection, in: .rect(cornerRadius: 8))
+              .background(colors.selection, in: .rect(cornerRadius: badgeCorners))
           }
         }
         .font(heading).accessibilityElement(children: .combine)
         Text(event.summary ?? title("untitled")).font(titleFont)
-          .lineHeight(.multiple(factor: compact ? 22 / 17 : 18 / 15))
+          .lineHeight(.multiple(factor: titleLines))
           .strikethrough(summary.cancelled && stranger == nil).accessibilityAddTraits(.isHeader)
         details(event, summary)
         if answers {
