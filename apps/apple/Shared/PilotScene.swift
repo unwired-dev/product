@@ -27,6 +27,27 @@ import SwiftUI
     ]
   }
 
+  /// The approved frames' rules.
+  private var sampleRules: [MailRule] {
+    var receipts = MailRule()
+    receipts.name = "Receipts"
+    receipts.conditions = [
+      .init(value: "@alza.cz"), .init(value: "@apple.com"),
+      .init(field: .subject, value: "Receipt"),
+    ]
+    receipts.actions = [.move(to: "Receipts"), .read]
+    var school = MailRule()
+    school.name = "School newsletters"
+    school.conditions = [.init(value: "@zsvinohrady.cz")]
+    school.actions = [.label("Kids’ School")]
+    var replies = MailRule()
+    replies.name = "Calendar replies"
+    replies.enabled = false
+    replies.conditions = [.init(field: .subject, match: .begins, value: "Accepted:")]
+    replies.actions = [.archive, .read]
+    return [receipts, school, replies]
+  }
+
   /// `-DeviceCalendarFixture device` adds to the real calendars of the device.
   @MainActor func sampleCalendars() -> Calendars {
     let fixture = UserDefaults.standard.string(forKey: "DeviceCalendarFixture")
@@ -70,6 +91,7 @@ import SwiftUI
           _ = try await shelf.save(
             name: name, subject: subject, body: Draft.paragraphs(body), replacing: nil)
         }
+        for rule in sampleRules { _ = await sampleWriting.rules("personal").save(rule) }
       }
       return connections
     }
@@ -620,6 +642,10 @@ import SwiftUI
             quarantined: store.scope.profile == nil,
             arrived: {
               await policy.arrived($0, in: store.scope)
+            },
+            rules: {
+              try await PreferenceStore(adapter, account: account)
+                .currentRules(profile: store.assignment)
             }, waits: gmailWaits)
       }
       gmailWaits.keep(stores.map(\.scope))

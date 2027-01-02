@@ -1,5 +1,5 @@
 public enum PreferenceFile: String, CaseIterable, Sendable {
-  case inbox, reading, compose, blocked
+  case inbox, reading, compose, blocked, rules
 }
 
 public typealias StoredPreferences = (revision: Int, document: String?)

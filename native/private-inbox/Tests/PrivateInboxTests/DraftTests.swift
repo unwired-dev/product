@@ -564,8 +564,20 @@ struct DraftTests {
       _ = try relaunched.openBlockedSenderDocument(owner: owner)
     }
 
+    // Mail Rules are kept the same way, in a file that this document does not open as.
+    _ = try cache.commitMailRuleDocument(owner: owner, expectedRevision: 0, document: document)
+    let rules = session.directory.appending(path: "mail-rules.enc")
+    #expect(try Data(contentsOf: rules).range(of: Data("offers@private.invalid".utf8)) == nil)
+    #expect(try relaunched.openMailRuleDocument(owner: owner) == (1, document))
+    #expect(try relaunched.openMailRuleDocument(owner: "another-account") == (1, nil))
+    try FileManager.default.removeItem(at: rules)
+    try FileManager.default.copyItem(at: file, to: rules)
+    #expect(throws: PrivateInboxError.invalidStore) {
+      _ = try relaunched.openMailRuleDocument(owner: owner)
+    }
+
     _ = try await store.purge(notice: "signed-out")
-    #expect(!session.exists("blocked-senders.enc"))
+    #expect(!session.exists("blocked-senders.enc") && !session.exists("mail-rules.enc"))
   }
 
   // Inbox preferences are kept like Blocked Senders, in their own sealed file that the Blocked

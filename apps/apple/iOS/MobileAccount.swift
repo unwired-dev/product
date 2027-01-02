@@ -563,6 +563,7 @@
       @State private var refused: MailboxScope.Connection.ID?
     #endif
     @State private var query = ""
+    @State private var ruleEditor: RuleEditor?
     @State private var languageOverride = catalog.override
     @State private var trusted: [TrustedDeviceSummary]?
     @State private var rosterFailure: SessionFailure?
@@ -1258,7 +1259,8 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, reading, calendar, signatures, templates, notifications,
+      case account, mailboxes, profiles, reading, calendar, signatures, templates, rules,
+        notifications,
         appearance,
         privacy, language
       var title: String { text("settings.destinations." + rawValue) }
@@ -1271,6 +1273,7 @@
         case .calendar: "calendar"
         case .signatures: "signature"
         case .templates: "doc.on.doc"
+        case .rules: "arrow.triangle.branch"
         case .appearance: "paintbrush"
         case .notifications: "bell"
         case .privacy: "hand.raised"
@@ -1496,7 +1499,7 @@
       let sections: [(String, [Page])] = [
         ("accounts", [.mailboxes, .profiles]), ("mail", [.reading, .calendar]),
         ("composing", [.signatures, .templates]),
-        ("automation", [.notifications]),
+        ("automation", [.rules, .notifications]),
         ("application", [.appearance, .language, .privacy]),
       ]
       return ScrollView {
@@ -1581,6 +1584,16 @@
                   TemplatesPage(
                     model: model, catalog: catalog, regular: regular,
                     profiles: templateProfiles(account)
+                  ).id(ObjectIdentifier(model))
+                }
+              case .rules:
+                if let model = writing(account) {
+                  RulesPage(
+                    writing: model, catalog: catalog, regular: regular,
+                    profiles: templateProfiles(account).map {
+                      .init(
+                        id: $0.id, name: $0.name, connections: scene?.connections(in: $0.id) ?? [])
+                    }, editing: $ruleEditor
                   ).id(ObjectIdentifier(model))
                 }
               case .calendar: calendars(account)
@@ -3191,10 +3204,9 @@
     var body: some View { content() }
   }
 
-  private struct FormPresentation: ViewModifier {
+  struct FormPresentation: ViewModifier {
     let regular: Bool
-    // The iPad sheet that adds the first mailbox.
-    var setup = false
+    var width: CGFloat = 598
     let height: CGFloat
     // The space below the form that the system left out.
     @State private var missing: CGFloat = 0
@@ -3205,7 +3217,7 @@
       let ideal = regular ? height + missing : height
       content
         // A scroll view has no ideal height, so the fitted sheet takes the form's.
-        .frame(idealWidth: regular ? (setup ? 575 : 598) : nil, idealHeight: ideal)
+        .frame(idealWidth: regular ? width : nil, idealHeight: ideal)
         .presentationSizing(.form.fitted(horizontal: regular, vertical: true))
         // The system adds the 20pt of its home indicator to the height of an iPad sheet, but not
         // while the iPad rotates. Then the sheet has exactly the height it asked for. A lower
@@ -3244,7 +3256,7 @@
         }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .modifier(FormPresentation(regular: true, setup: true, height: height))
+      .modifier(FormPresentation(regular: true, width: 575, height: height))
     }
   }
 

@@ -494,7 +494,7 @@ struct InboxFilter: Equatable {
     }
   }
   var profileMailboxes: [InboxConnection] { connections(in: activeProfile) }
-  func connections(in profile: String) -> [InboxConnection] {
+  public func connections(in profile: String) -> [InboxConnection] {
     connections.filter {
       $0.worker.scope.account == connection.worker.scope.account && $0.profile == profile
     }

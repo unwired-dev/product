@@ -115,7 +115,7 @@ struct IMAPReader: Sendable {
     }
   }
 
-  struct Matches: Decodable {
+  struct Matches: Codable, Equatable {
     let uidValidity: UInt32
     let uids: [UInt32]
     let total: Int
@@ -136,6 +136,7 @@ struct IMAPReader: Sendable {
     let recipients: [String]
     let messageId, inReplyTo: String?
     let references, contentTypes, listIds: [String]?
+    let severalSenders: Bool?
 
     var validMessageID: String? { messageId.flatMap { isMessageID($0) ? $0 : nil } }
   }
@@ -169,7 +170,7 @@ struct IMAPReader: Sendable {
       state.listsAll = listing.skippable.isEmpty
       state.capabilities = .init(
         moves: !capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]),
-        idle: capabilities.contains("IDLE"))
+        idle: capabilities.contains("IDLE"), atomic: capabilities.contains("MOVE"))
       var budget = 1 << 24
       state.mailboxes.removeAll { !listing.retains($0.name, budget: &budget) }
       state.arrivals?.removeAll { !listing.retains($0.folder, budget: &budget) }

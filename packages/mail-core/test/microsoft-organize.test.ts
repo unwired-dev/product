@@ -198,6 +198,32 @@ describe('organizing Microsoft mail through Graph', () => {
     ]);
   });
 
+  it('never sends what a Mail Rule of the Swift apps left waiting', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ messages: 2 });
+    const inbox = await opened(graph);
+    const [target = '', other = ''] = ids(inbox);
+    graph.failModify({ code: 'unavailable' });
+    await inbox.organize(message(inbox, target), gmailAction.archive);
+    const cache = await graph.native.openMailbox();
+    await graph.native.commitMailbox(
+      cache,
+      cache.revision,
+      String(cache.document).replace(
+        '"pending":[{',
+        '"pending":[{"rule":{"read":"no","version":"1"},',
+      ),
+    );
+    const sent = graph.modifies.length;
+
+    const relaunched = await opened(graph);
+
+    expect(ready(relaunched.getSnapshot()).pending).toBe(0);
+    expect(ids(relaunched)).toStrictEqual([target, other]);
+    expect(graph.folderOf(target)).toBe('inbox');
+    expect(graph.modifies).toHaveLength(sent);
+  });
+
   it('archives once after a lost reply, without moving the message twice', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ messages: 2 });

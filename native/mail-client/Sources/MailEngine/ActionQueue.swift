@@ -94,6 +94,10 @@ struct Pending: Codable, Equatable, Sendable {
   struct Attempt: Codable, Equatable {
     let id: UUID
     let at: Int64
+    // The provider's version of the message just before a Mail Rule's attempt.
+    var version: String?
+    // Gmail's history before that, if a rule does more to the message after this.
+    var history: String?
   }
 
   let id: UUID
@@ -113,6 +117,8 @@ struct Pending: Codable, Equatable, Sendable {
   var undoes: UUID?
   // Move to Inbox from Trash, which unlike an Undo leaves mail that has since left Trash.
   var direct: Bool?
+  // Set on the change of a Mail Rule, which leaves mail that has since left the Inbox.
+  var rule: RuleRun.Origin?
   var count: Int { attempts.count - (retryFrom ?? 0) }
   /// The person's own repeat follows a claimed read and reports its refusal.
   var silent: Bool { quiet == true || claimed == true }
@@ -152,6 +158,7 @@ struct InboxState: Codable, Sendable {
   var graphHistory: GraphHistory?
   var imap: IMAPState?
   var transfers: [Transfer]?
+  var rules: RuleRun?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   /// The latest commits that ended a queued change, so that a later document tells whether one
@@ -192,7 +199,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews", "endings",
+            "transfers", "previews", "rules", "endings",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }

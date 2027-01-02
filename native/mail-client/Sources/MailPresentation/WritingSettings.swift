@@ -31,6 +31,15 @@ import Observation
     return value
   }
 
+  @ObservationIgnored private var ruleSets = [String: RuleSettings]()
+
+  public func rules(_ profile: String) -> RuleSettings {
+    if let value = ruleSets[profile] { return value }
+    let value = RuleSettings(store: preferences, profile: profile)
+    ruleSets[profile] = value
+    return value
+  }
+
   // The Mac Settings picker writes every Profile. Open Inbox windows keep separate reads.
   var requestedPreview: PreferenceStore.Choice?
 
@@ -152,6 +161,7 @@ import Observation
   public func refresh() async {
     signatureRevision += 1
     for list in lists.values { await list.load() }
+    for rules in ruleSets.values { await rules.load() }
     for shelf in shelves.values { await shelf.refresh() }
   }
 
