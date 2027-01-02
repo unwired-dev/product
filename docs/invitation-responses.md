@@ -452,11 +452,10 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   only mail from the organizers of added events that arrived since it last looked. Only the last
   version of a meeting is applied. While a message of an organizer could not be read, the other
   updates of that organizer wait in every mailbox of the Mail Profile, because it can have the last
-  version. They are still applied when
-  a card with one opens. A message that could not be read, or a change that could not be made, is
-  tried again at the next synchronization, and a message that the provider cannot give is not asked
-  for again after three times until the app starts again. Without background activity, such as after
-  the app was closed, updates wait for the next time it runs.
+  version. They are still applied when a card with one opens. A message that could not be read, or a
+  change that could not be made, is tried again at the next synchronization, and a message that the
+  provider cannot give is not asked for again after three times until the app starts again. Without
+  background activity, such as after the app was closed, updates wait for the next time it runs.
 - A change is recorded before the calendar saves it. If the app ends between the two, the change is
   made again, which gives the same event, and never a second one. A change that waits is made before a
   later one of the same meeting or series.

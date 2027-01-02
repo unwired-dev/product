@@ -275,8 +275,8 @@ final class PilotInvitationTests: XCTestCase {
     XCTAssertTrue(calendar.wait(for: .runningForeground, timeout: 15))
     let news = calendar.buttons["Continue"]
     if news.waitForExistence(timeout: 5) { news.tap() }
-    let event = calendar.descendants(matching: .any).matching(
-      NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review"))
+    // iPad shows the title again in the details beside the day.
+    let event = calendar.buttons.matching(identifier: "event-shown:Q4 roadmap review")
     XCTAssertTrue(event.firstMatch.waitForExistence(timeout: 15))
     XCTAssertEqual(event.count, 1)
     let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
