@@ -350,7 +350,15 @@ extension MailboxWorker {
     let active = active(in: state)
     if !active.isEmpty {
       let rows = state.imap == nil ? [] : historyRows(IMAPState.Message.self, in: files)
-      answered += active.filter(SnoozeMail(state.inboxMail(files), state, imap: rows).answers)
+      let mail = SnoozeMail(state.inboxMail(files), state, imap: rows)
+      let ended = active.filter(mail.answers)
+      answered += ended
+      // Only all saved mail tells whether a message that this cannot see is still there.
+      if active.contains(where: { snooze in
+        !ended.contains(where: snooze.isSame) && mail.doubts(snooze)
+      }) {
+        snoozesUnexamined = true
+      }
     }
     state.snoozesAnswered = answered.isEmpty ? nil : answered
   }
@@ -362,8 +370,9 @@ extension MailboxWorker {
     examiningSnoozes = true
     defer { examiningSnoozes = false }
     while snoozesUnexamined, let state = published {
-      let revision = snoozes.revision, read = latest.revision
+      let read = latest.revision
       let active = active(in: state)
+      snoozesUnexamined = false
       do {
         if let since = active.map(\.receivedAt).min() {
           let rows = try await inboxMail(of: state, since: since)
@@ -371,6 +380,7 @@ extension MailboxWorker {
           snoozesEnded += active.filter(mail.answers).filter(isOpen)
         }
       } catch {
+        snoozesUnexamined = true
         // A commit can have replaced the history that this read.
         if latest.revision > read { continue }
         return
@@ -383,7 +393,6 @@ extension MailboxWorker {
         // The mailbox keeps what the document could not.
         if !snoozesEnded.isEmpty { try? await update { _ in } }
       }
-      if snoozes.revision == revision { snoozesUnexamined = false }
     }
   }
 
@@ -496,22 +505,38 @@ private struct SnoozeMail {
   func answers(_ snooze: ThreadSnooze) -> Bool {
     let thread = thread(of: snooze)
     return listed[thread]?.contains { message in
-      snooze.isAnswered(by: message, returned: returned(message, to: snooze))
+      snooze.isAnswered(
+        by: message, returned: repeats(message, of: snooze) || replaces(message, in: snooze))
     } == true
       || arrivals.contains { $0.thread == thread && snooze.isAnswered(by: $0) }
   }
-  /// Whether a message with another ID can be one that the Snooze knew. Only IMAP gives it one.
-  private func returned(_ message: InboxMessage, to snooze: ThreadSnooze) -> Bool {
-    guard let imap else { return false }
-    let saved = (imap.cache("INBOX")?.messages ?? []) + (imap.snoozedMail ?? []) + history
-    func isGone(_ id: String) -> Bool { threads[id] == nil }
-    // It can be one whose Message-ID was not known, unless that is still there.
-    if snooze.unidentified?.contains(where: isGone) == true { return true }
-    if let name = saved.first(where: { $0.id == message.id })?.messageID {
-      return snooze.beside?.contains(name) == true
+  /// Whether a message is taken for one that the Snooze knew only because this mail lacks that one.
+  func doubts(_ snooze: ThreadSnooze) -> Bool {
+    listed[thread(of: snooze)]?.contains { message in
+      snooze.isAnswered(by: message, returned: repeats(message, of: snooze))
+        && replaces(message, in: snooze)
+    } == true
+  }
+  private func row(_ message: InboxMessage) -> IMAPState.Message? {
+    let saved = (imap?.cache("INBOX")?.messages ?? []) + (imap?.snoozedMail ?? []) + history
+    return saved.first { $0.id == message.id }
+  }
+  /// Whether a message with another ID has the Message-ID of one that the Snooze knew.
+  private func repeats(_ message: InboxMessage, of snooze: ThreadSnooze) -> Bool {
+    row(message)?.messageID.map { snooze.beside?.contains($0) == true } == true
+  }
+  /// Whether a message with another ID can be one that the Snooze knew and that is gone. Only IMAP
+  /// gives it one.
+  private func replaces(_ message: InboxMessage, in snooze: ThreadSnooze) -> Bool {
+    guard imap != nil else { return false }
+    let row = row(message)
+    var known = snooze.unidentified ?? []
+    if row?.messageID == nil {
+      known += snooze.nameless ?? []
+      // Its own Message-ID can be the one that is not known yet.
+      if row?.nameless != true { known += [snooze.message] }
     }
-    // Without a Message-ID it can also be the snoozed one, or another that has none.
-    return isGone(snooze.message) || snooze.nameless?.contains(where: isGone) == true
+    return known.contains { threads[$0] == nil }
   }
 }
 

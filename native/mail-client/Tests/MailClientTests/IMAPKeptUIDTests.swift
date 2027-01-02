@@ -817,6 +817,48 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   #expect(try await worker.uids(.inboxes, in: window) == [1, 3, 4, 5])
 }
 
+@Test @MainActor private func imapReplyWithoutAMessageIDEndsTheSnoozeOfAMovedMessage()
+  async throws
+{
+  let (server, worker, window, store) = try await keptUIDs([
+    "INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": [],
+  ])
+  try await store.snooze(worker.row(2, .inboxes, in: window), .reply)
+  await server.move(2, from: "INBOX", to: "")
+  try await worker.refresh()
+  await server.restore(2, as: 3)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: window) == [1])
+  await server.omitMessageID(of: 4)
+  await server.deliver(4...4, answering: 2)
+  await server.receive(4, with: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: window) == [1, 3, 4])
+}
+
+@Test(.hangLimit) @MainActor
+private func imapReplyWithoutAMessageIDEndsTheSnoozeOfAnotherBelowMuchNewerMail() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
+  for uid: UInt32 in [2, 3] {
+    await server.omitMessageID(of: uid)
+    await server.deliver(uid...uid, answering: 1)
+    await server.move(3, from: "INBOX", to: "")
+  }
+  await server.receive(3, with: 2)
+  // History has the snoozed message before newer mail takes its place.
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let window = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  try await store.snooze(worker.row(2, .inboxes, in: window), .reply)
+  await server.restore(3, as: 3)
+  await server.deliver(10...208, answering: 10)
+  try await worker.refresh()
+  try await waitUntil { try await worker.uids(.snoozed, in: window).isEmpty }
+}
+
 @Test @MainActor private func imapSnoozeOutlivesANewUIDOfItsMessage() async throws {
   let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
   let worker = MailboxWorker(mailbox: server, profile: "personal")
