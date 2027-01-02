@@ -695,7 +695,7 @@ extension RegistrationStore {
   func writeMailbox(
     connection id: String, address: String, expectedRevision: Int, document: String,
     generation: String, history: (segments: [String: String], keep: Set<String>)?,
-    requireOwner: Bool
+    removing: Set<String> = [], requireOwner: Bool
   ) async throws -> MailboxSnapshot {
     let owner = { [self] () throws -> String in
       guard mailboxGeneration(id).uuidString == generation else {
@@ -711,7 +711,7 @@ extension RegistrationStore {
     let (revision, subject) = try await mailboxWork(owner: owner) { mailCache, subject in
       let revision = try mailCache.writeMailboxDocument(
         connection: id, address: address, subject: subject, expectedRevision: expectedRevision,
-        document: document, history: history, requireOwner: requireOwner)
+        document: document, history: history, removing: removing, requireOwner: requireOwner)
       return (revision, subject)
     }
     return try mailboxSnapshot(

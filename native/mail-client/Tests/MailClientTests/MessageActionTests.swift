@@ -1303,7 +1303,8 @@ func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
 @Test(.hangLimit) @MainActor func outboxOpensAnInvitationThatWasNeverSaved() async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
-  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let source = ICloudSource(vault.server, bytes: invitationMail)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
   let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
   defer { observing.cancel() }
@@ -3470,6 +3471,575 @@ func anIMAPResponseChosenOfflineWaitsInTheOutbox(hasSent: Bool) async throws {
   vault.time += 3_600_000
   _ = try await vault.run()
   #expect(vault.submissions.count == 1)
+  await worker.close(inbox)
+}
+
+private let invitationMail = Data(
+  """
+  Message-ID: <review@example.org>
+  From: Pat <pat@example.org>
+  To: Sam <from@example.org>
+  Subject: Project review
+  Content-Type: multipart/mixed; boundary=b
+
+  --b
+  Content-Type: text/plain
+
+  See you there.
+  --b
+  Content-Type: text/calendar; method=REQUEST
+
+  \(invitation)
+  --b
+  Content-Type: application/pdf
+  Content-Disposition: attachment; filename="\(String(repeating: "a", count: 119)) plan"
+
+  plan
+  --b--
+  """.replacing("\n", with: "\r\n").utf8)
+
+private func inboxRow(_ worker: MailboxWorker) async throws -> (
+  MailboxWorker.Row, MailboxWorker.Inbox
+) {
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  return (try #require(await snapshots.next()?.rows.first), inbox)
+}
+
+// #4936: what was opened once opens from this device after a relaunch, and can be answered there.
+// The saved mail is all there is, or the mailbox is verified but its server cannot be reached.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anOpenedIMAPInvitationIsAnsweredOfflineAfterARelaunch(verified: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let source = ICloudSource(vault.server, bytes: invitationMail)
+  func open() async throws -> MessageReader {
+    let worker = MailboxWorker(mailbox: source, profile: "personal")
+    let (row, inbox) = try await inboxRow(worker)
+    return try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  try await MailboxWorker(mailbox: source, profile: "personal").refresh(allowBackfill: { false })
+  let online = try await open()
+  // The message never changes, so its server is asked for it once.
+  #expect(try await open().body.plainText == online.body.plainText)
+  #expect(await source.reads.count == 1)
+
+  await source.disconnect()
+  if !verified {
+    await vault.server.useCache(true)
+    vault.access = .cached
+  }
+  await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  let reader = try await open()
+  #expect(reader.body.plainText == "See you there.")
+  #expect(reader.invitation != nil && reader.invitation == online.invitation)
+  #expect(reader.correspondence == online.correspondence)
+  #expect(reader.attachments == online.attachments && reader.attachmentListFailure == nil)
+  guard case .pending = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("No response in the Outbox"); return
+  }
+  #expect(try await vault.reopen().list(profile: "personal").first?.invitation?.choice == .accepted)
+}
+
+// #4936: only its message tells whose meeting an answer is about. Offline, an answer to an earlier
+// revision does not keep this one from being answered, but one to the same revision does.
+@Test(.hangLimit, arguments: [false, true], [0, 1]) @MainActor
+func anOfflineAnswerDoesNotWaitForAnEarlierOne(verified: Bool, sequence: Int) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let source = ICloudSource(vault.server, bytes: invitationMail)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let earlier = try Invitation(
+    invitation.replacing("SEQUENCE:1", with: "SEQUENCE:\(sequence)")
+  ).answer(.accepted, in: "7.2.INBOX").confirmed(1_000, accepted: true)
+  _ = try await source.saveResponse(earlier, replacing: nil, revision: earlier)
+  let (row, inbox) = try await inboxRow(worker)
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  await source.disconnect()
+  await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  if !verified {
+    await vault.server.useCache(true)
+    vault.access = .cached
+  }
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  if sequence == 0 {
+    #expect(try await outbox.invitationStatus(reader) == .unanswered)
+    guard case .pending = try await outbox.respond(.declined, to: reader) else {
+      Issue.record("No response in the Outbox"); return
+    }
+  } else {
+    await #expect(throws: verified ? MailboxFailure.unavailable : .invalidated) {
+      try await outbox.respond(.declined, to: reader)
+    }
+  }
+  await worker.close(inbox)
+}
+
+private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX")
+  -> IMAPState.Message
+{
+  .init(
+    id: "\(validity).\(uid).\(folder)", folder: folder, uidValidity: validity, uid: uid,
+    sender: "Pat",
+    address: "pat@example.org", subject: "status", preview: "",
+    receivedAt: "2026-01-01T00:00:00.000Z", unread: false)
+}
+
+// #4936: saving a body must not wait for a second of the connection's two slots.
+@Test(.hangLimit) func twoIMAPMessagesOpenedAtOnceAreBothSaved() async throws {
+  let source = ICloudSource(IMAPFixture(account: UUID().uuidString))
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes[0].cache.messages.append(letter(2))
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await snapshots.next()?.rows)
+  try #require(rows.count == 2)
+  let server = Gate()
+  defer { server.open() }
+  await source.duringRead { try? await server.hold() }
+  async let first = worker.presentation(rows[0], in: inbox) { Letters() }
+  async let second = worker.reader(rows[1], in: inbox)
+  for _ in 0..<2 { await server.entered() }
+  server.open()
+  #expect(try await first.body.plainText == second.plainText)
+  #expect(await Set(source.saved.keys) == ["7.3.INBOX", "7.2.INBOX"])
+  await worker.close(inbox)
+}
+
+// #4936: a body stays only while the saved mail names its message. Some servers keep a message's
+// UID when it moves, so one can be missing from a history that has read its place.
+@Test func anIMAPBodyStaysWhileTheSavedMailNamesItsMessage() async throws {
+  let store = ICloudSource(IMAPFixture())
+  var files = [String: String]()
+  let parts = try [[letter(9), letter(8)], [letter(5), letter(4)]].map {
+    try IMAPState.History.segment($0, files: &files)
+  }
+  func state(_ window: [UInt32], _ parts: [IMAPState.History.Segment], top: UInt32 = 10)
+    -> IMAPState
+  {
+    IMAPState(
+      mailboxes: [
+        .init(
+          name: "INBOX",
+          cache: .init(
+            uidValidity: 7, uidNext: 10, messages: window.map { letter($0) }, whole: nil,
+            synchronizedAt: nil))
+      ],
+      history: [
+        .init(
+          folder: "INBOX", uidValidity: 7, top: top, above: 1, below: 1, total: 4, segments: parts)
+      ])
+  }
+  func left(
+    _ next: IMAPState, since earlier: IMAPState, expunged: Set<String>, files: [String: String],
+    store: ICloudSource
+  ) async -> Set<String> {
+    var next = next
+    return await next.left(since: earlier, expunged: expunged, files: files, store: store)
+  }
+  let earlier = state([9, 7], parts)
+  _ = try await store.commit(
+    document: earlier.encoded(over: nil), expectedRevision: store.read().revision, segments: files,
+    keep: earlier.names)
+  // The window drops 9, which history names, and 7, which moved into a place that it had read.
+  #expect(
+    await left(state([], parts), since: earlier, expunged: [], files: [:], store: store)
+      == ["7.7.INBOX"])
+  // A history that starts again names only what it has read, and the window the rest.
+  var next = [String: String]()
+  let fresh = try IMAPState.History.segment([letter(9)], files: &next)
+  #expect(
+    await left(state([8], [fresh]), since: earlier, expunged: [], files: next, store: store)
+      == ["7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
+  // A part that cannot be read is no proof that it names any.
+  let unread = state([], [fresh])
+  #expect(
+    await left(unread, since: earlier, expunged: [], files: [:], store: store)
+      == ["7.9.INBOX", "7.8.INBOX", "7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
+  #expect(await unread.listed(["7.9.INBOX"], store: store).isEmpty)
+  // A folder's name can begin with a character that combines with the one before it.
+  let marked = letter(9, folder: "\u{301}A")
+  var named = [String: String]()
+  let other = IMAPState(
+    mailboxes: [],
+    history: [
+      .init(
+        folder: marked.folder, uidValidity: 7, top: 10, above: 1, below: 1, total: 1,
+        segments: [try IMAPState.History.segment([marked], files: &named)])
+    ])
+  #expect(await other.listed([marked.id], files: named, store: store) == [marked.id])
+  // No part is read for a message that is newer than the history.
+  let reads = await store.segmentReads
+  #expect(
+    await left(state([], parts), since: state([12], parts), expunged: [], files: [:], store: store)
+      == ["7.12.INBOX"])
+  #expect(await store.segmentReads == reads)
+  // Nor for one that the server no longer has.
+  #expect(
+    await left(
+      state([], parts), since: state([9], parts), expunged: ["7.9.INBOX"], files: [:], store: store)
+      == ["7.9.INBOX"])
+  #expect(await store.segmentReads == reads)
+  // Nor for one that had left before, when its part is saved again.
+  var gone = letter(9)
+  gone.left = true
+  var saved = [String: String]()
+  let old = try IMAPState.History.segment([gone, letter(8)], files: &saved)
+  let before = state([8], [old, parts[1]])
+  files.merge(saved) { $1 }
+  _ = try await store.commit(
+    document: before.encoded(over: nil), expectedRevision: store.read().revision, segments: files,
+    keep: before.names)
+  var rest = letter(8)
+  rest.left = true
+  var replaced = [String: String]()
+  let new = try IMAPState.History.segment([gone, rest], files: &replaced)
+  #expect(
+    await left(
+      state([], [new, parts[1]]), since: before, expunged: ["7.8.INBOX"], files: replaced,
+      store: store) == ["7.8.INBOX"])
+  #expect(await store.segmentReads == reads + 1)
+  // The React Native app names the bodies of older mail, also of a part that cannot be read.
+  var native = unread
+  native.history?[0].bodies = ["7.5.INBOX"]
+  #expect(
+    await left(IMAPState(mailboxes: []), since: native, expunged: [], files: [:], store: store)
+      == ["7.5.INBOX"])
+  #expect(await left(native, since: native, expunged: [], files: [:], store: store).isEmpty)
+}
+
+// #4936: the React Native app can download a folder again under a new UIDVALIDITY and keep the
+// list from before it.
+@Test(.hangLimit) func aSavedIMAPBodyIsNotReadOnceItsFolderWasRenumbered() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, inbox) = try await inboxRow(worker)
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  await worker.close(inbox)
+  // What a search and an export of this device read.
+  func listed(_ worker: MailboxWorker) async throws -> [[String]] {
+    let window = try SearchCoordinator(
+      account: source.scope.account, profile: "personal", workers: [worker])
+    return [
+      try await window.savedMail(.inboxes).rows.map(\.message.id),
+      try await CachedMailExport.mailboxes(in: [worker]).flatMap(\.messageIDs),
+    ]
+  }
+  #expect(try await listed(worker) == [["7.3.INBOX"], ["7.3.INBOX"]])
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  var files = [String: String]()
+  let part = try IMAPState.History.segment([letter(3, validity: 8)], files: &files)
+  state.history = [
+    .init(folder: "INBOX", uidValidity: 8, top: 4, above: 4, below: 4, total: 1, segments: [part])
+  ]
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision, segments: files,
+    keep: state.names)
+  await server.reset()
+  let reopened = MailboxWorker(mailbox: source, profile: "personal")
+  #expect(try await listed(reopened) == [["8.3.INBOX"], ["8.3.INBOX"]])
+  #expect(await source.saved.keys.elementsEqual(["7.3.INBOX"]))
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  #expect(try await listed(reopened) == [["8.3.INBOX"], ["8.3.INBOX"]])
+}
+
+// #4936: an older app can have kept the history from before its folder was renumbered. It does not
+// count again once the folder's newer list gives up its place.
+@Test(.hangLimit) func aRenumberedIMAPHistoryLeavesBeforeItsList() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  await server.find(2)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  for number in 1...9 {
+    state.mailboxes.append(
+      .init(
+        name: "Extra \(number)",
+        cache: .init(uidValidity: 7, uidNext: 4, messages: [], whole: nil, synchronizedAt: nil)))
+  }
+  var files = [String: String]()
+  let old = letter(3, validity: 6, folder: "Extra 9")
+  let part = try IMAPState.History.segment([old], files: &files)
+  state.history = [
+    .init(
+      folder: old.folder, uidValidity: 6, top: 4, above: 1, below: 1, total: 1, segments: [part])
+  ]
+  let revision = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision, segments: files,
+    keep: state.names)
+  _ = try await source.cache(
+    "body", id: old.id, preflight: true, protectedIDs: [], revision: revision)
+  try await worker.refresh(allowBackfill: { false })
+  let next = try await IMAPState.decode(source.read().document)
+  #expect(next.cache(old.folder) == nil && next.pass(old.folder) == nil)
+  #expect(await source.saved.isEmpty)
+  await #expect(throws: MailboxFailure.unavailable) { try await source.segment(part.name) }
+}
+
+// #4936: a list of downloaded mail names its messages, so an open does not look for them again.
+@Test(.hangLimit) func openingDownloadedIMAPMailReadsNoHistory() async throws {
+  let source = ICloudSource(IMAPFixture(account: UUID().uuidString))
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes[0].cache.messages = []
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(await worker.historyPage(0, in: inbox).first)
+  let reads = await source.segmentReads
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(await source.saved.keys.contains(row.message.id))
+  #expect(await source.segmentReads == reads)
+  await worker.close(inbox)
+}
+
+// #4936: a history that cannot be read while its folder is renumbered still tells later what goes.
+@Test(.hangLimit) func aBodyOfARenumberedHistoryLeavesOnceItCanBeRead() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes[0].cache.messages = []
+  let revision = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  _ = try await source.cache(
+    "body", id: "7.3.INBOX", preflight: true, protectedIDs: [], revision: revision)
+  await server.reset()
+  await server.interruptSegment()
+  let reopened = MailboxWorker(mailbox: source, profile: "personal")
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(await source.saved.count == 1)
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  let part = try #require(state.names.first)
+  await #expect(throws: MailboxFailure.unavailable) { try await source.segment(part) }
+}
+
+// #4936: a body can outlast a history that could not be read. The server's search can still find its
+// message, and a reader can show it or be about to.
+@Test(.hangLimit) func aSavedIMAPBodyIsNotShownForMailThatIsNoLongerSaved() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  await server.find(1, newest: 3)
+  func match() async throws -> MailboxWorker.Row {
+    try #require(
+      try await worker.search("status", in: inbox).first { $0.message.id == "7.3.INBOX" })
+  }
+  /// Whether the search says that the message is saved on this device.
+  func saysSaved() async throws -> Bool? {
+    try await worker.list(worker.find("status", in: inbox), in: inbox).bodies["7.3.INBOX"]
+  }
+  // Another writer replaces the folder's list with this history.
+  let save: @Sendable (UInt32?) async throws -> Void = { validity in
+    let base = await source.read()
+    var state = try IMAPState.decode(base.document)
+    state.mailboxes = []
+    state.history = validity.map {
+      [.init(folder: "INBOX", uidValidity: $0, top: 4, above: 1, below: 1, total: 0)]
+    }
+    _ = try await source.commit(
+      document: state.encoded(over: base.document), expectedRevision: base.revision)
+  }
+  var row = try await match()
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  await source.disconnect()
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(await source.saved.keys.elementsEqual(["7.3.INBOX"]))
+  #expect(try await saysSaved() == true)
+
+  await source.duringBody { try await save(8) }
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  await source.duringBody(nil)
+  try await worker.reconnect()
+  // The reader that is open does not follow its message into the renumbered folder.
+  row.searchRevision = await source.read().revision.number
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.follow(row, in: inbox) }
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+  #expect(try await worker.search("status", in: inbox).isEmpty)
+
+  // No history, and one that was downloaded again once its server no longer had the message.
+  for validity: UInt32? in [nil, 7] {
+    try await save(validity)
+    try await worker.reconnect()
+    row = try await match()
+    #expect(try await saysSaved() == false)
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await worker.presentation(row, in: inbox) { Letters() }
+    }
+  }
+  await worker.close(inbox)
+}
+
+// #4936: the first step that finds a folder renumbered can be the last one for a while.
+@Test(.hangLimit) func anOpenIMAPMessageClosesOnceTheDownloadFindsItsFolderRenumbered() async throws
+{
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  await server.find(1, newest: 3)
+  var row = try #require(
+    try await worker.search("status", in: inbox).first { $0.message.id == "7.3.INBOX" })
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  // Another writer saves a history of the folder and no list.
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes.removeAll { $0.name == "INBOX" }
+  state.history = [.init(folder: "INBOX", uidValidity: 7, top: 4, above: 1, below: 4, total: 1)]
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  await server.reset()
+  #expect(try await worker.backfillStep())
+
+  let found = try IMAPState.decode(await source.read().document)
+  #expect(found.cache("INBOX") == nil)
+  let pass = found.pass("INBOX")
+  #expect(pass?.uidValidity == 8 && pass?.segments.isEmpty == true && pass?.complete != true)
+  row.searchRevision = await source.read().revision.number
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.follow(row, in: inbox) }
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+  // The next steps download the folder from its start.
+  while try await worker.backfillStep() {}
+  #expect(try await worker.historyPage(0, in: inbox).contains { $0.message.id == "8.3.INBOX" })
+  await worker.close(inbox)
+}
+
+// #4936: nothing would remove the body of a message that only the server's search names.
+// An older app saved its window without the Message-IDs that the search finds.
+@Test(.hangLimit, arguments: [false, true])
+func aBodyFoundOnlyByTheServerIsNotSaved(olderWindow: Bool) async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  if olderWindow {
+    let base = await source.read()
+    var state = try IMAPState.decode(base.document)
+    state.mailboxes[0].cache.messages[0].messageID = nil
+    state.mailboxes[0].cache.messages[0].thread = nil
+    _ = try await source.commit(
+      document: state.encoded(over: base.document), expectedRevision: base.revision)
+  } else {
+    try await worker.backfillStep()
+  }
+  let inbox = try await worker.open(profile: "personal")
+  await server.find(2, newest: 3)
+  let rows = try await worker.search("status", in: inbox)
+  for uid: UInt32 in [2, 3] {
+    let row = try #require(rows.first { $0.message.id == "7.\(uid).INBOX" })
+    _ = try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  #expect(await source.saved.keys.elementsEqual(["7.3.INBOX"]))
+  await worker.close(inbox)
+}
+
+enum IMAPDeparture: CaseIterable { case expunged, archived, renumbered, downloadedThenRenumbered }
+
+// #4936: nothing of a message stays on this device once its folder no longer has it.
+@Test(.hangLimit, arguments: IMAPDeparture.allCases)
+func aSavedIMAPBodyLeavesWithItsMessage(_ departure: IMAPDeparture) async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  await server.allowMoves()
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  if departure == .downloadedThenRenumbered { try await worker.backfillStep() }
+  let (row, inbox) = try await inboxRow(worker)
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(await source.saved.keys.elementsEqual([row.message.id]))
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await source.saved.count == 1)
+  switch departure {
+  case .expunged: await server.expungeSource()
+  case .archived:
+    _ = try await worker.archive(row, in: inbox)
+    try await worker.reconnect()
+  case .renumbered, .downloadedThenRenumbered: await server.reset()
+  }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  await worker.close(inbox)
+  guard departure == .renumbered else { return }
+  // The same UID now names another message, which was never opened.
+  await source.disconnect()
+  let reopened = MailboxWorker(mailbox: source, profile: "personal")
+  let (renumbered, window) = try await inboxRow(reopened)
+  #expect(renumbered.message.id != row.message.id)
+  await #expect(throws: MailboxFailure.unavailable) {
+    try await reopened.presentation(renumbered, in: window) { Letters() }
+  }
+  await reopened.close(window)
+}
+
+// #4936: a message can be opened while the commit that forgets it is under way.
+@Test(.hangLimit) func anIMAPBodySavedWhileItsMessageLeavesGoesWithIt() async throws {
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, inbox) = try await inboxRow(worker)
+  await server.expungeSource()
+  await source.beforeRemoval {
+    _ = try? await worker.presentation(row, in: inbox) { Letters() }
+    #expect(await source.saved.keys.contains(row.message.id))
+  }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await source.saved.isEmpty)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  await worker.close(inbox)
+}
+
+// #4936: a sender that the message leaves ambiguous stays so in its saved copy.
+@Test(.hangLimit) func aSavedIMAPMessageKeepsItsSenderAmbiguous() async throws {
+  let source = ICloudSource(
+    IMAPFixture(account: UUID().uuidString),
+    bytes: Data("From: a@example.org\r\nFrom: b@example.org\r\n\r\nHello".utf8))
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (row, inbox) = try await inboxRow(worker)
+  let online = try await worker.presentation(row, in: inbox) { Letters() }
+  // The React Native app can have read the repeated header differently.
+  var copy = try #require(
+    await CachedBody.decode(source.saved[row.message.id], id: row.message.id))
+  copy.headers?.from = "a@example.org"
+  let text = String(decoding: try JSONEncoder().encode(copy), as: UTF8.self)
+  _ = try await source.cache(
+    text.replacing(#""correspondenceRead":true"#, with: #""to":"sam@example.org""#),
+    id: row.message.id,
+    preflight: true, protectedIDs: [], revision: source.read().revision)
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  await source.disconnect()
+  let saved = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(!row.message.address.isEmpty)
+  #expect(saved.body.plainText == "Hello" && saved.correspondence?["from"] == nil)
+  #expect(saved.correspondence == online.correspondence)
   await worker.close(inbox)
 }
 

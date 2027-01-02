@@ -172,5 +172,7 @@ package func safeFilename(_ value: String) -> String {
     guard count <= 120, bytes <= 255 else { break }
     result.unicodeScalars.append(scalar == "." && suffix.isEmpty ? "_" : scalar)
   }
+  // The cut can leave a space at the end, which a saved name must not have.
+  if suffix.isEmpty, result.hasSuffix(" ") { result.removeLast() }
   return result + suffix
 }

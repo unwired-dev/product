@@ -1006,12 +1006,15 @@ package struct UnconfirmedSave: Error {
   }
 
   /// Admission can run offline. A missing listing waits for the live check before the handoff.
-  func requireKnownSent(_ mailbox: DeliveryMailbox) async throws {
-    guard mailbox.provider == .imap, mailbox.access == .verified,
+  /// Without the `store` of an open message, only a verified mailbox can be read.
+  func requireKnownSent(_ mailbox: DeliveryMailbox, savedIn store: (any MailboxStore)? = nil)
+    async throws
+  {
+    guard mailbox.provider == .imap, store != nil || mailbox.access == .verified,
       let smtp = vault as? any SMTPDelivery
     else { return }
     do {
-      let cached = try await smtp.imap(mailbox).read()
+      let cached = try await (store ?? smtp.imap(mailbox)).read()
       let folders = try IMAPState.decode(cached.document).folders
       if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
     } catch MailboxFailure.unavailable {
