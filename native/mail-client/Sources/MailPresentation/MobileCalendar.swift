@@ -326,7 +326,8 @@
             .accessibilityAddTraits(.isHeader)
           MiniMonth(page: page, scale: MailScale.ipadList)
           CalendarSources(page: page, scale: MailScale.ipadList).padding(.vertical, MailSpacing.m)
-          CalendarFreshness(page: page, days: [page.day]).font(.caption.weight(.medium))
+          CalendarFreshness(page: page, days: page.shownDays, splits: true)
+            .font(.caption.weight(.medium))
         }
         .padding([.horizontal, .bottom], MailSpacing.l).padding(.top, 14)
       }

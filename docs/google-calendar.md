@@ -115,13 +115,13 @@ as the window's Profile.
   calendars stay visible on them. The line below the calendars that says how old the
   events are leaves out accounts that could not refresh: they have their own, with the
   time of what they show.
-- **Keyboard:** Tab reaches the events. Up and Down move through a day, and Left and
+- **Keyboard, on the Mac:** Tab reaches the events. Up and Down move through a day, and Left and
   Right to the nearest time on the next day that has an event. Return or Space opens
   the details beside the event, and Escape closes them.
 - **VoiceOver:** each day is a heading that says when it has no events or is not loaded,
   and an event says its date with its time.
 
-The Calendar row's context menu opens the Profile's calendar in a new window, and
+On the Mac, the Calendar row's context menu opens the Profile's calendar in a new window, and
 Settings › Calendar.
 
 ## Checks

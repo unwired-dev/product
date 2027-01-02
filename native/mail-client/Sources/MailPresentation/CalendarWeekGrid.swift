@@ -263,7 +263,7 @@ struct WeekGrid: View {
       HStack(spacing: 0) {
         ForEach(Array(zip(week.days, week.blocks)), id: \.0) { day, blocks in
           ZStack(alignment: .topLeading) {
-            targets(blocks, on: day)
+            if touch > 0 { targets(blocks, on: day) }
             ForEach(blocks) { block in
               let slot = Slot(event: block.id, day: day)
               let box = box(block)
@@ -374,7 +374,8 @@ struct WeekGrid: View {
   }
 
   private func isOpen(_ slot: Slot) -> Bool {
-    page.open == slot.event && page.openDay == slot.day
+    // A narrower window can open an all-day event from any of its days, which share one bar here.
+    page.open == slot.event && (slot.isAllDay || page.openDay == slot.day)
   }
 
   private func select(_ slot: Slot) {
