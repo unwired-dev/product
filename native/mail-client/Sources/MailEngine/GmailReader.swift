@@ -492,12 +492,13 @@ extension GmailReader {
   /// The addresses in a To or Cc header, with the members of each group. None when any part of it is
   /// malformed, because text that only looks like an address could then be taken for one.
   static func addresses(_ header: String) -> [String] {
-    guard let text = MIMEHeaders.unfolded(header) else { return [] }
+    let brokenLine = #/\r(?!\n)|\n(?![ \t])/#.matchingSemantics(.unicodeScalar)
+    guard !header.contains(brokenLine), let text = MIMEHeaders.unfolded(header) else { return [] }
     // A comment beside the @ leaves a space there.
     let address =
       #/((?:"(?:\\.|[^"\\])*+"|[^\s"<>,;:@()\[\]\\]++))\s*+@\s*+(\[[^\[\]\\]*+\]|[^\s"<>,;:@()\[\]\\.]++(?:\.[^\s"<>,;:@()\[\]\\.]++)*+)/#
     let named = Regex {
-      #/(?:"(?:\\.|[^"\\])*+"|[^"<>:;,])*+<\s*+/#
+      #/(?:"(?:\\.|[^"\\])*+"|[^"<>:;,()])*+<\s*+/#
       address
       #/\s*+>/#
     }
@@ -515,7 +516,7 @@ extension GmailReader {
     var found = [String]()
     var grouped = false
     while true {
-      if take(#/\s*+(?:"(?:\\.|[^"\\])*+"|[^"<>@:;,])++:/#) != nil {
+      if take(#/\s*+(?:"(?:\\.|[^"\\])*+"|[^"<>@:;,()])++:/#) != nil {
         guard !grouped else { return [] }
         grouped = true
       }

@@ -2701,6 +2701,12 @@ public actor MailboxWorker {
           if state.history == nil { history.total = try await gmail.profile().messagesTotal }
           if let page = try await gmail.page(label: nil, token: history.current.pageToken) {
             files = try await history.append(page, from: store)
+            // This can be the first to show that mail left the Inbox.
+            let left = Set(page.rows.filter { !$0.inView("INBOX") }.map(\.id))
+            state.rules?.settle(left: left)
+            for i in state.messages.indices where left.contains(state.messages[i].id) {
+              state.messages[i].addressees = nil
+            }
           } else {
             history.restart()
             paused = true

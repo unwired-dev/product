@@ -1826,6 +1826,10 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
   (["To": "pat@example..org, mara+receipts@example.org"], false),
   (["To": "pat@example.org., mara+receipts@example.org"], false),
   (["To": " :mara+receipts@example.org;"], false),
+  (["To": "Pat) <pat@example.org>, mara+receipts@example.org"], false),
+  (["To": "Team): mara+receipts@example.org;"], false),
+  (["To": "pat@example.org,\nmara+receipts@example.org"], false),
+  (["To": "pat@example.org (work\n), mara+receipts@example.org"], false),
   (["To": "alerts@[IPv6:2001:db8::1], , mara+receipts@example.org,"], true),
   (["To": "\"ops team\"@example.org, mara+receipts@example.org"], true),
   (["To": "\"\u{301},mara+receipts@example.org,M\" <pat@example.org>"], false),
@@ -1896,6 +1900,12 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   #expect(!shown.isEmpty && shown.allSatisfy { $0.addressees == nil })
   let held = try #require(try await gmail.read().document)
   #expect(held.contains("mara@example.org"))
+  // Older builds refuse a mailbox whose messages have a field that they do not know.
+  let saved = try #require(
+    try JSONSerialization.jsonObject(with: Data(held.utf8)) as? [String: Any])
+  let rows = try #require(saved["messages"] as? [[String: Any]])
+  #expect(rows.allSatisfy { $0["addressees"] == nil })
+  #expect((saved["addressees"] as? [String: [String]])?["10"] == ["mara@example.org"])
   await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
   try await worker.refresh(allowBackfill: { false })
   let left = try #require(try await gmail.read().document)
@@ -1959,6 +1969,21 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   #expect(try await worker.read().1.imap?.rules?.waiting.isEmpty == true)
   // Those of the other message, which is still in the Inbox.
   #expect(await store.read().document?.ranges(of: "addressees").count == 1)
+}
+
+// Older mail is still loading when another device archives mail that waits for the rules.
+@Test func olderMailDropsWaitingMailThatLeft() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules(nil).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", addressed: ["To": "mara@example.org"])
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.read().1.rules?.waiting.count == 1)
+  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+  _ = try await worker.backfillStep()
+  #expect(try await worker.read().1.rules?.waiting.isEmpty == true)
+  #expect(try await gmail.read().document?.contains("mara@example.org") == false)
 }
 
 // Gmail refuses the person's star while the message waits for the rules.

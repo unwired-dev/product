@@ -268,6 +268,7 @@ struct IMAPState: Codable, Sendable {
       else { continue }
       state.retired.formUnion(state.mailboxes.remove(at: old).cache.messages.map(\.id))
     }
+    state.rules?.restoreAddressees { $0.original?.addressees }
     return state
   }
 

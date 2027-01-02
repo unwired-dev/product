@@ -159,6 +159,9 @@ struct InboxState: Codable, Sendable {
   var imap: IMAPState?
   var transfers: [Transfer]?
   var rules: RuleRun?
+  /// The To and Cc of Inbox mail and of mail that waits for the rules, by ID. Only a saved document
+  /// has it.
+  var addressees: [String: [String]]?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   /// The latest commits that ended a queued change, so that a later document tells whether one
@@ -187,7 +190,7 @@ struct InboxState: Codable, Sendable {
     guard let text else {
       return Self(checkpoint: Checkpoint(kind: "backfill", historyId: "0", seen: []))
     }
-    guard let state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+    guard var state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
       state.version == 1, state.validCheckpoint(graph: graph),
       UInt64(state.notificationHistoryId ?? "0") != nil, state.history?.valid != false,
       state.views?.allSatisfy({ UInt64($0.listing?.historyId ?? "0") != nil }) != false,
@@ -199,7 +202,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews", "rules", "endings",
+            "transfers", "previews", "rules", "endings", "addressees",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }
@@ -218,6 +221,12 @@ struct InboxState: Codable, Sendable {
       else { throw MailboxFailure.invalidated }
       try state.validate(item.message)
     }
+    for i in state.messages.indices {
+      state.messages[i].addressees = state.addressees?[state.messages[i].id]
+    }
+    let addressees = state.addressees
+    state.rules?.restoreAddressees { addressees?[$0.message.id] }
+    state.addressees = nil
     return state
   }
 
@@ -235,7 +244,12 @@ struct InboxState: Codable, Sendable {
         as? [String: Any]
     else { throw MailboxFailure.unavailable }
     if isGraph { document["labelsLimited"] = nil }
-    document.merge(try fields()) { _, next in next }
+    var saved = self
+    saved.addressees = Dictionary(
+      (messages + (rules?.waiting ?? []).map(\.message)).compactMap { row in
+        row.addressees.map { (row.id, $0) }
+      }, uniquingKeysWith: { first, _ in first })
+    document.merge(try saved.fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }
 

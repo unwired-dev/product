@@ -117,6 +117,11 @@ struct RuleRun: Codable, Equatable {
     waiting.removeAll { left.contains($0.message.id) }
   }
 
+  /// Waiting messages are saved without their To and Cc.
+  mutating func restoreAddressees(_ saved: (Arrival) -> [String]?) {
+    for i in waiting.indices { waiting[i].message.addressees = saved(waiting[i]) }
+  }
+
   // IMAP mail that the person moved in has two keys.
   mutating func trim() { handled = handled.suffix(2 * Self.limit) }
 }
