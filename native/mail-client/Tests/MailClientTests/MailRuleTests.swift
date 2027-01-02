@@ -250,6 +250,29 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("1000") == ["UNREAD"])
 }
 
+// As above, but the app quits again once that list shows the message. The person moves it to another
+// account and takes that back before the history names it.
+@Test func aRuleLeavesListedMailWhoseTransferWasUndone() async throws {
+  let gmail = Gmail(count: 201)
+  let rules = Rules([rule("Receipts", .archive)])
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  await gmail.change(["150"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.deliver("1000", from: "info@alza.cz", subject: "Receipt")
+  await gmail.beforeCommitReply { await gmail.beforeHistory { await gmail.failCommit() } }
+  let worker = rules.worker(gmail)
+  await #expect(throws: (any Error).self) {
+    try await worker.refresh(allowBackfill: { false })
+  }
+  #expect(try await worker.read().1.rules?.relisting == nil)
+  try await undoTransfer(of: "1000", in: worker)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("1000") == ["INBOX", "UNREAD"])
+}
+
 // The app quit before the history of the first listing. That history then names so much new mail that
 // the message it also says was filed is older than all of the full Inbox.
 @Test func aRuleLeavesMailThatWasFiledAsTheInboxFilled() async throws {
@@ -982,6 +1005,19 @@ func aRuleTakesWaitingMailThatThePersonStarred(elsewhere: Bool) async throws {
     Set(await gmail.state("10")) == (elsewhere ? ["INBOX", "UNREAD", "STARRED"] : ["STARRED"]))
 }
 
+/// The person moves the message to another account and takes that back before a copy is made.
+private func undoTransfer(of id: String, in worker: MailboxWorker) async throws {
+  let row = try #require(try await worker.read().1.messages.first { $0.id == id })
+  let owner = await worker.owner
+  let item = Transfer(
+    id: UUID(), owner: owner, message: row,
+    destination: .init(
+      account: owner.account, profile: "personal", folder: "INBOX", connection: "other", epoch: nil)
+  )
+  try await worker.update { $0.transfers = [item] }
+  try await worker.update { $0.transfers = [] }
+}
+
 // The message waited for the rules. The person moved it to another account and took that back before a
 // copy was made. With `relisted`, it waited for a new list of the Inbox that was cut short.
 @Test(arguments: [false, true])
@@ -997,15 +1033,7 @@ func aRuleLeavesWaitingMailWhoseTransferWasUndone(relisted: Bool) async throws {
   }
   _ = try? await worker.refresh(allowBackfill: { false })
   #expect(try await (worker.read().1.rules?.relisting != nil) == relisted)
-  let row = try #require(try await worker.read().1.messages.first { $0.id == "10" })
-  let owner = await worker.owner
-  let item = Transfer(
-    id: UUID(), owner: owner, message: row,
-    destination: .init(
-      account: owner.account, profile: "personal", folder: "INBOX", connection: "other", epoch: nil)
-  )
-  try await worker.update { $0.transfers = [item] }
-  try await worker.update { $0.transfers = [] }
+  try await undoTransfer(of: "10", in: worker)
   rules.current.withLock { $0 = [rule("Receipts", .archive)] }
   try await worker.refresh(allowBackfill: { false })
   try await worker.reconnect()
@@ -2421,6 +2449,33 @@ func imapRuleTakesTwoMessagesThatLookTheSame(changed: Bool) async throws {
     [rule("Status", from: "pat@example.org", .archive)],
     on: changed ? [] : [second.row, first.row], owner: owner, roles: [], choices: [:])
   #expect(state.imap?.pending?.map(\.message.id) == [second.id] + (changed ? [] : [first.id]))
+}
+
+// The two came at the same second with the same sender and subject. The first still waits for the rules.
+@Test func imapRuleTakesMailThatOnlyLooksLikeWaitingMail() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  var first = try #require(state.imap?.cache("INBOX")?.messages.first)
+  first.messageID = "<first@example.org>"
+  let text = String(decoding: try JSONEncoder().encode(first), as: UTF8.self)
+  let second = try JSONDecoder().decode(
+    IMAPState.Message.self,
+    from: Data(
+      text.replacing("\"uid\":\(first.uid)", with: "\"uid\":90")
+        .replacing("\"\(first.id)\"", with: "\"7.90.INBOX\"")
+        .replacing("<first@", with: "<second@").utf8))
+  #expect(second.messageID == "<second@example.org>")
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  state.imap?.mailboxes[0].cache.messages = [first]
+  _ = state.run(nil, on: [first.row], owner: owner, roles: [], choices: [:])
+  state.imap?.mailboxes[0].cache.messages = [second, first]
+  state = try #require(state.imap).snapshot()
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [second.row], owner: owner,
+    roles: [], choices: [:])
+  #expect(state.imap?.pending?.map(\.message.id) == [first.id, second.id])
 }
 
 @Test func imapMailOfSeveralSendersMatchesNoSender() async throws {

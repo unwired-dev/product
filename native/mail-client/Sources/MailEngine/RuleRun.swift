@@ -162,7 +162,9 @@ extension InboxState {
     // waited is not checked again, because another that came with it can look the same.
     let known = Set(
       run.handled
-        + run.waiting.filter { !arriving.contains($0.message.id) }.flatMap(Self.ruleKeys))
+        + run.waiting.filter { !arriving.contains($0.message.id) }.flatMap {
+          [Self.ruleKey($0.message, $0.original), $0.message.id]
+        })
     let new = received.filter {
       $0.receivedAt >= cutoff && $0.receivedAt > updated && $0.draft != true
     }.map {
@@ -232,20 +234,24 @@ extension InboxState {
     ruleRun = run
   }
 
-  /// Mail that the person marks as read or unread or moves while it waits for the rules, or for a new
-  /// list of the Inbox, is theirs, also if they take that back before a refresh shows it.
-  mutating func settleChanged() {
+  /// Mail that the person marks as read or unread or moves before the rules take it is theirs, also if
+  /// they take that back before a refresh shows it. A list can show an arrival before the provider's
+  /// changes name it. `recent` leaves out what is too old to be taken for an arrival.
+  mutating func settleChanged(recent: String = "") {
     let changed =
       (pending ?? []).filter {
         $0.rule == nil
           && !Set($0.action.add + $0.action.remove).isDisjoint(with: ["INBOX", "UNREAD"])
-      }.map(\.message.id)
+      }.map { ($0.message.id, $0.message.receivedAt) }
       + (imap?.pending ?? []).filter {
         $0.rule == nil
           && ($0.action.destination != nil || [.read, .unread].contains($0.action.kind))
-      }.map(\.message.id) + (transfers ?? []).map(\.message.id)
-    settleWaiting(left: Set(changed), more: true)
-    if ruleRun?.relisting != nil { settle(moved: Set(changed)) }
+      }.map { ($0.message.id, $0.message.receivedAt) }
+      + (transfers ?? []).map { ($0.message.id, $0.message.receivedAt) }
+    guard !changed.isEmpty else { return }
+    settleWaiting(left: Set(changed.map(\.0)), more: true)
+    settle(
+      moved: Set(changed.filter { $0.1 >= recent }.map(\.0)).subtracting(ruleRun?.handled ?? []))
   }
 
   /// The waiting mail that is unread in the Inbox, as far as this device knows. The queue checks

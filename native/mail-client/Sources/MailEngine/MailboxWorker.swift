@@ -920,10 +920,10 @@ public actor MailboxWorker {
         before = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
       }
       let since = before.inboxRefreshed ?? before.ruleRun?.began
-      state.settle(
-        leaving: before, left: left, recent: since.map(Self.arrivalCutoff) ?? "")
+      let recent = since.map(Self.arrivalCutoff) ?? ""
+      state.settle(leaving: before, left: left, recent: recent)
+      state.settleChanged(recent: recent)
     }
-    state.settleChanged()
     let cached = state.cachedIDs
     let adopted = previews
     let known = unsavedPreviews.merging(state.previews ?? [:]) { $1 }.merging(adopted) { $1 }
@@ -2084,9 +2084,7 @@ public actor MailboxWorker {
     let key = RuleRun.Import.key(message)
     try await update { state in
       var run = state.ruleRun ?? RuleRun()
-      run.imports =
-        (run.imports.filter { $0.id != id } + [.init(id: id, key: key, until: until)])
-        .suffix(50)
+      run.imports = run.imports.filter { $0.id != id } + [.init(id: id, key: key, until: until)]
       state.ruleRun = run
     }
   }

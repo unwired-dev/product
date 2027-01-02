@@ -927,6 +927,30 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   #expect(await gmail.state("901").contains("INBOX"))
 }
 
+// The reply to a move was lost, and many more moves follow before the destination refreshes.
+@Test func aRuleLeavesAnImportThatManyOthersFollowed() async throws {
+  let gmail = Gmail(count: 1)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  for number in 0...50 {
+    let message = InboxMessage(
+      id: "\(number)", thread: nil, sender: "Pat", address: "pat@example.org",
+      subject: "Status \(number)", preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil,
+      attachment: nil, list: nil)
+    try await target.expectImport(UUID(), of: message)
+  }
+  await gmail.deliver("901", from: "pat@example.org", subject: "Status 0")
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.state("901").contains("INBOX"))
+}
+
 // A copy on its way into a label never reaches the Inbox, so new mail that looks the same is new.
 @Test func aMoveIntoALabelLeavesTheInboxToTheRules() async throws {
   let account = UUID().uuidString
