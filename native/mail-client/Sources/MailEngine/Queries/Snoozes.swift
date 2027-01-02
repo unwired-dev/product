@@ -522,7 +522,11 @@ extension MailboxWorker {
     var (mail, whole) = try await inboxMail(of: state, since: state.imap == nil ? since : nil)
     // What cannot be read of older mail only ends the Snooze early when it returns.
     if !whole, state.imap != nil, since != nil {
-      whole = try await inboxMail(of: state, since: since).whole
+      // It can read a reply that the first read missed.
+      let (newer, all) = try await inboxMail(of: state, since: since)
+      let ids = Set(newer.map(\.message.id))
+      mail = newer + mail.filter { !ids.contains($0.message.id) }
+      whole = all
     }
     guard whole else { throw MailboxFailure.unavailable }
     let history = state.notificationHistoryId ?? state.checkpoint.historyId

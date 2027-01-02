@@ -1409,6 +1409,16 @@ func endOfASnoozeIsSavedOnceWhileOtherMailCannotBeRead() async throws {
   await mac.close()
 }
 
+@Test @MainActor func damagedSavedSearchesDoNotKeepSnoozesFromBeingSent() async throws {
+  let mac = try Device(Gmail(count: 2))
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  mac.vault.files[.searches] = (1, "damaged")
+  await #expect(throws: (any Error).self) { try await mac.store.synchronize() }
+  #expect(mac.vault.records[.snoozes]?.count == 1)
+  await mac.close()
+}
+
 @Test @MainActor func snoozeStaysWithItsProfileAndConnection() async throws {
   // Snoozed before this device published the connection.
   let gmail = Gmail(count: 2, epoch: nil)

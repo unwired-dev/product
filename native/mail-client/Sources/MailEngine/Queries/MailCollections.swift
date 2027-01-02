@@ -324,7 +324,16 @@ func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
 
 extension MailCollections {
   /// Local edits commit offline. The account runs a pass on activation, reconnect and after edits.
+  /// A document that cannot be read keeps none of the others from being sent.
   public func synchronize() async throws {
+    var failure: (any Error)?
+    for pass in [synchronizeSearches, synchronizePins, synchronizeSnoozes] {
+      do { try await pass() } catch { failure = failure ?? error }
+    }
+    if let failure { throw failure }
+  }
+
+  private func synchronizeSearches() async throws {
     let (initial, _) = try await read()
     let pull = try await vault.pull(.searches, known: Array(initial.ids))
     var (doc, revision) = try await read()
@@ -359,8 +368,6 @@ extension MailCollections {
       doc.adopt(.init(id: id, version: version, updatedAt: at, search: item, write: record.write))
       revision = try await vault.save(.searches, document: encoded(doc), expected: revision)
     }
-    try await synchronizePins()
-    try await synchronizeSnoozes()
   }
 
   package func synchronizePins() async throws {

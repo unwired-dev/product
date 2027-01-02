@@ -195,9 +195,7 @@ struct CommandPanel: View {
         .pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L",
         inbox.pinned ? "unpin" : "pin")
       command(.snooze, "snooze.action", "S", "snooze")
-      if inbox.snoozed != nil {
-        command(.snooze, "snooze.end", "", "unsnooze", run: { inbox.snooze(nil) })
-      }
+      command(.unsnooze, "snooze.end", "", "unsnooze")
       let star = inbox.starred ? "unstar" : "star"
       command(
         .star, "gmailActions.label." + star, "", star,

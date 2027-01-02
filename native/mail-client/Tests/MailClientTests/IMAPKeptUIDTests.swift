@@ -1686,7 +1686,9 @@ private func imapSnoozeChosenAfterADraftKnowsItsMessage(fromDraft: Bool) async t
   #expect(try await worker.uids(.inboxes, in: inbox) == [1])
 }
 
-@Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {
+// The first read of older mail can fail once.
+@Test(arguments: [0, 1]) @MainActor
+private func imapSnoozeKnowsAReplyThatOnlyHistoryHas(failures: Int) async throws {
   let server = KeptUIDServer(["INBOX": [1, 2], "Spam": [], "Trash": []])
   let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
@@ -1697,7 +1699,9 @@ private func imapSnoozeChosenAfterADraftKnowsItsMessage(fromDraft: Bool) async t
   let store = MailCollections(
     Collections(server.scope), profile: "personal", workers: [worker])
   let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: .max).rows
+  await server.fail(failures)
   try await store.snooze(#require(rows.first { $0.source.imap?.uid == 2 }), .reply)
+  #expect(await server.failures == 0)
   #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == [1])
 
   try await worker.refresh()

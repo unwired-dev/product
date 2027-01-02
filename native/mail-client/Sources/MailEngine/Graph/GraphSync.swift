@@ -109,14 +109,19 @@ extension GraphReader {
     // A new listing does not say whether the folder still has what it has no place for.
     let checked = relisted ? Set(aside) : ids.intersection(aside)
     if relisted { updated = try await changed(checked, view: view, roles: roles).rows }
+    let window = Set(rows.map(\.id))
+    // Another client can move snoozed mail to a folder that has newer mail. The commit keeps only
+    // what is snoozed.
+    let unlistedRows = updated.filter { !window.contains($0.id) }
     if view == "INBOX" {
-      let inbox = Set(rows.map(\.id))
-      state.setAside(updated.filter { !inbox.contains($0.id) }, replacing: checked)
+      state.setAside(unlistedRows, replacing: checked)
       state.checkpoint = next
     } else {
       guard let index else { throw MailboxFailure.invalidated }
       // Another folder can give up its place among the cached views.
-      state.setAside(updated.filter { checked.contains($0.id) }, replacing: checked)
+      state.setAside(
+        unlistedRows + updated.filter { window.contains($0.id) && checked.contains($0.id) },
+        replacing: checked)
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
     return Step(

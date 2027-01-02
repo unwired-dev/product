@@ -187,8 +187,8 @@
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
-      case reply, replyAll, forward, toggleRead, drafts, pin, snooze, star, spam, restore, moveTo,
-        exportPDF
+      case reply, replyAll, forward, toggleRead, drafts, pin, snooze, unsnooze, star, spam,
+        restore, moveTo, exportPDF
       case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
       /// Select and Done, then the commands that change what is picked.
       case selectMessages, selectAll, extendDown, extendUp, clearSelection
@@ -431,7 +431,8 @@
 
     /// Hides the open message's Thread from the Inbox, or brings it back with nil.
     public func snooze(_ snooze: Snooze?) {
-      guard let collections, allows(.snooze), let row = model.selected else { return }
+      guard let collections, allows(snooze == nil ? .unsnooze : .snooze), let row = model.selected
+      else { return }
       let model = model
       Task {
         do {
@@ -863,6 +864,7 @@
       case .snooze:
         collections != nil && selectedID != nil
           && model.selected.map(model.canSnooze) == true
+      case .unsnooze: collections != nil && snoozed != nil
       case .star: model.selected.map(model.canStar) == true
       case .spam: model.selected.map(model.canSpam) == true
       case .restore: model.selected.map(model.canRestore) == true
@@ -915,6 +917,7 @@
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
       case .snooze: showSnooze(nil)
+      case .unsnooze: snooze(nil)
       case .star: if let selectedID { star(selectedID, !starred) }
       case .spam: if let selectedID { model.change(.spam, selectedID) }
       case .restore:

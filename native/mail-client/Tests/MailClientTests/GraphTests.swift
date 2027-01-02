@@ -185,6 +185,9 @@
               graph.deliver({subject:'Re: Synthetic message 199', conversation:'conversation-200'})
               for (let i = 0; i < 200; i++) graph.deliver({subject:'Newer'})
             }
+            if (command === 'fillArchive') {
+              for (let i = 0; i < 200; i++) graph.deliver({subject:'Filed', folder:'archive'})
+            }
             if (command === 'moveReply') graph.move(reply,'archive')
             if (command === 'several') senders = [{name:'From',
               value:'Pat <pat@example.org>, Casey <casey@example.org>'}]
@@ -1433,6 +1436,33 @@
     if expired { try await store.command("expire") }
     _ = try await worker.folder("ARCHIVE", in: inbox)
     #expect(try await snoozed() == 0)
+  }
+
+  // The Archive has no place for it among its 200 newest messages.
+  @Test(.hangLimit) @MainActor
+  func graphSnoozedListsWhatAnotherDeviceArchivedBelowNewerMail() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await store.command("fillArchive")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    try await store.command("move")
+    try await worker.refresh(allowBackfill: { false })
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    #expect(try await snoozed() == ["Itinerary"])
+    try await store.command("delete")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    #expect(try await snoozed().isEmpty)
   }
 
   @Test(.hangLimit) @MainActor

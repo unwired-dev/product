@@ -864,7 +864,7 @@ and on reconnect. A conflicting rename keeps a copy, a stale deletion fails
 and an Unpin wins a timestamp tie. No search index or result is synchronized.
 
 [Snoozes](../../native/mail-client/Sources/MailEngine/Queries/Snoozes.swift) share that store and
-its sync pass. Each Thread has one sealed record with its Profile, its connection and that
+its sync pass, which sends each of them also when another cannot be read. Each Thread has one sealed record with its Profile, its connection and that
 connection's epoch, the Thread, its newest message, Gmail's history ID and the Thread's other Inbox
 messages, which Gmail can still report as added, the due instant, or none when it waits for a reply,
 and the time and the identity of the change. A mailbox that is added again, or that moves to another
@@ -874,12 +874,14 @@ device, the greater identity decides between two of the same moment, and ending 
 record as ended. A new time also keeps the newest message and the history ID of the Snooze it
 replaces, because another device can have chosen that one with mail that this device did not read
 yet. The worker hides an active Snooze's Thread from the Inbox and lists it in Snoozed, also after
-its last Inbox message was archived, and its search and folders keep it. A draft offers no Snooze.
+its last Inbox message was archived, and its search and folders keep it. A draft offers no Snooze,
+and a snoozed message that becomes one takes no new time but can still return to the Inbox.
 Mail in a Drafts, Spam or Trash folder does not stand for the Thread there, nor does its copy in a server's `\All` folder.
 Until older mail is read, the mailbox's own document keeps the snoozed mail that newer mail pushes
 out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
 it later. When their change history expired, a new list does not say whether that mail still exists,
-so the sync asks for each message. Other mail that a commit pushes out is kept until the next commit, because it can be
+so the sync asks for each message. It also keeps snoozed mail that another client moves to an opened
+Microsoft folder with 200 newer messages. Other mail that a commit pushes out is kept until the next commit, because it can be
 snoozed while the first one is being saved, and until the Snoozes were read once. Lists leave it out unless it is snoozed, also when a
 Snooze of it cannot be saved. The snoozed mail includes mail whose Snooze ended before newer mail
 took its place, such as while the app was closed. Every view and search reads it as saved mail, and

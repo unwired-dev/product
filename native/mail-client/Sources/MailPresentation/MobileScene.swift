@@ -220,10 +220,17 @@ struct InboxFilter: Equatable {
     pins.snoozes && composer == nil && inbox.canSnooze(row)
   }
 
+  /// A message that became a draft takes no new time, but its Thread can still return.
+  func canUnsnooze(_ row: MailboxProjection.Row) -> Bool {
+    pins.snoozes && composer == nil && row.snooze != nil
+  }
+
   /// Hides the Thread from the Inbox, or brings it back with nil.
   func snooze(_ row: MailboxProjection.Row, _ snooze: Snooze?) {
     // A refresh can change the message while the picker is open.
-    guard !retired, let row = inbox.snapshot?.row(row.id), canSnooze(row) else { return }
+    guard !retired, let row = inbox.snapshot?.row(row.id),
+      snooze == nil ? canUnsnooze(row) : canSnooze(row)
+    else { return }
     let inbox = inbox
     Task {
       do {

@@ -899,13 +899,13 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               group: group, title: text("snooze.action"), symbol: "clock", shortcut: nil,
               action: { scene.snoozing = SnoozeRequest(row: row) },
               keywords: text("commands.keywords.snooze")))
-          if row.snooze != nil {
-            rows.append(
-              Command(
-                group: group, title: text("snooze.end"), symbol: "tray.and.arrow.down",
-                shortcut: nil, action: { scene.snooze(row, nil) },
-                keywords: text("commands.keywords.unsnooze")))
-          }
+        }
+        if current, let row = inbox.selected, scene.canUnsnooze(row) {
+          rows.append(
+            Command(
+              group: group, title: text("snooze.end"), symbol: "tray.and.arrow.down",
+              shortcut: nil, action: { scene.snooze(row, nil) },
+              keywords: text("commands.keywords.unsnooze")))
         }
         if current, let target, let row = inbox.selected, inbox.canStar(row) {
           let starred = row.message.starred

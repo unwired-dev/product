@@ -538,6 +538,38 @@
       #expect(inbox.snapshot?.rows.map(\.id) == [rows[0].id])
     }
 
+    // A snoozed message that becomes a draft takes no new time, but can still return.
+    @Test(.hangLimit) func aSnoozedDraftOnlyReturns() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = MobileScene(
+        connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        pins: MobilePins(vault: Collections(gmail.scope), workers: [worker]))
+      var watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      let row = try #require(mobile.inbox.snapshot?.rows.first)
+      let later = Snooze.until(
+        Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded() + 86_400))
+      mobile.snooze(row, later)
+      try await waitUntil { mobile.inbox.snapshot?.row(row.id) == nil }
+      watch.cancel()
+      mobile.navigate(.list(.unified(.all)))
+      watch = Task { await mobile.observe() }
+      let inbox = mobile.inbox
+      try await waitUntil { inbox.snapshot?.row(row.id)?.snooze == later }
+      await gmail.change([row.message.id], to: ["INBOX", "DRAFT"], event: "labelsAdded")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { inbox.snapshot?.row(row.id)?.message.isDraft == true }
+      let draft = try #require(inbox.snapshot?.row(row.id))
+      #expect(draft.snooze == later && !mobile.canSnooze(draft))
+      mobile.snooze(row, .reply)
+      mobile.snooze(row, nil)
+      try await waitUntil { inbox.snapshot?.row(row.id)?.snooze != later }
+      #expect(inbox.snapshot?.row(row.id)?.snooze == nil)
+    }
+
     @Test func unreadableSnoozesCanStillBringBackTheMessage() async throws {
       let gmail = Gmail(count: 2), vault = Collections(gmail.scope)
       let earlier = await gmail.worker()

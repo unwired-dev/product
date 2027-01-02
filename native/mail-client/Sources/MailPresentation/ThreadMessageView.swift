@@ -123,11 +123,14 @@ struct ThreadMessageView<Document: View>: View {
             snooze: snooze, compact: compact, colors: colors, catalog: catalog,
             end: { mobile.snooze(row, nil) }
           ) {
-            if compact {
-              Button(catalog.text("snooze.change")) { mobile.snoozing = SnoozeRequest(row: row) }
-            } else {
-              Menu(catalog.text("snooze.change")) { SnoozeMenuItems(scene: mobile, row: row) }
+            Group {
+              if compact {
+                Button(catalog.text("snooze.change")) { mobile.snoozing = SnoozeRequest(row: row) }
+              } else {
+                Menu(catalog.text("snooze.change")) { SnoozeMenuItems(scene: mobile, row: row) }
+              }
             }
+            .disabled(!mobile.canSnooze(row))
           }
           .font(compact ? .footnote : .subheadline)
           .buttonStyle(BannerButton(compact: compact, colors: colors))

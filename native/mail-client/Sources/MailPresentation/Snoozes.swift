@@ -395,6 +395,7 @@ struct SnoozeButton: ButtonStyle {
 
     var body: some View {
       Button(inbox.catalog.text("snooze.change")) { inbox.showSnooze(frame) }
+        .disabled(!inbox.allows(.snooze))
         .onGeometryChange(for: CGRect.self) {
           $0.frame(in: .global)
         } action: {
