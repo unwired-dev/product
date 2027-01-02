@@ -1680,7 +1680,8 @@ app follows under the issue named:
   - In the month frames (4203:4948 and 4203:18953), the button for a new event waits for #1749.
     Until then the header's other buttons stand at its trailing end, and they move left for it.
     Today is marked with a ring once another day is selected. In an iPad month, a day too
-    narrow for an event's title and time leaves out the time.
+    narrow for an event's title and time leaves out the time, and the list of a day near the
+    right edge moves left, to stay 10pt inside the window.
   - The Calendar row's context menu leaves out Remove from Favorites, which waits for
     #2106. An account whose refresh failed “hasn’t loaded” for its missing days, where the frame
     says “is still loading” beside the failure. That line moves below events that would cover it.
@@ -1694,7 +1695,10 @@ app follows under the issue named:
     without an arrow on iPad. In a week it opens beside the event, with the system's arrow on the Mac.
     The Mac's has `surface/panel` at 75% over the system's glass, so that events show through it as in
     the frames and secondary text stays legible in Dark.
-  - iPhone's heading for today says so.
+  - iPhone's heading for today says so, and a line below the list tells how old the events are.
+    The system's navigation bar places Calendar's title 4pt higher than the frames and draws the
+    Calendars symbol at its own size, about 24pt wide for 18pt.
+  - The information button beside a calendar is left out, because no frame shows what it opens.
   - Consent and Settings name reading alone, until the app adds events (#1749). Settings
     lists each Mail Profile's calendars with a switch, Disconnect and Connect Calendar.
     Its Display group waits for #1754.
@@ -1711,7 +1715,7 @@ app follows under the issue named:
     an event's time takes `text/primary` where `text/secondary` misses 4.5:1 on its fill. The
     hour lines show through an event as in the frames, but not behind its text, and not on a day
     that is not fully read.
-  - iPhone's list draws its text in `text/primary` and `text/secondary` and its lines in the
+  - iPhone's week and list draw their text in `text/primary` and `text/secondary` and their lines in the
     separator token. The frames' #3D3D42 at 60% reaches only 3.3:1 on the group in Light, and
     their other text and Dark lines differ from the tokens by a few percent.
   - The system draws a sheet's grabber, about 60 × 4pt and fainter, 6pt below its top, for 36 × 5pt

@@ -740,6 +740,8 @@ struct EventChip: View {
           if size >= 34 * scale {
             Text(narrow ? page.start(event, on: day) : page.time(event, on: day))
               .foregroundStyle(colors.eventTime(tint))
+              // Half of a day on iPad has no room for 10:00 AM.
+              .minimumScaleFactor(narrow && scale > 1 ? 0.75 : 1)
           }
         }
         // The hour lines stay out of the text.

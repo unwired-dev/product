@@ -59,10 +59,12 @@ struct WeekGrid: View {
     private let touch: CGFloat = 44
     private let shownLanes = 2
     private let trailing: CGFloat = 0
+    private let floor = Edge.Set.bottom
   #else
     private let touch: CGFloat = 0
     private let shownLanes = 4
     private let trailing: CGFloat = 21
+    private let floor: Edge.Set = []
   #endif
   private let small = Font.caption.weight(.medium)
   private var column: CGFloat { max(0, (width - gutter - trailing) / 7) }
@@ -113,7 +115,7 @@ struct WeekGrid: View {
           colors.separator.frame(width: 1).padding(.leading, x(index))
         }
       }
-      .padding(.top, MailSpacing.xs)
+      .padding(.top, MailSpacing.xs).ignoresSafeArea(edges: floor)
     }
     // The columns take their width from the pane, and must not hold it open when it narrows.
     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)

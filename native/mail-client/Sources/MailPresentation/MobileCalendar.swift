@@ -59,7 +59,7 @@
           HStack(spacing: MailSpacing.s) {
             Text(page.monthTitle).contentTransition(.identity)
             Image(systemName: page.isMonthOpen ? "chevron.up" : "chevron.down")
-              .foregroundStyle(colors.ink).accessibilityHidden(true)
+              .fontWeight(.regular).foregroundStyle(colors.ink).accessibilityHidden(true)
           }
           .font(.headline).frame(minHeight: 44).contentShape(.rect)
         }
@@ -335,7 +335,7 @@
               title(page.monthTitle)
               Spacer(minLength: 0)
               Text(page.zoneTitle).font(.subheadline).lineLimit(1)
-                .padding(.horizontal, MailSpacing.xl).frame(minHeight: 41)
+                .padding(.horizontal, MailSpacing.xl).frame(minWidth: 136, minHeight: 41)
                 .glassEffect(.regular, in: .capsule)
                 .accessibilityLabel(
                   catalog.text("calendar.timeZoneLabel", values: ["zone": page.zoneTitle]))
@@ -382,7 +382,8 @@
           .id(page.shownDays)
           .transition(edge.flatMap { reduceMotion ? nil : .push(from: $0) } ?? .opacity)
         }
-        .clipped()
+        // A swipe's days stay in the pane, and the hours go on below the home indicator.
+        .mask { Rectangle().ignoresSafeArea(edges: .bottom) }
         .gesture(StepGesture { step(direction == .rightToLeft ? -$0 : $0) })
         .accessibilityScrollAction {
           if $0 == .leading { step(-1) } else if $0 == .trailing { step(1) }
@@ -440,7 +441,7 @@
                   ? "calendar.day" : layout == .week ? "calendar.week" : "calendar.month")
             )
             .font(.subheadline.weight(chosen ? .semibold : .regular)).lineLimit(1)
-            .padding(.horizontal, MailSpacing.m).frame(minWidth: 66, minHeight: 32)
+            .padding(.horizontal, MailSpacing.s).frame(minWidth: 66, minHeight: 32)
             .background(chosen ? colors.quiet : .clear, in: .capsule).touchTarget(height: 32)
           }
           .accessibilityAddTraits(chosen ? .isSelected : [])

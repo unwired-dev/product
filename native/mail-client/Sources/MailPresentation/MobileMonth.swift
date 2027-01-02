@@ -149,7 +149,7 @@
               .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
-        .frame(minHeight: 34).accessibilityHidden(true)
+        .frame(minHeight: 34).padding(.top, 3).accessibilityHidden(true)
         ScrollView {
           ZStack(alignment: .topLeading) {
             // Below the events, whose titles can cross them.
@@ -180,6 +180,8 @@
         } action: {
           size = $0
         }
+        // The last week ends just above the window's edge.
+        .padding(.bottom, MailSpacing.xs).ignoresSafeArea(edges: .bottom)
       }
       .frame(minWidth: 0, maxWidth: .infinity)
     }
