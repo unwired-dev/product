@@ -4262,6 +4262,43 @@ func textStoredBeforeALockDoesNotComeBack(end: LockedTextEnd, recorded: Bool) as
   #expect(try await relaunched(vault).isEmpty)
 }
 
+// A slow read of the records starts after the first write failed. The same text is written again
+// meanwhile, and storage keeps it without a reply, which the slow read does not tell about.
+@Test @MainActor func aSlowReadDoesNotAnswerForALaterWriteOfTheSameText() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try await second.close()
+  try type("Saved", at: 2, in: first)
+  _ = try await first.save()
+  try type("Unsaved", at: 3, in: first)
+  vault.journalFailures = [SessionFailure.locked]
+  repository.takeBack(first.retire())
+  try await waitUntil { vault.journalFailures.isEmpty }
+  var (reads, waits) = (false, true)
+  vault.afterRecoveries = {
+    reads = true
+    while waits { await Task.yield() }
+  }
+  let other = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  let slow = Task { try await repository.create(other, profile: "personal") }
+  try await waitUntil { reads }
+  vault.loseJournalReply = true
+  #expect(await !repository.finishAdopting())
+  #expect(!vault.loseJournalReply)
+  waits = false
+  _ = try await slow.value
+  func fail() async throws {
+    vault.afterRecoveries = fail
+    throw SessionFailure.unavailable
+  }
+  vault.afterRecoveries = fail
+  let discard = { try await repository.discardRecovery(id: draft.id, profile: "personal") }
+  await #expect(throws: SessionFailure.unavailable) { try await discard() }
+  vault.afterRecoveries = nil
+  try await discard()
+  #expect(try await relaunched(vault).isEmpty)
+}
+
 // The open window undid its newer text while its editor could not tell. By the time the older text is
 // compared with the record, it can again. The device can lock right after it stored the older text, while
 // that window removes its own.
