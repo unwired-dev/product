@@ -4202,6 +4202,46 @@ func takenBackTextDoesNotReplaceTextThatIsStoredMeanwhile(writing: Bool) async t
   #expect(try await relaunched(vault) == ["Newest"])
 }
 
+// The app's storage runs one write at a time, in the order they arrive.
+@MainActor private final class SerialDrafts: DraftFixture {
+  private var isWriting = false
+  private var waiting = [CheckedContinuation<Void, Never>]()
+
+  override func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
+    if isWriting { await withCheckedContinuation { waiting.append($0) } }
+    isWriting = true
+    defer { if waiting.isEmpty { isWriting = false } else { waiting.removeFirst().resume() } }
+    await Task.yield()
+    return try await super.journal(id: id, document: document, assets: assets)
+  }
+}
+
+// The write of text whose Draft is gone starts in a task of its own. The open window can begin to
+// store newer text at any point before or during it, and what it stored stays.
+@Test(arguments: [false, true]) @MainActor
+func takenBackTextNeverReplacesWhatAnOpenWindowStored(gone: Bool) async throws {
+  var outcomes = Set<Bool>()
+  for delay in 0..<20 {
+    let vault = SerialDrafts()
+    let (repository, draft, first, second) = try await twoWindows(vault)
+    if gone {
+      try await repository.open(id: draft.id, profile: "personal").close(discard: true)
+    }
+    try type("Older", at: 2, in: first)
+    try type("Newer", at: 3, in: second)
+    repository.takeBack(first.retire())
+    for _ in 0..<delay { await Task.yield() }
+    // An offer of the older text holds up the window.
+    let isStored = (try? await second.checkpoint()) != nil
+    #expect(await repository.finishAdopting())
+    let offered = try await repository.recovered(profile: "personal").map(\.subject)
+    #expect(offered == (isStored ? [] : ["Older"]), "after \(delay)")
+    #expect(try await relaunched(vault) == (isStored ? ["Newer"] : ["Older"]), "after \(delay)")
+    outcomes.insert(isStored)
+  }
+  #expect(outcomes == [false, true])
+}
+
 // Storage refused the text, and the app becomes active while the person restores it. The retry then
 // has the text until it ends, so the editor waits for it.
 @Test(arguments: [false, true]) @MainActor
