@@ -718,7 +718,9 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   try await worker.refresh()
   #expect(try await worker.uids(.inboxes, in: inbox) == [1])
   #expect(try await worker.uids(.snoozed, in: inbox) == [3])
+  // A reply of the same moment has another Message-ID.
   await server.deliver(4...4, answering: 2)
+  await server.receive(4, with: 2)
   try await worker.refresh()
   #expect(try await worker.uids(.inboxes, in: inbox) == [1, 3, 4])
 }
@@ -780,6 +782,28 @@ private func imapSnoozeOutlivesANewUIDOfAnotherMessageOfItsMoment(deep: Bool) as
   try await worker.refresh()
   while try await worker.backfillStep() {}
   try await waitUntil { try await worker.uids(.snoozed, in: inbox).isEmpty }
+}
+
+@Test @MainActor private func imapSnoozeOfAnotherDeviceEndsBeforeItsMessageIsRead() async throws {
+  let (server, worker, inbox, _) = try await keptUIDs([
+    "INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let vault = Collections(server.scope)
+  try await MailCollections(vault, profile: "personal", workers: [worker])
+    .snooze(worker.row(2, .inboxes, in: inbox), .reply)
+  // This device reads older mail one message at a time, the reply of the same moment first.
+  let other = KeptUIDServer(
+    ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []], limit: 1)
+  await other.deliver(3...3, answering: 2)
+  await other.receive(3, with: 2)
+  await other.deliver(10...215, answering: 1)
+  let late = MailboxWorker(mailbox: other, profile: "personal")
+  try await late.refresh(allowBackfill: { false })
+  await late.adopt(snoozes: vault.open(.snoozes))
+  let window = try await late.open(profile: "personal")
+  while try await late.backfillStep() {}
+  let listed = try await late.uids(.inboxes, in: window, pages: .max)
+  #expect(listed.prefix(3) == [1, 2, 3])
 }
 
 @Test @MainActor private func openIMAPMessageThatOnlyItsServerHasFollowsASnooze() async throws {

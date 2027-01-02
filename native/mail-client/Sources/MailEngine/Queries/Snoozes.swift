@@ -49,16 +49,13 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 
   /// A provider can date messages to the second, so one of the same moment can be new. Older mail
   /// that returns to the Inbox is not, nor is the snoozed message itself, to which IMAP then gives
-  /// another ID. `listed` is whether the Inbox still has it under its own. Gmail lists the person's
-  /// own message as sent and in the Inbox when it is also addressed to them.
-  func isAnswered(
-    by other: InboxMessage, named messageID: @autoclosure () -> String?, listed: Bool
-  ) -> Bool {
+  /// another ID. `returned` is whether this can be such a one. Gmail lists the person's own message
+  /// as sent and in the Inbox when it is also addressed to them.
+  func isAnswered(by other: InboxMessage, returned: @autoclosure () -> Bool) -> Bool {
     guard !other.labels.contains("SENT") else { return false }
     return other.receivedAt > receivedAt
-      || listed && other.receivedAt == receivedAt && other.id != message
-        && beside?.contains(other.id) != true
-        && messageID().map { beside?.contains($0) == true } != true
+      || other.receivedAt == receivedAt && other.id != message
+        && beside?.contains(other.id) != true && !returned()
   }
 
   func isAnswered(by arrival: GmailArrival) -> Bool {
@@ -335,21 +332,16 @@ extension MailboxWorker {
   }
 
   /// Notes the Snoozes that the mail of this commit ends. The Inbox can list so much newer mail that
-  /// only history keeps the answer, and it can leave before the Snooze document says so. Returns
-  /// whether older history has to tell.
-  func answerSnoozes(in state: inout InboxState, files: [String: String]) -> Bool {
-    guard snoozes.revision >= 0 else { return false }
-    var unsure = false
+  /// only history keeps the answer, and it can leave before the Snooze document says so.
+  func answerSnoozes(in state: inout InboxState, files: [String: String]) {
+    guard snoozes.revision >= 0 else { return }
     var answered = answered(in: state).filter(isOpen)
     let active = active(in: state)
     if !active.isEmpty {
       let rows = state.imap == nil ? [] : historyRows(IMAPState.Message.self, in: files)
-      let mail = SnoozeMail(state.inboxMail(files), state, imap: rows)
-      answered += active.filter(mail.answers)
-      unsure = active.contains(where: mail.isUnsure)
+      answered += active.filter(SnoozeMail(state.inboxMail(files), state, imap: rows).answers)
     }
     state.snoozesAnswered = answered.isEmpty ? nil : answered
-    return unsure
   }
 
   /// Notes the Snoozes that mail saved here had already ended, such as those of another device. A
@@ -358,12 +350,8 @@ extension MailboxWorker {
     guard !examiningSnoozes else { return }
     examiningSnoozes = true
     defer { examiningSnoozes = false }
-    // The commit below can ask for another look, which saves no end twice.
-    var kept = Set<String>()
     while snoozesUnexamined, let state = published {
-      // Another change meanwhile asks for it again.
-      snoozesUnexamined = false
-      let read = latest.revision
+      let revision = snoozes.revision, read = latest.revision
       let active = active(in: state)
       do {
         if let since = active.map(\.receivedAt).min() {
@@ -372,13 +360,11 @@ extension MailboxWorker {
           snoozesEnded += active.filter(mail.answers).filter(isOpen)
         }
       } catch {
-        snoozesUnexamined = true
         // A commit can have replaced the history that this read.
         if latest.revision > read { continue }
         return
       }
-      if snoozesEnded.contains(where: { !kept.contains($0.change) }) {
-        kept.formUnion(snoozesEnded.map(\.change))
+      if !snoozesEnded.isEmpty {
         // The mailbox can be waiting for a new sign-in, which keeps it from being saved.
         republish()
         snoozesChanged()
@@ -386,6 +372,7 @@ extension MailboxWorker {
         // The mailbox keeps what the document could not.
         if !snoozesEnded.isEmpty { try? await update { _ in } }
       }
+      if snoozes.revision == revision { snoozesUnexamined = false }
     }
   }
 
@@ -486,23 +473,20 @@ private struct SnoozeMail {
   }
   func answers(_ snooze: ThreadSnooze) -> Bool {
     let thread = thread(of: snooze)
-    return isAnswered(snooze, listed: threads[snooze.message] != nil)
+    return listed[thread]?.contains { message in
+      snooze.isAnswered(by: message, returned: returned(message, to: snooze))
+    } == true
       || arrivals.contains { $0.thread == thread && snooze.isAnswered(by: $0) }
   }
-  /// Whether a message of the same moment answers it unless it is the snoozed one, which is not in
-  /// this mail.
-  func isUnsure(_ snooze: ThreadSnooze) -> Bool {
-    threads[snooze.message] == nil && isAnswered(snooze, listed: true)
-  }
-  private func isAnswered(_ snooze: ThreadSnooze, listed known: Bool) -> Bool {
-    listed[thread(of: snooze)]?.contains { message in
-      snooze.isAnswered(by: message, named: messageID(of: message), listed: known)
-    } == true
-  }
-  private func messageID(of message: InboxMessage) -> String? {
-    guard let imap else { return nil }
-    return ((imap.cache("INBOX")?.messages ?? []) + (imap.snoozedMail ?? []) + history)
-      .first { $0.id == message.id }?.messageID
+  /// Whether a message with another ID can be one that the Snooze knew. Only IMAP gives it one.
+  private func returned(_ message: InboxMessage, to snooze: ThreadSnooze) -> Bool {
+    guard let imap else { return false }
+    let saved = (imap.cache("INBOX")?.messages ?? []) + (imap.snoozedMail ?? []) + history
+    if let name = saved.first(where: { $0.id == message.id })?.messageID {
+      return snooze.beside?.contains(name) == true
+    }
+    // Without a Message-ID it can be the snoozed one, unless that is still there.
+    return threads[snooze.message] == nil
   }
 }
 
