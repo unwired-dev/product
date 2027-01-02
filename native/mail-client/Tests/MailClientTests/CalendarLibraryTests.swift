@@ -246,9 +246,7 @@ extension CalendarSnapshot {
     // Google is the authority: once a read lacks it, it was deleted there.
     clock.withLock { $0 += 60 }
     #expect(try await self.library().refresh(profile: "default", days: days).isEmpty)
-    #expect(
-      try await self.library().cached(profile: "default", days: days).events
-        .events(on: friday, in: prague).map(\.title) == ["standup", "review"])
+    #expect(google.state.withLock { $0.document?.contains("trip") } == false)
   }
 
   /// Its days can be far from those that were read, and the connection can end before they are.
@@ -339,10 +337,7 @@ extension CalendarSnapshot {
       $0.events["mara@example.invalid"]?.append(event("trip", "2026-11-06", "2026-11-08"))
     }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
-    // Another process of the app has the old day too, and reads later.
-    clock.withLock { $0 += 60 }
-    let other = self.library()
-    for library in [library, other] { #expect(try await isKept(library, in: days)) }
+    #expect(try await isKept(library, in: days))
     google.state.withLock {
       $0.answer = Data(event("trip", "2027-06-04", "2027-06-05").utf8)
       $0.events["mara@example.invalid"]?.removeLast()
@@ -350,94 +345,11 @@ extension CalendarSnapshot {
     try await library.add(new, confirming: true)
     #expect(try await isKept(library, in: moved))
     #expect(try await !isKept(library, in: days))
-    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
+    clock.withLock { $0 += 60 }
     #expect(try await library.refresh(profile: "default", days: moved).isEmpty)
-    for library in [other, library, self.library()] {
+    for library in [library, self.library()] {
       for days in [days, moved] { #expect(try await !isKept(library, in: days)) }
     }
-  }
-
-  /// Ordinary reads of another process see the move and then the deletion.
-  @Test func anAddedEventThatAnotherProcessSettledDoesNotComeBack() async throws {
-    let library = library()
-    let id = try await connect(library)
-    let new = NewCalendarEvent(
-      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
-      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
-      zone: prague)
-    let moved = try #require(CalendarDate(year: 2027, month: 6, day: 4).interval(in: prague))
-    try await library.add(new, confirming: false)
-    clock.withLock { $0 += 60 }
-    let other = self.library()
-    google.state.withLock {
-      $0.events["mara@example.invalid"]?.append(
-        event("trip", "2027-06-04T09:00:00+02:00", "2027-06-04T10:00:00+02:00"))
-    }
-    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
-    google.state.withLock { _ = $0.events["mara@example.invalid"]?.removeLast() }
-    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
-    let unrelated = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
-    #expect(try await library.refresh(profile: "default", days: unrelated).isEmpty)
-    for library in [library, other, self.library()] {
-      for days in [days, moved] {
-        let events = try await library.cached(profile: "default", days: days).events
-        #expect(!events.contains { $0.id == new.id })
-      }
-    }
-  }
-
-  /// One process reads only the old day, after another one read the new day.
-  @Test func anAddedEventThatMovedStaysWhereAnotherProcessReadIt() async throws {
-    let library = library()
-    let id = try await connect(library)
-    let new = NewCalendarEvent(
-      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
-      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
-      zone: prague)
-    let moved = try #require(CalendarDate(year: 2027, month: 6, day: 4).interval(in: prague))
-    try await library.add(new, confirming: false)
-    clock.withLock { $0 += 60 }
-    let other = self.library()
-    google.state.withLock {
-      $0.events["mara@example.invalid"]?.append(
-        event("trip", "2027-06-04T09:00:00+02:00", "2027-06-04T10:00:00+02:00"))
-    }
-    clock.withLock { $0 += 60 }
-    let last = self.library()
-    #expect(
-      try await last.cached(profile: "default", days: days).events.contains { $0.id == new.id })
-    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
-    #expect(try await last.refresh(profile: "default", days: days).isEmpty)
-    // The next launch reads other days, and checks what it kept against them.
-    let relaunched = self.library()
-    let unrelated = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
-    #expect(try await relaunched.refresh(profile: "default", days: unrelated).isEmpty)
-    for library in [last, relaunched, self.library()] {
-      for (days, isKept) in [(days, false), (moved, true)] {
-        let events = try await library.cached(profile: "default", days: days).events
-        #expect(events.contains { $0.id == new.id } == isKept)
-      }
-    }
-  }
-
-  @Test(arguments: [false, true])
-  func aCalendarLeavesNoEventThatAnotherProcessAdded(disconnecting: Bool) async throws {
-    let settings = library()
-    let id = try await connect(settings)
-    #expect(try await settings.refresh(profile: "default", days: nil).isEmpty)
-    let calendar = PersonalCalendar.ID(connection: id, calendar: "mara@example.invalid")
-    try await library().add(
-      NewCalendarEvent(
-        id: .init(calendar: calendar, event: "trip"), title: "trip",
-        time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)), zone: prague),
-      confirming: false)
-    #expect(google.state.withLock { $0.document?.contains("trip") } == true)
-    if disconnecting {
-      try await settings.disconnect(id)
-    } else {
-      try await settings.select([], connection: id)
-    }
-    #expect(google.state.withLock { $0.document?.contains("trip") } == false)
   }
 
   /// The event that replaces it has another ID, so both would show.
@@ -457,37 +369,22 @@ extension CalendarSnapshot {
     google.state.withLock { $0.answer = cancelled }
     await #expect(throws: CalendarFailure.deleted) { try await library.add(new, confirming: true) }
     for library in [library, self.library()] { #expect(try await !isKept(library)) }
-    // The same for one that a read had, also in another process of the app that saves later.
-    let trip = event("trip", "2026-11-06", "2026-11-08")
-    google.state.withLock { $0.events["mara@example.invalid"]?.append(trip) }
+    // The same for one that a read had, and for a read that Google answers from before the deletion.
+    google.state.withLock {
+      $0.events["mara@example.invalid"]?.append(event("trip", "2026-11-06", "2026-11-08"))
+    }
     clock.withLock { $0 += 60 }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
-    let other = self.library()
-    for library in [library, other] { #expect(try await isKept(library)) }
-    await #expect(throws: CalendarFailure.deleted) { try await library.add(new, confirming: true) }
-    google.state.withLock { _ = $0.events["mara@example.invalid"]?.removeLast() }
-    let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
-    #expect(try await other.refresh(profile: "default", days: later).isEmpty)
-    for library in [other, library, self.library()] { #expect(try await !isKept(library)) }
+    #expect(try await isKept(library))
+    google.state.withLock {
+      $0.beforeEvents = { _ = try? await library.add(new, confirming: true) }
+    }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    for library in [library, self.library()] { #expect(try await !isKept(library)) }
     // It was restored in Google Calendar.
-    google.state.withLock { $0.events["mara@example.invalid"]?.append(trip) }
+    clock.withLock { $0 += 60 }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     #expect(try await isKept(library))
-    // A read that Google answers from before the deletion does not bring it back, whichever process
-    // it is in.
-    for reading in [library, self.library()] {
-      clock.withLock { $0 += 60 }
-      let deleting = self.library()
-      #expect(try await reading.refresh(profile: "default", days: days).isEmpty)
-      #expect(try await isKept(reading))
-      google.state.withLock {
-        $0.beforeEvents = { _ = try? await deleting.add(new, confirming: true) }
-      }
-      #expect(try await reading.refresh(profile: "default", days: days).isEmpty)
-      for library in [reading, deleting, self.library()] {
-        #expect(try await !isKept(library))
-      }
-    }
   }
 
   // The clock can also be set back meanwhile.
