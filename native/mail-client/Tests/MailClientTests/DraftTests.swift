@@ -2885,6 +2885,58 @@ func aMovedWindowWithMoreInputKeepsItsRecordedText(discards: Bool) async throws 
   try await waitUntil { vault.recovery.isEmpty }
 }
 
+// Another window of the copy recorded the same text first, which also stands for this one.
+@Test @MainActor func aMovedWindowWithMoreInputSharesTheRecordOfTheCopy() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  repository.autosaveDelay = .milliseconds(20)
+  first.follow(draft, to: copy)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Kept", at: 3, in: second)
+  first.collectText = { false }
+  try first.edit(copy)
+  try await second.checkpoint()
+  try await waitUntil { Array(vault.recovery.keys) == [copy.id] }
+  #expect(try await relaunched(vault) == ["Kept"])
+  try second.edit(copy)
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Kept"])
+  first.collectText = { true }
+  try await waitUntil { vault.recovery.isEmpty }
+}
+
+// The window undid its text before it moved, so only its record tells when that text was typed.
+@Test(arguments: [false, true]) @MainActor
+func aClockSetBackKeepsTheOrderOfEditsAfterAMove(undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 100, in: first)
+  try await first.checkpoint()
+  repository.autosaveDelay = .milliseconds(20)
+  if undone { try first.edit(draft) }
+  first.collectText = { false }
+  first.follow(draft, to: copy)
+  try await waitUntil { Array(vault.recovery.keys) == [copy.id] }
+  repository.autosaveDelay = .seconds(600)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Newest", at: 40, in: second)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt(
+    [first.retire(first.value, hidesText: true), second.retire()].compactMap(\.self),
+    replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
 // The Draft is still there, so only the record tells that the other window has newer text.
 @Test(arguments: [LastText.shownBcc, .undone], [false, true]) @MainActor
 func aRemovalKeepsTheNewestTextOfAnEditorWithMoreInput(last: LastText, failing: Bool)

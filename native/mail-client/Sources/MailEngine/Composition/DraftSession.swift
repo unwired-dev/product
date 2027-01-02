@@ -176,7 +176,8 @@ public struct UnsavedDraft {
   func collectForRetry() -> Bool {
     let due = timer != nil
     ask()
-    let hasRecord = !(checkpoints.isEmpty && found.isEmpty && unconfirmed.isEmpty)
+    let hasRecord =
+      !(checkpoints.isEmpty && found.isEmpty && unconfirmed.isEmpty && failed.isEmpty)
     // A due autosave writes the collected text too.
     guard !due, changed || hasRecord else { return false }
     // Collected text is not new typing. The retry writes it.
@@ -291,6 +292,8 @@ public struct UnsavedDraft {
       guard retry != .waits else { return }
       gaveWay = retry == .isShared || !value.sameContent(as: edit)
       isStored = retry != .writes
+      // Only the record of the other window has the text of this one from here on.
+      if retry == .isShared, hidesText, let text = edit.recordedText { failed.insert(text) }
     }
     if changed, !isStored {
       repository.claim(edit, for: self)
@@ -524,7 +527,8 @@ public struct UnsavedDraft {
     func isDue(_ version: Draft) -> Bool {
       guard version.id != current else { return false }
       guard let edit else { return busy || current != nil || !findsText() }
-      return (hasStored(version) || stillHas(edit))
+      let isStored = current != nil && version.sameMessage(as: edit)
+      return (isStored || stillHas(edit))
         && !repository.mayBeShared(version, besides: self)
     }
     while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {
@@ -566,7 +570,8 @@ public struct UnsavedDraft {
         do { try apply(moved) } catch { return }
         base = copy
         ids.insert(copy.id)
-        if changed { repository.learnDate(of: value) }
+        // Also for an undone edit, whose record can still stand for this window.
+        repository.learnDate(of: copy, from: original)
         // It can have needed the record of the original without having one.
         repository.resumeAutosaves()
       }

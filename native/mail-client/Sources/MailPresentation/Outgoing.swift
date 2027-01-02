@@ -140,8 +140,8 @@ import SwiftUI
   #endif
 
   func open(_ draft: Draft) {
-    if let refused = outbox.sendRefusals[draft.id], refused.draft == draft {
-      openRefused(draft, refused.reason)
+    if let reason = outbox.refusal(of: draft) {
+      openRefused(draft, reason)
     } else {
       show(draft)
     }

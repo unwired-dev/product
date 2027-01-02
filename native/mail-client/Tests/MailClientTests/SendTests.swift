@@ -2648,7 +2648,7 @@ func aReplacedOutboxRemembersNoDiscardedMail(signedOut: Bool) async throws {
   let entry = try await vault.admit()
   let first = DraftRepository(vault, automaticSync: false)
   let outbox = try first.outbox()
-  outbox.sendRefusals[entry.id] = (entry.draft, DraftFailure.unavailable)
+  outbox.refuse(entry.draft, DraftFailure.unavailable)
   #expect(try await first.read().document.entries.count == 1)
 
   let next = DraftRepository(vault.changeMailboxes(), automaticSync: false)
@@ -2661,7 +2661,7 @@ func aReplacedOutboxRemembersNoDiscardedMail(signedOut: Bool) async throws {
   if signedOut {
     next.accountEnded()
     // A Try Again can end only now.
-    outbox.sendRefusals[entry.id] = (entry.draft, DraftFailure.unavailable)
+    outbox.refuse(entry.draft, DraftFailure.unavailable)
     #expect(await settled() == nil)
     #expect(outbox.sendRefusals.isEmpty)
   } else {
@@ -2669,6 +2669,34 @@ func aReplacedOutboxRemembersNoDiscardedMail(signedOut: Bool) async throws {
     #expect(try await settled()?.entries.isEmpty == true)
   }
 }
+
+#if os(macOS)
+  // A removal can discard the message while the Outbox still knows why Try Again did not send it.
+  @Test(arguments: [false, true]) @MainActor
+  func aRefusedTryAgainRemembersNoMail(recipient: Bool) async throws {
+    let vault = DeliveryFixture()
+    vault.answer = .unknown
+    vault.time = try await vault.admit().sendAt
+    let unknown = try #require(try await vault.run())
+    let address = try #require(unknown.draft.to.first).address
+    let outbox = vault.reopen()
+    vault.access = .authorizationRequired
+    var draft = try await outbox.retry(
+      unknown, profile: "personal", acknowledgingUnknown: true
+    ).draft
+    if recipient {
+      vault.uncarried = [address]
+      outbox.refuse(draft, UncarriedAddress.recipients([address]))
+      #expect(outbox.refusal(of: draft) as? UncarriedAddress == .recipients([address]))
+    }
+    #expect(outbox.refusal(of: draft) != nil)
+    var kept = ""
+    dump(outbox.sendRefusals, to: &kept)
+    #expect(!kept.contains(address) && !kept.contains(draft.from))
+    draft.updatedAt += 1
+    #expect(outbox.refusal(of: draft) == nil)
+  }
+#endif
 
 // A refused removal leaves this Outbox in use, and another provider holds its pass up.
 @Test(.hangLimit) @MainActor func aStalledPassForgetsDiscardedMessages() async throws {

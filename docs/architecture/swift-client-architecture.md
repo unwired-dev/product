@@ -1217,7 +1217,7 @@ saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/Mail
 The same processor keeps a live answer in memory after a refused write and
 retries saving it without another submission. It knows the message of that answer only
 by a fingerprint, so an answer that arrives after a removal or a sign-out keeps no mail
-in memory. The repositories of one account share the Drafts and Outbox that they last saw, which
+in memory. Why Try Again did not send a message is kept the same way. The repositories of one account share the Drafts and Outbox that they last saw, which
 answer when storage cannot be read after a lost reply. The commit that discards a removed mailbox's
 messages replaces them, and a sign-out drops them. A Sent check waits with only the identifiers that it looks for, and after a
 sign-out no late answer is kept. `SessionCoordinator.outbox`

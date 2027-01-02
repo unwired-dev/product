@@ -57,7 +57,7 @@ package struct UnconfirmedSave: Error {
     @ObservationIgnored var responding = [
       [String]: (sequence: Int, choice: InvitationChoice, task: Task<InvitationStatus, any Error>)
     ]()
-    @ObservationIgnored var sendRefusals = [Draft.ID: (draft: Draft, reason: any Error)]() {
+    @ObservationIgnored var sendRefusals = [Draft.ID: Refusal]() {
       didSet { if ended { sendRefusals = [:] } }
     }
     /// The attempts of each message that someone undid, and whether storage is known to have that.
@@ -118,6 +118,12 @@ package struct UnconfirmedSave: Error {
     }
     func matches(_ entry: OutboxEntry) -> Bool { entry.fingerprint == message }
   }
+  /// It knows its Draft only by a digest and leaves out the refused recipients, because a removal can
+  /// discard that message meanwhile.
+  package struct Refusal {
+    fileprivate let draft: Data?
+    fileprivate let reason: any Error
+  }
   private(set) var live = LiveRequests()
   /// The account's refused messages, which outlive this Outbox.
   var refusals: RefusedMail?
@@ -159,9 +165,21 @@ package struct UnconfirmedSave: Error {
   private(set) var replaced = [UUID: Replaced]()
   /// The Drafts that Try Again returned and Send refused on the Mac, and why. Any window that opens
   /// one says so.
-  package var sendRefusals: [Draft.ID: (draft: Draft, reason: any Error)] {
+  package var sendRefusals: [Draft.ID: Refusal] {
     get { live.sendRefusals }
     set { live.sendRefusals = newValue }
+  }
+  func refuse(_ draft: Draft, _ reason: any Error) {
+    var reason = reason
+    if case .recipients = reason as? UncarriedAddress { reason = UncarriedAddress.recipients([]) }
+    sendRefusals[draft.id] = Refusal(draft: draft.digest, reason: reason)
+  }
+  /// Why Send refused the Draft, unless it changed since.
+  package func refusal(of draft: Draft) -> (any Error)? {
+    guard let refusal = sendRefusals[draft.id], let digest = draft.digest, refusal.draft == digest
+    else { return nil }
+    guard case .recipients = refusal.reason as? UncarriedAddress else { return refusal.reason }
+    return UncarriedAddress.recipients(uncarriedRecipients(of: draft))
   }
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
@@ -286,8 +304,13 @@ package struct UnconfirmedSave: Error {
   private func uncarried(_ draft: Draft, from address: String) -> UncarriedAddress? {
     guard let smtp = vault as? any SMTPDelivery else { return nil }
     guard smtp.carries(address) else { return .sender }
-    let refused = (draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) }
-    return refused.isEmpty ? nil : .recipients(Set(refused))
+    let refused = uncarriedRecipients(of: draft)
+    return refused.isEmpty ? nil : .recipients(refused)
+  }
+
+  private func uncarriedRecipients(of draft: Draft) -> Set<String> {
+    guard let smtp = vault as? any SMTPDelivery else { return [] }
+    return Set((draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) })
   }
 
   package func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
@@ -445,7 +468,7 @@ package struct UnconfirmedSave: Error {
       guard let save = error as? UnconfirmedSave, let restored = save.restored else { throw error }
       // If storage did return the message, it waits in Drafts and was not sent again.
       #if os(macOS)
-        sendRefusals[restored.id] = (restored, DraftFailure.unavailable)
+        refuse(restored, DraftFailure.unavailable)
       #endif
       return (restored, .failure(save))
     }
@@ -467,9 +490,7 @@ package struct UnconfirmedSave: Error {
       #if os(macOS)
         // Before any window lists the Draft again. One whose Send is unconfirmed is listed only if
         // that Send was not saved.
-        sendRefusals[draft.id] = (
-          draft, reason is UnconfirmedSend ? DraftFailure.unavailable : reason
-        )
+        refuse(draft, reason is UnconfirmedSend ? DraftFailure.unavailable : reason)
       #endif
       retryRefused?()
       return (draft, .failure(reason))
@@ -514,7 +535,7 @@ package struct UnconfirmedSave: Error {
   /// Whether the Draft is still as Send refused it, and no composer has said why or has it open.
   package func refuses(_ draft: Draft) async -> Bool {
     let document = await repository.settled()
-    return sendRefusals[draft.id]?.draft == draft && !repository.isOpen(draft.id)
+    return refusal(of: draft) != nil && !repository.isOpen(draft.id)
       && document?.drafts.contains(draft) != false
   }
 

@@ -62,7 +62,7 @@ extension Draft {
       || recordedText.map { $0.digest == other.recordedText?.digest } == true
   }
 
-  private var digest: Data? {
+  var digest: Data? {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     guard let encoded = try? encoder.encode(self) else { return nil }

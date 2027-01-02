@@ -228,6 +228,12 @@ struct Recovery: Codable {
     holders.edited[edit.id] = max(edit.updatedAt, holders.edited[edit.id] ?? edit.updatedAt)
   }
 
+  /// A window takes its text along to a conflict copy.
+  func learnDate(of copy: Draft, from original: Draft) {
+    guard let last = holders.edited[original.id] else { return }
+    holders.edited[copy.id] = max(last, holders.edited[copy.id] ?? last)
+  }
+
   /// Learns which stored Drafts ended.
   private func settle(_ before: [Draft], in document: DraftDocument) {
     guard !holders.accountEnded else { return }
