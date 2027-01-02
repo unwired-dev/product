@@ -3714,6 +3714,41 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   await worker.close(inbox)
 }
 
+// #4936: the first step that finds a folder renumbered can be the last one for a while.
+@Test(.hangLimit) func anOpenIMAPMessageClosesOnceTheDownloadFindsItsFolderRenumbered() async throws
+{
+  let server = IMAPFixture(account: UUID().uuidString)
+  let source = ICloudSource(server)
+  let worker = MailboxWorker(mailbox: source, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  await server.find(1, newest: 3)
+  var row = try #require(
+    try await worker.search("status", in: inbox).first { $0.message.id == "7.3.INBOX" })
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  // Another writer saves a history of the folder and no list.
+  let base = await source.read()
+  var state = try IMAPState.decode(base.document)
+  state.mailboxes.removeAll { $0.name == "INBOX" }
+  state.history = [.init(folder: "INBOX", uidValidity: 7, top: 4, above: 1, below: 4, total: 1)]
+  _ = try await source.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  await server.reset()
+  #expect(try await worker.backfillStep())
+
+  let found = try IMAPState.decode(await source.read().document)
+  #expect(found.cache("INBOX") == nil)
+  let pass = found.pass("INBOX")
+  #expect(pass?.uidValidity == 8 && pass?.segments.isEmpty == true && pass?.complete != true)
+  row.searchRevision = await source.read().revision.number
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.follow(row, in: inbox) }
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+  // The next steps download the folder from its start.
+  while try await worker.backfillStep() {}
+  #expect(try await worker.historyPage(0, in: inbox).contains { $0.message.id == "8.3.INBOX" })
+  await worker.close(inbox)
+}
+
 // #4936: nothing would remove the body of a message that only the server's search names.
 // An older app saved its window without the Message-IDs that the search finds.
 @Test(.hangLimit, arguments: [false, true])

@@ -369,12 +369,15 @@ extension IMAPReader {
     state.mailboxes.removeAll {
       $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity != page.uidValidity
     }
-    if let previous, previous.uidValidity != page.uidValidity { return ([:], false) }
-    var history =
-      previous
-      ?? IMAPState.History(
-        folder: folder, uidValidity: page.uidValidity,
-        top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
+    let unread = IMAPState.History(
+      folder: folder, uidValidity: page.uidValidity,
+      top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
+    if let previous, previous.uidValidity != page.uidValidity {
+      // The page is from the old cursor. The next step reads the folder from its start.
+      state.history = (state.history ?? []) + [unread]
+      return ([:], false)
+    }
+    var history = previous ?? unread
     let checking = history.checking
     var files = [String: String]()
     if let index = checking {
