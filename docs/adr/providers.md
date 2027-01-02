@@ -88,7 +88,10 @@ transaction.
   this move takes that one for its own: no mail is lost, but its Undo moves the
   other copy to Trash. A copy the
   destination already held, such as the same message delivered to both accounts,
-  is never mistaken for it.
+  is never mistaken for it. A rule can also move one that the Inbox already held
+  into the destination. So for a move to another folder the action records how
+  many the Inbox holds, and a new one in the folder stops the move if the Inbox
+  has fewer by then.
   The other destinations follow the same rule
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
   - **Gmail** imports the bytes with `messages.import`, which the existing
@@ -103,12 +106,13 @@ transaction.
     longer keeps proves nothing, as a changed `UIDVALIDITY` does.
   - **Microsoft** imports the bytes into the folder with Graph's `importMime`,
     which makes a delivered, non-draft message without sending it. Before the
-    import the action records the IDs of the folder's messages with the same
-    `Message-ID`. A copy counts as this move's only when the import's reply
-    names it, or it is the one such message in the folder that the record
-    does not name. For a move to the Inbox the record covers every folder,
-    because a Mail Rule on another device can take the copy out of the Inbox.
-    A new one in another folder stops the move as user-action-required.
+    import the action records the IDs of the messages with the same
+    `Message-ID` in every folder, because a Mail Rule can move one that the
+    Inbox already held into the destination. A copy counts as this move's only
+    when the import's reply names it, or it is the one such message in the
+    folder that the record does not name. A Mail Rule on another device can
+    also take the copy out of the Inbox, so for a move to the Inbox a new one
+    in another folder stops the move as user-action-required.
 - **Failure and partial copies.** An interrupted or ambiguous attempt
   reconciles before it retries: if the destination holds this move's copy, it
   is not appended again and the source is trashed once. A changed

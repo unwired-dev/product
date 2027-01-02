@@ -166,6 +166,25 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("11") == ["UNREAD"])
 }
 
+// The full Inbox first leaves out a message that came just before. A newer one then goes, and Gmail
+// forgets its history, so the new list shows it.
+@Test func aRuleLeavesMailThatTheFirstListingLeftOut() async throws {
+  let gmail = Gmail(count: 201)
+  await gmail.deliver("1", from: "info@alza.cz", subject: "Receipt")
+  let worker = Rules([rule("Receipts", .archive)])
+    .worker(gmail, now: Date(timeIntervalSince1970: 1_797_242_650))
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.read().1.messages.contains { $0.id == "1" })
+  await gmail.change(["201"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.change(["200"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.deliver("260", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("1").contains("INBOX"))
+  #expect(await gmail.state("260") == ["UNREAD"])
+}
+
 // Another device archives a message while the Inbox is first listed. The person takes it back, and then
 // Gmail forgets its history.
 @Test func aRuleLeavesMailThatLeftDuringTheFirstListing() async throws {

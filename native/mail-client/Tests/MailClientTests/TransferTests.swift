@@ -208,6 +208,24 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(pending?.map(\.message.uid) == [4])
 }
 
+// The Inbox already held the message, and a Mail Rule moves that one to the folder before the move
+// makes its copy. Nothing tells it from the copy, so the person decides.
+@Test func aMessageThatARuleMovedToTheFolderIsNotTakenForTheCopy() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.holdCopy(of: "trip@example.org", uid: 2)
+  await icloud.beforeRequest { if case .append = $0 { throw MailboxFailure.unavailable } }
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.mark != nil)
+  await icloud.holdCopy(of: "trip@example.org", uid: 30)
+  await icloud.fileCopies(in: "Saved")
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.isEmpty)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // The reply to the APPEND is lost, and a Mail Rule of another device archives the copy. Nothing
 // proves which message it is now, so the person decides and no second copy is made. The server can
 // also leave the folder out of its list.
@@ -1414,6 +1432,30 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     #expect(await outlook.imports == 1)
     #expect(await gmail.state("1").contains("INBOX"))
     #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  }
+
+  // Outlook's Inbox already held the message, and a Mail Rule moves that one to the folder before the
+  // move makes its copy.
+  @Test(.hangLimit) func aMessageThatARuleMovedToTheOutlookFolderIsNotTakenForTheCopy() async throws
+  {
+    let outlook = try Outlook()
+    defer { Task { await outlook.close() } }
+    let target = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await target.refresh()
+    await outlook.grantImport()
+    let graph = try #require(await target.graph)
+    let message = Data(
+      "From: pat@example.org\r\nMessage-ID: <trip@example.org>\r\n\r\nTrip\r\n".utf8)
+    let held = try #require(try await graph.importCopy(message, into: "INBOX"))
+    let mark = try await target.copyMark("archive", messageID: "trip@example.org")
+    _ = try await outlook.graph(.move(message: held, folder: "archive"))
+    #expect(try await graph.copies("trip@example.org", in: "archive") == [held])
+    #expect(
+      try await target.findCopy("archive", messageID: "trip@example.org", mark: mark) == nil)
+    let copy = try #require(try await graph.importCopy(message, into: "archive"))
+    #expect(
+      try await target.findCopy("archive", messageID: "trip@example.org", mark: mark)
+        == .graph(copy))
   }
 
   // An older app's mark names only the copies in the Inbox. One elsewhere can be this move's or one

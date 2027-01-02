@@ -16,15 +16,17 @@ struct Transfer: Codable, Equatable, Sendable {
   // The destination before the first copy, so a copy it already held, such as the same message
   // delivered to both accounts, is never taken for this move's. In an IMAP folder only a copy at
   // or above `uidNext` is ours, in Gmail only a message added after `history`, and in a Microsoft
-  // folder only a message `held` does not name. For the Inbox, `held` names the copies in every
-  // Microsoft folder, so that a new one elsewhere is known. An older app's mark names only those in
-  // the Inbox. For an IMAP Inbox, `folders` names those that a Mail Rule could then move the copy to, and
-  // `others` the rest.
+  // folder only a message `held` does not name. `held` names the copies in every Microsoft folder,
+  // because a Mail Rule can move one between the Inbox and the destination. An older app's mark names
+  // only those in the destination. For an IMAP Inbox, `folders` names those that a Mail Rule could then
+  // move the copy to, and `others` the rest. For another IMAP folder, `inbox` counts the copies in the
+  // Inbox, which a Mail Rule could move there.
   struct Mark: Codable, Equatable, Sendable {
     var uidValidity, uidNext: UInt32?
     var history: String?
     var held: [String]?
     var folders, others: [String]?
+    var inbox: Int?
 
     var valid: Bool {
       switch (uidValidity, uidNext, history, held) {
@@ -161,7 +163,8 @@ extension MailboxWorker {
   func copyMark(_ folder: String, messageID: String) async throws -> Transfer.Mark {
     if let graph {
       // A folder Microsoft no longer has is a definite refusal.
-      guard let held = try await graph.copies(messageID, in: folder == "INBOX" ? nil : folder)
+      guard try await graph.copies(messageID, in: folder) != nil,
+        let held = try await graph.copies(messageID, in: nil)
       else { throw TransferFailure.refused }
       return .init(held: held)
     }
@@ -178,9 +181,10 @@ extension MailboxWorker {
         return .init(history: history)
       }
     }
-    let (selection, listed): (IMAPReader.Selection, [IMAPState.Folder]?) = try await imap.session {
+    let (inbox, selection, listed) = try await imap.session {
+      session -> (Int?, IMAPReader.Selection, [IMAPState.Folder]?) in
       // A folder the server no longer lists is a definite refusal, not a retry.
-      let listing = try await $0.listing()
+      let listing = try await session.listing()
       guard
         listing.folders.contains(where: {
           $0.selectable && $0.name.utf8.elementsEqual(folder.utf8)
@@ -188,7 +192,13 @@ extension MailboxWorker {
       else { throw IMAPFailure.missingFolder }
       // A rule could also use a folder that the server did not list.
       let all = folder == "INBOX" && listing.skippable.isEmpty
-      return try await ($0.read(.examine(folder)), all ? listing.folders : nil)
+      // The Inbox comes first, so that a message which a rule moves meanwhile is counted.
+      let inbox: IMAPReader.Matches? =
+        folder == "INBOX" ? nil : try await session.read(.sent("INBOX", messageID: messageID))
+      try inbox?.validate(limit: 2)
+      return try await (
+        inbox?.total, session.read(.examine(folder)), all ? listing.folders : nil
+      )
     }
     guard selection.uidValidity > 0, selection.uidNext > 0 else {
       throw MailboxFailure.unavailable
@@ -196,7 +206,7 @@ extension MailboxWorker {
     return .init(
       uidValidity: selection.uidValidity, uidNext: selection.uidNext,
       folders: listed?.filter(\.holdsCopies).map(\.name),
-      others: listed?.filter { !$0.holdsCopies }.map(\.name))
+      others: listed?.filter { !$0.holdsCopies }.map(\.name), inbox: inbox)
   }
 
   // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
@@ -261,6 +271,16 @@ extension MailboxWorker {
       // Another move can have brought the one in the Inbox, after a rule took this move's copy out.
       // Even a confirmed APPEND proves no more when the server does not name its UID.
       if try await mayHoldElsewhere(messageID, mark, imap) { throw TransferFailure.renumbered }
+    } else if !ours.isEmpty, let held = mark.inbox, held > 0 {
+      // A rule can have moved the one that the Inbox held here, unless the Inbox still has it.
+      let left: IMAPReader.Matches
+      do {
+        left = try await imap.session { try await $0.read(.sent("INBOX", messageID: messageID)) }
+      } catch IMAPFailure.rejected, IMAPFailure.missingFolder {
+        throw MailboxFailure.unavailable
+      }
+      try left.validate(limit: 2)
+      guard left.total >= held else { throw TransferFailure.renumbered }
     }
     return ours.first.map(Transfer.Copy.uid)
   }

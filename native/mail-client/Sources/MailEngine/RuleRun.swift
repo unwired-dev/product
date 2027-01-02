@@ -324,8 +324,10 @@ extension InboxState {
       settle([], recent: cutoff)
       return []
     }
+    // The first listing can have been full, so that it left out mail from just before it.
+    let since = max(cutoff, ruleRun?.began ?? "")
     return projectedWindow.filter {
-      $0.unread && $0.inView("INBOX") && $0.receivedAt >= cutoff
+      $0.unread && $0.inView("INBOX") && $0.receivedAt >= since
     }
   }
 
