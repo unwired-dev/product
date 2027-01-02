@@ -551,13 +551,15 @@ extension GmailReader {
     var failed: String?
   }
 
-  /// `whole` is every message with the label, once the last page is read.
+  /// `whole` is every message with the label, if one page has them all. Mail can move between pages
+  /// while they are read, so several can miss a message.
   private func list(
     _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing
   ) async throws -> (
     restart: Bool, versions: [String: String], departed: Set<String>, whole: Set<String>?
   ) {
     let filter = ["ALL_MAIL", "ARCHIVED"].contains(label) ? nil : label
+    let first = listing.pageToken == nil
     guard let page = try await page(label: filter, token: listing.pageToken) else {
       listing.pageToken = nil
       listing.seen = []
@@ -577,7 +579,7 @@ extension GmailReader {
       messages = Array(verified.prefix(200))
       listing.pageToken = nil
     }
-    let whole = page.next == nil ? Set(verified.map(\.id)) : nil
+    let whole = first && page.next == nil ? Set(verified.map(\.id)) : nil
     return (false, page.versions, page.departed, whole)
   }
 

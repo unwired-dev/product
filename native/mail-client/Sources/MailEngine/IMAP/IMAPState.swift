@@ -49,7 +49,7 @@ struct IMAPState: Codable, Sendable {
     var left: Bool?
     /// Whether `address` is only the first of several senders.
     var severalSenders: Bool?
-    /// The addresses in the To and Cc of Inbox mail.
+    /// The addresses in the To and Cc of Inbox mail. The document has them beside the messages.
     var addressees: [String]?
 
     var valid: Bool {
@@ -228,11 +228,13 @@ struct IMAPState: Codable, Sendable {
   var rules: RuleRun?
   // As for Gmail.
   var endings: [UUID]?
+  /// As for Gmail. An older build drops a field that it does not know from the messages.
+  var addressees: [String: [String]]?
   // The messages of the windows that `decode` left out. Their bodies go with the next commit.
   var retired = Set<String>()
   private enum CodingKeys: String, CodingKey {
     case version, folders, listsAll, mailboxes, capabilities, pending, partialCopies, relocations
-    case arrivals, history, unopened, transfers, rules, endings
+    case arrivals, history, unopened, transfers, rules, endings, addressees
   }
 
   static func decode(_ text: String?) throws -> Self {
@@ -269,20 +271,44 @@ struct IMAPState: Codable, Sendable {
       state.retired.formUnion(state.mailboxes.remove(at: old).cache.messages.map(\.id))
     }
     state.settleRenumbered()
+    let addressees = state.addressees
+    state.addressees = nil
+    state.setAddressees { addressees?[$0] }
     state.rules?.restoreAddressees { $0.original?.addressees }
     return state
   }
 
+  /// Of the saved Inbox and of mail that waits for the rules.
+  private mutating func setAddressees(_ value: (String) -> [String]?) {
+    if let box = mailboxes.firstIndex(where: { $0.name == "INBOX" }) {
+      for i in mailboxes[box].cache.messages.indices {
+        mailboxes[box].cache.messages[i].addressees = value(mailboxes[box].cache.messages[i].id)
+      }
+    }
+    for i in (rules?.waiting ?? []).indices {
+      guard let id = rules?.waiting[i].original?.id else { continue }
+      rules?.waiting[i].original?.addressees = value(id)
+    }
+  }
+
   func encoded(over text: String?) throws -> String {
+    var saved = self
+    let addressed = Dictionary(
+      ((cache("INBOX")?.messages ?? []) + (rules?.waiting ?? []).compactMap(\.original)).compactMap
+      {
+        row in row.addressees.map { (row.id, $0) }
+      }, uniquingKeysWith: { first, _ in first })
+    saved.addressees = addressed.isEmpty ? nil : addressed
+    saved.setAddressees { _ in nil }
     var values =
-      try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any] ?? [:]
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any] ?? [:]
     if let text, let old = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
     {
       for (key, value) in old
       where values[key] == nil
         && ![
           "pending", "partialCopies", "history", "unopened", "relocations", "arrivals",
-          "transfers",
+          "transfers", "addressees",
         ].contains(key)
       {
         values[key] = value

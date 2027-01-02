@@ -90,7 +90,7 @@ extension GraphReader {
       rows = Array(list.rows.prefix(200))
       listed = rows
       state.settle(located: list.rows, in: view)
-      if view == "INBOX", list.next == nil { state.settle(whole: Set(list.rows.map(\.id))) }
+      if view == "INBOX", list.whole { state.settle(whole: Set(list.rows.map(\.id))) }
       next.lists = view == "INBOX" ? true : nil
       if let page {
         next = .init(kind: "graph-current", link: page.link, lists: next.lists)

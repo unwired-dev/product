@@ -273,9 +273,11 @@ public actor MailboxWorker {
 
   private func endGmailPause(_ previous: UUID?) { waits.end(scope, previous) }
 
-  private func removeUnsentAttempt(of head: Pending) async throws {
+  /// `left` is the state after which the message was found outside the Inbox.
+  private func removeUnsentAttempt(of head: Pending, left: InboxState? = nil) async throws {
     try await update { state in
       try requireHead(head, state)
+      if let left { state.settle(departed: head.message.id, since: left) }
       state.pending?[0].attempts.removeLast()
     }
   }
@@ -1917,8 +1919,7 @@ public actor MailboxWorker {
       if labels?.contains("INBOX") != true, state.addressed(head.message.id) {
         try await update { current in
           try requireHead(head, current)
-          guard current.checkpoint == state.checkpoint else { return }
-          current.settle(departed: [head.message.id])
+          current.settle(departed: head.message.id, since: state)
         }
         continue
       }
@@ -1997,7 +1998,8 @@ public actor MailboxWorker {
               throw error
             }
             guard let found, !leaves(found.labels, found.version), !found.draft else {
-              try await removeUnsentAttempt(of: head)
+              try await removeUnsentAttempt(
+                of: head, left: found?.labels.contains("INBOX") == true ? nil : prepared)
               continue
             }
           }

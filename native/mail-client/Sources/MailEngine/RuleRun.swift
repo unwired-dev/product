@@ -152,6 +152,11 @@ extension InboxState {
     }
   }
 
+  /// A change found the message outside the Inbox after it read `state`. A later refresh knows better.
+  mutating func settle(departed id: String, since state: InboxState) {
+    if checkpoint == state.checkpoint { settle(departed: [id]) }
+  }
+
   /// Microsoft keeps a message in one folder.
   mutating func settle(located rows: [InboxMessage], in folder: String) {
     if folder != "INBOX" { settle(departed: Set(rows.map(\.id))) }

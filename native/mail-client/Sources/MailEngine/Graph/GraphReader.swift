@@ -207,12 +207,15 @@ struct GraphReader: Sendable {
     }
   }
 
-  /// The last page can bring more than `top` rows. Without `next`, they are all of the folder's.
+  /// The last page can bring more than `top` rows. `whole` if one page has all of the folder's. Mail
+  /// can move between pages while they are read, so several can miss a message.
   func listing(
     _ view: String, roles: Roles, until: String? = nil, scan: String? = nil,
     history: Bool = false, top: Int = 200
   )
-    async throws -> (rows: [InboxMessage], versions: [String: String], next: String?)
+    async throws -> (
+      rows: [InboxMessage], versions: [String: String], next: String?, whole: Bool
+    )
   {
     let path = Self.path(view) + "/messages"
     let fields = Self.fields(view, history: history)
@@ -221,7 +224,7 @@ struct GraphReader: Sendable {
       scan ?? Self.root + path + "?$select=\(fields)&$orderby=receivedDateTime%20desc&$top=\(limit)"
       + (until.map { "&$filter=receivedDateTime%20le%20\($0)" } ?? "")
     var rows = [String: InboxMessage](), versions = [String: String]()
-    for _ in 0..<200 {
+    for index in 0..<200 {
       try Self.check(url, path: path, roles: roles)
       let reply = try await request(.read(url))
       if reply.status == 404 { throw Missing.folder }
@@ -234,7 +237,8 @@ struct GraphReader: Sendable {
       guard page.next != url else { throw MailboxFailure.unavailable }
       if history || page.next == nil || rows.count >= limit {
         return (
-          rows.values.sorted(by: InboxMessage.newer), versions, page.next
+          rows.values.sorted(by: InboxMessage.newer), versions, page.next,
+          index == 0 && page.next == nil && scan == nil && until == nil
         )
       }
       guard let next = page.next else { throw MailboxFailure.unavailable }

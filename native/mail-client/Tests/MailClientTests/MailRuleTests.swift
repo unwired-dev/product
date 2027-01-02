@@ -1936,6 +1936,12 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   let held = try IMAPState.decode(await store.read().document)
   #expect(held.cache("INBOX")?.messages.first?.addressees?.isEmpty == false)
   #expect(!held.names.isEmpty)
+  // An older build would drop them from a message when it saves the mailbox.
+  let document = try #require(await store.read().document)
+  let saved = try #require(
+    try JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any])
+  #expect((saved["addressees"] as? [String: [String]])?.keys.sorted() == ["7.3.INBOX"])
+  #expect(document.ranges(of: "addressees").count == 1)
   for name in held.names { #expect(try await !store.segment(name).contains("addressees")) }
   await store.expungeSource()
   try await worker.refresh(allowBackfill: { false })
@@ -2031,6 +2037,49 @@ func olderMailDropsWaitingMailThatLeft(deleted: Bool) async throws {
   }
   try await worker.refresh(allowBackfill: { false })
   #expect(try #require(listed.withLock { $0 }).contains("mara@example.org") == false)
+}
+
+// A message leaves between two pages of the new list, so the second page skips one that is still there.
+@Test func aNewListingKeepsWaitingMailThatItsPagesMissed() async throws {
+  let gmail = Gmail(count: 150)
+  let rules = Rules(nil)
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  for id in 151...201 {
+    await gmail.deliver(String(id), from: "info@alza.cz", subject: "Receipt")
+  }
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  await gmail.expire()
+  // The first save only begins the new list.
+  await gmail.beforeCommitReply {
+    await gmail.beforeCommitReply {
+      await gmail.change(["201"], to: ["UNREAD"], event: "labelsRemoved")
+    }
+  }
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  rules.current.withLock { $0 = [rule("Receipts", .archive)] }
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  for id in 151...200 { #expect(await gmail.state(String(id)) == ["UNREAD"]) }
+}
+
+// The person files the message elsewhere while the labels are read, and the next request fails.
+@Test func aRuleThatFindsItsMailFiledDropsTheRecipients() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .move(to: "Work"))]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", addressed: ["To": "mara@example.org"])
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.beforeLabels {
+    await gmail.change(["10"], to: ["UNREAD", "Label_1"], event: "labelsRemoved")
+    await gmail.duringMetadata {
+      await gmail.duringMetadata { () async throws(MailboxFailure) in throw .unavailable }
+    }
+  }
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  #expect(try await worker.read().1.pending?.count == 1)
+  #expect(try await gmail.read().document?.contains("mara@example.org") == false)
 }
 
 // The person's change finds that the message left, and then fails.
