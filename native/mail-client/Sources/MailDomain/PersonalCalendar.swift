@@ -59,6 +59,12 @@ public struct CalendarDate: Hashable, Codable, Sendable, Comparable {
       .flatMap { calendar.dateInterval(of: .day, for: $0) }
   }
 
+  /// How many days later it is. Where clocks change at midnight, hours cannot tell.
+  public func days(since other: Self) -> Int {
+    guard let start = other.interval(in: .gmt), let end = interval(in: .gmt) else { return 0 }
+    return Int(end.start.timeIntervalSince(start.start) / 86_400)
+  }
+
   public static func < (left: Self, right: Self) -> Bool {
     (left.year, left.month, left.day) < (right.year, right.month, right.day)
   }

@@ -34,11 +34,10 @@ import MailEngine
   /// Moves the end along, so that the event keeps its length.
   var start: Date {
     didSet {
-      let days = clock.dateComponents(
-        [.day], from: clock.startOfDay(for: oldValue), to: clock.startOfDay(for: start))
+      let days = day(start).days(since: day(oldValue))
       end =
         allDay
-        ? clock.date(byAdding: .day, value: days.day ?? 0, to: end) ?? start
+        ? clock.date(byAdding: .day, value: days, to: end) ?? start
         : end + start.timeIntervalSince(oldValue)
     }
   }
@@ -49,8 +48,11 @@ import MailEngine
       guard calendar != oldValue else { return }
       failure = nil
       refusal = nil
+      chosen = calendars.first { $0.id == calendar }
     }
   }
+  /// The calendar as it was chosen: its account can be disconnected while the form is open.
+  private var chosen: PersonalCalendar?
   private(set) var isSaving = false
   private(set) var failure: Failure?
   /// Why the last sign-in did not give the permission.
@@ -76,14 +78,30 @@ import MailEngine
     end = first + 3_600
     // Google's ID for an account's own calendar is its address.
     let calendars = page.writable
-    calendar = (calendars.first { $0.id.calendar == $0.account } ?? calendars.first)?.id
+    chosen = calendars.first { $0.id.calendar == $0.account } ?? calendars.first
+    calendar = chosen?.id
   }
 
   /// The calendars to choose from. The chosen one stays when it takes no more events.
   var calendars: [PersonalCalendar] {
-    page.sources.flatMap(\.calendars).filter { calendar in
+    let calendars = page.sources.flatMap(\.calendars).filter { calendar in
       calendar.id == self.calendar || page.writable.contains { $0.id == calendar.id }
     }
+    guard let chosen, source == nil else { return calendars }
+    return calendars + [chosen]
+  }
+
+  /// A calendar's name, with its ID where another one of the account has the same name. For a
+  /// calendar that somebody shares, that is often their address.
+  func title(of calendar: PersonalCalendar) -> String {
+    let isNamesake = calendars.contains {
+      $0.name == calendar.name && $0.id != calendar.id && $0.id.connection == calendar.id.connection
+    }
+    return isNamesake
+      ? page.catalog.text(
+        "calendar.eventCalendar",
+        values: ["calendar": calendar.name, "address": calendar.id.calendar])
+      : calendar.name
   }
 
   var isLocked: Bool { isSaving || isUnconfirmed }
@@ -97,9 +115,12 @@ import MailEngine
 
   private var takesEvents: Bool { page.writable.contains { $0.id == calendar } }
 
+  /// Whether an unconfirmed event can still be looked for.
+  private var isReachable: Bool { calendar.map(page.isSelected) == true }
+
   var isValid: Bool {
     // An event that can be there already is looked for first, also in a calendar that takes no more.
-    guard isUnconfirmed || takesEvents else { return false }
+    guard isUnconfirmed ? isReachable : takesEvents else { return false }
     return allDay ? day(start) <= day(end) : start < end
   }
 
@@ -117,6 +138,7 @@ import MailEngine
     if needsSignIn { return refusal ?? page.catalog.text("calendar.newEvent.signIn") }
     let key: String? =
       switch failure {
+      case .unconfirmed where !isReachable: "calendar.newEvent.unreachable"
       case .unconfirmed: "calendar.newEvent.unconfirmed"
       case _ where !takesEvents && !isSaving: "calendar.newEvent.refused"
       case .offline: Self.offline

@@ -1143,6 +1143,7 @@
       "unsaved": "The event wasn’t added. Try again.",
       "refused": "This calendar no longer accepts events. Choose another one.",
       "unconfirmed": "Google didn’t confirm the event. Trying again can’t add it twice.",
+      "unreachable": "Google didn’t confirm the event, and its calendar is no longer in Unwired. Look for it in Google Calendar.",
       "signIn": "Google no longer lets Unwired add events to this calendar. Sign in to allow it again."
     },
     "consent": {

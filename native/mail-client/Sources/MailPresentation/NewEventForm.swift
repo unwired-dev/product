@@ -306,7 +306,7 @@ struct NewEventForm: View {
             Section(catalog.source(source.connection.address)) {
               ForEach(calendars) { calendar in
                 Toggle(
-                  calendar.name,
+                  event.title(of: calendar),
                   isOn: Binding(
                     get: { event.calendar == calendar.id },
                     set: { _ in event.calendar = calendar.id }
@@ -325,11 +325,12 @@ struct NewEventForm: View {
 
   /// Namesakes of two accounts are told apart by their addresses.
   private func name(_ calendar: PersonalCalendar) -> String {
-    page.sources.count > 1
+    let title = event.title(of: calendar)
+    if title != calendar.name { return title }
+    return page.sources.count > 1
       ? catalog.text(
-        "calendar.eventCalendar",
-        values: ["calendar": calendar.name, "address": calendar.account])
-      : text("calendarName", ["calendar": calendar.name])
+        "calendar.eventCalendar", values: ["calendar": title, "address": calendar.account])
+      : text("calendarName", ["calendar": title])
   }
 
   // MARK: Notes

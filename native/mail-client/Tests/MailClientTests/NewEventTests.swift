@@ -228,8 +228,10 @@ import Testing
         == page.catalog.text("calendar.newEvent." + (unconfirmed ? "unconfirmed" : "unsaved")))
     google.state.withLock { $0.connections = [] }
     await page.refresh()
-    #expect(!event.needsSignIn && event.isLocked == unconfirmed && event.isValid == unconfirmed)
-    let key = unconfirmed ? "unconfirmed" : "refused"
+    // Nothing can look for the event any more, also not an account that is connected again.
+    #expect(!event.needsSignIn && event.isLocked == unconfirmed && !event.isValid)
+    #expect(event.calendars.first { $0.id == event.calendar }?.name == "Mara")
+    let key = unconfirmed ? "unreachable" : "refused"
     #expect(event.message == page.catalog.text("calendar.newEvent." + key))
   }
 
@@ -257,6 +259,30 @@ import Testing
     await page.refresh()
     #expect(!event.note.contains("Team holidays") && event.note.contains("Family"))
     #expect(event.calendars.map(\.name) == ["Mara", "Team holidays"])
+  }
+
+  /// A menu on iPhone and iPad shows rows with the same title as one.
+  @Test func calendarsWithTheSameNameAreToldApart() async throws {
+    let page = try await page(catalog: english)
+    google.state.withLock {
+      for id in $0.lists.keys {
+        $0.lists[id] = [
+          #"{"id":"family","summary":"Home","accessRole":"writer"}"#,
+          #"{"id":"mara@example.invalid","summary":"Mara","accessRole":"owner"}"#,
+          #"{"id":"holidays","summary":"Home","accessRole":"writer"}"#,
+        ]
+      }
+    }
+    await page.refresh()
+    let event = NewEvent(page, now: now)
+    #expect(event.calendars.map(event.title) == ["Home · family", "Mara", "Home · holidays"])
+  }
+
+  /// In Santiago the day before has 23 hours and this one begins at 1:00.
+  @Test func daysAreCountedByDate() {
+    let day = CalendarDate(year: 2027, month: 9, day: 5)
+    #expect(CalendarDate(year: 2027, month: 9, day: 6).days(since: day) == 1)
+    #expect(CalendarDate(year: 2027, month: 8, day: 31).days(since: day) == -5)
   }
 
   @Test func aSecondPressSendsNothing() async throws {
