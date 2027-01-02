@@ -25,7 +25,9 @@ import MailEngine
       // An event until midnight does not take up the day that begins then.
       if allDay { untilMidnight = end > start && end == clock.startOfDay(for: end) }
       if untilMidnight {
-        end = clock.date(byAdding: .day, value: allDay ? -1 : 1, to: end) ?? end
+        // A day can begin at 1:00, so the hour does not lead back to midnight.
+        let day = clock.date(byAdding: .day, value: allDay ? -1 : 1, to: end) ?? end
+        end = clock.startOfDay(for: day)
       }
     }
   }
@@ -65,11 +67,11 @@ import MailEngine
     UUID().uuidString.lowercased().replacing("-", with: "")
   }
 
-  init(_ page: CalendarPage, now: Date) {
+  init(_ page: CalendarPage, now: Date, clock: Calendar? = nil) {
     self.page = page
-    let clock = page.calendar
+    let clock = clock ?? page.calendar
     self.clock = clock
-    let day = page.date(page.day)
+    let day = page.day.interval(in: clock.timeZone)?.start ?? now
     let first =
       (page.day == page.today
         ? clock.dateInterval(of: .hour, for: now)?.end
@@ -87,14 +89,14 @@ import MailEngine
     let calendars = page.sources.flatMap(\.calendars).filter { calendar in
       calendar.id == self.calendar || page.writable.contains { $0.id == calendar.id }
     }
-    guard let chosen, source == nil else { return calendars }
+    guard let chosen, !calendars.contains(where: { $0.id == chosen.id }) else { return calendars }
     return calendars + [chosen]
   }
 
   /// A calendar's name, with its ID where another one of the account has the same name. For a
   /// calendar that somebody shares, that is often their address.
   func title(of calendar: PersonalCalendar) -> String {
-    let isNamesake = calendars.contains {
+    let isNamesake = page.sources.flatMap(\.calendars).contains {
       $0.name == calendar.name && $0.id != calendar.id && $0.id.connection == calendar.id.connection
     }
     return isNamesake
@@ -152,7 +154,7 @@ import MailEngine
   /// Which zone the times are in, and which calendars cannot be chosen.
   var note: String {
     let catalog = page.catalog
-    let readOnly = page.readOnly.map(\.name)
+    let readOnly = page.readOnly.map(title)
     let note =
       allDay
       ? catalog.text("calendar.newEvent.allDayNote")
@@ -171,8 +173,7 @@ import MailEngine
 
   private var time: CalendarEvent.Time {
     guard allDay else { return .timed(start: start, end: end) }
-    let next = clock.date(byAdding: .day, value: 1, to: clock.startOfDay(for: end)) ?? end
-    return .allDay(start: day(start), end: day(next))
+    return .allDay(start: day(start), end: day(end).next)
   }
 
   /// Adds the event once, however often it is asked. Returns whether the provider has it.

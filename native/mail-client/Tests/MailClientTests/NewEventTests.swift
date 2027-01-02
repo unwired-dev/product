@@ -226,6 +226,16 @@ import Testing
     #expect(
       event.message
         == page.catalog.text("calendar.newEvent." + (unconfirmed ? "unconfirmed" : "unsaved")))
+    // The account can also stop listing the calendar, or be disconnected.
+    google.state.withLock { state in
+      state.lists = state.lists.mapValues { _ in [] }
+      state.connections = state.connections.map {
+        CalendarConnection(
+          id: $0.id, profile: $0.profile, address: $0.address, selected: [], needsSignIn: false)
+      }
+    }
+    await page.refresh()
+    #expect(event.calendars.first { $0.id == event.calendar }?.name == "Mara" && !event.isValid)
     google.state.withLock { $0.connections = [] }
     await page.refresh()
     // Nothing can look for the event any more, also not an account that is connected again.
@@ -235,12 +245,52 @@ import Testing
     #expect(event.message == page.catalog.text("calendar.newEvent." + key))
   }
 
+  private func clock(_ zone: String) throws -> Calendar {
+    var clock = Calendar(identifier: .gregorian)
+    clock.timeZone = try #require(TimeZone(identifier: zone))
+    return clock
+  }
+
   /// In Prague clocks show 2:00 twice on this night.
-  @Test func aTimeNamesBothZonesWhenClocksChange() throws {
-    let prague = try #require(TimeZone(identifier: "Europe/Prague"))
-    let start = try Date("2027-10-31T02:00:00+02:00", strategy: .iso8601)
-    #expect(english.zoneTitle(prague, from: start, to: start + 3_600) == "Prague · CEST–CET")
-    #expect(english.zoneTitle(prague, from: start, to: start + 1_800) == "Prague · CEST")
+  @Test func theNoteNamesBothZonesWhenClocksChange() async throws {
+    let event = NewEvent(
+      try await page(catalog: english), now: now, clock: try clock("Europe/Prague"))
+    event.start = try Date("2027-10-31T02:00:00+02:00", strategy: .iso8601)
+    #expect(event.end == (try Date("2027-10-31T02:00:00+01:00", strategy: .iso8601)))
+    #expect(event.note.hasPrefix("Times are in Prague · CEST–CET."))
+    event.start += 86_400
+    #expect(event.note.hasPrefix("Times are in Prague · CET."))
+  }
+
+  /// In Santiago this day begins at 1:00.
+  @Test func aDayThatBeginsLateChangesNoDateAndNoHour() async throws {
+    let clock = try clock("America/Santiago")
+    let event = NewEvent(
+      try await page(CalendarDate(year: 2027, month: 9, day: 5)), now: now, clock: clock)
+    event.start = try #require(
+      clock.date(bySettingHour: 23, minute: 0, second: 0, of: event.start))
+    let end = event.end
+    #expect(end == clock.startOfDay(for: end))
+    event.allDay = true
+    event.allDay = false
+    #expect(event.end == end)
+    event.allDay = true
+    event.start = clock.startOfDay(for: event.start)
+    event.end = try #require(clock.date(byAdding: .day, value: 2, to: event.start))
+    event.start = try #require(clock.date(byAdding: .day, value: 1, to: event.start))
+    #expect(await event.add())
+    let body = try #require(try sent().first)
+    #expect(body["start"] as? [String: String] == ["date": "2027-09-06"])
+    #expect(body["end"] as? [String: String] == ["date": "2027-09-09"])
+  }
+
+  /// Samoa skipped 30 December 2011.
+  @Test func aSingleDayEndsOnTheNextDate() async throws {
+    let day = CalendarDate(year: 2011, month: 12, day: 29)
+    let event = NewEvent(try await page(day), now: now, clock: try clock("Pacific/Apia"))
+    event.allDay = true
+    #expect(await event.add())
+    #expect(try sent().first?["end"] as? [String: String] == ["date": "2011-12-30"])
   }
 
   @Test func theNoteNamesTheCalendarsThatTakeNoEventsNow() async throws {
@@ -269,20 +319,14 @@ import Testing
         $0.lists[id] = [
           #"{"id":"family","summary":"Home","accessRole":"writer"}"#,
           #"{"id":"mara@example.invalid","summary":"Mara","accessRole":"owner"}"#,
-          #"{"id":"holidays","summary":"Home","accessRole":"writer"}"#,
+          #"{"id":"holidays","summary":"Home","accessRole":"reader"}"#,
         ]
       }
     }
     await page.refresh()
     let event = NewEvent(page, now: now)
-    #expect(event.calendars.map(event.title) == ["Home · family", "Mara", "Home · holidays"])
-  }
-
-  /// In Santiago the day before has 23 hours and this one begins at 1:00.
-  @Test func daysAreCountedByDate() {
-    let day = CalendarDate(year: 2027, month: 9, day: 5)
-    #expect(CalendarDate(year: 2027, month: 9, day: 6).days(since: day) == 1)
-    #expect(CalendarDate(year: 2027, month: 8, day: 31).days(since: day) == -5)
+    #expect(event.calendars.map(event.title) == ["Home · family", "Mara"])
+    #expect(event.note.contains("Home · holidays is read only"))
   }
 
   @Test func aSecondPressSendsNothing() async throws {

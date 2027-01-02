@@ -93,8 +93,12 @@ form, choosing a calendar or a date and closing the form contact no one.
 - **Refused:** nothing is added when the calendar is gone or became read-only, when the
   device is offline, or when Google refuses. The form keeps what was entered. A permission
   that Google withdrew asks the person to sign in again, also from the form.
-- **Disconnected meanwhile:** an account that is disconnected, or a calendar that is no
-  longer selected, before the request starts receives nothing.
+- **Disconnected meanwhile:** an account that is disconnected before the request starts
+  receives nothing. Unselecting a calendar only hides it, so an event that was added just
+  before can still reach it. An unconfirmed event whose calendar is gone or unselected
+  cannot be looked for: the form says to look in Google Calendar.
+- **Same name:** a calendar that shares its name with another one of the account shows its
+  Google calendar ID too.
 
 The saved event shows at once and stays visible offline. The next read decides what
 Google has.

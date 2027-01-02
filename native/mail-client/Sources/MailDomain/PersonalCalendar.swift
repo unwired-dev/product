@@ -65,6 +65,9 @@ public struct CalendarDate: Hashable, Codable, Sendable, Comparable {
     return Int(end.start.timeIntervalSince(start.start) / 86_400)
   }
 
+  /// The next date, also where a zone skipped it.
+  public var next: Self { interval(in: .gmt).map { Self($0.end, in: .gmt) } ?? self }
+
   public static func < (left: Self, right: Self) -> Bool {
     (left.year, left.month, left.day) < (right.year, right.month, right.day)
   }
