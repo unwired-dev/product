@@ -287,6 +287,8 @@ struct NewEventForm: View {
     }
     #if os(iOS)
       .frame(minHeight: 44)
+    #else
+      .frame(minHeight: 28)
     #endif
     .contentShape(.rect)
     if event.isLocked {

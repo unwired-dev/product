@@ -168,7 +168,8 @@ import MailEngine
     if needsSignIn {
       let message = refusal ?? page.catalog.text("calendar.newEvent.signIn")
       guard isUnconfirmed else { return message }
-      return page.catalog.text("calendar.newEvent.unconfirmed") + " " + message
+      return page.catalog.text(
+        "calendar.newEvent.unconfirmedSignIn", values: ["signIn": message])
     }
     let key: String? =
       switch failure {

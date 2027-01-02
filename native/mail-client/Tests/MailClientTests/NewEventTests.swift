@@ -223,7 +223,7 @@ import Testing
   }
 
   @Test func aLostAnswerLocksTheEventAndSendsTheSameOne() async throws {
-    let page = try await page()
+    let page = try await page(catalog: english)
     let event = NewEvent(page, now: now)
     event.title = "Dentist"
     google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
@@ -233,8 +233,9 @@ import Testing
     revoke()
     #expect(!(await event.add()))
     #expect(event.needsSignIn && event.isLocked)
-    let texts = ["unconfirmed", "signIn"].map { page.catalog.text("calendar.newEvent." + $0) }
-    #expect(event.message == texts.joined(separator: " "))
+    for key in ["unconfirmed", "signIn"] {
+      #expect(event.message?.contains(page.catalog.text("calendar.newEvent." + key)) == true)
+    }
     await event.signIn()
     #expect(event.failure == .unconfirmed && event.isLocked)
     google.state.withLock { $0.failures["add"] = nil }
