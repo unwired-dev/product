@@ -2166,6 +2166,12 @@ public actor MailboxWorker {
     try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
     await loadSnoozes()
+    // This pass can take a saved reply out of the Inbox, and no window had it compared.
+    if snoozesUnexamined, published == nil,
+      let saved = try? await read(displayOnly: true, locally: true).1
+    {
+      await examineSnoozes(in: saved)
+    }
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
       if !scheduled && !windows.isEmpty { _ = await savedInbox() }

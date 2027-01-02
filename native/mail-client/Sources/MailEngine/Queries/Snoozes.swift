@@ -379,12 +379,12 @@ extension MailboxWorker {
   }
 
   /// Notes the Snoozes that mail saved here had already ended, such as those of another device. A
-  /// failure leaves it to the next publication.
-  func examineSnoozes() async {
+  /// failure leaves it to the next publication. `saved` is the mailbox while none was published.
+  func examineSnoozes(in saved: InboxState? = nil) async {
     guard !examiningSnoozes else { return }
     examiningSnoozes = true
     defer { examiningSnoozes = false }
-    while snoozesUnexamined, let state = published.map(claimingSnoozed) {
+    while snoozesUnexamined, let state = (published ?? saved).map(claimingSnoozed) {
       let read = latest.revision
       let active = active(in: state)
       // A request during the read asks for another one.

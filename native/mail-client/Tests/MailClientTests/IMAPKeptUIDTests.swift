@@ -1090,6 +1090,27 @@ private func imapSnoozeThatArrivesAfterItsReplyLostItsPlaceEnds() async throws {
 }
 
 @Test(.hangLimit) @MainActor
+private func imapSnoozeEndsAtASavedReplyThatTheFirstSyncTakesAway() async throws {
+  let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
+  let (device, mac, inbox, _) = try await keptUIDs(mail)
+  let vault = Collections(device.scope)
+  let (server, phone, _, _) = try await keptUIDs(mail)
+  await server.deliver(3...3, answering: 2)
+  try await phone.refresh()
+  // The other device has not read the reply yet.
+  try await MailCollections(vault, profile: "personal", workers: [mac])
+    .snooze(mac.row(2, .inboxes, in: inbox), .reply)
+
+  // The system refreshes the mail before any window opens.
+  let relaunched = MailboxWorker(mailbox: server, profile: "personal")
+  await relaunched.adopt(snoozes: vault.open(.snoozes))
+  await server.move(3, from: "INBOX", to: "Archive")
+  try await relaunched.refresh()
+  let window = try await relaunched.open(profile: "personal")
+  #expect(try await relaunched.uids(.inboxes, in: window) == [1, 2])
+}
+
+@Test(.hangLimit) @MainActor
 private func imapSnoozeKnowsMailThatJustLostItsPlace() async throws {
   let server = KeptUIDServer(["INBOX": [], "Archive": [], "Spam": [], "Trash": []])
   await server.deliver(1...1, answering: 1)
