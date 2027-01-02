@@ -24,6 +24,9 @@ public actor SearchCoordinator {
     let inbox: MailboxWorker.Inbox
   }
 
+  /// What a mailbox saved and how often it published that.
+  private typealias Publication = (revision: Int, publication: Int)
+
   private enum Update: Sendable {
     case subscribe(Source)
     // The saved bodies of the messages in `gone` are, or any of them can have changed.
@@ -33,7 +36,7 @@ public actor SearchCoordinator {
     case bodies(MailboxScope, more: Bool, failed: Set<String> = [])
     // A server answered before the search first listed saved mail.
     case listed
-    case settled(UUID, [MailboxScope: Int])
+    case settled(UUID, [MailboxScope: Publication])
     case snapshot(MailboxWorker.Snapshot)
     case observePeers
     case peer(MailboxProjection.Coverage, openFailed: Bool = false)
@@ -1249,10 +1252,11 @@ extension SearchCoordinator {
   // the window has shown what those mailboxes had saved.
   package func settleActions(in changed: MailboxScope?) async {
     guard let observer, !closed else { return }
-    var saved = [MailboxScope: Int]()
+    var saved = [MailboxScope: Publication]()
     for (scope, source) in sources where changed == nil || changed == scope {
       observer.yield(.rescan(scope))
-      saved[scope] = await source.worker.savedRevision
+      let latest = await source.worker.latest
+      saved[scope] = (latest.revision, latest.publication)
     }
     guard self.observer != nil else { return }
     let id = UUID()
@@ -1465,15 +1469,19 @@ extension SearchCoordinator {
       var pages = max(0, initialPages)
       // A commit's snapshot can arrive after the request to settle it, and a later commit can
       // overtake the read of its rows or matches. An unreadable mailbox has nothing to wait for.
-      var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Int]]()
+      var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Publication]]()
+      // A Snooze publishes the same revision again, which only its snapshot brings to this list.
+      var shownPublications = [MailboxScope: Int]()
       // Whether this search has listed anything, the mailboxes whose bodies it reads or has read
       // once, and what it found there, in the order it was listed.
       var listed = false, readingBodies = Set<MailboxScope>(), searched = Set<MailboxScope>()
       var listsBodies = false, bodyMatches = [MailboxProjection.ID: Int]()
       // Of those, the ones a server had found, and the others listed once servers' matches showed.
       var besideServers = Set<MailboxProjection.ID>(), belowServers = Set<MailboxProjection.ID>()
-      func shows(_ scope: MailboxScope, _ revision: Int) -> Bool {
+      func shows(_ scope: MailboxScope, _ published: Publication) -> Bool {
         guard let shown = shownRevisions[scope] else { return true }
+        let revision = published.revision
+        if shownPublications[scope, default: 0] < published.publication { return false }
         if holding?.scope == scope, let heldRevision, heldRevision < revision { return false }
         guard let answer = answers[scope], answer.found != nil else { return shown >= revision }
         return min(shown, answer.revision) >= revision
@@ -1589,6 +1597,7 @@ extension SearchCoordinator {
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
+          shownPublications[scope] = snapshot.publication
           if shownRevisions[scope] == snapshot.revision.number { unsaved = scope }
           // Protected storage can become unreadable without a new revision.
           if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }

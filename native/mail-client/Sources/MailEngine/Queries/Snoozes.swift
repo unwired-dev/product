@@ -12,9 +12,9 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   let profile, thread: String
   /// The Thread's newest Inbox message when it was snoozed. A later one ends the Snooze.
   var message, receivedAt: String
-  /// The Thread's other Inbox messages that are not new either. Only those of the same moment, unless
-  /// Gmail, which can still report the others as added. IMAP's Message-IDs are here too, also that of
-  /// `message`, because a message that returns to the Inbox gets another ID.
+  /// The Thread's other saved Inbox messages, which are not new either. Gmail can still report older
+  /// ones as added. IMAP's Message-IDs are here too, also that of `message`, because a message that
+  /// returns to the Inbox gets another ID and can get a later date.
   var beside: [String]?
   /// Gmail's history ID then. What Gmail added after it is new, whenever it was dated.
   var history: String?
@@ -70,10 +70,7 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   mutating func adopt(mailOf prior: Self) {
     let (newer, older) = prior.receivedAt > receivedAt ? (prior, self) : (self, prior)
     history = [history, prior.history].compactMap { $0.flatMap(UInt64.init) }.max().map(String.init)
-    var known = newer.beside ?? []
-    if history != nil || older.receivedAt == newer.receivedAt {
-      known += [older.message] + (older.beside ?? [])
-    }
+    let known = (newer.beside ?? []) + [older.message] + (older.beside ?? [])
     (message, receivedAt) = (newer.message, newer.receivedAt)
     let others = Set(known).subtracting([message]).sorted()
     beside = others.isEmpty ? nil : others
@@ -520,10 +517,11 @@ extension MailboxWorker {
       state = try await read(displayOnly: true).1
     }
     // Later mail cannot tell what was new then, so this fails once that mail is gone. A draft is no
-    // part of it, so the mail can be older than that.
+    // part of it, so the mail can be older than that. Older IMAP mail can return with a later date.
     let (mail, whole) = try await inboxMail(
       of: state,
-      since: state.historyAhead == true || message.isDraft ? nil : message.receivedAt)
+      since: state.imap != nil || state.historyAhead == true || message.isDraft
+        ? nil : message.receivedAt)
     guard whole else { throw MailboxFailure.unavailable }
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
     let thread = mail.filter {
@@ -532,9 +530,7 @@ extension MailboxWorker {
     guard let newest = thread.first?.message else { return (message, nil, history) }
     let beside =
       [thread.first?.imap?.messageID].compactMap(\.self)
-      + thread.dropFirst()
-      .filter { history != nil || $0.message.receivedAt == newest.receivedAt }
-      .flatMap { [$0.message.id, $0.imap?.messageID].compactMap(\.self) }
+      + thread.dropFirst().flatMap { [$0.message.id, $0.imap?.messageID].compactMap(\.self) }
     return (newest, beside.isEmpty ? nil : beside, history)
   }
 }

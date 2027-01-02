@@ -874,8 +874,8 @@ device, the greater identity decides between two of the same moment, and ending 
 record as ended. A new time also keeps the newest message and the history ID of the Snooze it
 replaces, because another device can have chosen that one with mail that this device did not read
 yet. The worker hides an active Snooze's Thread from the Inbox and lists it in Snoozed, also after
-its last Inbox message was archived, and its search and folders keep it. Mail in a Drafts, Spam or
-Trash folder does not stand for the Thread there, nor does its copy in a server's `\All` folder.
+its last Inbox message was archived, and its search and folders keep it. A draft offers no Snooze.
+Mail in a Drafts, Spam or Trash folder does not stand for the Thread there, nor does its copy in a server's `\All` folder.
 Until older mail is read, the mailbox's own document keeps the snoozed mail that newer mail pushes
 out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
 it later. When their change history expired, a new list does not say whether that mail still exists,
@@ -899,8 +899,8 @@ change that is still being saved. The badge counts this device's files alone, an
 Snooze changed is read from them too, so neither a Snooze nor a due instant waits for the server
 check of a refresh. A newer message in the Inbox, or another one of the same moment, ends the Snooze
 at once, and so does mail that Gmail adds later with an earlier date. An IMAP message that returns
-to the Inbox gets another UID and can get a later date, so the record keeps the Message-IDs of that
-moment's messages, and one with such an ID is not new. A returning message without a Message-ID, or
+to the Inbox gets another UID and can get a later date, so the record keeps the Message-IDs of the
+Thread's saved Inbox messages, and one with such an ID is not new. A returning message without a Message-ID, or
 whose Message-ID this device did not know when it was snoozed, ends the Snooze when it returns: it
 cannot be told from a reply, which must not stay hidden. The commit that saves such a message also
 notes the end in the mailbox's

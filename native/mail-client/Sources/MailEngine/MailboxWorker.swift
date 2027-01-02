@@ -81,6 +81,7 @@ public actor MailboxWorker {
 
   public struct Snapshot: Sendable {
     public let revision: MailboxRevision
+    let publication: Int
     public let rows: [Row]
     let snoozed: [String: ThreadSnooze]
     public let pending: Int
@@ -904,7 +905,7 @@ public actor MailboxWorker {
     for (id, window) in windows {
       window.yield(
         Snapshot(
-          revision: revision,
+          revision: revision, publication: latest.publication,
           rows: visible.map { row in
             listed(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }), [:])
           },
@@ -1222,8 +1223,10 @@ public actor MailboxWorker {
       }
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    // This compared what it changed of that mailbox.
-    if snoozesCompared.mail == base.revision.number { snoozesCompared.mail = revision.number }
+    // This compared what it changed of that mailbox, but not with Snoozes that came meanwhile.
+    if snoozesCompared == (base.revision.number, compared) {
+      snoozesCompared.mail = revision.number
+    }
     forgetBodies(left)
     previews = previews.filter { adopted[$0.key] != $0.value }
     if unanswered.removeValue(forKey: save) != nil { end(ending) }

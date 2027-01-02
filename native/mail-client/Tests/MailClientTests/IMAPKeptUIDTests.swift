@@ -1416,8 +1416,8 @@ private func imapSnoozeEndsAtAReplyThatAMailRuleFiles() async throws {
   try await waitUntil { try await worker.uids(.snoozed, in: inbox).isEmpty }
 }
 
-@Test(.hangLimit) @MainActor
-private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds(archived: Bool) async throws {
   let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
   let (device, mac, inbox, _) = try await keptUIDs(mail)
   let vault = Collections(device.scope)
@@ -1436,9 +1436,22 @@ private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
   let backfill = Task { while try await phone.backfillStep() {} }
   await gate.entered()
   await phone.adopt(snoozes: vault.open(.snoozes))
-  try await waitUntil { await !phone.snoozesUnexamined }
+  await phone.examineSnoozes()
+  let examination = Gate()
+  defer { examination.open() }
+  if archived { await server.holdLocalLookup(examination) }
   gate.open()
+  if archived {
+    // Another mail app archives the reply before this device looks for it again.
+    await examination.entered()
+    await server.move(3, from: "INBOX", to: "Archive")
+  }
   try await backfill.value
+  if archived {
+    try await phone.refresh()
+    while try await phone.backfillStep() {}
+    examination.open()
+  }
   try await waitUntil { try await phone.uids(.snoozed, in: window).isEmpty }
 }
 
@@ -1510,6 +1523,35 @@ private func imapSnoozeOutlivesANewUIDOfAnotherMessageOfItsMoment(deep: Bool) as
   await server.deliver(261...261, answering: 2)
   try await next.refresh()
   #expect(try await next.uids(.snoozed, in: window).isEmpty)
+}
+
+@Test(arguments: [false, true]) @MainActor
+private func imapSnoozeOutlivesALaterDateOfAnOlderMessage(deep: Bool) async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
+  await server.deliver(3...3, answering: 2)
+  // Only older history has the message when its Thread is snoozed.
+  if deep {
+    await server.receive(3, with: 300)
+    await server.deliver(10...260, answering: 1)
+  }
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let vault = Collections(server.scope)
+  let store = MailCollections(vault, profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: .max).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 3 }), .reply)
+  await server.move(2, from: "INBOX", to: "")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  await server.restore(2, as: 301)
+  await server.receive(2, with: 301)
+  try await worker.refresh()
+  #expect(try await worker.uids(.snoozed, in: inbox) == [301])
+  await server.deliver(302...302, answering: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
 }
 
 @Test @MainActor private func imapSnoozeKnowsAReplyOfItsMomentBelowMuchNewerMail() async throws {

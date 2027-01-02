@@ -268,6 +268,18 @@ func replyArchivedElsewhereBeforeARefreshEndsTheSnooze(inOnePart: Bool) async th
   await mac.close()
 }
 
+// Snoozed lists no draft, so a Thread of drafts alone would be nowhere.
+@Test @MainActor func draftInTheInboxOffersNoSnooze() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver(
+    "2", from: "me@example.org", subject: "Lisbon", thread: "trip", labels: ["INBOX", "DRAFT"])
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let list = try await mac.window.project(.inboxes)
+  #expect(list.rows.filter(list.canSnooze).map(\.message.id) == ["1"])
+  await mac.close()
+}
+
 @Test @MainActor func ownReplyInTheInboxDoesNotEndTheSnooze() async throws {
   let gmail = Gmail(count: 1)
   await gmail.deliver("2", from: "ana@example.org", subject: "Lisbon", thread: "trip")
