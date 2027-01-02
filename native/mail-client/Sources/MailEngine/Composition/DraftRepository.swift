@@ -621,11 +621,20 @@ struct Recovery: Codable {
       let newest = try await records()[edit.id]
       if await settleWrites(of: edit.id, since: before) { return await store(texts) }
       if let record = newest, isNewer(record, than: unsaved) {
-        if isHeld(record) {
+        let windows = windows(holding: record)
+        if windows.contains(where: \.hasText) {
           if isOutdated() { return await store(texts) }
+          // A failed attempt can have offered the older text.
+          previous?[edit.id] = nil
           return true
         }
-        return await store(texts + [Unsaved(record.version, base: record.base ?? record.version)])
+        // Otherwise the person undid that text, and its window removes the record or just did.
+        if windows.isEmpty {
+          guard try await records()[edit.id]?.token == record.token else {
+            return await store(texts)
+          }
+          return await store(texts + [Unsaved(record.version, base: record.base ?? record.version)])
+        }
       }
       // The Draft can be gone. Text that it never had is offered anyway.
       if case .failure = opened, !unsaved.wasSaved { orphans.insert(edit.id) }
@@ -661,6 +670,7 @@ struct Recovery: Codable {
       if await settleWrites(of: edit.id, since: before) || isOutdated() {
         return await store(texts)
       }
+      editors.forEach { $0.value?.loseRecord(to: edit) }
       previous?[edit.id] = self.recovery(edit, base: base, token: token)
     } catch {
       if isOutdated() { return await store(texts) }
@@ -752,7 +762,7 @@ struct Recovery: Codable {
   /// The same for an open window, without reading storage.
   private func hasNewerRecord(than unsaved: Unsaved) -> Bool {
     editors.compactMap(\.value).contains {
-      !$0.closed
+      !$0.closed && $0.hasText
         && $0.records.values.contains {
           $0.id == unsaved.edit.id && isNew($0)
             && (isKnown(unsaved) || $0.updatedAt > unsaved.edit.updatedAt)
@@ -789,12 +799,13 @@ struct Recovery: Codable {
     } || holders.claims.contains { $1.id == edit.id && backsNewText($1, token: $0) }
   }
 
-  /// The record belongs to an open window, also when the reply to its write was lost.
-  private func isHeld(_ record: Recovery) -> Bool {
-    record.token.map(isHeld) == true
-      || editors.compactMap(\.value).contains {
-        !$0.closed && $0.unconfirmed.contains(record.version)
-      }
+  /// The open windows that wrote or were given the record, also when the reply to the write was lost.
+  private func windows(holding record: Recovery) -> [DraftSession] {
+    editors.compactMap(\.value).filter {
+      !$0.closed
+        && (record.token.map($0.records.keys.contains) == true
+          || $0.unconfirmed.contains(record.version))
+    }
   }
 
   // Its token is that of the older checkpoint on disk, if any, which the edit replaces.
@@ -813,7 +824,7 @@ struct Recovery: Codable {
   // no text to offer.
   private func offerCheckpoint(of id: Draft.ID) async {
     guard let records = try? await records() else { return }
-    previous?[id] = records[id].flatMap { isHeld($0) ? nil : $0 }
+    previous?[id] = records[id].flatMap { windows(holding: $0).isEmpty ? $0 : nil }
   }
 
   private func recovery(_ edit: Draft, base: Draft, token: String? = nil) -> Recovery {
@@ -1305,6 +1316,8 @@ struct Recovery: Codable {
       await releaseRecords()
       for repository in holders.repositories.allObjects
       where repository.previous?[id]?.token == token { repository.previous?[id] = nil }
+      // An open window can store its own text now.
+      resumeAutosaves()
     } catch {
       Self.discarded.remove(token)
       throw error
