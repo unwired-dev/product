@@ -218,6 +218,7 @@ extension MailboxWorker {
     snoozeChanges.append((snooze, published))
     republish()
     snoozesChanged()
+    awaitDue()
   }
 
   /// Leaves a change to the document, which has it unless it could not be saved. Later ones stay.
@@ -237,7 +238,9 @@ extension MailboxWorker {
   private func awaitDue() {
     snoozeDue?.cancel()
     let time = Double(now())
-    let next = snoozes.value.filter { $0.isActive(at: time) }.compactMap(\.until).min()
+    // Saving a change can take longer than its time.
+    let next = (snoozes.value + snoozeChanges.map(\.snooze)).filter { $0.isActive(at: time) }
+      .compactMap(\.until).min()
     snoozeDue = next.map { due in
       Task { [weak self] in
         try? await Task.sleep(for: .milliseconds(due - time))
@@ -276,8 +279,9 @@ extension MailboxWorker {
       let thread = mail.thread(of: snooze)
       if result[thread].map(snooze.replaces) != false { result[thread] = snooze }
     }
+    let time = Double(now())
     for (snooze, _) in snoozeChanges {
-      result[mail.thread(of: snooze)] = snooze.ended == true ? nil : snooze
+      result[mail.thread(of: snooze)] = snooze.isActive(at: time) ? snooze : nil
     }
     return result
   }

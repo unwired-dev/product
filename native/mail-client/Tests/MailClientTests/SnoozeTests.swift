@@ -447,6 +447,16 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   gate.open()
   await #expect(throws: MailboxFailure.locked) { try await refused.value }
   await next(2)
+  // A time that comes while the change is still being saved ends it too.
+  let due = tonight.addingTimeInterval(0.1), slow = Gate()
+  mac.vault.nextSave = (slow, nil)
+  let late = Task { try await woken.store.snooze(row, .until(due)) }
+  await slow.entered()
+  await next(1)
+  woken.wait(until: due)
+  await next(2)
+  slow.open()
+  try await late.value
   server.open()
   await checking.value
   runtime.retire()
