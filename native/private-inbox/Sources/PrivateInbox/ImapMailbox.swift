@@ -595,9 +595,11 @@ extension RegistrationStore {
     guard let product = try saved().product, product.pending != true,
       Self.envelopeAddress(address), !password.isEmpty, smtpPassword?.isEmpty != true
     else { throw RegistrationError.unavailable }
-    try await imap.verify(account, password: password)
+    try await answer { try await self.imap.verify(account, password: password) }
     try Task.checkCancellation()
-    try await self.smtp.verify(smtp, password: smtpPassword ?? password)
+    try await answer { [password = smtpPassword ?? password] in
+      try await self.smtp.verify(smtp, password: password)
+    }
     try Task.checkCancellation()
     let current = try saved()
     guard current.accountRemoval == nil,
@@ -617,7 +619,13 @@ extension RegistrationStore {
     guard let connection = try saved().connection(id), let account = connection.imap else {
       throw RegistrationError.unavailable
     }
-    try await imap.verify(account, password: String(decoding: connection.credential, as: UTF8.self))
+    // `asking` here too, because a refusal that arrives after the time limit still counts.
+    try await answer { [credential = connection.credential] in
+      try await self.asking(id) {
+        try await self.imap.verify(
+          account, password: String(decoding: credential, as: UTF8.self))
+      }
+    }
     var saved = try saved()
     // A connection removed or re-added meanwhile is not verified by this login.
     guard saved.connection(id)?.credential == connection.credential else {
@@ -639,8 +647,12 @@ extension RegistrationStore {
     guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
     _ = try mailboxAccount(id)
     guard verifiedMailboxes.contains(id) else { throw RegistrationError.unavailable }
-    let (account, password, connection) = try imapConnection(id)
-    guard connection.receipt.address == address else { throw PrivateInboxError.mailboxInvalidated }
+    // The server can outlast the connection, so its separate SMTP password is not kept meanwhile.
+    let (account, password, receipt) = try {
+      let (account, password, connection) = try imapConnection(id)
+      return (account, password, connection.receipt)
+    }()
+    guard receipt.address == address else { throw PrivateInboxError.mailboxInvalidated }
     let value: Value
     do {
       value = try await work(account, password)
@@ -648,7 +660,7 @@ extension RegistrationStore {
       throw refused(id)
     }
     guard generation == mailboxGeneration(id), verifiedMailboxes.contains(id),
-      (try? imapConnection(id))?.2.receipt.subject == connection.receipt.subject
+      (try? imapConnection(id))?.2.receipt.subject == receipt.subject
     else { throw PrivateInboxError.mailboxInvalidated }
     return value
   }

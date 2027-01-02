@@ -523,6 +523,7 @@
     @Environment(\.scenePhase) private var phase
     @State private var busy = false
     @State private var failed = false
+    @State private var failureKey = "registration.setupFailed"
     @State private var signingOut = false
     // The new account's Recovery Key, which must be confirmed before this device signs out.
     @State private var unconfirmedKey: UnconfirmedKey?
@@ -548,6 +549,9 @@
     @State private var emptyRecovery = false
     @AccessibilityFocusState private var recoveryError: Bool
     @State private var deleting = false
+    @State private var removing: MailboxRemoval?
+    /// Why the last mailbox removal changed nothing.
+    @State private var removalFailure: String?
     #if PILOT_TESTING
       @State private var page: Page? = QuietSample.selected == nil ? nil : .notifications
       @State private var refused = UserDefaults.standard.string(forKey: "RefusedMailbox").flatMap {
@@ -673,6 +677,10 @@
       #if REGISTRATION
         .onChange(of: session.mobile.firstRecoveryKey) { dropReplacedKey() }
         .onChange(of: session.mobile.replacements) { closeReplacedRepair() }
+        // The question names messages, which a move to a Profile that this device cannot read hides.
+        .onChange(of: session.mobile.assignments) { before, now in
+          if let id = removing?.id, before[id] != now[id] { removing = nil }
+        }
         .onChange(of: state) { closeReplacedRepair() }
       #endif
       .onChange(of: state) { before, now in
@@ -684,6 +692,8 @@
         signingOut = false
         unconfirmedKey = nil
         deleting = false
+        removing = nil
+        removalFailure = nil
         trusted = nil
         rosterFailure = nil
         selectedDevice = nil
@@ -699,13 +709,18 @@
 
     // Restoration and renewal update mailbox access and sign-in providers. That must not close
     // a page, hide its failure or refuse a command.
-    private func sameAccount(_ before: SessionState?, _ now: SessionState?) -> Bool {
+    // Another device may have removed the mailbox that `removing` names, which finishes the same way.
+    private func sameAccount(
+      _ before: SessionState?, _ now: SessionState?,
+      removing: MailboxScope.Connection.ID? = nil
+    ) -> Bool {
       guard case .account(let before) = before, case .account(let now) = now else {
         return before == now
       }
       return before.account == now.account && before.pendingDevice == now.pendingDevice
         && before.setupReason == now.setupReason
-        && before.mailboxes.map(\.id) == now.mailboxes.map(\.id)
+        && before.mailboxes.map(\.id).filter { $0 != removing }
+          == now.mailboxes.map(\.id).filter { $0 != removing }
     }
 
     private func imapSheet(_ provider: Provider) -> some View {
@@ -724,6 +739,7 @@
           retry()
         }
       }
+      status.failureMessage = text(failureKey)
       #if REGISTRATION
         if let failure = session.mobile.startupFailure {
           status.failureMessage = text("native.startup." + failure.rawValue)
@@ -992,7 +1008,7 @@
         }
         let mailboxes: [SessionMailbox] =
           switch mode {
-          case "settings":
+          case "settings", "removal-pending":
             [
               .init(id: "gmail", consent: .gmail, access: .verified),
               .init(id: "icloud", consent: nil, access: .verified),
@@ -1008,11 +1024,12 @@
           case "alias": [.init(id: "offline", consent: nil, access: .verified)]
           default: []
           }
-        let pending = mode == "pending"
+        let pending = ["pending", "pending-removal"].contains(mode)
         let provider: ProductProvider = pending ? .google : .apple
         let account = AccountSession(
           id: "pilot", provider: provider, providers: [.apple, .google],
           pendingDevice: pending, mailboxes: mailboxes, lastMailboxRemoved: mode == "removed",
+          mailboxRemovalPending: ["removal-pending", "pending-removal"].contains(mode),
           setupReason: nil)
         return MobileAccount(
           state: mode == "signin" ? .signedOut(nil) : .account(account),
@@ -1122,6 +1139,7 @@
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
             .lineHeight(.multiple(factor: regular ? 18 / 15 : 16 / 13))
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
+          unfinishedRemoval(account)
           removal(plain: regular).font(bodyFont)
           setupPrivacy.font(bodyFont)
         }
@@ -2250,24 +2268,88 @@
       #endif
     }
 
-    @ViewBuilder private func enterPassword(_ repair: IMAPRepair) -> some View {
-      let title = text("settings.enterPassword")
-      let open = {
+    private func enterPassword(_ repair: IMAPRepair, inRow: Bool) -> some View {
+      mailboxAction(
+        "settings.enterPassword", label: "mailboxes.enterPassword", address: repair.setup.address,
+        color: colors.ink, inRow: inRow
+      ) {
         imapFailure = nil
         repairingIMAP = repair
-      }
+      }.id("password.\(repair.id)")
+    }
+
+    /// A push button in the mailbox's row, or a row of its own below it.
+    @ViewBuilder private func mailboxAction(
+      _ title: String, label: String, address: String, color: Color, inRow: Bool,
+      action: @escaping () -> Void
+    ) -> some View {
       Group {
-        if regular {
-          quiet(title, action: open)
+        if inRow {
+          quiet(text(title), action: action)
         } else {
-          Button(action: open) {
-            Text(title).foregroundStyle(colors.ink)
+          Button(action: action) {
+            Text(text(title)).foregroundStyle(color)
               .frame(maxWidth: .infinity, alignment: .leading)
               .settingsRow(regular: false).contentShape(.rect)
           }.buttonStyle(.plain)
         }
-      }.accessibilityLabel(text("mailboxes.enterPassword", ["address": repair.setup.address]))
-        .id("password.\(repair.id)")
+      }.accessibilityLabel(text(label, ["address": address]))
+    }
+
+    /// The mailbox's Profile, when this window can show its Outbox.
+    private func outboxProfile(_ mailbox: MailboxScope.Connection.ID) -> String? {
+      #if REGISTRATION
+        let profile = try? session.adapter?.assignedProfile(mailbox)
+      #else
+        let profile: String? = "personal"
+      #endif
+      guard let profile, scene?.showsOutbox(in: profile) == true else { return nil }
+      return profile
+    }
+
+    private func askToRemove(_ mailbox: SessionMailbox, _ account: AccountSession) {
+      let data = mailboxDetails(mailbox, account)
+      let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+      Task {
+        #if REGISTRATION
+          let profile = session.mobile.assignments[mailbox.id]
+          let unsent = await session.unsent(mailbox.id, for: account.account)
+          // The mailbox can move or go while its messages are read.
+          guard let profile, session.mobile.assignments[mailbox.id] == profile else { return }
+          guard let unsent else {
+            removalFailure = MailboxRemoval.unchecked(
+              address: data.address, device: device, catalog: catalog)
+            return
+          }
+        #else
+          let unsent = (try? await MobileWindow.drafts.unsent(of: mailbox.id)) ?? UnsentMail([])
+        #endif
+        removing = MailboxRemoval(
+          mailbox, address: data.address, provider: data.provider, unsent: unsent,
+          opensOutbox: outboxProfile(mailbox.id) != nil, device: device, catalog: catalog)
+      }
+    }
+
+    private func remove(_ removal: MailboxRemoval, _ account: AccountSession) {
+      perform(
+        {
+          try await $0.removeMailbox(removal.id, discarding: removal.unsent, for: account.account)
+        }, removing: removal.id, interrupting: true
+      ) { result in
+        guard case .failure(let error) = result else { return true }
+        removalFailure = removal.failure(error)
+        // Its messages changed while the question was open.
+        if removalFailure == nil,
+          let mailbox = account.mailboxes.first(where: { $0.id == removal.id })
+        {
+          askToRemove(mailbox, account)
+        }
+        return false
+      } unreadable: {
+        #if REGISTRATION
+          session.mobile.uncheckedRemoval = (removal.failures, account.account)
+        #endif
+      }
     }
 
     @ViewBuilder private func emailAccounts(_ account: AccountSession) -> some View {
@@ -2276,6 +2358,15 @@
           let data = mailboxDetails(mailbox, account)
           let repair = mailbox.access == .authorizationRequired
           let password = imapRepair(mailbox)
+          // On iPhone an IMAP mailbox, or one that waits for sign-in, has its actions in rows of
+          // their own, so the address keeps the row's width.
+          let below = !regular && (mailbox.consent == nil || repair)
+          // Beside the button there is no room for a status that asks for nothing.
+          let quietStatus = regular ? !repair : !below && mailbox.access == .verified
+          let remove = mailboxAction(
+            "settings.remove", label: "mailboxes.remove", address: data.address,
+            color: colors.destructive, inRow: !below
+          ) { askToRemove(mailbox, account) }
           HStack(spacing: 12) {
             Image(systemName: "at").font(regular ? .caption : bodyFont).accessibilityHidden(true)
               .frame(minWidth: regular ? 20 : 24)
@@ -2283,23 +2374,27 @@
             caption(
               // Break a long address after the @ instead of hyphenating its domain.
               data.address.replacing("@", with: "@\u{200B}"),
-              [data.provider, data.profile, regular && !repair ? "" : data.status]
-                .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair)
-            Spacer(minLength: 0)
+              [data.provider, data.profile, quietStatus ? "" : data.status]
+                .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair
+            ).frame(maxWidth: .infinity, alignment: .leading)
             if repair, let provider = mailbox.consent, provider != .microsoft || microsoft {
               quiet(text("mailboxes.signIn")) {
                 perform { try await $0.authorize(provider, connection: mailbox.id) }
               }.accessibilityHint(data.address)
             } else if regular, let password {
-              enterPassword(password)
+              enterPassword(password, inRow: true)
             } else if regular && !repair {
               Text(data.status).fontWeight(.medium).foregroundStyle(colors.secondary)
             }
+            if !below { remove }
           }
-          Divider()
-          // On iPhone the action has a row of its own, so the address keeps the row's width.
-          if !regular, let password {
-            enterPassword(password)
+          colors.separator.frame(height: 1)
+          if below {
+            if let password {
+              enterPassword(password, inRow: false)
+              colors.separator.frame(height: 1)
+            }
+            remove
             colors.separator.frame(height: 1)
           }
         }
@@ -2319,7 +2414,50 @@
           }
         #endif
       }
+      .alert(
+        removing?.title ?? "",
+        isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        presenting: removing
+      ) { removal in
+        if removal.offersReview, let profile = outboxProfile(removal.id) {
+          Button(text("mailboxes.removal.review")) { scene?.showOutbox(in: profile) }
+        }
+        Button(removal.action, role: .destructive) { remove(removal, account) }
+        Button(text("common.cancel"), role: .cancel) {}
+      } message: {
+        Text($0.message)
+      }
+      .alert(
+        removalFailure ?? "",
+        isPresented: Binding(
+          get: { removalFailure != nil }, set: { if !$0 { removalFailure = nil } })
+      ) {}
+      if let notice = account.removalNotice {
+        group {
+          Text(text(notice)).foregroundStyle(colors.warning)
+            .settingsRow(detail: true, regular: regular)
+          colors.separator.frame(height: 1)
+          finishRemoval(account).foregroundStyle(colors.ink).settingsRow(regular: regular)
+        }
+      }
       if let scene { Observed { sendingSettings(scene, account) } }
+    }
+
+    /// For the setup pages, where no Email Accounts page can say it.
+    @ViewBuilder private func unfinishedRemoval(_ account: AccountSession) -> some View {
+      if let notice = account.removalNotice {
+        Text(text(notice)).font(.callout).foregroundStyle(colors.warning)
+        finishRemoval(account).foregroundStyle(colors.ink).frame(minHeight: 44)
+      }
+    }
+
+    private func finishRemoval(_ account: AccountSession) -> some View {
+      Button(text("common.retry")) {
+        // The notice stays until the removal has finished.
+        perform(
+          { try await $0.finishRemoval(for: account.account) }, interrupting: true
+        ) { _ in false }
+      }
     }
 
     @ViewBuilder private func sendingSettings(_ scene: MobileScene, _ account: AccountSession)
@@ -2441,6 +2579,7 @@
           let detail = text(key, ["provider": text("providers." + account.provider.rawValue)])
           Text(detail == key ? text("registration.setupFailed") : detail).font(.callout)
         }
+        if first { unfinishedRemoval(account) }
         VStack(spacing: 0) {
           provider(.gmail)
           provider(.icloud)
@@ -2639,18 +2778,22 @@
 
     private func perform(
       _ operation: @escaping (SessionCoordinator) async throws -> SessionState,
-      settled: ((Result<SessionState, any Error>) -> Bool)? = nil
+      removing: MailboxScope.Connection.ID? = nil, interrupting: Bool = false,
+      settled: ((Result<SessionState, any Error>) -> Bool)? = nil,
+      unreadable: (() -> Void)? = nil
     ) {
       #if REGISTRATION
         guard !busy else { return }
+        failureKey = "registration.setupFailed"
         guard let window = anchor.window else { failed = true; return }
         busy = true
         Task {
           defer { busy = false }
           do {
-            let result = try await session.perform(in: window) { coordinator in
+            let result = try await session.perform(in: window, interrupting: interrupting) {
+              coordinator in
               // Another window may have changed accounts while restoration was finishing.
-              guard sameAccount(try session.adapter?.state(), state) else {
+              guard sameAccount(try session.adapter?.state(), state, removing: removing) else {
                 throw SessionFailure.invalidIdentity
               }
               return try await operation(coordinator)
@@ -2686,6 +2829,7 @@
               } else {
                 addingIMAP = nil
                 repairingIMAP = nil
+                unreadable?()
                 retry()
               }
             } else if session.adapter == nil, session.mobile.startupFailure != nil {
@@ -2695,6 +2839,9 @@
             {
               retry()
             } else {
+              if case SessionFailure.removalUnpublished = error {
+                failureKey = "accountRemoval.unpublished"
+              }
               failed = true
             }
           }

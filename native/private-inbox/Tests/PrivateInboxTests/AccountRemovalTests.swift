@@ -192,7 +192,9 @@ extension PrivateInboxTests {
     #expect(try store.mailAssistance()["privateCloud"] as? [String] == ["default"])
     // Its Profiles' Badge and sound choices name ids another Product Account reuses.
     UserDefaults.standard.set(["default"], forKey: RegistrationStore.notificationProfilesOffKey)
+    #expect(!store.owners.epochs.isEmpty)
     try await store.purge(notice: notice)
+    #expect(store.owners.profiles == nil && store.owners.epochs.isEmpty)
     #expect(try holdsNothing(keys, account: account))
     #expect(
       UserDefaults.standard.object(forKey: RegistrationStore.notificationProfilesOffKey) == nil)

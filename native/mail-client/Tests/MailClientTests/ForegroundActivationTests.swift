@@ -103,6 +103,24 @@ func aMailboxChangedDuringAnActivationAppears(added: Bool, start: SendStart) asy
   #expect(vault.submissions.count == 1 && vault.checks == 0)
 }
 
+// A provider can keep its answer for longer than the other mailboxes may stay away.
+@Test(.hangLimit) @MainActor func anUnansweredMessageHoldsNoMailboxBack() async throws {
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  defer { answer.finish() }
+  var preparations = 0
+  let activation = ForegroundActivation(
+    prepare: { _ in
+      preparations += 1
+      if preparations == 1 { for await _ in answered {} }
+      return false
+    }, runtime: { nil }, observed: {},
+    finishSending: { await Task { for await _ in answered {} }.value })
+  activation.start(restoring: true)
+  try await waitUntil { preparations == 1 }
+  activation.restart(within: .milliseconds(20)) { true }
+  try await waitUntil { preparations == 2 }
+}
+
 // Reading the session and publishing the mailboxes trap off the main actor, also after an `await`.
 @Test(.hangLimit) func activationStaysOnTheMainActor() async {
   await confirmation { prepared in

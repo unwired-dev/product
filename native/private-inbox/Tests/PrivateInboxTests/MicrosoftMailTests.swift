@@ -84,6 +84,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   // Upload session ranges as Microsoft receives them, and its answer to each.
   var uploads: [(url: URL, range: String, body: Data)] = []
   var uploadReply: () throws -> (Int, Data) = { (200, Data()) }
+  var beforeUpload: (() -> Void)?
 
   private func identity() -> MicrosoftMailIdentity {
     MicrosoftMailIdentity(
@@ -108,13 +109,13 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     refreshes += 1
     return identity()
   }
-  func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt {
+  func verify(_ accessToken: String) async throws -> GmailRegistrationReceipt {
     await beforeVerify?()
     guard mailboxAvailable else { throw RegistrationError.gmailUnavailable }
     return GmailRegistrationReceipt(subject: subject, address: address, provider: .microsoftGraph)
   }
   func graph(
-    _ identity: MicrosoftMailIdentity, url: URL, method: String, body: Data?, contentType: String
+    _ accessToken: String, url: URL, method: String, body: Data?, contentType: String
   ) async throws -> (Int, Data) {
     let pause = beforeGraph
     beforeGraph = nil
@@ -139,6 +140,9 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     return (200, Data(#"{"id":"AAMk-id=","parentFolderId":"AQMk-archive=","isRead":true}"#.utf8))
   }
   func upload(url: URL, body: Data, range: String) async throws -> (Int, Data) {
+    beforeUpload?()
+    // The real transport checks this as it starts the request.
+    if GmailTransport.submissionAllowed?() == false { throw RegistrationError.unavailable }
     uploads.append((url, range, body))
     return try uploadReply()
   }
@@ -601,7 +605,7 @@ extension PrivateInboxTests {
       }, session: session)
     let identity = try await provider.signIn(hint: nil, settings: nil)
     #expect(identity.scopes == ["User.Read", "Mail.Read"])
-    let mailbox = try await provider.verify(identity)
+    let mailbox = try await provider.verify(identity.accessToken)
     #expect(mailbox.subject == "synthetic-microsoft" && mailbox.mailProvider == .microsoftGraph)
     #expect(mailbox.address == "casey@example.invalid")
     let expired = MicrosoftTokens(
@@ -645,7 +649,8 @@ extension PrivateInboxTests {
     #expect(tokenRequests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
     // A write is sent with its own method, JSON body and immutable IDs.
     let written = try await provider.graph(
-      identity, url: #require(URL(string: GraphMailProvider.graph + "/me/messages/AAMk-id=")),
+      identity.accessToken,
+      url: #require(URL(string: GraphMailProvider.graph + "/me/messages/AAMk-id=")),
       method: "PATCH", body: Data(#"{"isRead":true}"#.utf8), contentType: "application/json")
     #expect(written.0 == 200)
     let write = try #require(ControlledMicrosoftHTTP.probe.requests().last)
@@ -654,7 +659,7 @@ extension PrivateInboxTests {
     #expect(write.value(forHTTPHeaderField: "Prefer")?.contains("ImmutableId") == true)
     // A send carries the base64 encoded message as text.
     _ = try await provider.graph(
-      identity, url: #require(URL(string: GraphMailProvider.graph + "/me/sendMail")),
+      identity.accessToken, url: #require(URL(string: GraphMailProvider.graph + "/me/sendMail")),
       method: "POST", body: Data("RnJvbTo=".utf8), contentType: "text/plain")
     let send = try #require(ControlledMicrosoftHTTP.probe.requests().last)
     #expect(send.httpMethod == "POST")
@@ -669,6 +674,15 @@ extension PrivateInboxTests {
     #expect(range.value(forHTTPHeaderField: "Authorization") == nil)
     #expect(range.value(forHTTPHeaderField: "Content-Range") == "bytes 0-2/3")
     #expect(range.value(forHTTPHeaderField: "Content-Type") == "application/octet-stream")
+    // A range whose mailbox lost its access meanwhile never starts.
+    let started = ControlledMicrosoftHTTP.probe.requests().count
+    await #expect(throws: RegistrationError.unavailable) {
+      try await GmailTransport.$submissionAllowed.withValue({ false }) {
+        _ = try await provider.upload(
+          url: #require(URL(string: uploadURL)), body: Data([1, 2, 3]), range: "bytes 0-2/3")
+      }
+    }
+    #expect(ControlledMicrosoftHTTP.probe.requests().count == started)
     let graph = ControlledMicrosoftHTTP.probe.requests().filter {
       $0.url?.host == "graph.microsoft.com" && $0.httpMethod == "GET"
     }
@@ -680,16 +694,12 @@ extension PrivateInboxTests {
     #expect(
       graph.allSatisfy { $0.value(forHTTPHeaderField: "Prefer")?.contains("ImmutableId") == true })
     await #expect(throws: RegistrationError.gmailUnavailable) {
-      _ = try await provider.verify(
-        MicrosoftMailIdentity(
-          credential: Data(), accessToken: "synthetic-denied", scopes: ["Mail.Read"]))
+      _ = try await provider.verify("synthetic-denied")
     }
     // Offline verification is transient, so the flow keeps the saved Inbox open instead of asking
     // for Microsoft again.
     do {
-      _ = try await provider.verify(
-        MicrosoftMailIdentity(
-          credential: Data(), accessToken: "synthetic-offline", scopes: ["Mail.Read"]))
+      _ = try await provider.verify("synthetic-offline")
       Issue.record("Offline verification succeeded")
     } catch {
       #expect(RegistrationStore.rejectionCode(error) == "offline")
@@ -803,7 +813,7 @@ extension PrivateInboxTests {
     let id = try #require(try await store.verifyMailbox()["connection"] as? String)
     try await store.retryMailboxCleanup()
     try store.storeMailbox()
-    let generation = store.mailboxGeneration(id).uuidString
+    var generation = store.mailboxGeneration(id).uuidString
     let address = microsoft.address
 
     func imported(_ asset: String, _ bytes: Data) async throws -> [String: Any] {
@@ -1047,8 +1057,23 @@ extension PrivateInboxTests {
     let replaced = try await prepare([])
     #expect(replaced["status"] as? Int == 201 && remaining.isEmpty)
 
-    // A positive revocation between ranges purges local authorization before any later PUT.
+    // The mailbox's access ends while the gate is released, before a range starts.
     microsoft.graphReply = reply
+    let started = microsoft.uploads.count
+    var reached = 0
+    microsoft.beforeUpload = {
+      reached += 1
+      store.forgetMailboxAccess()
+    }
+    await #expect(throws: (any Error).self) { _ = try await prepare(files) }
+    #expect(reached == 1 && microsoft.uploads.count == started)
+    microsoft.beforeUpload = nil
+    _ = try await store.refreshMailbox(id)
+    _ = try await store.verifyMailbox()
+    try store.confirmMailbox(id)
+    generation = store.mailboxGeneration(id).uuidString
+
+    // A positive revocation between ranges purges local authorization before any later PUT.
     let beforeRevoked = microsoft.uploads.count
     microsoft.uploadReply = {
       revoked = true

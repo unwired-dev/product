@@ -298,6 +298,11 @@ extension RegistrationStore {
 }
 
 extension SessionVault {
+  /// Runs as soon as a mailbox can have another Profile, or none that this device can read.
+  public func onProfilesChanged(_ work: @escaping @MainActor () -> Void) {
+    store.profilesChanged = work
+  }
+
   /// Nil while the connection is quarantined.
   public func assignedProfile(_ connection: String) throws -> String? {
     let saved = try store.saved()

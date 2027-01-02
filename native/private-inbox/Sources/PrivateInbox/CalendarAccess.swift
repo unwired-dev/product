@@ -108,7 +108,7 @@ struct CalendarGrant: Codable {
         // The device can have been removed while Google asked.
         _ = try saved()
         let (status, data) = try await store.provider.gmail(
-          identity, url: Self.url("users/me/calendarList/primary"), body: nil)
+          identity.access, url: Self.url("users/me/calendarList/primary"), body: nil)
         guard status == 200 else { throw Self.failure(status, data) }
         struct Primary: Decodable { let id: String }
         return (identity, try JSONDecoder().decode(Primary.self, from: data).id)
@@ -186,14 +186,14 @@ struct CalendarGrant: Codable {
     /// Whether Google can have the event although this call fails.
     var mayExist = confirming
     do {
-      return try await request(id, selected: calendar) { identity, current in
+      return try await request(id, selected: calendar) { access, current in
         @MainActor func send(_ path: String, _ body: Data? = nil) async throws -> (Int, Data) {
           // No one is invited, and Google mails nobody.
           let url = Self.url(path, body == nil ? [:] : ["sendUpdates": "none"])
           return try await gate.released {
             // The person can have disconnected or unselected it until the request starts.
             try await GmailTransport.$submissionAllowed.withValue({ (try? current()) != nil }) {
-              try await store.provider.gmail(identity, url: url, body: body)
+              try await store.provider.gmail(access, url: url, body: body)
             }
           }
         }
@@ -242,9 +242,9 @@ struct CalendarGrant: Codable {
     var query = query
     query["pageToken"] = page
     let url = Self.url(path, query)
-    return try await request(id, selected: selected) { identity, current in
+    return try await request(id, selected: selected) { access, current in
       let (status, data) = try await gate.released {
-        try await store.provider.gmail(identity, url: url, body: nil)
+        try await store.provider.gmail(access, url: url, body: nil)
       }
       _ = try current()
       guard status == 200 else { throw Self.failure(status, data) }
@@ -257,7 +257,7 @@ struct CalendarGrant: Codable {
     _ id: String, selected: String?,
     _ work:
       @MainActor (
-        _ identity: GoogleRegistrationIdentity,
+        _ access: GoogleAccess,
         _ current: @escaping @MainActor @Sendable () throws -> CalendarGrant
       ) async throws -> Data
   ) async throws -> Data {
@@ -285,7 +285,7 @@ struct CalendarGrant: Codable {
           try update(id) { $0.credential = renewed.credential }
           credential = renewed.credential
         }
-        return try await work(renewed, current)
+        return try await work(renewed.access, current)
       } catch Failure.authorizationRequired {
         if let grant = try? grant(id), grant.credential == credential {
           try update(id) { $0.authorizationNeeded = true }

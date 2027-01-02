@@ -75,11 +75,12 @@ extension SessionVault {
     try store.saveSignInProviders(reply.signInProviders)
   }
 
-  public func removalIdentity() throws -> (SignInProvider, Bool, Bool) {
+  public func removalIdentity() throws -> (SignInProvider, Bool, Bool, Bool) {
     let saved = try store.saved()
     guard let product = saved.product else { throw RegistrationError.unavailable }
     return (
-      saved.provider, product.signInProviders?.contains(.apple) == true, product.pending == true
+      saved.provider, product.signInProviders?.contains(.apple) == true, product.pending == true,
+      saved.mailboxRemovals?.isEmpty == false
     )
   }
 

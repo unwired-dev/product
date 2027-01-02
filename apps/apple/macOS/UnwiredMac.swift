@@ -91,12 +91,12 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       if let leave = host.leaveTemplate {
         // Resume Quit only after Save succeeds or the user explicitly discards the edit.
         host.show()
-        leave { Task { @MainActor in sender.terminate(nil) } }
+        // Outside the main queue, whose tasks could not run while `terminate` waits for the save.
+        leave { RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } } }
         return .terminateCancel
       }
     }
     windows.forEach { $0.savePlace() }
-    guard windows.contains(where: { $0.composer != nil }) else { return .terminateNow }
     quitting = true
     Task {
       var ready = true
@@ -104,6 +104,9 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
         if !(await host.finishDraft()) { ready = false; break }
         if host.kind == .composer { host.window.close() }
       }
+      #if REGISTRATION
+        if ready, !(await MacRuntime.shared.saveUnsaved()) { ready = await quitsWithoutSaving() }
+      #endif
       quitting = false
       sender.reply(
         toApplicationShouldTerminate: ready
@@ -111,6 +114,27 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     }
     return .terminateLater
   }
+
+  #if REGISTRATION
+    /// No window shows the text that could not be saved, so the app asks.
+    private func quitsWithoutSaving() async -> Bool {
+      let alert = NSAlert()
+      alert.messageText = catalog.text("drafts.quit.title")
+      alert.informativeText = catalog.text("drafts.quit.detail")
+      alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
+      let quit = alert.addButton(withTitle: catalog.text("drafts.quit.action"))
+      quit.keyEquivalent = ""
+      quit.hasDestructiveAction = true
+      // Outside the main queue, which a modal alert would hold.
+      return await withCheckedContinuation { answer in
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) {
+          MainActor.assumeIsolated {
+            answer.resume(returning: alert.runModal() == .alertSecondButtonReturn)
+          }
+        }
+      }
+    }
+  #endif
 
   func applicationWillTerminate(_ notification: Notification) { MacRuntime.shared.stop() }
 

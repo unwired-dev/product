@@ -166,4 +166,10 @@ extension SessionVault {
   }
 
   public func purgeMailbox(_ id: String) async throws { try await store.purgeMailbox(id) }
+
+  // Remove Mailbox Connection Everywhere. The next synchronization tells the other devices.
+  /// `pending` finishes a confirmed removal on a Pending Device, which starts none.
+  public func removeMailbox(_ id: String, pending: Bool = false) async throws {
+    try await store.removeMailbox(id, pending: pending)
+  }
 }

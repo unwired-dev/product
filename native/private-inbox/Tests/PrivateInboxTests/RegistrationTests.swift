@@ -20,6 +20,7 @@ import Testing
   var refusedSubjects: Set<String> = []
   var beforeRefresh: (() async -> Void)?
   var beforeGmail: (() async -> Void)?
+  var beforeVerify: (() async -> Void)?
 
   func value(_ subject: String) -> GoogleRegistrationIdentity {
     GoogleRegistrationIdentity(
@@ -70,14 +71,14 @@ import Testing
     if let refreshFailure { throw refreshFailure }
     return identity
   }
-  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
-  {
+  func verifyGmail(_ access: GoogleAccess) async throws -> GmailRegistrationReceipt {
+    await beforeVerify?()
     if let verificationFailure { throw verificationFailure }
-    guard gmailAvailable, !refusedSubjects.contains(identity.subject) else {
+    guard gmailAvailable, !refusedSubjects.contains(access.subject) else {
       throw RegistrationError.gmailUnavailable
     }
     return GmailRegistrationReceipt(
-      subject: identity.subject, address: mailboxAddresses[identity.subject] ?? address)
+      subject: access.subject, address: mailboxAddresses[access.subject] ?? address)
   }
   var gmailRequests: [URL] = []
   var gmailBodies: [Data?] = []
@@ -87,7 +88,7 @@ import Testing
   var gmailResponse: (Int, Data) = (200, Data(#"{"historyId":"7"}"#.utf8))
   var gmailFailure: (any Error)?
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String,
     method: String
   ) async throws -> (Int, Data) {
     gmailRequests.append(url)
@@ -141,7 +142,14 @@ import Testing
       subject: subject, idToken: "synthetic-apple-token-" + subject, email: email,
       authorizationCode: "synthetic-apple-code-\(signIns)")
   }
-  func credentialState(_ subject: String) async -> AppleCredentialState { state }
+  // Holds Apple's answer.
+  var duringState: (() async -> Void)?
+  func credentialState(_ subject: String) async -> AppleCredentialState {
+    let hook = duringState
+    duringState = nil
+    await hook?()
+    return state
+  }
   // Records every Product Sign-In presented to the synthetic backend.
   var presented: [ProductSignInIdentity] = []
   func store(keys: DeviceKeychain, google: SyntheticGoogleRegistrationProvider)

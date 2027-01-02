@@ -45,7 +45,7 @@ import Testing
   _ = try await first.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
   _ = try await first.authorize(.gmail)
   let connection = try #require(adapter.localMailboxes().connections.first).id
-  let repository = DraftRepository(try adapter.drafts(account: account))
+  let repository = DraftRepository(try adapter.drafts(account: account), automaticSync: false)
   // Discarding a recovered New Message leaves no empty Draft and no record behind.
   let blank = Draft(connection: connection, from: "from@example.invalid", updatedAt: 1)
   _ = try await repository.create(blank, profile: "default")
@@ -71,7 +71,7 @@ import Testing
   await #expect(throws: SessionFailure.unavailable) {
     try await editor.complete(asset, bytes: bytes)
   }
-  let interrupted = DraftRepository(try adapter.drafts(account: account))
+  let interrupted = DraftRepository(try adapter.drafts(account: account), automaticSync: false)
   #expect(try await interrupted.recovered(profile: "default") == [edit])
   #expect(try await interrupted.list(profile: "default").first?.number == created.number)
   await #expect(throws: DraftFailure.missingAsset) { try await editor.bytes(for: asset) }
@@ -87,7 +87,7 @@ import Testing
   #expect(throws: SessionFailure.unavailable) { _ = try remoteAdapter.drafts(account: account) }
   _ = try await second.synchronize(.recover(recovery), for: account)
   _ = try await second.authorize(.gmail)
-  let other = DraftRepository(try remoteAdapter.drafts(account: account))
+  let other = DraftRepository(try remoteAdapter.drafts(account: account), automaticSync: false)
   try await other.synchronize()
   #expect(try await other.list(profile: "default").first?.draft == original)
   #expect(try await other.recovered(profile: "default").isEmpty)
@@ -95,7 +95,7 @@ import Testing
   // Relaunch with no live session. Neither the old bridge nor the second device
   // has seen the authored edit, and its asset survived the sync-only file commit.
   let (reopened, restarted, restart) = fixture.device(reopening: store, cache: cache("first"))
-  let local = DraftRepository(try restarted.drafts(account: account))
+  let local = DraftRepository(try restarted.drafts(account: account), automaticSync: false)
   #expect(try await local.recovered(profile: "work").isEmpty)
   let restored = try await local.open(id: original.id, profile: "default", restoring: true)
   #expect(restored.value == editor.value)
@@ -135,7 +135,7 @@ import Testing
   #expect(peer.value.conflict == true && versions.contains(peer.value))
   #expect(try await other.list(profile: "default").map(\.draft) == versions)
   fixture.backend.offline = true
-  let offline = DraftRepository(try restarted.drafts(account: account))
+  let offline = DraftRepository(try restarted.drafts(account: account), automaticSync: false)
   let copy = try await offline.open(id: peer.value.id, profile: "default")
   #expect(try await copy.bytes(for: complete) == bytes)
   #expect(try await copy.save().draft == peer.value)
@@ -168,11 +168,11 @@ import Testing
   try await rival.checkpoint()
   failing.withLock { $0 = "drafts.enc" }
   await #expect(throws: SessionFailure.unavailable) { try await rival.save() }
-  let beforeSave = DraftRepository(try restarted.drafts(account: account))
+  let beforeSave = DraftRepository(try restarted.drafts(account: account), automaticSync: false)
   #expect(try await beforeSave.recovered(profile: "default") == [competing])
   let conflict = try await rival.save().draft
   #expect(conflict.conflict == true && conflict.id != original.id)
-  let afterSave = DraftRepository(try restarted.drafts(account: account))
+  let afterSave = DraftRepository(try restarted.drafts(account: account), automaticSync: false)
   #expect(try await afterSave.recovered(profile: "default").isEmpty)
   #expect(try await afterSave.list(profile: "default").contains { $0.draft == conflict })
   try await rival.close()
@@ -190,7 +190,7 @@ import Testing
     return
   }
   #expect(retained.account == account && retained.mailboxes.isEmpty)
-  let remaining = DraftRepository(try restarted.drafts(account: account))
+  let remaining = DraftRepository(try restarted.drafts(account: account), automaticSync: false)
   #expect(try await remaining.recovered(profile: "default") == [changed])
   #expect(try await remaining.list(profile: "work").isEmpty)
 
@@ -289,7 +289,7 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   fields["outbox"] = rows
   _ = try await access.commit(
     String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: snapshot.revision, keep: [], consuming: nil, closingEmpty: nil)
+    expected: snapshot.revision, keep: [], consuming: [], closingEmpty: nil)
 
   store.session = nil
   store.deliveryAllowed = { true }
