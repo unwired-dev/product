@@ -513,12 +513,9 @@ struct Recovery: Codable {
       for draft in unsaved {
         defer { draft.session.adopted() }
         let (session, base) = (draft.session, draft.session.base)
-        let texts = lastTexts(of: draft)
         claims.merge(session.records) { $1 }
-        unanswered += session.unconfirmed.filter { write in
-          !texts.contains { write.sameContent(as: $0) }
-        }
-        for edit in texts {
+        unanswered += session.unconfirmed
+        for edit in lastTexts(of: draft) {
           // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
           let isStored =
             session.records.values.contains { $0.id == edit.id }
@@ -617,15 +614,10 @@ struct Recovery: Codable {
     let isOutdated = { texts.contains(where: \.outdated) }
     let before = writes[edit.id, default: (0, 0)]
     do {
-      // The record can have such text of another window, which is open or closed earlier.
-      if isKnown(unsaved), givesWay(unsaved, to: try await records()[edit.id]) {
-        if isOutdated() { return await store(texts) }
-        return true
-      }
-      // An open window or an earlier adoption can have stored newer text of another window.
+      // An open window or an earlier adoption can have stored text of another window that goes first.
       let newest = try await records()[edit.id]
       if await settleWrites(of: edit.id, since: before) { return await store(texts) }
-      if let record = newest, isNewer(record, than: unsaved) {
+      if let record = newest, isNewer(record, than: unsaved) || givesWay(unsaved, to: record) {
         let windows = windows(holding: record)
         let needing = windows.filter { $0.needsNewText(in: edit.id) }
         // A window that moved needs this record only until its conflict copy has one.
@@ -642,9 +634,10 @@ struct Recovery: Codable {
         }
         // Otherwise the person undid that text, and its window removes the record or just did.
         if windows.isEmpty {
-          guard try await records()[edit.id]?.token == record.token else {
+          guard try await records()[edit.id]?.token == record.token, !isOutdated() else {
             return await store(texts)
           }
+          if isKnown(unsaved) { return true }
           return await store(texts + [Unsaved(record.version, base: record.base ?? record.version)])
         }
       }
@@ -681,8 +674,12 @@ struct Recovery: Codable {
       }
       let token: String
       do { token = try await record(edit, base: base) } catch {
-        // Storage can have kept it.
-        holders.expect([edit])
+        // Storage kept it, or can have kept it.
+        if let record = error as? LockedRecord, !holders.accountEnded {
+          holders.claims[record.token] = edit
+        } else {
+          holders.expect([edit])
+        }
         throw error
       }
       if await settleWrites(of: edit.id, since: before) || isOutdated() {

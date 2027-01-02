@@ -30,6 +30,8 @@ import Testing
   var beforeJournal: (() async throws -> Void)?
   /// The next recovery record is stored, but its reply is lost.
   var loseJournalReply = false
+  /// The device locks right after the next recovery record is stored.
+  var locksAfterJournal = false
   private(set) var journalRefusals = 0
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
@@ -111,6 +113,10 @@ import Testing
     if loseJournalReply {
       loseJournalReply = false
       throw SessionFailure.locked
+    }
+    if locksAfterJournal {
+      locksAfterJournal = false
+      throw LockedRecord(token: token)
     }
     return token
   }
@@ -2064,13 +2070,22 @@ func anUndoneTextWithoutAReplyEndsInTheSameCommit(_ end: DraftSession.Close) asy
 }
 
 /// Two windows of one Draft, whose autosaves only run when a test asks for them.
-@MainActor private func twoWindows(_ vault: DraftFixture) async throws
+/// `text` is what the Draft was saved with before its last Save.
+@MainActor private func twoWindows(_ vault: DraftFixture, had text: String? = nil) async throws
   -> (repository: DraftRepository, draft: Draft, first: DraftSession, second: DraftSession)
 {
   let repository = DraftRepository(vault, automaticSync: false)
   repository.autosaveDelay = .seconds(600)
-  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   _ = try await repository.create(draft, profile: "personal")
+  if let text {
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    for (subject, time) in [(text, 1.1), ("Saved", 1.2)] {
+      try type(subject, at: time, in: window)
+      draft = try await window.save().draft
+    }
+    try await window.close()
+  }
   return (
     repository, draft, try await repository.open(id: draft.id, profile: "personal"),
     try await repository.open(id: draft.id, profile: "personal")
@@ -4169,14 +4184,18 @@ func textTakenBackWhileStorageFailsLeavesTheOpenWindowAlone(losesReply: Bool) as
 
 // The person undoes the newer text in the open window, whose cleanup is still due or ends while the
 // older text that comes back is compared with the record. An empty Bcc field that still shows there is
-// no text.
+// no text. The Draft can have had the older text before.
 @Test(arguments: [
-  (false, false, false), (true, false, false), (false, true, false), (false, true, true),
+  (false, false, false, false), (true, false, false, false), (false, true, false, false),
+  (false, true, true, false), (false, false, false, true), (true, false, false, true),
+  (false, true, false, true),
 ])
 @MainActor
-func takenBackTextIsKeptInPlaceOfUndoneText(cleaned: Bool, bcc: Bool, gone: Bool) async throws {
+func takenBackTextIsKeptInPlaceOfUndoneText(
+  cleaned: Bool, bcc: Bool, gone: Bool, hadText: Bool
+) async throws {
   let vault = DraftFixture()
-  let (repository, draft, first, second) = try await twoWindows(vault)
+  let (repository, draft, first, second) = try await twoWindows(vault, had: hadText ? "Older" : nil)
   if gone { try await repository.open(id: draft.id, profile: "personal").close(discard: true) }
   try type("Older", at: 2, in: first)
   try type("Undone", at: 3, in: second)
@@ -4216,15 +4235,18 @@ func anOpenWindowStoresItsTextOnceTakenBackTextIsDiscarded(
 enum LockedTextEnd: CaseIterable { case discarded, saved, undone, closed }
 
 // The device locks right after it stored the text, and no read of the records works until the person
-// answers the offer. Storage still has that record, which must not bring the text back.
-@Test(arguments: LockedTextEnd.allCases, [false, true]) @MainActor
-func textStoredBeforeALockDoesNotComeBack(end: LockedTextEnd, recorded: Bool) async throws {
+// answers the offer. Storage still has that record, which must not bring the text back, also when the
+// restored editor opened too late for its window and gave the text back first.
+@Test(arguments: LockedTextEnd.allCases, [(false, false), (true, false), (false, true)]) @MainActor
+func textStoredBeforeALockDoesNotComeBack(
+  end: LockedTextEnd, kept: (recorded: Bool, returned: Bool)
+) async throws {
   let vault = DraftFixture()
   let (repository, draft, first, second) = try await twoWindows(vault)
   try await second.close()
   try type("Saved", at: 2, in: first)
   _ = try await first.save()
-  if recorded {
+  if kept.recorded {
     try type("Earlier", at: 3, in: first)
     try await first.checkpoint()
   }
@@ -4238,6 +4260,11 @@ func textStoredBeforeALockDoesNotComeBack(end: LockedTextEnd, recorded: Bool) as
   repository.takeBack(first.retire())
   #expect(await !repository.finishAdopting())
   #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Unsaved"])
+  if kept.returned {
+    let late = try await repository.open(id: draft.id, profile: "personal", restoring: true)
+    repository.takeBack(late.retire())
+    #expect(await !repository.finishAdopting())
+  }
   if end == .discarded {
     // A Discard that cannot find the record fails, and the text stays offered.
     let discard = { try await repository.discardRecovery(id: draft.id, profile: "personal") }
@@ -4259,6 +4286,43 @@ func textStoredBeforeALockDoesNotComeBack(end: LockedTextEnd, recorded: Bool) as
     }
   }
   #expect(try await repository.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
+}
+
+// The device locks right after it stored the text, and storage names that record. No read of the records
+// works until the person undid or discarded the text, which removes the record by its name.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aRecordNamedByALockIsRemovedWithoutAReadOfTheRecords(
+  discarded: Bool, returned: Bool
+) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try await second.close()
+  try type("Saved", at: 2, in: first)
+  _ = try await first.save()
+  try type("Unsaved", at: 3, in: first)
+  func fail() async throws {
+    vault.afterRecoveries = fail
+    throw SessionFailure.unavailable
+  }
+  vault.beforeJournal = { vault.afterRecoveries = fail }
+  vault.locksAfterJournal = true
+  repository.takeBack(first.retire())
+  #expect(await !repository.finishAdopting())
+  if returned {
+    let late = try await repository.open(id: draft.id, profile: "personal", restoring: true)
+    repository.takeBack(late.retire())
+    #expect(await !repository.finishAdopting())
+  }
+  if discarded {
+    try await repository.discardRecovery(id: draft.id, profile: "personal")
+  } else {
+    let restored = try await repository.open(id: draft.id, profile: "personal", restoring: true)
+    try restored.edit(restored.base)
+    try await restored.close()
+  }
+  vault.afterRecoveries = nil
+  #expect(vault.recovery.isEmpty)
   #expect(try await relaunched(vault).isEmpty)
 }
 
@@ -4301,11 +4365,13 @@ func textStoredBeforeALockDoesNotComeBack(end: LockedTextEnd, recorded: Bool) as
 
 // The open window undid its newer text while its editor could not tell. By the time the older text is
 // compared with the record, it can again. The device can lock right after it stored the older text, while
-// that window removes its own.
-@Test(arguments: [false, true]) @MainActor
-func takenBackTextIsKeptOnceTheEditorCanTellThatItsTextIsUndone(locked: Bool) async throws {
+// that window removes its own. The Draft can have had the older text before.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func takenBackTextIsKeptOnceTheEditorCanTellThatItsTextIsUndone(
+  locked: Bool, hadText: Bool
+) async throws {
   let vault = DraftFixture()
-  let (repository, _, first, second) = try await twoWindows(vault)
+  let (repository, _, first, second) = try await twoWindows(vault, had: hadText ? "Older" : nil)
   var marked = false
   second.collectText = { !marked }
   try type("Older", at: 2, in: first)
@@ -4332,10 +4398,10 @@ func takenBackTextIsKeptOnceTheEditorCanTellThatItsTextIsUndone(locked: Bool) as
 
 // The open window moved to a conflict copy and needs the record of the original only until the copy
 // has its own. Both texts stay, also while storage refuses that one.
-@Test(arguments: [false, true]) @MainActor
-func takenBackTextIsKeptBesideAConflictCopy(refused: Bool) async throws {
+@Test(arguments: [false, true], [false, true]) @MainActor
+func takenBackTextIsKeptBesideAConflictCopy(refused: Bool, hadText: Bool) async throws {
   let vault = DraftFixture()
-  let (repository, draft, first, second) = try await twoWindows(vault)
+  let (repository, draft, first, second) = try await twoWindows(vault, had: hadText ? "Older" : nil)
   try type("Older", at: 2, in: first)
   try type("Newer", at: 3, in: second)
   vault.journalFailures = [SessionFailure.locked]
