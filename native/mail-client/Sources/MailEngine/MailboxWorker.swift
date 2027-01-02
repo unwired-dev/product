@@ -2332,7 +2332,13 @@ public actor MailboxWorker {
     let cutoff = Self.arrivalCutoff(since)
     state.ruleRun?.imports.removeAll { $0.until < since }
     var run = state.ruleRun ?? RuleRun()
-    if relists { run.relisting = run.relisting ?? owner.profile }
+    if relists {
+      run.relisting = run.relisting ?? owner.profile
+      // Gmail forgot the changes that followed these, such as a label that the person took off.
+      if graph == nil {
+        run.handle(run.waiting.filter { $0.unannounced == true }.map(\.message.id))
+      }
+    }
     if run.relisting != nil {
       if !more {
         // Nothing tells whether waiting mail that the new list leaves out was filed meanwhile.

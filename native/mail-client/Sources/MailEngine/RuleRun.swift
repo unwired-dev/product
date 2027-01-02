@@ -215,6 +215,9 @@ extension InboxState {
       waiting += new
       // What follows can say that waiting mail was read or filed, so none is dropped before.
       if !more {
+        // By now it is known whose Gmail and Microsoft mail is, and `handled` forgets.
+        let handled = Set(run.handled)
+        waiting.removeAll { handled.contains($0.message.id) }
         waiting.sort { InboxMessage.newer($1.message, $0.message) }
         waiting = waiting.suffix(RuleRun.limit)
       }

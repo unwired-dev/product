@@ -1513,6 +1513,50 @@ func markAsReadOutlastsARuleThatTakesItsReadBack(sending: Bool) async throws {
   #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
 }
 
+// As above, but the app quits before it reads that history, and Gmail then forgets it. Nothing tells
+// what happened to the message, so it is only announced.
+@Test func aRuleLeavesMailWhoseLaterHistoryExpired() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules([rule("Receipts", .label("Work"))])
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", labels: ["INBOX", "UNREAD", "Label_2"])
+  await gmail.duringMetadata {
+    await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsRemoved")
+    await gmail.beforeHistory { await gmail.failCommit() }
+  }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  #expect(rules.announced.withLock { $0 }.isEmpty)
+  await gmail.expire()
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(rules.announced.withLock { $0 } == ["Receipt"])
+}
+
+// The label was taken off before the Mac saw the message, and the rules cannot be read yet. Then so
+// much other mail goes that the Mac no longer remembers this message.
+@Test func aRuleLeavesWaitingMailThatManyChangesFollowed() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", labels: ["INBOX", "UNREAD", "Label_2"])
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(rules.announced.withLock { $0 } == ["Receipt"])
+  await gmail.change((1_000..<2_100).map(String.init), to: nil, event: "messagesDeleted")
+  try await worker.refresh(allowBackfill: { false })
+  rules.current.withLock { $0 = [rule("Receipts", .label("Work"))] }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+}
+
 // As below, but another process claims the read before this one hears that its attempt is saved.
 @Test func aReadClaimedInAnotherProcessBeforeTheMoveIsSentKeepsTheMessage() async throws {
   let gmail = Gmail(count: 1)
