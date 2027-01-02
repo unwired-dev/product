@@ -906,6 +906,62 @@ func snoozedLosesWhatWasDeletedBeforeGmailsHistoryExpired(pushedOut: Bool) async
   await mac.close()
 }
 
+private enum Asking: CaseIterable { case relaunch, expiry, listing }
+
+/// What Gmail does not say of snoozed mail does not keep new mail out, and is asked again.
+@Test(.hangLimit, arguments: Asking.allCases, [false, true]) @MainActor
+private func snoozedMailThatGmailCannotReadDoesNotHoldUpTheInbox(
+  asking: Asking, deleted: Bool
+) async throws {
+  let gmail = Gmail(count: 200)
+  let vault = Collections(gmail.scope)
+  var mac = try Device(gmail, vault: vault)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("1"), .reply)
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  if asking != .listing { try await mac.worker.refresh(allowBackfill: { false }) }
+  if asking == .relaunch {
+    await gmail.keep(snoozes: vault.open(.snoozes))
+    await mac.close()
+    mac = try Device(gmail, vault: vault)
+    await mac.worker.adopt(snoozes: vault.open(.snoozes))
+  } else {
+    if deleted { await gmail.change(["1"], to: nil, event: "messagesDeleted") }
+    await gmail.expire()
+  }
+  await gmail.failMetadata(of: "1")
+  for id in ["301", "302"] {
+    await gmail.deliver(id, from: "jonas@example.org", subject: "Ropes")
+    try await mac.worker.refresh(allowBackfill: { false })
+    #expect(try await mac.ids(.inboxes).first == id)
+    #expect(try await mac.ids(.snoozed) == ["1"])
+    #expect(try await gmail.read().document?.contains("unplacedMail") == true)
+  }
+  if deleted && asking == .relaunch {
+    await gmail.change(["1"], to: nil, event: "messagesDeleted")
+  }
+  await gmail.failMetadata(of: nil)
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == (deleted ? [] : ["1"]))
+  #expect(try await gmail.read().document?.contains("unplacedMail") == false)
+  await mac.close()
+}
+
+/// The React Native apps save the mailbox again, and JavaScript rounds a large number.
+@Test func gmailArrivalsSaveTheirHistoryAsText() throws {
+  var state = try InboxState.decode(
+    nil, owner: .init(Gmail(count: 1).scope, profile: "personal"), graph: false)
+  state.note(
+    [UInt64.max, 9_007_199_254_740_993, 7].map {
+      GmailArrival(message: "\($0)", thread: "\($0)", history: String($0))
+    }, left: [], more: false)
+  let text = try state.encoded(over: nil)
+  #expect(text.contains(#""history":"18446744073709551615""#))
+  #expect(text.contains(#""history":"9007199254740993""#))
+  let saved = try JSONDecoder().decode(InboxState.self, from: Data(text.utf8)).gmailArrivals
+  #expect(saved?.map(\.message) == ["7", "9007199254740993", "18446744073709551615"])
+}
+
 @Test(.hangLimit, arguments: [false, true]) @MainActor
 func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws {
   let gmail = Gmail(count: 200)

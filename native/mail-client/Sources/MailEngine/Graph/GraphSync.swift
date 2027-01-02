@@ -127,14 +127,16 @@ extension GraphReader {
     }
     // Microsoft does not say where a message went that left the folder.
     let aside = state.aside.filter { $0.inView(view) }
-    // A new listing does not say whether the folder still has what it has no place for.
-    let checked = relisted ? Set(aside.map(\.id)) : ids.intersection(aside.map(\.id))
-    if relisted {
-      updated = try await changed(checked, view: view, roles: roles).rows
-      state.graphHistory?.record(view, ids: checked, rows: updated)
-    }
+    // A new listing leaves out what left the folder, and what it has no place for.
+    let oldest = rows.count == 200 ? rows.last?.receivedAt ?? "" : ""
+    let departed = Set(
+      relisted
+        ? (before + aside).filter { !window.contains($0.id) && $0.receivedAt > oldest }.map(\.id)
+        : [])
+    state.graphHistory?.record(view, ids: departed, rows: [])
     // What is here now has left the folder that it was kept for.
-    let found = checked.union(updated.map(\.id)).union(relisted ? window : [])
+    let found = ids.intersection(aside.map(\.id)).union(updated.map(\.id)).union(departed)
+      .union(relisted ? window : [])
     if view == "INBOX" {
       state.setAside(updated.filter { !window.contains($0.id) }, replacing: found)
       state.checkpoint = next
@@ -147,9 +149,13 @@ extension GraphReader {
     let located = (relisted ? rows : listed) + updated
     state.dropCopies(of: Set(located.map(\.id)), keeping: located)
     // Microsoft names it in the delta of its new folder, which this device may not have opened.
-    let here = window.union(state.aside.filter { $0.inView(view) }.map(\.id))
+    let kept = state.aside.filter { $0.inView(view) }
+    let here = window.union(kept.map(\.id))
     let gone = (before + aside).filter { !here.contains($0.id) }
-    let asked = gone.filter { snoozed?.contains($0.conversation) == true }
+    // A new listing does not say whether the folder still has what it has no place for.
+    let asked = (gone + (relisted ? kept : [])).filter {
+      snoozed?.contains($0.conversation) == true
+    }
     let known = state.cachedIDs.union(asked.map(\.id))
     // It can be snoozed until this is saved, and the next step then asks about it.
     state.keepAside(gone.filter { !known.contains($0.id) })

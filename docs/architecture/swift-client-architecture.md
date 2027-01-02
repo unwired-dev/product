@@ -899,7 +899,9 @@ that left an opened folder, and keeps it when that is another folder except Junk
 When Microsoft's list of folders does not have that folder, such as one that another client made
 during the sync, the message is missing from Snoozed, and each later sync asks for it again until its
 folder is listed, it moved on or its Snooze ended. The list has at most 250 folders. The same goes
-for a message about which Microsoft does not answer, and new mail does not wait for that answer. What
+for a snoozed message about which Gmail or Microsoft does not answer, and new mail does not wait for
+that answer. Snoozed lists it as it was meanwhile, unless a new list says that it left its Microsoft
+folder. What
 the sync reads of a message also takes it out of an opened folder that cannot be read and still lists
 it. The React Native app keeps none of this mail in the mailbox's document, so after a rollback to it,
 Snoozed can miss such mail until older mail is downloaded again. It does keep the ended Snoozes and

@@ -8,7 +8,8 @@ import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 
 // Written by the Swift apps. This client does not read them.
 const answered = '"snoozesAnswered":[{"change":"snooze-1","ended":true}]';
-const arrived = '"gmailArrivals":[{"message":"a1","thread":"t1","history":7}]';
+const arrived =
+  '"gmailArrivals":[{"message":"a1","thread":"t1","history":"18446744073709551615"}]';
 
 const decodeCache = Schema.decodeUnknownPromise(
   Schema.StructWithRest(

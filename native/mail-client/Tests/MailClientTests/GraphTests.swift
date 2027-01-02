@@ -90,7 +90,7 @@
         let refuseFiles = false
         let replaceFile = false, omitDraft = false, attachItem = false
         let deliverAfterDelta = false
-        let purged = false, left = null, unlisted = null, unreadable = false
+        let purged = false, left = null, unlisted = null, unreadable = false, missed = false
         let draft = false
         let unsent, reply, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
         let senders = []
@@ -184,7 +184,9 @@
             if (command === 'list') unlisted = null
             if (command === 'failItem') unreadable = true
             if (command === 'resumeItem') unreadable = false
-            if (unreadable && url?.includes(`/me/messages/${item}?`)) {
+            if (command === 'failItemInInbox') missed = true
+            if (unreadable && url?.includes(`/me/messages/${item}?`)
+              || missed && url?.includes(`/inbox/messages/${item}?`)) {
               console.log(JSON.stringify({status:503,body:''}))
               continue
             }
@@ -1733,6 +1735,69 @@
     try await worker.refresh(allowBackfill: { false })
     #expect(try await subjects(.snoozed) == ["Itinerary"])
     #expect(await store.read().document?.contains("unplacedMail") == false)
+  }
+
+  // Newer mail takes its place in the new list of the Inbox, and Microsoft does not say where it is.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphDisplacedMailThatCannotBeReadDoesNotHoldUpTheInbox(snoozed: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func subjects(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    if snoozed {
+      try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+        .snooze(row, .reply)
+    }
+    for command in ["crowd", "failItem", "failItemInInbox", "expire"] {
+      try await store.command(command)
+    }
+    for command in ["picture", "trip"] {
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await subjects(.inboxes).contains("Arrival"))
+      #expect(try await subjects(.snoozed) == (snoozed ? ["Itinerary"] : []))
+      #expect(await store.read().document?.contains("unplacedMail") == snoozed)
+      try await store.command(command)
+    }
+    try await store.command("resumeItem")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await subjects(.inboxes).contains("Picture"))
+    #expect(try await subjects(.snoozed) == (snoozed ? ["Itinerary"] : []))
+    #expect(await store.read().document?.contains("unplacedMail") == false)
+  }
+
+  // The new list of the Inbox leaves it out, and Microsoft does not say where it is.
+  @Test(.hangLimit) @MainActor
+  func graphSnoozedLosesDownloadedMailThatLeftBeforeItCouldBePlaced() async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.backfillStep() {}
+    let inbox = try await worker.open(profile: "personal")
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    #expect(try await snoozed() == ["Itinerary"])
+    for command in ["trash", "failItem", "expire"] { try await store.command(command) }
+    for _ in 0..<2 {
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await snoozed() == [])
+    }
+    for command in ["resumeItem", "moveBack"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == ["Itinerary"])
   }
 
   // Another client restores it while this device cannot read the folder that still lists it.

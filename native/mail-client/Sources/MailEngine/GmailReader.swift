@@ -470,10 +470,10 @@ struct GmailReader: Sendable {
           return nil
         }
         return GmailArrival(
-          message: row.id, thread: row.conversation, history: history,
+          message: row.id, thread: row.conversation, history: String(history),
           elsewhere: row.inView("INBOX") ? nil : true)
       }
-      .sorted { $0.history < $1.history }, left: left,
+      .sorted { $0.place < $1.place }, left: left,
       moved: moved, versions: versions, more: more || outdated)
   }
 
@@ -552,13 +552,23 @@ extension GmailReader {
   }
 
   /// A new listing does not say what became of the mail that it leaves out. Asks Gmail about what
-  /// is of these Threads.
+  /// is of these Threads. New mail does not wait for the answer, so a later step asks again when
+  /// Gmail does not give it.
   private func check(
     _ rows: [InboxMessage], of threads: Set<String>?, in state: inout InboxState
   ) async throws {
-    let ids = Set(rows.filter { threads?.contains($0.conversation) == true }.map(\.id))
-    guard !ids.isEmpty else { return }
-    state.apply(ids, rows: try await fetch(ids).rows)
+    let asked = Dictionary(
+      rows.filter { threads?.contains($0.conversation) == true }.map { ($0.id, $0) },
+      uniquingKeysWith: { first, _ in first })
+    guard !asked.isEmpty else { return }
+    let ids = Set(asked.keys)
+    var unplaced = (state.unplacedMail ?? []).filter { !ids.contains($0.id) }
+    do {
+      state.apply(ids, rows: try await fetch(ids).rows)
+    } catch MailboxFailure.unavailable {
+      unplaced += asked.values.sorted(by: InboxMessage.newer)
+    }
+    state.unplacedMail = unplaced.isEmpty ? nil : unplaced
   }
 
   /// `snoozed` are the snoozed Threads, or nil while they are unknown, and `new` those that no
@@ -568,6 +578,10 @@ extension GmailReader {
     snoozed: Set<String>?, new: Set<String>
   ) async throws -> Step {
     try await check(state.aside, of: new, in: &state)
+    // One that cannot be read does not keep the others from being checked.
+    for row in state.checkpoint.kind == "current" ? state.unplacedMail ?? [] : [] {
+      try await check([row], of: [row.conversation], in: &state)
+    }
     let checkpoint = state.checkpoint
     guard let start = checkpoint.historyId else { throw MailboxFailure.invalidated }
     if initial || checkpoint.kind == "backfill" {

@@ -48,6 +48,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
   private var failures = 0
   private var requestFailure: MailboxFailure?
   func failRequests(_ failure: MailboxFailure?) { requestFailure = failure }
+  private var unreadableMessage: String?
+  /// Gmail answers 503 when asked for this message alone.
+  func failMetadata(of id: String?) { unreadableMessage = id }
   private var lost = false
   private var stopped: Int?
   private var history = [Int: [String: Any]]()
@@ -708,6 +711,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
       let action = onMetadata
       onMetadata = nil
       try await action?()
+      if target.id == unreadableMessage { return GmailReply(status: 503, body: "") }
       return try metadata(target.id)
     case .modify(let target, let add, let remove):
       let action = onWrite

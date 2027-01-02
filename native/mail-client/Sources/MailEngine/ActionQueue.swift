@@ -172,7 +172,8 @@ struct InboxState: Codable, Sendable {
   /// snoozed while that commit is saved.
   var leavingMail: [InboxMessage]?
   /// Snoozed mail as it was before it moved to a folder that Microsoft's list of folders does not
-  /// have, or to one that Microsoft did not tell. Each sync asks again. No view or search reads this.
+  /// have, or when Gmail or Microsoft did not say where it is. Each sync asks again. No view or
+  /// search reads this.
   var unplacedMail: [InboxMessage]?
   var rules: RuleRun?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.

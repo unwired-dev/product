@@ -61,7 +61,7 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 
   func isAnswered(by arrival: GmailArrival) -> Bool {
     arrival.elsewhere != true
-      && history.flatMap(UInt64.init).map { $0 < arrival.history } == true
+      && history.flatMap(UInt64.init).map { $0 < arrival.place } == true
       && arrival.message != message && beside?.contains(arrival.message) != true
   }
 
@@ -88,11 +88,13 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 
 /// A message that Gmail added to the Inbox, and the history ID it has for that.
 struct GmailArrival: Codable, Equatable, Sendable {
-  let message, thread: String
-  let history: UInt64
+  /// The React Native apps save this again, and JavaScript would round a number as large as the
+  /// history ID.
+  let message, thread, history: String
   /// The Inbox did not have it when it was read. Until history says that it left the Inbox, nothing
   /// tells that it was ever there, as mail that a filter archives was not.
   var elsewhere: Bool?
+  var place: UInt64 { UInt64(history) ?? 0 }
 }
 
 extension InboxState {
@@ -109,12 +111,12 @@ extension InboxState {
       if left.contains(arrival.message) { arrival.elsewhere = nil }
       if arrival.elsewhere == true {
         if more || index >= noted.count - added.count { elsewhere.append(arrival) }
-      } else if latest[arrival.thread].map({ $0.history <= arrival.history }) != false {
+      } else if latest[arrival.thread].map({ $0.place <= arrival.place }) != false {
         latest[arrival.thread] = arrival
       }
     }
     gmailArrivals =
-      latest.values.sorted { $0.history < $1.history }.suffix(1000) + elsewhere.suffix(1000)
+      latest.values.sorted { $0.place < $1.place }.suffix(1000) + elsewhere.suffix(1000)
   }
 }
 
@@ -336,8 +338,9 @@ extension MailboxWorker {
     state.imap?.leavingMail = nil
     state.leavingMail = nil
     if waiting == nil, let unplaced = state.unplacedMail {
-      let snoozed = snoozed(in: state)
-      let rows = unplaced.filter { snoozed[$0.conversation] != nil }
+      let snoozed = snoozed(in: state), aside = state.asideIDs
+      // What is still kept as it was returns to the Inbox when its Snooze ends.
+      let rows = unplaced.filter { snoozed[$0.conversation] != nil || aside.contains($0.id) }
       state.unplacedMail = rows.isEmpty ? nil : rows
     }
     var messages = (state.imap?.snoozedMail ?? []) + (waiting?.imap?.leavingMail ?? [])
