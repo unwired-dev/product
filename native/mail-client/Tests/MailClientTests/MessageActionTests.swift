@@ -7203,6 +7203,58 @@ func aCancellationWithoutAccessWaitsForAnEventOfAnOlderVersion() async throws {
   #expect(await device.events.isEmpty)
 }
 
+/// Its record does not tell which meetings the series has. Two versions that nothing tells apart
+/// change nothing, also when one of them is opened later.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aMeetingOfASeriesOfAnOlderVersionIsNotForgotten(contradicted: Bool) async throws {
+  let (reader, _, letters, observing) = try await openInvitation(weekly)
+  defer { observing.cancel() }
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  _ = try await InvitationCalendar(device, store: ScenarioInvitationEvents())
+    .add(reader, titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let record =
+    #"[{"uid":"event-1","organizer":"pat@example.org","sequence":1,"message":["m"],"event":{"local":"\#(event.local)","calendar":"work","account":""}}]"#
+  let calendar = InvitationCalendar(
+    device, store: ScenarioInvitationEvents(["gmail": (1, record)]))
+  let worker = try #require(reader.context).worker
+  if contradicted {
+    let other = movedMeeting.replacing("T150000", with: "T170000")
+    for (index, version) in [movedMeeting, other].enumerated() {
+      await letters.receive(version, day: 2 + index, from: "pat@example.org")
+    }
+    await letters.commitUnrelated()
+    _ = try await worker.open(profile: "personal")
+    await calendar.catchUp(worker, offline: false)
+    _ = try? await calendar.place(of: mail.open(movedMeeting))
+    #expect(await device.saves == 0)
+  } else {
+    await device.set(.off)
+    _ = try await calendar.place(of: mail.open(cancelled(movedMeeting)))
+    await device.set(.on)
+    await calendar.catchUp(worker, offline: false)
+    #expect(
+      await device.events[event]?.event.skipped == [before.event.start.at + 168 * hour])
+  }
+}
+
+/// The copy can have left the Inbox once the calendar can be changed again.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aCopyKeepsOutAnEarlierCancellationWhileTheCalendarIsOff(account: Bool) async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(
+    mail.open(stamped(invitation, 1)), titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  if account { await device.lose(event) } else { await device.set(.off) }
+  _ = try? await calendar.place(of: mail.open(stamped(invitation, 3)))
+  if account { await device.find(event) } else { await device.set(.on) }
+  _ = try await calendar.place(of: mail.open(stamped(cancelled(invitation, sequence: 1), 2)))
+  #expect(await device.events[event] != nil)
+}
+
 /// The app could not record that it was about to save the first change, so it did not.
 @Test(.hangLimit) @MainActor
 func aTitleThatCouldNotBeRecordedDoesNotReplaceTheOneOfThePerson() async throws {

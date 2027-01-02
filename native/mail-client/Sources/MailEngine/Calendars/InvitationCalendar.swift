@@ -348,8 +348,7 @@ public actor InvitationCalendar {
         var place: Place?
         for record in known.records {
           let change = Self.change(of: record, by: mail, held: true)
-          // As far as is known, the series never had this meeting.
-          guard change.meeting == nil || change.was != nil else { continue }
+          guard !record.lacks(change) else { continue }
           // The message can have left the Inbox once access is back.
           Self.each(record.event, in: &saved) { $0.record(change) }
           // An older version of the app did not record what the card tells.
@@ -359,6 +358,7 @@ public actor InvitationCalendar {
         try await settle(&saved, at: scope)
         return place ?? (invitation.cancelled ? none : .accessOff)
       }
+      try await renew(known, by: mail, among: &saved, at: scope)
       return invitation.cancelled ? Self.removal(of: invitation, in: known.records) : .accessOff
     case .on: break
     }
@@ -378,7 +378,7 @@ public actor InvitationCalendar {
         // This one waits for its series, and its message can have left the Inbox by then.
         for record in blocked where known.age == .newer && mail.counts {
           let change = Self.change(of: record, by: mail, held: true)
-          guard change.was != nil else { continue }
+          guard !record.lacks(change) else { continue }
           Self.each(record.event, in: &recorded) { $0.record(change) }
         }
         try await settle(&recorded, at: scope)
@@ -396,6 +396,8 @@ public actor InvitationCalendar {
     {
       return place
     }
+    // Also while nothing tells where the event is, for the same reason.
+    try await renew(known, by: mail, among: &saved, at: scope)
     let place = try held.get()
     guard !known.records.isEmpty else { return place ?? none }
     let event: Update.Event? = known.records.lazy.compactMap { record in
@@ -419,20 +421,9 @@ public actor InvitationCalendar {
         return invitation.cancelled ? .cancelled : place ?? none
       }
       // Two versions that nothing tells apart. The calendar can have another time than this one.
-      guard
-        known.records.allSatisfy({ record in
-          let change = record.change(record.meeting(for: invitation))
-          return change == nil || !invitation.unclearStamp && change?.unclear != true
-        }),
-        known.records.allSatisfy({ record in
-          invitation.cancelled
-            || record.current(record.meeting(for: invitation)).map {
-              record.wanted(invitation).sameTime(as: $0)
-            } != false
-        })
-      else { throw DeviceCalendarFailure.unknownPlace }
-      for record in known.records { Self.each(record.event, in: &saved) { $0.renew(invitation) } }
-      try await settle(&saved, at: scope)
+      guard known.records.allSatisfy({ $0.agrees(with: invitation) }) else {
+        throw DeviceCalendarFailure.unknownPlace
+      }
       if invitation.cancelled { return Self.removal(of: invitation, in: known.records) }
       // An older version of the app did not record what the calendar had.
       let changed = known.records.filter { record in
@@ -466,6 +457,19 @@ public actor InvitationCalendar {
       return Self.removal(of: invitation, in: interrupted)
     }
     return await deletion(of: invitation, in: known.records)
+  }
+
+  /// A copy of the version that the calendar has keeps out what was written before that copy.
+  private func renew(
+    _ known: (records: [InvitationEvent], live: Bool, age: InvitationEvent.Age), by mail: Mail,
+    among saved: inout [String: Saved], at scope: MailboxScope
+  ) async throws {
+    let invitation = mail.invitation
+    guard known.age == .same, mail.counts,
+      known.records.allSatisfy({ $0.agrees(with: invitation) })
+    else { return }
+    for record in known.records { Self.each(record.event, in: &saved) { $0.renew(invitation) } }
+    try await settle(&saved, at: scope)
   }
 
   /// What became of a meeting that is in no calendar anymore.
@@ -531,7 +535,7 @@ public actor InvitationCalendar {
       && mails.contains(where: { record.age(of: $0.invitation) == .newer })
     {
       var change = Self.change(of: record, by: mail, held: true)
-      guard change.meeting == nil || change.was != nil else { continue }
+      guard !record.lacks(change) else { continue }
       change.unclear = true
       Self.each(record.event, in: &saved) { $0.record(change) }
     }
@@ -667,8 +671,7 @@ public actor InvitationCalendar {
     for record in records where changed.insert(record.event).inserted {
       let change = Self.change(of: record, by: mail, held: calendars[record.event] == nil)
       let (meeting, was) = (change.meeting, change.was)
-      // As far as is known, the series never had this meeting.
-      if calendars[record.event] == nil, meeting != nil, was == nil {
+      if calendars[record.event] == nil, record.lacks(change) {
         missed = true
         continue
       }

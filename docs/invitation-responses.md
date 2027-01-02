@@ -427,7 +427,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 
 - What an organizer changes or cancels is applied by itself, but only to an event that was added
   with **Add to Calendar…**. Unwired reads the invitation's calendar part for this, never the text
-  of a message.
+  of a message. Of a message with several calendar parts, it is the one that the card shows and that
+  a response answers.
 - A change counts when it has the UID and the organizer of the added meeting, comes from the
   organizer's address and is newer than what the calendar has. `SEQUENCE` decides that first, then
   `DTSTAMP`. Two versions with the same `SEQUENCE` and no later `DTSTAMP` are one version, except

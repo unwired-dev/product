@@ -152,6 +152,9 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     -> (event: EKEvent, calendar: EKCalendar)?
   {
     guard access() == .on else { throw .accessOff }
+    // The store can still have the event as it was before the person changed it, while a search finds
+    // its meetings as they are now. They would look deleted.
+    store.reset()
     guard let whole = try event(id), let calendar = whole.calendar else { return nil }
     guard let event = meeting == nil ? whole : self.meeting(Self.date(meeting ?? 0), of: whole)
     else { return nil }
@@ -216,7 +219,7 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       }
       for (start, details) in kept where !new.skipped.contains(start) {
         guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
-        details.add(to: meeting, title: !title, location: !location)
+        details.add(to: meeting)
         try store.save(meeting, span: .thisEvent, commit: false)
       }
       try store.commit()
@@ -256,9 +259,9 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       alarms = meeting.alarms?.compactMap { $0.copy() as? EKAlarm }
     }
 
-    func add(to meeting: EKEvent, title own: Bool, location other: Bool) {
-      if own, let title { meeting.title = title }
-      if other, let location { meeting.location = location }
+    func add(to meeting: EKEvent) {
+      if let title { meeting.title = title }
+      if let location { meeting.location = location }
       (meeting.notes, meeting.url, meeting.alarms) = (notes, url, alarms)
       if availability != .notSupported { meeting.availability = availability }
     }

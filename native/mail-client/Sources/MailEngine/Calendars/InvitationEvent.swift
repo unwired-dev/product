@@ -149,6 +149,12 @@ extension InvitationEvent {
     return !invitation.cancelled && wanted(invitation) != change.event
   }
 
+  /// Whether the change is for a meeting that the series never had, as far as is known. Nothing tells
+  /// which ones a series of an older version of the app has.
+  func lacks(_ change: InvitationChange) -> Bool {
+    change.meeting != nil && change.was == nil && (added ?? self.change(nil)?.event) != nil
+  }
+
   mutating func holdBack(_ meeting: Double?) {
     guard let index = changes?.firstIndex(where: { $0.meeting == meeting }) else { return }
     changes?[index].unclear = true
@@ -201,6 +207,16 @@ extension InvitationEvent {
       return change?.pending == true ? .newer : .same
     }
     return order ?? .same
+  }
+
+  /// Whether an invitation of the version that the calendar has names the same times as it.
+  func agrees(with invitation: Invitation) -> Bool {
+    let meeting = meeting(for: invitation)
+    if let change = change(meeting), invitation.unclearStamp || change.unclear == true {
+      return false
+    }
+    return invitation.cancelled
+      || current(meeting).map { wanted(invitation).sameTime(as: $0) } != false
   }
 
   /// The organizer sent the version that the calendar has once more, so a different one that was
