@@ -1952,7 +1952,8 @@ Explicit discard removes only the unchanged stored version. A repository that
 replaces another waits for an editor’s Discard still in progress before it
 offers unsaved edits. Repositories share the tokens of checkpoints that the
 recovery question discards, so none of them offers one back. If that Discard
-fails, the question still offers the checkpoint. A Restore waits for a retry that
+fails, the question still offers the checkpoint. If storage can have kept a text without a
+reply, a Discard first looks for that record, and fails while storage cannot be read. A Restore waits for a retry that
 is storing the same text, so the retry cannot offer the text again afterwards.
 
 The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)
@@ -2337,7 +2338,8 @@ after the removal does not replace newer text that is already stored, and waits 
 be read to compare them, or while an open window of that Draft is storing its own. An editor that opened too
 late for its window leaves newer text of an open window alone, also when storage fails meanwhile,
 and offers nothing without unsaved text
-of its own. If the person has undone that newer text, its own text is kept. Once the person discards an
+of its own. If the person has undone that newer text, its own text is kept. If the open window moved to
+a conflict copy, that window stores its text with the copy first, and both texts are kept. Once the person discards an
 offered text, an open window of that Draft stores its own again. A text that the person undoes before such input, while its own write still reads, is not stored,
 also when the person goes back to an older unsaved text. After a move to a conflict copy, the next
 retry stores the recorded text with the copy, because the original can end. An edit is never dated before the last one of its Draft, also when the clock was set back, so

@@ -142,7 +142,8 @@ public struct UnsavedDraft {
 
   init(
     _ repository: DraftRepository, profile: String, base: Draft, value: Draft,
-    checkpoint: (version: Draft, token: String)?, found: [(version: Draft, token: String)] = []
+    checkpoint: (version: Draft, token: String)?, found: [(version: Draft, token: String)] = [],
+    unconfirmed: [Draft] = []
   ) {
     self.repository = repository
     self.profile = profile
@@ -152,9 +153,10 @@ public struct UnsavedDraft {
     retainedAssets = Set((base.assets + value.assets).map(\.id))
     if let checkpoint { checkpoints.append(checkpoint) }
     self.found = found
+    self.unconfirmed = unconfirmed
     guard changed else { return }
     repository.learnDate(of: value)
-    if !records.isEmpty { lastWrite = value }
+    if !records.isEmpty || !unconfirmed.isEmpty { lastWrite = value }
   }
 
   public func edit(_ draft: Draft) throws {

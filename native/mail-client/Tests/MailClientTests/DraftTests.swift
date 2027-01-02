@@ -4213,6 +4213,115 @@ func anOpenWindowStoresItsTextOnceTakenBackTextIsDiscarded(
   try await waitUntil { try await relaunched(vault) == ["Own"] }
 }
 
+enum LockedTextEnd: CaseIterable { case discarded, saved, undone, closed }
+
+// The device locks right after it stored the text, and no read of the records works until the person
+// answers the offer. Storage still has that record, which must not bring the text back.
+@Test(arguments: LockedTextEnd.allCases, [false, true]) @MainActor
+func textStoredBeforeALockDoesNotComeBack(end: LockedTextEnd, recorded: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try await second.close()
+  try type("Saved", at: 2, in: first)
+  _ = try await first.save()
+  if recorded {
+    try type("Earlier", at: 3, in: first)
+    try await first.checkpoint()
+  }
+  try type("Unsaved", at: 4, in: first)
+  func fail() async throws {
+    vault.afterRecoveries = fail
+    throw SessionFailure.unavailable
+  }
+  vault.beforeJournal = { vault.afterRecoveries = fail }
+  vault.loseJournalReply = true
+  repository.takeBack(first.retire())
+  #expect(await !repository.finishAdopting())
+  #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Unsaved"])
+  if end == .discarded {
+    // A Discard that cannot find the record fails, and the text stays offered.
+    let discard = { try await repository.discardRecovery(id: draft.id, profile: "personal") }
+    let isDiscarded = (try? await discard()) != nil
+    vault.afterRecoveries = nil
+    if !isDiscarded { try await discard() }
+  } else {
+    let restored = try await repository.open(id: draft.id, profile: "personal", restoring: true)
+    #expect(restored.value.subject == "Unsaved")
+    vault.afterRecoveries = nil
+    switch end {
+    case .saved:
+      try type("Final", at: 5, in: restored)
+      _ = try await restored.save()
+    case .undone:
+      try restored.edit(restored.base)
+      try await restored.checkpoint()
+    default: try await restored.close()
+    }
+  }
+  #expect(try await repository.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
+}
+
+// The open window undid its newer text while its editor could not tell. By the time the older text is
+// compared with the record, it can again. The device can lock right after it stored the older text, while
+// that window removes its own.
+@Test(arguments: [false, true]) @MainActor
+func takenBackTextIsKeptOnceTheEditorCanTellThatItsTextIsUndone(locked: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  var marked = false
+  second.collectText = { !marked }
+  try type("Older", at: 2, in: first)
+  vault.journalFailures = [SessionFailure.locked]
+  repository.takeBack(first.retire())
+  try await waitUntil { vault.journalFailures.isEmpty }
+  try type("Newer", at: 3, in: second)
+  try await second.checkpoint()
+  marked = true
+  try second.edit(second.base)
+  try await second.checkpoint()
+  #expect(second.hidesText)
+  marked = false
+  if locked {
+    vault.loseJournalReply = true
+    vault.beforeJournal = { vault.afterRecoveries = { try await second.checkpoint() } }
+    #expect(await !repository.finishAdopting())
+  }
+  #expect(await repository.finishAdopting())
+  try await second.checkpoint()
+  #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Older"])
+  #expect(try await relaunched(vault) == ["Older"])
+}
+
+// The open window moved to a conflict copy and needs the record of the original only until the copy
+// has its own. Both texts stay, also while storage refuses that one.
+@Test(arguments: [false, true]) @MainActor
+func takenBackTextIsKeptBesideAConflictCopy(refused: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: first)
+  try type("Newer", at: 3, in: second)
+  vault.journalFailures = [SessionFailure.locked]
+  repository.takeBack(first.retire())
+  try await waitUntil { vault.journalFailures.isEmpty }
+  try await second.checkpoint()
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(copy, profile: "personal")
+  repository.follow(draft, to: copy)
+  if refused {
+    vault.refuseJournal = true
+    #expect(await !repository.finishAdopting())
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Older"])
+    #expect(try await relaunched(vault) == ["Newer"])
+    vault.refuseJournal = false
+  }
+  #expect(await repository.finishAdopting())
+  try await second.checkpoint()
+  #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Older"])
+  #expect(try await Set(relaunched(vault)) == ["Newer", "Older"])
+}
+
 // The open window stores newer text after the older one that comes back was compared with the record,
 // or while that one is being written.
 @Test(arguments: [false, true]) @MainActor
