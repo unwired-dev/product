@@ -188,13 +188,13 @@ struct Recovery: Codable {
     holders.texts = [:]
     holders.claims = [:]
     holders.unanswered = []
-    holders.unreported = []
     holders.obsolete = [:]
     holders.unconfirmed = [:]
     for repository in holders.repositories.allObjects { repository.forgetText() }
   }
 
   private func forgetText() {
+    holders.unreported = []
     refused = []
     unstored = []
     storing = []
@@ -554,12 +554,15 @@ struct Recovery: Codable {
   public func finishAdopting() async -> Bool {
     await discarding?.value
     await latestAdoption()
-    if !unstored.isEmpty, !isReplaced {
+    if !unstored.isEmpty || hasUnreported, !isReplaced {
       adopt([])
       await latestAdoption()
     }
-    return refused.isEmpty && unstored.isEmpty
+    return refused.isEmpty && unstored.isEmpty && !hasUnreported
   }
+
+  /// Storage could not be read, so a record may still have to say that its Draft is gone.
+  private var hasUnreported: Bool { !isReplaced && !holders.unreported.isEmpty }
 
   // Another mailbox change can adopt more edits while this waits.
   private func latestAdoption() async {
@@ -700,7 +703,7 @@ struct Recovery: Codable {
   func givesWay(_ edit: Draft, of editor: DraftSession) -> Bool {
     guard holders.hasText(edit) else { return false }
     return editors.compactMap(\.value).contains {
-      if $0 !== editor, !$0.closed { $0.askEditor() }
+      if $0 !== editor { $0.askEditor() }
       return $0.needsNewText(in: edit.id)
     } || holders.claims.contains { $1.id == edit.id && backsNewText($1, token: $0) }
   }
@@ -754,7 +757,7 @@ struct Recovery: Codable {
       await latestAdoption()
       // Unlocking the device keeps this repository. Journal the edits before anyone answers for
       // their older checkpoints.
-      if !refused.isEmpty {
+      if !refused.isEmpty || hasUnreported {
         guard !retried, !isReplaced else { throw DraftFailure.stale }
         retried = true
         adopt([])
@@ -1079,6 +1082,7 @@ struct Recovery: Codable {
 
   /// Tries again the autosaves and cleanups that storage refused, in every open composer.
   func retryAutosaves() {
+    if !holders.unreported.isEmpty { latest.repository?.adopt([]) }
     Task {
       if !holders.unanswered.isEmpty { _ = try? await records() }
       await releaseRecords()

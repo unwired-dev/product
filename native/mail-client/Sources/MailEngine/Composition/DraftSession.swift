@@ -374,9 +374,15 @@ public struct UnsavedDraft {
   }
 
   /// Takes text that the editor could not report before. That is no new typing, so it gets a retry.
+  /// A closed editor already gave its last text.
   func askEditor() {
-    let known = value
-    if collectForRetry(), !value.sameContent(as: known) {
+    guard !closed else { return }
+    let (known, hidText) = (value, hidesText)
+    let retries = collectForRetry()
+    if hidText, !hidesText {
+      // Every window that waited for this editor can go on, also when its text is the same.
+      repository.retryAutosaves()
+    } else if retries, !value.sameContent(as: known) {
       Task { try? await checkpoint(retrying: true) }
     }
   }
@@ -439,7 +445,7 @@ public struct UnsavedDraft {
   /// A relaunch needs the record of this version for the text of this window. After a move, only
   /// until the conflict copy has a record. Its editor can have text that it did not report yet.
   func needsRecord(of version: Draft) -> Bool {
-    if !closed { askEditor() }
+    askEditor()
     return shares(version) && (value.id == version.id || !isStored)
   }
 

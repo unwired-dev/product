@@ -2254,7 +2254,8 @@ yet, and leaves its last record to a window whose editor cannot report its text,
 input method composes. An autosave of a window without text that the Draft never had, also of that
 window itself, leaves such a record alone too. It asks again every two seconds until the editor can
 report its text. If the Draft ends meanwhile, the recorded text is stored again as text without its
-Draft. If storage refuses to remove a record of a closed window, nothing
+Draft. If storage cannot be read then, Quit counts that text as not saved, and the next retry of an
+autosave or look at the recovered Drafts tries again. If storage refuses to remove a record of a closed window, nothing
 offers it while the app runs, and the next change of a Draft or retry of an autosave removes it,
 unless an open window needs it. If storing the last text fails for another reason than a
 lock or a registration change, it is offered from memory. If the app then ends before a later

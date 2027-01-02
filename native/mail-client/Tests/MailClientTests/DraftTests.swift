@@ -2524,9 +2524,10 @@ func anAutosaveLeavesTheRecordToAnEditorWithUnreportedText(own: Bool, undone: Bo
   #expect(try await relaunched(vault) == ["First"])
 }
 
-// The input was cancelled, which changes nothing that the editor would report.
-@Test(arguments: [false, true]) @MainActor
-func anAutosaveGoesOnOnceTheEditorCanReportItsText(undone: Bool) async throws {
+// The input was cancelled, which changes nothing that the editor would report. That can happen while
+// the autosave reads the records.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func anAutosaveGoesOnOnceTheEditorCanReportItsText(undone: Bool, meanwhile: Bool) async throws {
   let vault = DraftFixture()
   let (repository, draft, _, second) = try await twoWindows(vault)
   try type("First", at: 2, in: second)
@@ -2536,9 +2537,13 @@ func anAutosaveGoesOnOnceTheEditorCanReportItsText(undone: Bool) async throws {
   try second.edit(undone ? draft : shown)
   second.collectText = { false }
   repository.autosaveDelay = .milliseconds(20)
+  if meanwhile { vault.afterRecoveries = { second.collectText = { true } } }
   try await second.checkpoint()
-  #expect(try await relaunched(vault) == ["First"])
-  second.collectText = { true }
+  #expect(vault.afterRecoveries == nil)
+  if !meanwhile {
+    #expect(try await relaunched(vault) == ["First"])
+    second.collectText = { true }
+  }
   try await waitUntil { try await relaunched(vault) == (undone ? [] : [""]) }
 }
 
@@ -2568,6 +2573,54 @@ func aDiscardLeavesTheRecordOfInputThatStartedMeanwhile(removed: Bool, undone: B
     try await second.checkpoint()
   }
   #expect(try await relaunched(vault) == ["First"])
+}
+
+/// What can go on with an adoption that could not read the Drafts.
+enum AdoptionRetry: CaseIterable { case quit, recovery, autosave, signOut }
+
+// A removal closes the window of the discarded Draft while storage cannot be read.
+@Test(
+  arguments: AdoptionRetry.allCases,
+  [SessionFailure.locked, DraftFailure.unavailable] as [any Error & Sendable])
+@MainActor
+func aFailedReadLeavesUnreportedTextToTheNextTry(
+  _ retry: AdoptionRetry, failure: any Error & Sendable
+) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: second)
+  try await second.checkpoint()
+  vault.beforeCommit = {
+    try second.edit(draft)
+    second.collectText = { false }
+  }
+  try await first.close(discard: true)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  var failures = 0
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      failures += 1
+      throw failure
+    }
+  }
+  refuseReads()
+  next.adopt([second.retire(draft, hidesText: true)].compactMap(\.self), replacing: repository)
+  if retry == .signOut {
+    next.accountEnded()
+    #expect(await next.finishAdopting())
+    return
+  }
+  if retry == .quit { #expect(await !next.finishAdopting()) }
+  try await waitUntil { failures > 0 }
+  vault.beforeRead = nil
+  switch retry {
+  case .quit: #expect(await next.finishAdopting())
+  case .recovery: #expect(try await next.recovered(profile: "personal").map(\.subject) == ["First"])
+  case .autosave, .signOut: next.retryAutosaves()
+  }
+  try await waitUntil { try await relaunched(vault) == ["First"] }
 }
 
 /// What can differ around the same text.
