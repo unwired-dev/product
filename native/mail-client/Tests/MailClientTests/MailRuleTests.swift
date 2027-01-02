@@ -100,6 +100,22 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("11") == ["UNREAD"])
 }
 
+// The app that was interrupted is one from before Mail Rules.
+@Test func aRuleTakesMailThatCameAfterAnOlderAppsInterruptedFirstListing() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await MailboxWorker(mailbox: gmail, profile: "personal").refresh(allowBackfill: { false })
+  }
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
 // Gmail forgets its history before the next launch, so only a new list shows what came.
 @Test func aRuleTakesMailThatCameBeforeTheFirstHistoryExpired() async throws {
   let gmail = Gmail(count: 1)
@@ -672,7 +688,7 @@ func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
 
 // The Mac saved a new message and quit. Before the next launch the person filed it, and older mail took
 // its place in the full Inbox.
-@Test func mailThatWasFiledIsNotAnnounced() async throws {
+@Test(arguments: [false, true]) func mailThatWasFiledIsNotAnnounced(expired: Bool) async throws {
   let gmail = Gmail(count: 250)
   let rules = Rules([rule("Receipts", .archive)])
   try await rules.worker(gmail).refresh(allowBackfill: { false })
@@ -683,8 +699,10 @@ func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
     try await rules.worker(gmail).refresh(allowBackfill: { false })
   }
   await gmail.change(["1000"], to: ["UNREAD"], event: "labelsRemoved")
+  // Then nothing tells it from mail that the window has no room for, so neither is announced.
+  if expired { await gmail.expire() }
   try await rules.worker(gmail).refresh(allowBackfill: { false })
-  #expect(rules.announced.withLock { $0 } == ["Dinner"])
+  #expect(rules.announced.withLock { $0 } == (expired ? [] : ["Dinner"]))
 }
 
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.

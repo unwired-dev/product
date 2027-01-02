@@ -687,6 +687,32 @@ describe('organizing IMAP mail', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
+  it('never sends what a Mail Rule of the Swift apps left waiting', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('INBOX', { subject: 'Hello' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    imap.server.failure = 'offline';
+    await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
+      kind: 'move',
+      destination: 'Projects',
+    });
+    inbox.forget();
+    imap.cache.document = String(imap.cache.document).replace(
+      '"pending":[{',
+      '"pending":[{"rule":{"read":"no"},',
+    );
+    imap.server.failure = undefined;
+
+    const relaunched = createImapInbox(imap.native);
+    await relaunched.load();
+
+    expect(ready(relaunched.getSnapshot()).pending).toBe(0);
+    expect(subjects(relaunched.getSnapshot())).toStrictEqual(['Hello']);
+    expect(imap.server.changes).toStrictEqual([]);
+  });
+
   it('withdraws Undo durably during a pending-action save whose reply is lost', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

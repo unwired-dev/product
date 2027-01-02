@@ -1,4 +1,5 @@
 import * as Arr from 'effect/Array';
+import * as Effect from 'effect/Effect';
 import * as Order from 'effect/Order';
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
@@ -11,6 +12,7 @@ import {
   MessageIdSchema,
   newMailSince,
   SynchronizationTime,
+  withoutRuleChanges,
 } from './mailbox-message.ts';
 import { mailingListOf, mixedContent } from './message-body.ts';
 
@@ -116,6 +118,8 @@ const PendingSchema = Schema.Struct({
   copied: Schema.optionalKey(CopyUid),
   // An unbound legacy receipt cannot become a Profile's partial copy.
   discardOnly: Schema.optionalKey(Schema.Literal(true)),
+  // A Mail Rule of the Swift apps made this change. See `withoutRuleChanges`.
+  rule: Schema.optionalKey(Schema.Unknown),
 });
 export type ImapPending = typeof PendingSchema.Type;
 
@@ -207,9 +211,11 @@ const DocumentSchema = Schema.Struct({
   responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
 });
 export type ImapDocument = typeof DocumentSchema.Type;
-export const decodeDocument = Schema.decodeUnknownEffect(
+const decodeSaved = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DocumentSchema),
 );
+export const decodeDocument = (document: unknown) =>
+  decodeSaved(document).pipe(Effect.map(withoutRuleChanges));
 export const encodeDocument = Schema.encodeEffect(
   Schema.fromJsonString(DocumentSchema),
 );

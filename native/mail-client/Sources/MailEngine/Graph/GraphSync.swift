@@ -33,9 +33,8 @@ extension GraphReader {
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
     let checkpoint = view == "INBOX" ? state.checkpoint : previous?.checkpoint
     // Opening another folder first saves an Inbox that was never listed.
-    let unlisted =
-      view == "INBOX" && checkpoint?.kind == "graph-listing" && checkpoint?.link == nil
-      && checkpoint?.lists != true
+    let hasList = checkpoint?.lists == true || !before.isEmpty
+    let unlisted = view == "INBOX" && checkpoint?.kind == "graph-listing" && !hasList
     let page =
       unlisted || checkpoint == nil
       ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
@@ -83,7 +82,7 @@ extension GraphReader {
       if let page {
         next = .init(kind: "graph-current", link: page.link, lists: next.lists)
         // No later change names what came since the first of the two lists.
-        if checkpoint?.lists == true { arrivals = arrived(rows) }
+        if view == "INBOX" && hasList { arrivals = arrived(rows) }
       }
     }
     if !listed.isEmpty,

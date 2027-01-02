@@ -1983,7 +1983,11 @@ public actor MailboxWorker {
     let cutoff = Self.arrivalCutoff(since)
     state.ruleRun?.imports.removeAll { $0.until < since }
     var run = state.ruleRun ?? RuleRun()
-    if relists { run.relisting = run.relisting ?? owner.profile }
+    if relists {
+      run.relisting = run.relisting ?? owner.profile
+      // Nothing tells whether waiting mail that the new list leaves out was filed meanwhile.
+      for index in run.waiting.indices { run.waiting[index].unannounced = nil }
+    }
     if run.relisting != nil {
       run.listed = (run.listed ?? [:]).merging(versions) { first, _ in first }
       state.ruleRun = run
@@ -2014,9 +2018,11 @@ public actor MailboxWorker {
   }
 
   /// An app from before Mail Rules saved this Inbox, so none of its mail is new, also if it is listed
-  /// again.
+  /// again. If that app never finished a refresh, its newest message tells when it listed the Inbox.
   private func settleSaved(_ state: inout InboxState, since: String?) {
-    guard rules != nil, state.ruleRun?.began == nil, let since else { return }
+    guard rules != nil, state.ruleRun?.began == nil,
+      let since = since ?? state.messages.map(\.receivedAt).max()
+    else { return }
     state.settle([], recent: Self.arrivalCutoff(since))
     var run = state.ruleRun ?? RuleRun()
     run.began = since

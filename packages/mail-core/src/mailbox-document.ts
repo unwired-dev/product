@@ -1,4 +1,5 @@
 import * as Arr from 'effect/Array';
+import * as Effect from 'effect/Effect';
 import * as Order from 'effect/Order';
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
@@ -12,6 +13,7 @@ import {
   GraphId,
   MailboxOwnerSchema,
   SynchronizationTime,
+  withoutRuleChanges,
 } from './mailbox-message.ts';
 import {
   GraphDeltaLink,
@@ -83,6 +85,8 @@ const PendingActionSchema = Schema.Struct({
   refused: Schema.optionalKey(Schema.Literal(true)),
   // Opening the message asked for it, so neither its outcome nor a refusal is announced.
   quiet: Schema.optionalKey(Schema.Literal(true)),
+  // A Mail Rule of the Swift apps made this change. See `withoutRuleChanges`.
+  rule: Schema.optionalKey(Schema.Unknown),
   action: GmailActionSchema,
   message: GmailMessageSchema,
 });
@@ -312,9 +316,11 @@ export const sameGraphViews = Schema.toEquivalence(
     }),
   ),
 );
-export const decodeDocument = Schema.decodeUnknownEffect(
+const decodeSaved = Schema.decodeUnknownEffect(
   Schema.fromJsonString(MailboxDocumentSchema),
 );
+export const decodeDocument = (document: unknown) =>
+  decodeSaved(document).pipe(Effect.map(withoutRuleChanges));
 export const encodeDocument = Schema.encodeEffect(
   Schema.fromJsonString(MailboxDocumentSchema),
 );
