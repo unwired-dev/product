@@ -67,6 +67,8 @@ private let sender = Draft.Sender(
   #expect(sender.receiving(headers, among: [other]) == sender)
   #expect(sender.receiving(["to": sender.address, "cc": alias.address], among: [alias]) == sender)
   #expect(
+    sender.receiving(["to": "<\"x>,alias@example.org,y\"@example.org>"], among: [alias]) == sender)
+  #expect(
     sender.receiving(["bcc": alias.address, "from": alias.address], among: [alias]) == sender)
 }
 

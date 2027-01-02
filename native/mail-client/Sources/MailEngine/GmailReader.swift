@@ -488,16 +488,26 @@ extension GmailReader {
     !MailRule.isAddress(Metadata.sender(from).address)
   }
 
-  /// The addresses in a To or Cc header, with each group's members. A display name can look like one.
+  /// The addresses in a To or Cc header, with the members of each group that ends. A display name
+  /// can look like an address.
   static func addresses(_ header: String) -> [String] {
     guard let text = MIMEHeaders.unfolded(header) else { return [] }
-    let group = #/(?:"(?:\\.|[^"\\])*"|[^"<>@:])*:\s*/#.matchingSemantics(.unicodeScalar)
-    let named = #/(?:"(?:\\.|[^"\\])*"|[^"<>])*<([^<>]*)>/#.matchingSemantics(.unicodeScalar)
-    return Draft.Recipient.split(text).compactMap { part in
-      let entry = part.trimmingCharacters(in: .whitespacesAndNewlines).trimmingPrefix(group)
-      let address = (entry.wholeMatch(of: named)?.1 ?? entry).trimmingCharacters(in: .whitespaces)
-      return MailRule.isAddress(address) ? address : nil
+    let group = #/(?:"(?:\\.|[^"\\])*"|[^"<>@:])+:/#.matchingSemantics(.unicodeScalar)
+    let named = #/(?:"(?:\\.|[^"\\])*"|[^"<>:])*<([^<>]*)>/#.matchingSemantics(.unicodeScalar)
+    var found = [String]()
+    var open: Int?
+    for (part, end) in Draft.Recipient.entries(text) {
+      var entry = part.trimmingCharacters(in: .whitespaces)
+      if open == nil, let prefix = entry.prefixMatch(of: group) {
+        open = found.count
+        entry = entry[prefix.range.upperBound...].trimmingCharacters(in: .whitespaces)
+      }
+      let address = (entry.wholeMatch(of: named)?.1 ?? entry[...])
+        .trimmingCharacters(in: .whitespaces)
+      if MailRule.isAddress(address) { found.append(address) }
+      if end == ";" { open = nil }
     }
+    return Array(found.prefix(open ?? found.count))
   }
 
   struct Step {

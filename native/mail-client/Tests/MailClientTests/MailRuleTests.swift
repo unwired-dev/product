@@ -1817,6 +1817,11 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
   (["To": "pat@example.org (mara+receipts@example.org)"], false),
   (["To": "\"\u{301},mara+receipts@example.org,M\" <pat@example.org>"], false),
   (["To": "a:b:mara+receipts@example.org"], false),
+  (["To": "a:b:<mara+receipts@example.org>;"], false),
+  (["To": "mailto:mara+receipts@example.org"], false),
+  (["To": "pat@example.org, Team: mara+receipts@example.org"], false),
+  (["To": "Team: pat@example.org;, mara+receipts@example.org"], true),
+  (["To": "<\"x>\u{301},mara+receipts@example.org,y\"@example.org>"], false),
   (["To": "undisclosed-recipients:;"], false), ([:], false),
 ])
 func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool) async throws {
@@ -2323,12 +2328,36 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   }
 #endif
 
+// The cached window can lag behind the history, which then knows first that a message left the Inbox.
+@Test func graphHistoryDropsTheRecipientsOfMailThatLeft() {
+  var message = InboxMessage(
+    id: "1", thread: nil, sender: "Pat", address: "pat@example.org", subject: "Lunch", preview: "",
+    receivedAt: "2026-09-01T00:00:00Z", labels: ["INBOX"], recipients: nil, attachment: nil,
+    list: nil)
+  message.addressees = ["mara@example.org"]
+  let empty = GraphHistory(folders: [.init(folder: "INBOX", history: .init())])
+  var left = empty
+  left.record("INBOX", ids: ["1"], rows: [])
+  func adopting(_ next: GraphHistory, after previous: GraphHistory) -> InboxMessage {
+    var state = InboxState(
+      messages: [message], checkpoint: .init(kind: "graph-listing"), graphHistory: previous)
+    state.adopt(next)
+    return state.messages[0]
+  }
+  #expect(adopting(empty, after: empty).addressees == ["mara@example.org"])
+  #expect(adopting(left, after: empty).addressees == nil)
+  let folded = adopting(empty, after: left)
+  #expect(folded.left == true && folded.addressees == nil)
+}
+
 @Test func conditionsMatchWhatTheyName() {
   var message = InboxMessage(
     id: "1", thread: nil, sender: "Apple Support", address: "help@apple.com.example.org",
     subject: "Accepted: Lunch", preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil,
     attachment: nil, list: "team.example.org")
-  message.addressees = ["pat@example.org", "Mara+Receipts@example.net", "not an address"]
+  message.addressees = [
+    "pat@example.org", "Mara+Receipts@example.net", "not an address", "[sam@example.org]",
+  ]
   func matches(_ conditions: MailRule.Condition..., all: Bool = false) -> Bool {
     var rule = rule("Receipts", .read)
     rule.conditions = conditions
@@ -2342,6 +2371,7 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   #expect(matches(.init(field: .to, match: .begins, value: "mara+receipts@")))
   #expect(!matches(.init(field: .to, match: .equals, value: "receipts@example.net")))
   #expect(!matches(.init(field: .to, value: "not an")))
+  #expect(!matches(.init(field: .to, value: "sam@example.org")))
   // Each condition can match another recipient.
   #expect(
     matches(.init(field: .to, value: "pat@"), .init(field: .to, value: "mara+"), all: true))

@@ -125,16 +125,22 @@ extension InboxState {
         return
       }
       let remaining = next.folders.first { $0.folder == folder }
-      let pending = Set(remaining?.history.changes.map(\.id) ?? [])
-      let prior = Dictionary(
-        old.history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+      func latest(_ history: GmailHistory?) -> [String: GmailHistory.Change] {
+        Dictionary(
+          (history?.changes ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+      }
+      let pending = latest(remaining?.history)
+      let prior = latest(old.history)
       for index in rows.indices {
         let id = rows[index].id
         if remaining == nil {
           rows[index].left = true
-        } else if !pending.contains(id), let change = prior[id] {
+        } else if let change = pending[id] {
+          if change.message == nil { rows[index].addressees = nil }
+        } else if let change = prior[id] {
           rows[index].left = change.message == nil ? true : nil
         }
+        if rows[index].left == true { rows[index].addressees = nil }
       }
     }
     mark(&messages, folder: "INBOX")

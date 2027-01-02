@@ -81,7 +81,7 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
   }
 
   static func isAddress(_ text: String) -> Bool {
-    text.wholeMatch(of: #/[^\s,;:<>"@]+@[^\s,;:<>"@]+/#) != nil
+    text.wholeMatch(of: #/[^\s,;:<>"@()\[\]\\]+@[^\s,;:<>"@()\[\]\\]+/#) != nil
   }
 
   /// `oneSender` is false for mail whose reader kept only the first of several senders.
