@@ -11,6 +11,7 @@
     @State private var choosing = false
     @State private var position = ScrollPosition()
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var colors: MailColors { MailColors(scheme: scheme) }
     private var catalog: InterfaceCatalog { page.catalog }
@@ -55,7 +56,7 @@
     private var month: some View {
       HStack(spacing: MailSpacing.l) {
         Button {
-          withAnimation(.snappy) { page.isMonthOpen.toggle() }
+          withAnimation(reduceMotion ? nil : .snappy) { page.isMonthOpen.toggle() }
         } label: {
           HStack(spacing: MailSpacing.s) {
             Text(page.monthTitle).contentTransition(.identity)
@@ -69,7 +70,7 @@
         Spacer(minLength: 0)
         if page.day != page.today {
           Button {
-            withAnimation(.snappy) { page.day = page.today }
+            withAnimation(reduceMotion ? nil : .snappy) { page.day = page.today }
           } label: {
             Text(catalog.text("calendar.today")).frame(minWidth: 44, minHeight: 44)
               .contentShape(.rect)
@@ -114,7 +115,8 @@
       .scrollPosition($position).refreshable { await page.refresh() }
       // The month opens above the list, which can be scrolled far down.
       .onChange(of: page.isMonthOpen) {
-        if page.isMonthOpen { withAnimation(.snappy) { position.scrollTo(edge: .top) } }
+        guard page.isMonthOpen else { return }
+        withAnimation(reduceMotion ? nil : .snappy) { position.scrollTo(edge: .top) }
       }
     }
 

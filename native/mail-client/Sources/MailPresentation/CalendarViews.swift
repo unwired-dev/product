@@ -937,6 +937,7 @@ struct CalendarPane<Content: View>: View {
   @ViewBuilder let content: Content
   @State private var height: CGFloat = 0
   @State private var noticesHeight: CGFloat = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let notices = page.notices
@@ -963,6 +964,7 @@ struct CalendarPane<Content: View>: View {
     } action: {
       height = $0
     }
-    .animation(.default, value: notices).animation(.default, value: noticesHeight)
+    .animation(reduceMotion ? nil : .default, value: notices)
+    .animation(reduceMotion ? nil : .default, value: noticesHeight)
   }
 }

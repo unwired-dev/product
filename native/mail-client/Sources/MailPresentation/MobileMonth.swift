@@ -27,7 +27,7 @@
         .accessibilityHidden(true)
         ZStack {
           days(weeks, colors: colors).id(weeks[0])
-            .transition(edge.flatMap { reduceMotion ? nil : .push(from: $0) } ?? .opacity)
+            .transition(edge.map { .push(from: $0) } ?? .opacity)
         }
         .clipped()
       }
@@ -51,7 +51,8 @@
     private func change(from edge: Edge?, _ body: @escaping () -> Void) {
       self.edge = edge
       // The month on screen leaves by the transition that it was last drawn with.
-      Task { withAnimation(.snappy) { body() } }
+      // A month with more weeks moves the list, so Reduce Motion gets no animation.
+      Task { withAnimation(reduceMotion ? nil : .snappy) { body() } }
     }
 
     private func days(_ weeks: [[CalendarDate]], colors: MailColors) -> some View {
