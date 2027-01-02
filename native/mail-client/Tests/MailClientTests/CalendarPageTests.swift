@@ -350,46 +350,83 @@ extension CalendarConnection {
     #expect(first.notices.count == 1 && second.notices.isEmpty)
   }
 
+  /// Refreshes the days a second after the last read, without one account or any connection.
+  private func fail(_ missing: String, _ days: DateInterval, on page: CalendarPage) async {
+    clock.withLock { $0 += 1 }
+    google.state.withLock { $0.failures[missing] = SessionFailure.offline }
+    await page.calendars.refresh(profile: "personal", days: days, force: true)
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
+  }
+
   @Test(arguments: ["mara@example.invalid", "connections"])
   func aMonthThatWasReadSettlesTheFailureOfItsWeek(missing: String) async throws {
     let page = await page()
     page.layout = .week
     let week = page.reading.days
-    google.state.withLock { $0.failures[missing] = SessionFailure.offline }
-    await page.calendars.refresh(profile: "personal", days: week, force: true)
-    google.state.withLock { $0.failures = [:] }
-    await page.reload()
-    #expect(!page.notices.isEmpty)
+    await fail(missing, week, on: page)
+    #expect(page.notices.count == 1)
     page.layout = .month
+    clock.withLock { $0 += 1 }
     await page.refresh()
     page.layout = .week
-    await page.reload()
     #expect(page.reading.days == week && page.notices.isEmpty && !page.unreadable)
-    // A later failure of the week is said again.
-    google.state.withLock { $0.failures[missing] = SessionFailure.offline }
-    await page.calendars.refresh(profile: "personal", days: week, force: true)
-    google.state.withLock { $0.failures = [:] }
-    await page.reload()
-    #expect(!page.notices.isEmpty)
+    await fail(missing, week, on: page)
+    #expect(page.notices.count == 1)
   }
 
-  @Test func aWeekThatCouldNotOpenStaysSaidWhenItsMonthFails() async throws {
-    let page = await page()
+  @Test(arguments: ["mara@example.invalid", "connections"])
+  func aMonthThatWasAskedForEarlierSettlesNothing(missing: String) async throws {
+    let page = await page(), other = another(page.calendars)
+    (page.layout, other.layout) = (.week, .month)
+    clock.withLock { $0 += 1 }
+    let release = hold()
+    let month = Task { await other.refresh() }
+    try await until { requested == 1 }
+    await fail(missing, page.reading.days, on: page)
+    release.finish()
+    await month.value
+    await page.reload()
+    #expect(page.notices.count == 1 && other.notices.isEmpty)
+  }
+
+  @Test func aMonthThatFailsSettlesOnlyTheWeeksThatItRead() async throws {
+    let page = await page(), google = google
     page.layout = .week
-    let week = page.reading.days
     await page.refresh()
-    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
-    await page.calendars.refresh(profile: "personal", days: week, force: true)
-    google.state.withLock { $0.failures = ["mara@example.invalid": SessionFailure.offline] }
+    // No part of the month is read.
+    await fail("connections", page.reading.days, on: page)
     page.layout = .month
-    await page.refresh()
+    await fail("mara@example.invalid", page.reading.days, on: page)
     page.layout = .week
     await page.reload()
-    #expect(page.events(on: today).count == 1 && !page.unreadable)
-    await page.resolve(try #require(page.notices.first))
-    #expect(page.notices.count == 1)
+    #expect(page.events(on: today).count == 1 && page.notices.count == 1)
+    // Its second block of 28 days fails. Each block asks once for its one event.
+    page.layout = .month
+    clock.withLock { $0 += 1 }
+    let standup = event("Standup", 9...9.25)
+    google.state.withLock {
+      $0.events["mara@example.invalid"] = [standup]
+      $0.beforeList = { self.clock.withLock { $0 += 1 } }
+      $0.beforeEvents = {
+        google.state.withLock {
+          $0.beforeEvents = {
+            google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+          }
+        }
+      }
+    }
+    await page.refresh()
     google.state.withLock { $0.failures = [:] }
-    await page.resolve(try #require(page.notices.first))
+    #expect(page.notices.count == 1)
+    page.layout = .week
+    #expect(page.notices.isEmpty)
+    // A week there settles the rest of the month.
+    page.day = page.day(21, from: today)
+    clock.withLock { $0 += 1 }
+    await page.refresh()
+    page.layout = .month
+    await page.reload()
     #expect(page.notices.isEmpty)
   }
 
