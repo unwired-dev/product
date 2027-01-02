@@ -31,7 +31,9 @@ package final class SharedImageBudget: Sendable {
     }
     // Without its images nothing of the message shows, so its plain alternative does.
     if admitted.isEmpty, body.plainStandsIn {
-      return ReaderBody(plainText: body.plainText, rich: nil)
+      var plain = ReaderBody(plainText: body.plainText, rich: nil)
+      plain.isFlattened = body.isFlattened
+      return plain
     }
     guard admitted.count < images.count else { return body }
     var document = ""

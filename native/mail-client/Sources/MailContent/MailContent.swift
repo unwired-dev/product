@@ -29,6 +29,7 @@ package nonisolated(nonsending) func readerBody(
     if plain == nil, let html, let readable = try await readableText(html: html) {
       var body = ReaderBody(plainText: readable.text, rich: nil)
       body.onlyDescribes = readable.describes
+      body.isFlattened = true
       return body
     }
     return ReaderBody(plainText: plain ?? "", rich: nil)
@@ -69,12 +70,14 @@ package nonisolated(nonsending) func readerBody(
     <style>\(style)</style>
     </head><body>\(content.markup)</body></html>
     """
-  return ReaderBody(
+  var body = ReaderBody(
     plainText: plain ?? content.paragraphs.joined(separator: "\n"),
     rich: .init(
       document: document, links: content.links, remoteImages: content.remoteImages,
       inlineImages: images, text: content.words, hasText: content.hasText)
   )
+  body.isFlattened = plain == nil
+  return body
 }
 
 func escaped(_ text: String) -> String {

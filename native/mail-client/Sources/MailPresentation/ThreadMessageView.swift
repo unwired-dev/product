@@ -60,15 +60,15 @@ struct ThreadMessageView<Document: View>: View {
     private var promptFill: Color { colors.banner }
   #endif
 
-  /// Where dates lead. Nil without a connected calendar.
-  private var dates: DateLookup? {
+  private var lookup: DateLookup? {
     #if os(iOS)
-      let lookup = mobile?.dates
+      mobile?.dates
     #else
-      let lookup = desktop?.dates
+      desktop?.dates
     #endif
-    return lookup?.isConnected == true ? lookup : nil
   }
+  /// Where dates lead. Nil without a connected calendar.
+  private var dates: DateLookup? { lookup?.isConnected == true ? lookup : nil }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -274,25 +274,27 @@ struct ThreadMessageView<Document: View>: View {
       Group {
         if message.near { document(rich).id(message.admissions) } else { Color.clear }
       }
-      .modifier(DatePresentation(lookup: dates, message: message, compact: compact))
+      .modifier(DatePresentation(lookup: lookup, message: message, compact: compact))
       .frame(height: message.viewport.height ?? 1)
       .overlay(alignment: .topLeading) {
         if message.viewport.height == nil { ProgressView() }
       }
     } else {
-      DatedText(text: plainText(body), lookup: dates, message: message)
-        .modifier(DatePresentation(lookup: dates, message: message, compact: compact))
-        #if os(iOS)
-          .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
-        #endif
-        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-        .onGeometryChange(for: Bool.self) {
-          let top = $0.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
-          return top > 0 && top < $0.size.height
-        } action: {
-          message.textCrossesTop = $0
-          model.scrolled(message)
-        }
+      DatedText(
+        text: plainText(body), lookup: body.isFlattened ? nil : dates, message: message
+      )
+      .modifier(DatePresentation(lookup: lookup, message: message, compact: compact))
+      #if os(iOS)
+        .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
+      #endif
+      .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+      .onGeometryChange(for: Bool.self) {
+        let top = $0.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
+        return top > 0 && top < $0.size.height
+      } action: {
+        message.textCrossesTop = $0
+        model.scrolled(message)
+      }
     }
   }
 

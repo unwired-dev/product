@@ -1377,7 +1377,7 @@ struct InboxFilter: Equatable {
       }
     }
     cancelReveal(for: route)
-    let returns = showsCalendar && !searching
+    let returns = showsCalendar
     account = false
     showSendingIdentities = false
     draftList = false
@@ -1435,8 +1435,10 @@ struct InboxFilter: Equatable {
     showsMailboxes = false
   }
 
-  /// `returning` from the calendar to the list that is behind it also returns to its open message.
+  /// `returning` from the calendar to the list that is behind it also returns to its open message,
+  /// or to the search that found it.
   private func list(_ next: MailboxDestination, returning: Bool) {
+    if returning, searching, next == destination { return }
     if !returning || next != destination { inbox.select(nil) }
     covered = nil
     restored = nil

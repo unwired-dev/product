@@ -8,6 +8,8 @@ import WebKit
   struct Question: Identifiable {
     let id = UUID()
     let message: ThreadMessage
+    /// What the message showed then. A draft's text can change under its dates.
+    let reader: MessageReader?
     let phrase: String
     let date: MessageReader.Mention
     /// Where the phrase is in the message's text.
@@ -17,7 +19,14 @@ import WebKit
   /// Apart from the window's calendar, which keeps its day until the person continues there.
   let page: CalendarPage
   private let show: (CalendarDate) -> Void
-  private(set) var question: Question?
+  private var asked: Question?
+  /// Nil once its text or the calendar is gone.
+  var question: Question? {
+    guard let asked, isConnected, asked.message.presentation != nil,
+      asked.reader?.keepsBody == true
+    else { return nil }
+    return asked
+  }
 
   init(_ calendar: CalendarPage, show: @escaping (CalendarDate) -> Void) {
     page = calendar.another()
@@ -33,30 +42,34 @@ import WebKit
   ) {
     let phrase = phrase.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     page.open = nil
-    question = Question(message: message, phrase: phrase, date: date, place: place)
+    asked = Question(
+      message: message, reader: message.presentation, phrase: phrase, date: date, place: place)
   }
 
+  func close() { asked = nil }
+
   func continueToCalendar(_ day: CalendarDate) {
-    question = nil
+    guard question != nil else { return }
+    close()
     show(day)
   }
 
   func asked(in message: ThreadMessage) -> Binding<Question?> {
     Binding(
       get: { self.question?.message === message ? self.question : nil },
-      set: { if $0 == nil, self.question?.message === message { self.question = nil } })
+      set: { if $0 == nil, self.asked?.message === message { self.close() } })
   }
 
-  /// Says why a time in another zone is on another day here.
-  func note(_ question: Question) -> String? {
-    guard let moment = question.date.moment else { return nil }
+  /// Says why a time in another zone is on `day` here.
+  func note(_ question: Question, on day: CalendarDate) -> String? {
+    guard let moment = question.date.moments[day] else { return nil }
     let catalog = page.catalog, zone = page.zone
-    let day = Date.FormatStyle(locale: catalog.locale, calendar: page.calendar, timeZone: zone)
+    let style = Date.FormatStyle(locale: catalog.locale, calendar: page.calendar, timeZone: zone)
     return catalog.text(
       "calendar.movedDate",
       values: [
         "date": question.phrase.prefix(1).localizedUppercase + question.phrase.dropFirst(),
-        "day": moment.formatted(day.weekday(.wide)), "time": catalog.clock(moment, zone: zone),
+        "day": moment.formatted(style.weekday(.wide)), "time": catalog.clock(moment, zone: zone),
         "place": catalog.place(zone, at: moment),
       ])
   }
@@ -112,7 +125,7 @@ private struct DateCard: View {
 
   @ViewBuilder private var content: some View {
     if let day {
-      DayCard(page: page, day: day, note: lookup.note(question), titled: !sheet) {
+      DayCard(page: page, day: day, note: lookup.note(question, on: day), titled: !sheet) {
         lookup.continueToCalendar(day)
       }
       .task(id: page.reading) {
@@ -163,6 +176,8 @@ struct DatePresentation: ViewModifier {
           if let lookup { DateCard(lookup: lookup, question: question, sheet: true) }
         }
       #endif
+      // What ended a question must not bring it back later.
+      .onChange(of: lookup?.question == nil) { if $1 { lookup?.close() } }
   }
 
   private var edge: Edge {

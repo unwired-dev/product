@@ -66,7 +66,7 @@ import Testing
     "Black Friday and Cyber Monday", "Open Monday to Friday 9–17", "Thursday 13 November",
     "31/11/2026 and 30 February", "Version 10.11.12 or 1.12.", "He may 12 times",
     "Call 2026-11-12-334 or https://example.com/2026/11/12/post", "It costs $12.11.",
-    "next week, or in November", "a week on Thursday", "the Sun of 5 mar",
+    "next week, or in November", "a week on Thursday", "Tuesday–Friday, 9:00", "the Sun of 5 mar",
     "Room 12\n \nNovember report",
   ])
   func leavesOtherTextUnmarked(text: String) throws {
@@ -90,7 +90,7 @@ import Testing
   @Test func aTimeInAnotherZoneMovesTheDate() throws {
     for text in [
       "Thursday at 8 PM PST", "Thursday, 7–8 PM PT", "8 PM PST on Thursday",
-      "2026-11-12T20:00:00-08:00", "12 November 20:00 (UTC-8)",
+      "2026-11-12T20:00:00-08:00", "2026-11-12T20:00-08:00", "12 November 20:00 (UTC-8)",
     ] {
       let found = try read(text)
       let first = try #require(found.first, "\(text)")
@@ -98,11 +98,14 @@ import Testing
       let hour = text.contains("7–8") ? "04" : "05"
       #expect(first.range == 0..<text.utf16.count, "\(text)")
       #expect(
-        first.moment == (try Date("2026-11-13T\(hour):00:00+01:00", strategy: .iso8601)), "\(text)")
+        first.moments == [
+          CalendarDate(year: 2026, month: 11, day: 13):
+            try Date("2026-11-13T\(hour):00:00+01:00", strategy: .iso8601)
+        ], "\(text)")
     }
     let sameDay = try read("Thursday at 8 AM PST")
     #expect(sameDay.map(\.days) == [[CalendarDate(year: 2026, month: 11, day: 12)]])
-    #expect(sameDay.map(\.moment) == [nil])
+    #expect(sameDay.map(\.moments) == [[:]])
     // Without a zone, the time is taken as written.
     #expect(
       marks("Thursday at 23:30", try read("Thursday at 23:30")) == [
@@ -111,6 +114,17 @@ import Testing
     // CST is Chicago or Shanghai.
     let text = "Thursday at 8 PM CST"
     #expect(marks(text, try read(text)) == ["\(text): 2026-11-12 or 2026-11-13"])
+    // Each day that an unclear date can mean keeps its own instant.
+    let unclear = try read("on 11/12 at 8 PM PST")
+    #expect(
+      unclear.map(\.moments) == [
+        [
+          CalendarDate(year: 2026, month: 11, day: 13):
+            try Date("2026-11-13T05:00:00+01:00", strategy: .iso8601),
+          CalendarDate(year: 2026, month: 12, day: 12):
+            try Date("2026-12-12T05:00:00+01:00", strategy: .iso8601),
+        ]
+      ])
   }
 
   @Test func readsTheLanguagesOfThisDevice() throws {
@@ -137,10 +151,12 @@ import Testing
   ])
   func quotedMailStaysUnmarked(quote: String) throws {
     let text = "Friday works.\n" + quote
-    #expect(
-      marks(text, try read(text, languages: ["en_US", "cs_CZ", "de_DE"])) == [
-        "Friday: 2026-11-13"
-      ])
+    for text in [text, text.replacing("\n", with: "\r\n")] {
+      #expect(
+        marks(text, try read(text, languages: ["en_US", "cs_CZ", "de_DE"])) == [
+          "Friday: 2026-11-13"
+        ])
+    }
   }
 
   @Test func answersBetweenQuotesAreRead() throws {

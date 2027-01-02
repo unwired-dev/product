@@ -157,6 +157,7 @@
       let found = await reader.dates(in: "See you on Thursday.", received: .now)
       let lookup = try #require(inbox.dates), calendar = try #require(inbox.calendar)
       let before = calendar.day
+      await lookup.page.refresh()
       lookup.ask(about: "Thursday", try #require(found.first), at: .zero, in: message)
       // The window's calendar stays on its day until the person continues there.
       lookup.page.day = thursday
@@ -182,7 +183,7 @@
       let watch = Task { await mobile.observe() }
       defer { watch.cancel() }
       let message = try await message(in: mobile.inbox)
-      mobile.dates?.continueToCalendar(thursday)
+      try await continueToThursday(from: message, with: #require(mobile.dates))
       #expect(mobile.showsCalendar && mobile.inbox.readerCovered)
       #expect(mobile.calendar?.day == thursday && mobile.calendar?.layout == .day)
       mobile.navigate(list)
@@ -193,6 +194,80 @@
       #expect(mobile.inbox.open == nil)
     }
 
+    private func continueToThursday(from message: ThreadMessage, with lookup: DateLookup)
+      async throws
+    {
+      await lookup.page.refresh()
+      let found = await message.presentation?.dates(in: "Thursday", received: .now)
+      lookup.ask(about: "Thursday", try #require(found?.first), at: .zero, in: message)
+      lookup.continueToCalendar(thursday)
+    }
+
+    @Test func anIPadReturnsToTheSearchThatFoundTheMessage() async throws {
+      connect()
+      let worker = try await worker(text: "See you on Thursday.")
+      let scene = MobileScene(
+        connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        calendars: Calendars(google), calendarSignIn: { try await $0() },
+        transfer: { NoImages() })
+      let list = MobileScene.Route.list(.mailbox(worker.scope, folder: nil))
+      scene.navigate(list)
+      let watch = Task { await scene.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { scene.inbox.snapshot?.rows.isEmpty == false }
+      scene.navigate(.search)
+      let message = try await message(in: scene.inbox)
+      try await continueToThursday(from: message, with: #require(scene.dates))
+      #expect(scene.showsCalendar && scene.searching)
+      scene.navigate(list)
+      #expect(!scene.showsCalendar && scene.searching && scene.inbox.open === message)
+      // Choosing the list from the search itself still ends it.
+      scene.navigate(list)
+      #expect(!scene.searching && scene.inbox.open == nil)
+    }
+
+    /// A card about a text that the message no longer shows leads nowhere, and neither does one
+    /// that a calendar disconnected meanwhile would answer.
+    @Test func aQuestionEndsWithItsTextOrItsCalendar() async throws {
+      connect()
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await store.command("unsent")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let model = InboxModel(workers: [worker])
+      model.transfer = { NoImages() }
+      let watch = Task { await model.observe(profile: "personal", query: "") }
+      defer { watch.cancel() }
+      try await waitUntil { model.snapshot?.rows.isEmpty == false }
+      try await store.command("denyFiles")
+      model.select(model.snapshot?.rows.first { $0.message.subject == "Unsent" }?.id)
+      let open = try #require(model.open)
+      try await waitUntil { open.presentation != nil }
+      await open.reading?.value
+      var shown = [CalendarDate]()
+      let lookup = DateLookup(calendar()) { shown.append($0) }
+      await lookup.page.refresh()
+      let date = try #require(
+        await open.presentation?.dates(in: "Thursday", received: .now).first)
+      lookup.ask(about: "Thursday", date, at: .zero, in: open)
+      #expect(lookup.question != nil)
+      try await store.command("send")
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      #expect(lookup.question == nil)
+      lookup.continueToCalendar(thursday)
+
+      lookup.ask(about: "Thursday", date, at: .zero, in: open)
+      #expect(lookup.question != nil)
+      google.state.withLock { $0.connections = [] }
+      await lookup.page.refresh()
+      #expect(lookup.question == nil)
+      lookup.continueToCalendar(thursday)
+      #expect(shown.isEmpty)
+    }
+
     /// A line says why a time in another zone is on another day here.
     @Test func aTimeInAnotherZoneExplainsItsDay() async throws {
       connect()
@@ -200,6 +275,7 @@
       let watch = Task { await inbox.observe() }
       defer { watch.cancel() }
       let message = try await message(in: inbox.model), lookup = try #require(inbox.dates)
+      await lookup.page.refresh()
       let moment = try Date("2026-11-13T04:00:00Z", strategy: .iso8601)
       let phrase = "thursday at 8 PM PST"
       let zone = try #require(TimeZone(identifier: "Europe/Prague"))
@@ -207,7 +283,9 @@
         in: phrase, sent: "Mon, 9 Nov 2026 09:12:00 +0100", received: moment, zone: zone,
         languages: [])
       lookup.ask(about: phrase, try #require(found.first), at: .zero, in: message)
-      let note = try #require(lookup.question.flatMap(lookup.note))
+      let question = try #require(lookup.question)
+      let day = CalendarDate(year: 2026, month: 11, day: 13)
+      let note = try #require(lookup.note(question, on: day))
       #expect(note.hasPrefix("Thursday at 8 PM PST is "))
       #expect(note.contains(lookup.page.catalog.clock(moment, zone: .current)))
     }

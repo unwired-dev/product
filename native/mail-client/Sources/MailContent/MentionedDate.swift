@@ -7,8 +7,8 @@ package struct MentionedDate: Equatable, Sendable {
   package let range: Range<Int>
   /// The date on this device, or each date it can mean, in order.
   package let days: [CalendarDate]
-  /// The instant, when its time in another time zone falls on another date on this device.
-  package let moment: Date?
+  /// The instant on each date that its time in another time zone moved, where there is only one.
+  package let moments: [CalendarDate: Date]
 
   /// Reads only fixed forms and marks nothing it does not know. Text quoted from older mail is left
   /// out, as its dates count from another day.
@@ -19,7 +19,8 @@ package struct MentionedDate: Equatable, Sendable {
   package static func all(
     in text: String, sent: String?, received: Date, zone: TimeZone, languages: [Locale]
   ) -> [Self] {
-    let text = String(text.prefix(100_000))
+    // Outlook ends its lines with two characters. The places stay the same.
+    let text = String(text.prefix(100_000)).replacing("\r\n", with: " \n")
     let source = text as NSString
     let words = Words(languages)
     let anchors = anchors(sent: sent, received: received, zone: zone)
@@ -34,14 +35,20 @@ package struct MentionedDate: Equatable, Sendable {
         let written = mention.days(from: anchors)
         guard !written.isEmpty else { continue }
         let zones = mention.zones
-        let moments = zones.flatMap { zone in written.compactMap { mention.moment($0, in: zone) } }
-        let days = moments.isEmpty ? written : Set(moments.map { Day($0, in: zone) })
+        let moments = Dictionary(
+          grouping: zones.flatMap { zone in written.compactMap { mention.moment($0, in: zone) } },
+          by: { Day($0, in: zone) })
+        let days = moments.isEmpty ? written : Set(moments.keys)
         guard days.count <= 4 else { continue }
         found.append(
           Self(
             range: mention.range,
             days: days.sorted().map(\.date),
-            moment: moments.count == 1 && days != written ? moments[0] : nil))
+            moments: days == written
+              ? [:]
+              : Dictionary(
+                uniqueKeysWithValues: moments.filter { $0.value.count == 1 }
+                  .map { ($0.key.date, $0.value[0]) })))
         if found.count == 200 { return found.sorted { $0.range.lowerBound < $1.range.lowerBound } }
       }
     }
@@ -165,11 +172,11 @@ private struct Words {
       DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: $0)?.contains(".") == true
     }
     let english = Self.english
-    add(english.monthSymbols + ["Sept"], to: \.months, english: true)
+    add(english.monthSymbols + ["Sept"], to: \.months)
     months["sept"] = 8
-    add(english.shortMonthSymbols, to: \.months, english: true)
-    add(english.weekdaySymbols, to: \.weekdays, english: true)
-    add(english.shortWeekdaySymbols, to: \.weekdays, english: true)
+    add(english.shortMonthSymbols, to: \.months)
+    add(english.weekdaySymbols, to: \.weekdays)
+    add(english.shortWeekdaySymbols, to: \.weekdays)
     for language in languages where language.language.languageCode != .english {
       var calendar = Calendar(identifier: .gregorian)
       calendar.locale = language
@@ -192,9 +199,7 @@ private struct Words {
     }
   }
 
-  private mutating func add(
-    _ names: [String], to list: WritableKeyPath<Self, [String: Int]>, english: Bool = false
-  ) {
+  private mutating func add(_ names: [String], to list: WritableKeyPath<Self, [String: Int]>) {
     for (index, name) in names.enumerated() {
       let name = name.trimmingCharacters(in: .punctuationCharacters)
       let key = name.lowercased()
@@ -222,7 +227,7 @@ private struct Words {
       let end = #"\d{1,2}(?::\d\d)?\s?(?<\#(name)EndHalf>[ap]\.?m\b\.?)"#
       return #"(?<\#(name)Hour>\d{1,2})(?:[:.](?<\#(name)Minute>\d\d)(?::\d\d(?:\.\d+)?)?"#
         + #"(?:\s?(?<\#(name)Half>[ap]\.?m\b\.?))?|\s?(?<\#(name)OnlyHalf>[ap]\.?m\b\.?)"#
-        + #"|(?=\s?[-–]\s?\#(end)))(?:(?<!:\d\d:\d\d)\s?[-–]\s?(?<\#(name)End>\d{1,2})(?::\d\d)?"#
+        + #"|(?=\s?[-–]\s?\#(end)))(?:(?<!:\d\d:\d\d|T\d\d:\d\d)\s?[-–]\s?(?<\#(name)End>\d{1,2})(?::\d\d)?"#
         + #"(?:\s?(?<\#(name)Last>[ap]\.?m\b\.?))?)?"#
         + #"(?:\s?\(?(?<\#(name)Zone>(?:UTC|GMT)\s?[+−-]\s?\d{1,2}(?::?\d\d)?"#
         + #"|[+-]\d\d:?\d\d|(?:\#(any(Self.zones.keys)))\b)\)?)?"#
@@ -243,7 +248,7 @@ private struct Words {
       case .refused:
         #"(?:every|each|most|any|black|good|cyber|following|weeks? (?:on|from))\s+(?:\#(fullDays))"#
           + #"|(?:\#(fullDays))\s+(?:week|fortnight|after next|before last)"#
-          + #"|Monday\s*(?:[-–—]|to|through|thru|until)\s*(?:\#(fullDays))"#
+          + #"|(?:\#(fullDays))\s*(?:[-–—]|to|through|thru|until)\s*(?:\#(fullDays))"#
       case .yearFirst:
         before + named
           + #"(?<year>(?:19|20)\d\d)(?<mark>[-/.])(?<month>\d{1,2})\k<mark>(?<day>\d{1,2})"#

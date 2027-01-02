@@ -151,7 +151,8 @@ A date in an open message has a dotted underline
 ([#1748](https://github.com/unwired-dev/product/issues/1748)). Choosing it shows that day's events
 over the message, where an event opens its details and Show Day continues to the day in the
 calendar. The message stays open behind the calendar, and the way back to its list, or Back on
-iPhone, returns to it. Nothing here adds an event.
+iPhone, returns to it, also when a search found it. The card closes if a draft's text changes or the
+calendar is disconnected meanwhile. Nothing here adds an event.
 
 - **When:** only while the Mail Profile's calendar shows events. Without a connected and selected
   calendar, dates are ordinary text.
@@ -164,7 +165,9 @@ iPhone, returns to it. Nothing here adds an event.
 - **Another time zone:** a stated time and zone lead to the day on which that moment falls on this
   device, and a line says so when it is another day than the message names.
 - **Left as text:** quoted older mail, whose dates count from another day, links, phrases that repeat
-  or span days by weekday, impossible dates, and dates that contradict their weekday.
+  or span days by weekday, impossible dates, and dates that contradict their weekday. So is the plain
+  text that the app takes from a document it cannot show, as its quotations and links are no longer
+  told apart.
 
 ## Checks
 
