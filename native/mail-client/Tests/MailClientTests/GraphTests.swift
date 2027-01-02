@@ -1903,6 +1903,36 @@
     #expect(pinned.map { $0.message.inView("INBOX") } == [true])
   }
 
+  @Test(.hangLimit) @MainActor func graphDueMailReturnsToTheInboxAfterOlderMailIsRead() async throws
+  {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func listed() async throws -> MailboxProjection.Row? {
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" }
+    }
+    let row = try #require(try await listed())
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("crowd")
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.backfillStep() {}
+    let unread = try #require(await worker.savedInbox().unread)
+    try await collections.snooze(row, nil)
+    for command in ["picture", "move"] {
+      #expect(try await listed() != nil)
+      #expect(await worker.savedInbox().unread == unread + 1)
+      try await store.command(command)
+      try await worker.refresh(allowBackfill: { false })
+    }
+    #expect(try await listed() == nil)
+    #expect(await worker.savedInbox().unread == unread)
+  }
+
   // The Inbox is read first and has the message again when the Archive's new list leaves it out.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func graphSnoozedLosesWhatReturnedToTheInboxBeforeItWasDeleted(snoozedLater: Bool) async throws {

@@ -326,9 +326,9 @@ extension MailboxWorker {
     return state
   }
 
-  /// Of the mail that left the newest Inbox mail, keeps what was snoozed until older mail was read.
+  /// Of the mail that left the newest Inbox mail, keeps what was snoozed. See `surplus` for how long.
   /// A Snooze can end while the app is closed, before newer mail takes the place of its Thread.
-  /// `downloaded` is the mail that the Inbox's history has.
+  /// `downloaded` is the IMAP mail in surplus that the Inbox's history has.
   func keepSnoozed(
     in state: inout InboxState, over base: MailboxDocument, downloaded: Set<String>
   ) throws {
@@ -356,11 +356,13 @@ extension MailboxWorker {
         .snoozedMail?.map(\.id)
     let kept = Set(saved ?? [])
     if let imap = state.imap {
-      messages.removeAll { downloaded.contains($0.id) || imap.inboxHas($0) }
+      messages.removeAll(where: imap.inboxHas)
       let rest = messages.partition {
         !kept.contains($0.id) && !snoozed.contains($0.row.conversation)
       }
-      let (held, leaving) = (Array(messages[..<rest]), Array(messages[rest...]))
+      var (held, leaving) = (Array(messages[..<rest]), Array(messages[rest...]))
+      let surplus = surplus(of: held.map(\.row), in: state)
+      held.removeAll { downloaded.contains($0.id) && surplus.contains($0.id) }
       state.imap?.snoozedMail = held.isEmpty ? nil : held
       state.imap?.leavingMail = leaving.isEmpty ? nil : leaving
       return
@@ -371,16 +373,34 @@ extension MailboxWorker {
       ?? state.history?.current.complete
     let listed = Set(state.messages.map(\.id))
     // Microsoft's folders are read one after another, and Gmail's lists anew when its history
-    // expired, so the Inbox can still list what moved. The downloaded mail has the rest, and the next
-    // step corrects it for what was snoozed since a list dropped it.
-    rows.removeAll {
-      complete == true && checkedSnoozes.contains($0.conversation)
-        || listed.contains($0.id) && $0.inView("INBOX")
-    }
+    // expired, so the Inbox can still list what moved.
+    rows.removeAll { listed.contains($0.id) && $0.inView("INBOX") }
     let rest = rows.partition { !kept.contains($0.id) && !snoozed.contains($0.conversation) }
-    let (held, leaving) = (Array(rows[..<rest]), Array(rows[rest...]))
+    var (held, leaving) = (Array(rows[..<rest]), Array(rows[rest...]))
+    if complete == true {
+      // The downloaded mail has these, and the next step corrects it for what was snoozed since a
+      // list dropped it.
+      let surplus = surplus(of: held, in: state)
+      func isDownloaded(_ row: InboxMessage) -> Bool { checkedSnoozes.contains(row.conversation) }
+      held.removeAll { isDownloaded($0) && surplus.contains($0.id) }
+      leaving.removeAll(where: isDownloaded)
+    }
     state.snoozedMail = held.isEmpty ? nil : held
     state.leavingMail = leaving.isEmpty ? nil : leaving
+  }
+
+  /// Of the mail that is kept, what older mail need not keep here once it was downloaded. The Inbox
+  /// and its badge have no other place for a Thread that returns, and that mail stays there then, up
+  /// to the newest 200.
+  func surplus(of rows: [InboxMessage], in state: InboxState) -> Set<String> {
+    guard !rows.isEmpty, snoozes.revision >= 0 else { return [] }
+    let snoozed = snoozed(in: state)
+    let returning = rows.filter { $0.left != true && $0.inView("INBOX") }
+    let kept =
+      returning.filter { snoozed[$0.conversation] != nil }
+      + returning.filter { snoozed[$0.conversation] == nil }.sorted(by: InboxMessage.newer)
+      .prefix(200)
+    return Set(rows.map(\.id)).subtracting(kept.map(\.id))
   }
 
   /// Notes the Snoozes that the mail of this commit ends. The Inbox can list so much newer mail that

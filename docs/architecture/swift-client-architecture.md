@@ -888,9 +888,12 @@ yet. The worker hides an active Snooze's Thread from the Inbox and lists it in S
 its last Inbox message was archived, and its search and folders keep it. A draft offers no Snooze,
 and a snoozed message that becomes one takes no new time but can still return to the Inbox.
 Mail in a Drafts, Spam or Trash folder does not stand for the Thread there, nor does its copy in a server's `\All` folder.
-Until older mail is read, the mailbox's own document keeps the snoozed mail that newer mail pushes
-out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
-it later. When their change history expired, a new list does not say whether that mail still exists,
+The mailbox's own document keeps the snoozed mail that newer mail pushes
+out of the 200 newest messages of the Inbox, for every provider, and what the provider says of
+it later. Once older mail is read, it still keeps all Inbox mail that is snoozed and the 200 newest
+messages whose Snooze ended, because the first list of the Inbox and the badge read no older mail. A
+message that was snoozed from the older mail, and that the document never had, returns there and the
+badge does not count it, as before its Snooze. When their change history expired, a new list does not say whether that mail still exists,
 so the sync asks for each snoozed message that the Inbox, the opened folders or that document list,
 and corrects all of them and the downloaded mail. Mail that a list dropped before its Thread was
 snoozed is kept until the next step, which asks for it too. A snoozed message that only the downloaded older mail has is corrected when that

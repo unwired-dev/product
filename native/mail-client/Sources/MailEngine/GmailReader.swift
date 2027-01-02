@@ -525,15 +525,16 @@ extension GmailReader {
     var failed: String?
   }
 
+  /// Returns nil when the listing has to start again.
   private func list(
     _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing,
     history: inout GmailHistory?
-  ) async throws -> (restart: Bool, versions: [String: String]) {
+  ) async throws -> Page? {
     let filter = ["ALL_MAIL", "ARCHIVED"].contains(label) ? nil : label
     guard let page = try await page(label: filter, token: listing.pageToken) else {
       listing.pageToken = nil
       listing.seen = []
-      return (true, [:])
+      return nil
     }
     // What was noted before history expired can say that a message left that is back.
     let noted = Set(history?.changes.map(\.id) ?? [])
@@ -552,7 +553,7 @@ extension GmailReader {
       messages = Array(verified.prefix(200))
       listing.pageToken = nil
     }
-    return (false, page.versions)
+    return page
   }
 
   /// Keeps what the new listing of `label` has no place for. Once all of it was read, what it leaves
@@ -605,10 +606,12 @@ extension GmailReader {
       var listing = InboxState.View.Listing(
         historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
       var rows = state.messages
-      let (restart, versions) = try await list(
+      let page = try await list(
         "INBOX", messages: &rows, listing: &listing, history: &state.history)
+      let restart = page == nil
       let kept = Set(rows.map(\.id)), dropped = state.messages.filter { !kept.contains($0.id) }
       state.replaceInbox(rows)
+      if let page { state.dropCopies(of: page.ids, keeping: page.rows) }
       // It can be snoozed until this is saved, and the next step then asks about it.
       keepAside(
         dropped, of: "INBOX", listing: rows, listed: !restart && listing.pageToken == nil,
@@ -619,7 +622,7 @@ extension GmailReader {
         restart || listing.pageToken != nil
         ? .init(kind: "backfill", historyId: id, pageToken: listing.pageToken, seen: listing.seen)
         : .init(historyId: id)
-      return Step(restart: restart, versions: versions)
+      return Step(restart: restart, versions: page?.versions ?? [:])
     }
 
     let listed = state.views?.firstIndex { $0.listing != nil && !failed.contains($0.label) }
@@ -628,12 +631,13 @@ extension GmailReader {
     {
       let restart: Bool, before = view.messages
       do {
-        restart = try await list(
-          view.label, messages: &view.messages, listing: &listing, history: &state.history
-        ).restart
+        let page = try await list(
+          view.label, messages: &view.messages, listing: &listing, history: &state.history)
+        restart = page == nil
         let kept = Set(view.messages.map(\.id)), dropped = before.filter { !kept.contains($0.id) }
         view.listing = restart || listing.pageToken != nil ? listing : nil
         state.views?[index] = view
+        if let page { state.dropCopies(of: page.ids, keeping: page.rows) }
         keepAside(
           dropped, of: view.label, listing: view.messages, listed: view.listing == nil, in: &state)
         try await check(dropped, of: snoozed, in: &state)

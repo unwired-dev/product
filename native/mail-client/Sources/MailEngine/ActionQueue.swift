@@ -327,10 +327,11 @@ struct InboxState: Codable, Sendable {
   }
 
   /// Drops this mail from each opened folder that it is not in, as `placed` says, and from what was
-  /// downloaded of that folder. It can have failed to say that the mail left.
+  /// downloaded of that folder. It can have failed to say that the mail left. Gmail's history still
+  /// says so of a folder that is not listed anew.
   mutating func dropCopies(of ids: Set<String>, keeping placed: [InboxMessage]) {
     for index in views?.indices ?? 0..<0 {
-      guard var view = views?[index] else { continue }
+      guard var view = views?[index], isGraph || view.listing != nil else { continue }
       let here = Set(placed.filter { $0.inView(view.label) }.map(\.id))
       let rows = view.messages.filter { !ids.contains($0.id) || here.contains($0.id) }
       guard rows.count < view.messages.count else { continue }

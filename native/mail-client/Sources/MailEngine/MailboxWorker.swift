@@ -1103,9 +1103,10 @@ public actor MailboxWorker {
     defer { endCommit() }
     let aside = Set(state.imap?.aside.map(\.id) ?? [])
     var downloaded = Set<String>()
-    if !aside.isEmpty, let imap = state.imap, let store = mailbox as? any GmailHistoryStore {
+    let surplus = surplus(of: state.imap?.snoozedMail?.map(\.row) ?? [], in: state)
+    if !surplus.isEmpty, let imap = state.imap, let store = mailbox as? any GmailHistoryStore {
       // History can have read past a message that came below what it had read.
-      downloaded = await imap.named(aside, files: files ?? [:], store: store)
+      downloaded = await imap.named(surplus, files: files ?? [:], store: store)
     }
     // A Snooze that is being saved still reads the mail it was chosen for, and this could bring its
     // answer. Saving one asks no server.

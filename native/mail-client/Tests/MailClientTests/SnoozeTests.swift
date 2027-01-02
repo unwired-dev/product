@@ -993,6 +993,35 @@ func snoozedListsWhatReturnedBeforeGmailsHistoryExpired(left: [String]?) async t
   await mac.close()
 }
 
+/// Another device restores it, and Gmail does not list the folder that still has it here.
+@Test(.hangLimit, arguments: ["TRASH", "SPAM"], [false, true]) @MainActor
+func snoozedListsWhatWasRestoredFromAGmailFolderThatCannotBeRead(
+  folder: String, downloaded: Bool
+) async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  if downloaded { while try await mac.worker.backfillStep() {} }
+  await gmail.change(["2"], to: [folder], event: "labelsAdded")
+  try await mac.worker.refresh(allowBackfill: { false })
+  let inbox = try await mac.worker.open(profile: "personal")
+  #expect(try await mac.worker.folder(folder, in: inbox).map(\.message.id) == ["2"])
+  await gmail.change(["2"], to: ["INBOX"], event: "labelsAdded")
+  await gmail.expire()
+  await gmail.failListing(folder)
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["2", "1"])
+  try await mac.store.snooze(mac.row("2"), .reply)
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await gmail.failListing(nil)
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  await mac.close()
+}
+
 /// Another device trashes it, it is snoozed while this device saves the new list, and Gmail does not
 /// say what became of it.
 @Test(.hangLimit, arguments: [false, true]) @MainActor
@@ -1239,19 +1268,30 @@ func mailPushedOutWhileSnoozesAreUnreadableIsKeptOnlyForSnoozed(isSnoozed: Bool)
   await mac.close()
 }
 
-@Test @MainActor func snoozedThreadWithoutAPlaceInTheWindowReturnsAndStays() async throws {
+@Test(arguments: [false, true]) @MainActor
+func snoozedThreadWithoutAPlaceInTheWindowReturnsAndStays(downloaded: Bool) async throws {
   let gmail = Gmail(count: 200)
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
   try await mac.store.snooze(mac.row("1"), .until(tonight))
   await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
   try await mac.worker.refresh(allowBackfill: { false })
+  if downloaded { while try await mac.worker.backfillStep() {} }
   #expect(try await !mac.ids(.inboxes).contains("1"))
+  let unread = try #require(await mac.worker.savedInbox().unread)
   mac.wait(until: tonight)
   #expect(try await mac.ids(.inboxes).contains("1"))
+  #expect(await mac.worker.savedInbox().unread == unread + 1)
   await gmail.deliver("301", from: "jonas@example.org", subject: "Ropes")
   try await mac.worker.refresh(allowBackfill: { false })
   #expect(try await mac.ids(.inboxes).contains("1"))
+  #expect(await mac.worker.savedInbox().unread == unread + 1)
+  // It is listed once, also among the older mail, and leaves as any other mail.
+  #expect(try await mac.all().filter { $0.message.id == "1" }.count == 1)
+  await gmail.change(["1"], to: [], event: "labelsRemoved")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await !mac.all().contains { $0.message.id == "1" })
+  #expect(await mac.worker.savedInbox().unread == unread)
   await mac.close()
 }
 

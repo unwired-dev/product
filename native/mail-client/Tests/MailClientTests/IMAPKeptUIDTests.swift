@@ -677,6 +677,39 @@ private func imapSnoozedListsAMessageWhoseUndoWaits(read: Bool) async throws {
   #expect(!listed.contains(1) && listed.contains(2))
 }
 
+@Test @MainActor private func imapDueMailReturnsToTheInboxAfterOlderMailIsRead() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  try await store.snooze(worker.row(1, .inboxes, in: inbox), .reply)
+  await server.deliver(201...201, answering: 150)
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let unread = try #require(await worker.savedInbox().unread)
+  try await store.snooze(worker.row(1, .snoozed, in: inbox), nil)
+  #expect(try await worker.uids(.inboxes, in: inbox).contains(1))
+  #expect(await worker.savedInbox().unread == unread + 1)
+  await server.deliver(202...202, answering: 150)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.inboxes, in: inbox).contains(1))
+  #expect(await worker.savedInbox().unread == unread + 1)
+  // Older mail that was read before still has it as unread.
+  await server.see(1)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await worker.savedInbox().unread == unread)
+  let older = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: .max).rows
+  #expect(older.filter { $0.source.imap?.uid == 1 }.map(\.message.unread) == [false])
+  await server.move(1, from: "INBOX", to: "Trash")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.uids(.inboxes, in: inbox).contains(1))
+  #expect(await worker.savedInbox().unread == unread)
+}
+
 @Test(arguments: [true, false]) @MainActor
 private func imapDueMailWithoutAPlaceOutlivesARelaunch(pushedOutBefore: Bool) async throws {
   let server = KeptUIDServer([
