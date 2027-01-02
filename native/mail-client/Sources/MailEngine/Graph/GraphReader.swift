@@ -207,6 +207,7 @@ struct GraphReader: Sendable {
     }
   }
 
+  /// The last page can bring more than `top` rows. Without `next`, they are all of the folder's.
   func listing(
     _ view: String, roles: Roles, until: String? = nil, scan: String? = nil,
     history: Bool = false, top: Int = 200
@@ -233,8 +234,7 @@ struct GraphReader: Sendable {
       guard page.next != url else { throw MailboxFailure.unavailable }
       if history || page.next == nil || rows.count >= limit {
         return (
-          Array(rows.values.sorted(by: InboxMessage.newer).prefix(history ? rows.count : limit)),
-          versions, page.next
+          rows.values.sorted(by: InboxMessage.newer), versions, page.next
         )
       }
       guard let next = page.next else { throw MailboxFailure.unavailable }

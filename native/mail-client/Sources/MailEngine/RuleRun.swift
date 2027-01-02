@@ -144,11 +144,28 @@ extension InboxState {
     for index in (transfers ?? []).indices { transfers?[index].message.addressees = nil }
   }
 
-  /// A Gmail list can be the first to show that mail left the Inbox.
+  /// A list or a queued change can be the first to show that mail left the Inbox.
   mutating func settle(departed: Set<String>) {
     rules?.settle(left: departed)
     for i in messages.indices where departed.contains(messages[i].id) {
       messages[i].addressees = nil
+    }
+  }
+
+  /// Microsoft keeps a message in one folder.
+  mutating func settle(located rows: [InboxMessage], in folder: String) {
+    if folder != "INBOX" { settle(departed: Set(rows.map(\.id))) }
+  }
+
+  /// `ids` are all of the mail in the Inbox, so waiting mail that is not among them has left.
+  mutating func settle(whole ids: Set<String>) {
+    settle(departed: Set((rules?.waiting ?? []).map(\.message.id)).subtracting(ids))
+  }
+
+  /// Whether the saved Inbox or mail that waits for the rules has the To and Cc of this message.
+  func addressed(_ id: String) -> Bool {
+    (messages + (rules?.waiting ?? []).map(\.message)).contains {
+      $0.id == id && $0.addressees?.isEmpty == false
     }
   }
 

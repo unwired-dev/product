@@ -2017,6 +2017,36 @@ func olderMailDropsWaitingMailThatLeft(deleted: Bool) async throws {
   #expect(document.contains("ALL_MAIL") && !document.contains("mara@example.org"))
 }
 
+// Gmail forgot what changed, so only the new list can tell. The app can quit before the history.
+@Test func aNewListingDropsWaitingMailThatLeft() async throws {
+  let (gmail, worker) = try await waiting()
+  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.expire()
+  let listed = Mutex<String?>(nil)
+  await gmail.beforeHistory {
+    await gmail.beforeHistory {
+      let document = try? await gmail.read().document
+      listed.withLock { $0 = document }
+    }
+  }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try #require(listed.withLock { $0 }).contains("mara@example.org") == false)
+}
+
+// The person's change finds that the message left, and then fails.
+@Test func aFailedChangeDropsTheRecipientsOfMailThatLeft() async throws {
+  let (gmail, worker) = try await waiting()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first)
+  try await worker.organize(.star, row, in: inbox)
+  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.failWrite(.init(status: 503, body: ""))
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  #expect(try await worker.read().1.pending?.count == 1)
+  #expect(try await worker.read().1.rules?.waiting.isEmpty == true)
+  #expect(try await gmail.read().document?.contains("mara@example.org") == false)
+}
+
 /// A mailbox whose only message waits for the rules.
 private func waiting() async throws -> (Gmail, MailboxWorker) {
   let gmail = Gmail(count: 1)
@@ -2073,7 +2103,81 @@ private func waiting() async throws -> (Gmail, MailboxWorker) {
   #expect(rules?.handled == [RuleRun.key(message)])
 }
 
+enum InboxChange: CaseIterable { case emptied, replaced, renumbered }
+
+// The first download of older mail can find it before the window is read again.
+@Test(arguments: InboxChange.allCases)
+func imapDownloadDropsWaitingMailThatIsGone(change: InboxChange) async throws {
+  let store = IMAPFixture()
+  let worker = Rules(nil).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  if change == .renumbered { try await worker.backfillStep() }
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let message = try #require(state.cache("INBOX")?.messages.first)
+  state.rules = .init(waiting: [.init(message: message.row, original: message)])
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  switch change {
+  case .emptied: await store.emptyInbox()
+  case .replaced: await store.present("<other@example.org>", uid: 2)
+  case .renumbered: await store.reset()
+  }
+  try await Rules(nil).worker(store).backfillStep()
+  let document = await store.read().document
+  let rules = try IMAPState.decode(document).rules
+  #expect(rules?.waiting.isEmpty == true && rules?.handled == [RuleRun.key(message)])
+  #expect(document?.contains("addressees") == false)
+}
+
+@Test func mailFromBeforeTheInboxWasRenumberedNoLongerWaits() async throws {
+  let store = IMAPFixture()
+  let worker = Rules(nil).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  let message = try #require(try await worker.read().1.imap?.cache("INBOX")?.messages.first)
+  await store.reset()
+  try await worker.refresh(allowBackfill: { false })
+  let document = await store.read().document
+  var state = try IMAPState.decode(document)
+  state.rules = .init(waiting: [.init(message: message.row, original: message)])
+  #expect(try IMAPState.decode(state.encoded(over: document)).rules?.waiting.isEmpty == true)
+}
+
 #if os(macOS)
+  // The person archived the message elsewhere. Archive, or a new list of the Inbox, can show that
+  // before Microsoft names the change.
+  @Test(.hangLimit, arguments: [false, true])
+  func graphListDropsWaitingMailThatLeft(expired: Bool) async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    let worker = Rules(nil).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("cc")
+    try await store.command("refill")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.read().1.rules?.waiting.count == 1)
+    #expect(await store.read().document?.contains("Sam@example.org") == true)
+    try await store.command("fileArrival")
+    let listed = Mutex<String?>(nil)
+    if expired {
+      try await store.command("expire")
+      await store.raceCommit {
+        await store.raceCommit {
+          let document = await store.read().document
+          listed.withLock { $0 = document }
+        }
+      }
+      try await worker.refresh(allowBackfill: { false })
+    } else {
+      _ = try await worker.folder("ARCHIVE", in: inbox)
+      let document = await store.read().document
+      listed.withLock { $0 = document }
+    }
+    #expect(try #require(listed.withLock { $0 }).contains("Sam@example.org") == false)
+  }
+
   // Microsoft's delta lists a message that comes back to the Inbox like a new one.
   @Test(.hangLimit) func graphRuleLeavesMailMovedIntoTheInbox() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
@@ -2579,15 +2683,19 @@ func conditionsReadOnlyOnePlainAddress(text: String, valid: Bool) {
     rules: .init(waiting: [.init(message: message)]))
   state.adopt(left)
   #expect(state.rules?.waiting.isEmpty == true && state.rules?.handled == ["1"])
-  // An older build marks the row, and keeps what it does not know.
-  message.left = true
-  state.messages = [message]
-  let saved = try state.encoded(over: nil)
-  #expect(saved.contains("mara@example.org"))
+  // An older build marks the row or only records the change, and keeps what it does not know.
   let owner = MailboxOwner(MacInboxFixture.personal.scope, profile: "personal")
-  let opened = try InboxState.decode(saved, owner: owner, graph: true)
-  #expect(opened.messages.count == 1)
-  #expect(try !opened.encoded(over: saved).contains("mara@example.org"))
+  for marked in [false, true] {
+    message.left = marked ? true : nil
+    let saved = try InboxState(
+      messages: [message], checkpoint: .init(kind: "graph-listing"),
+      graphHistory: marked ? empty : left, rules: .init(waiting: [.init(message: message)])
+    ).encoded(over: nil)
+    #expect(saved.contains("mara@example.org"))
+    let opened = try InboxState.decode(saved, owner: owner, graph: true)
+    #expect(opened.messages.count == 1 && opened.rules?.waiting.isEmpty == true)
+    #expect(try !opened.encoded(over: saved).contains("mara@example.org"))
+  }
 }
 
 @Test func conditionsMatchWhatTheyName() {

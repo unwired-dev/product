@@ -268,6 +268,7 @@ struct IMAPState: Codable, Sendable {
       else { continue }
       state.retired.formUnion(state.mailboxes.remove(at: old).cache.messages.map(\.id))
     }
+    state.settleRenumbered()
     state.rules?.restoreAddressees { $0.original?.addressees }
     return state
   }
@@ -288,6 +289,22 @@ struct IMAPState: Codable, Sendable {
       }
     }
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
+  }
+
+  /// The Inbox no longer has the mail from before the server renumbered it.
+  mutating func settleRenumbered() {
+    guard let validity = cache("INBOX")?.uidValidity ?? pass("INBOX")?.uidValidity else { return }
+    settle { $0.uidValidity != validity }
+  }
+
+  /// The server no longer has this mail in the Inbox. The window drops it at its next refresh.
+  mutating func settle(gone: (Message) -> Bool) {
+    let waiting = (rules?.waiting ?? []).compactMap(\.original).filter(gone)
+    rules?.settle(left: Set(waiting.map(\.id)))
+    guard let box = mailboxes.firstIndex(where: { $0.name == "INBOX" }) else { return }
+    for i in mailboxes[box].cache.messages.indices where gone(mailboxes[box].cache.messages[i]) {
+      mailboxes[box].cache.messages[i].addressees = nil
+    }
   }
 
   /// The server lists these. Some servers keep a message's UID when it moves, so one that comes back

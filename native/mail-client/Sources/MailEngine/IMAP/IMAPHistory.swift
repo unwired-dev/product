@@ -377,11 +377,13 @@ extension IMAPReader {
     if let previous, previous.uidValidity != page.uidValidity {
       // The page is from the old cursor. The next step reads the folder from its start.
       state.history = (state.history ?? []) + [unread]
+      state.settleRenumbered()
       return ([:], false)
     }
     var history = previous ?? unread
     let checking = history.checking
     var files = [String: String]()
+    if folder == "INBOX", page.total == 0 { state.settle { _ in true } }
     if let index = checking {
       let present = Set(page.present)
       // One that left and came back is read again.
@@ -437,6 +439,10 @@ extension IMAPReader {
       state.identifyWindow(folder, validity: page.uidValidity, from: rows)
       let fresh = Set(rows.map(\.uid))
       state.returned(rows)
+      if folder == "INBOX" {
+        let read = max(page.below, history.above)..<history.below
+        state.settle { read.contains($0.uid) && !fresh.contains($0.uid) }
+      }
       if history.rereading != nil {
         let departed = fresh.intersection(history.departed ?? [])
         var listed = Set<UInt32>()
@@ -529,6 +535,7 @@ extension IMAPReader {
       }
     }
     state.history = (state.history ?? []) + [history]
+    state.settleRenumbered()
     return (files, settled)
   }
 

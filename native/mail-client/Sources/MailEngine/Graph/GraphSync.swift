@@ -59,6 +59,7 @@ extension GraphReader {
       let changed: [InboxMessage]
       (changed, versions) = try await self.changed(page.ids, view: view, roles: roles)
       ids = page.ids
+      state.settle(located: changed, in: view)
       let merged = before.filter { !page.ids.contains($0.id) } + changed
       rows = Array(merged.sorted(by: InboxMessage.newer).prefix(200))
       if view == "INBOX" {
@@ -71,7 +72,8 @@ extension GraphReader {
         let kept = Set(merged.map(\.id))
         let top = 200 - merged.filter { $0.receivedAt > edge }.count
         let refill = try await listing(view, roles: roles, until: edge, top: top)
-        listed = refill.rows.filter { !kept.contains($0.id) && $0.receivedAt <= edge }
+        state.settle(located: refill.rows, in: view)
+        listed = refill.rows.prefix(top).filter { !kept.contains($0.id) && $0.receivedAt <= edge }
         for row in listed { versions[row.id] = refill.versions[row.id] }
         rows = Array((merged + listed).sorted(by: InboxMessage.newer).prefix(200))
       }
@@ -83,8 +85,12 @@ extension GraphReader {
     } else {
       // On first use or expiry, list before and again after the full round.
       // Keep that round's final link to cover mail arriving during the relist.
-      (rows, versions, _) = try await listing(view, roles: roles)
+      let list = try await listing(view, roles: roles)
+      versions = list.versions
+      rows = Array(list.rows.prefix(200))
       listed = rows
+      state.settle(located: list.rows, in: view)
+      if view == "INBOX", list.next == nil { state.settle(whole: Set(list.rows.map(\.id))) }
       next.lists = view == "INBOX" ? true : nil
       if let page {
         next = .init(kind: "graph-current", link: page.link, lists: next.lists)

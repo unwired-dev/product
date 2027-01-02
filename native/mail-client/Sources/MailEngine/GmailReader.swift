@@ -551,14 +551,17 @@ extension GmailReader {
     var failed: String?
   }
 
+  /// `whole` is every message with the label, once the last page is read.
   private func list(
     _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing
-  ) async throws -> (restart: Bool, versions: [String: String], departed: Set<String>) {
+  ) async throws -> (
+    restart: Bool, versions: [String: String], departed: Set<String>, whole: Set<String>?
+  ) {
     let filter = ["ALL_MAIL", "ARCHIVED"].contains(label) ? nil : label
     guard let page = try await page(label: filter, token: listing.pageToken) else {
       listing.pageToken = nil
       listing.seen = []
-      return (true, [:], [])
+      return (true, [:], [], nil)
     }
     let merged =
       (messages.filter { !page.ids.contains($0.id) } + page.rows.filter { $0.inView(label) })
@@ -574,7 +577,8 @@ extension GmailReader {
       messages = Array(verified.prefix(200))
       listing.pageToken = nil
     }
-    return (false, page.versions, page.departed)
+    let whole = page.next == nil ? Set(verified.map(\.id)) : nil
+    return (false, page.versions, page.departed, whole)
   }
 
   func advance(_ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [])
@@ -587,10 +591,11 @@ extension GmailReader {
       var listing = InboxState.View.Listing(
         historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
       var rows = state.messages
-      let (restart, versions, departed) = try await list(
+      let (restart, versions, departed, whole) = try await list(
         "INBOX", messages: &rows, listing: &listing)
       state.replaceInbox(rows)
       state.settle(departed: departed)
+      if let whole { state.settle(whole: whole) }
       state.notificationHistoryId = state.notificationHistoryId ?? id
       state.checkpoint =
         restart || listing.pageToken != nil

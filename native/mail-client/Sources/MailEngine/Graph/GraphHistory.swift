@@ -95,6 +95,13 @@ struct GraphHistory: Codable, Sendable {
       && names.count == folders.reduce(0) { $0 + $1.history.names.count }
   }
 
+  /// Mail whose latest change says that it left the Inbox.
+  var departed: Set<String> {
+    let changes = folders.first { $0.folder == "INBOX" }?.history.changes ?? []
+    let latest = Dictionary(changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    return Set(latest.values.filter { $0.message == nil }.map(\.id))
+  }
+
   mutating func record(_ view: String, ids: Set<String>, rows: [InboxMessage]) {
     guard !ids.isEmpty, let index = folders.firstIndex(where: { $0.folder == view }) else { return }
     folders[index].history.record(ids, rows: rows)
@@ -149,10 +156,8 @@ extension InboxState {
       mark(&view.messages, folder: view.label)
       views?[index] = view
     }
-    let changes = next.folders.first { $0.folder == "INBOX" }?.history.changes ?? []
-    let latest = Dictionary(changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     // A full window does not show whether mail that waits for the rules has left.
-    rules?.settle(left: Set(latest.values.filter { $0.message == nil }.map(\.id)))
+    rules?.settle(left: next.departed)
     graphHistory = next
   }
 }
@@ -271,6 +276,7 @@ extension GraphReader {
         if let page = try await delta(view, link: entry.round ?? entry.link, roles: roles) {
           if entry.link != nil {
             let rows = try await changed(page.ids, view: view, roles: roles).rows
+            state.settle(located: rows, in: view)
             entry.history.record(page.ids, rows: rows)
             entry.reconcile(page.ids, final: page.final)
           }
@@ -292,6 +298,7 @@ extension GraphReader {
         let page = try await listing(
           view, roles: roles, until: entry.history.current.pageToken,
           scan: entry.scan, history: true)
+        state.settle(located: page.rows, in: view)
         files = try entry.append(page.rows, next: page.next)
         run.emptyPages = files.isEmpty && page.next != nil ? run.emptyPages + 1 : 0
       }

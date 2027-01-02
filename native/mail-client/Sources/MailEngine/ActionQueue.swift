@@ -223,6 +223,8 @@ struct InboxState: Codable, Sendable {
     }
     // An older build keeps those of mail that has left since.
     let left = Set(state.messages.filter { $0.left == true }.map(\.id))
+      .union(state.graphHistory?.departed ?? [])
+    state.rules?.settle(left: left)
     let addressees = state.addressees?.filter { !left.contains($0.key) }
     for i in state.messages.indices {
       state.messages[i].addressees = addressees?[state.messages[i].id]

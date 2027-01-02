@@ -1912,6 +1912,16 @@ public actor MailboxWorker {
         default: throw failure
         }
       }
+      // What follows can fail. Save first that the message left the Inbox, unless the Inbox was read
+      // again meanwhile, and begin anew.
+      if labels?.contains("INBOX") != true, state.addressed(head.message.id) {
+        try await update { current in
+          try requireHead(head, current)
+          guard current.checkpoint == state.checkpoint else { return }
+          current.settle(departed: [head.message.id])
+        }
+        continue
+      }
       // A message can become a Draft while the queue is offline. Settle
       // through the normal rejection path without sending a modification.
       if !discarding && protectsDraft && draft && head.refused != true { labels = nil }

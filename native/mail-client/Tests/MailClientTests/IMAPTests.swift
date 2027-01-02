@@ -174,6 +174,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var inboxRefused = false
   func refuseInbox() { inboxRefused = true }
   func expungeSource() { absent = true }
+  private var emptied = false
+  /// As `expungeSource`, and the download of older mail finds no mail in the Inbox either.
+  func emptyInbox() { (absent, emptied) = (true, true) }
   func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
   func putBack(_ uid: UInt32, in folder: String) { expunged.remove("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
@@ -355,8 +358,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       throw IMAPFailure.missingFolder
     case .history(let folder, _, _, _):
       return try json([
-        "uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,
-        "messages": [row], "below": 1, "present": [],
+        "uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4,
+        "total": emptied && folder == "INBOX" ? 0 : 1,
+        "messages": emptied && folder == "INBOX" ? [] : [row], "below": 1, "present": [],
       ])
     case .search where searchFails: throw MailboxFailure.unavailable
     case .search(let folder, _, _, _) where folder == lostFolder: throw IMAPFailure.missingFolder
