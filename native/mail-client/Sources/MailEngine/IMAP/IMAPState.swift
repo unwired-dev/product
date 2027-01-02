@@ -18,9 +18,11 @@ struct IMAPState: Codable, Sendable {
     /// Whether a move into this mailbox looks for its copy here. Sent and All Mail can hold a message
     /// that is also elsewhere, so there it could not tell a copy that a rule filed.
     var holdsCopies: Bool { selectable && Set(roles).isDisjoint(with: ["sent", "drafts", "all"]) }
-    /// Whether a Mail Rule can move mail here. None may discard it, also not by Archive when the server
-    /// gives one folder both roles. The roles must include the person's choices.
-    var takesRules: Bool { holdsCopies && Set(roles).isDisjoint(with: ["junk", "trash"]) }
+    /// Whether a Mail Rule can move mail here from the Inbox. None may discard it, also not by Archive
+    /// when the server gives one folder both roles. The roles must include the person's choices.
+    var takesRules: Bool {
+      name != "INBOX" && holdsCopies && Set(roles).isDisjoint(with: ["junk", "trash"])
+    }
     // A folder chosen for one role that the server marks with the other is neither.
     var removal: String? {
       let found = Set(roles).intersection(["junk", "trash"])

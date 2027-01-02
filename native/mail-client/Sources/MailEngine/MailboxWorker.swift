@@ -2242,7 +2242,8 @@ public actor MailboxWorker {
           // follow the last, and history always ends a synchronization.
           let more = rules != nil && !step.done
           versions.merge(step.versions) { first, _ in first }
-          if rules != nil { state.settle(moved: step.moved) }
+          // Another device can have filed mail that this one never saw in the Inbox.
+          if rules != nil { state.settle(moved: step.moved.union(step.left)) }
           // Gmail forgot what changed since the first listing. What that found is not new, but what a
           // later one found can be.
           if step.expired, since == nil, let run = state.ruleRun, run.relisting == nil,

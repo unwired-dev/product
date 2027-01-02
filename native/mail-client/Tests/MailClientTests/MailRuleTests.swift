@@ -873,6 +873,27 @@ func imapRuleLeavesMailWhenItsFolderChangesRole(action: MailRule.Action, role: S
   #expect(await !worker.coverage(known, cacheOnly: false).rulesArchive)
 }
 
+// A server can mark the Inbox as its archive. Archive then does nothing, and the next rule still runs.
+@Test func imapRuleArchivesNothingIntoTheInbox() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markInbox(as: "\\Archive")
+  await store.markSaved(as: ["\\HasNoChildren"])
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  var state = try await worker.read().1
+  let message = try #require(state.messages.first)
+  let rules = [
+    rule("Archive", from: "pat@example.org", .archive),
+    rule("Status", from: "pat@example.org", .move(to: "Filed")),
+  ]
+  state.ruleRun = nil
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  #expect(state.run(rules, on: [message], owner: owner, roles: [], choices: [:]).isEmpty)
+  #expect(state.imap?.pending?.map(\.action.destination) == ["Filed"])
+  #expect(await !worker.coverage(state, cacheOnly: false).rulesArchive)
+}
+
 // The person's own move into the Inbox is queued while the provider already lists the message there.
 @Test(arguments: [true, false])
 func aRuleLeavesMailThatIsBeingMovedIntoTheInbox(moving: Bool) async throws {
@@ -2195,6 +2216,22 @@ func rulesCatchUpAfterTheHistoryExpires(actions: [MailRule.Action], again: Bool)
   try await worker.reconnect()
   #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
   #expect(await gmail.state("11") == ["UNREAD"])
+}
+
+// Another device filed the message before this one saw it, and the person took that back before Gmail
+// forgot its history.
+@Test func rulesLeaveMailThatReturnsUnseenBeforeTheHistoryExpires() async throws {
+  let gmail = Gmail(count: 2)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
 }
 
 // The full Inbox did not show the message that the person moved out of Spam until other mail left.
