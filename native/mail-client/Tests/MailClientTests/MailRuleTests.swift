@@ -348,6 +348,16 @@ private enum Departure: CaseIterable {
   case departed, unnamed
 }
 
+extension IMAPState {
+  fileprivate mutating func undateInbox() throws {
+    let index = try #require(mailboxes.firstIndex { $0.name == "INBOX" })
+    let cache = mailboxes[index].cache
+    mailboxes[index].cache = .init(
+      uidValidity: cache.uidValidity, uidNext: cache.uidNext, messages: cache.messages,
+      whole: cache.whole, synchronizedAt: nil)
+  }
+}
+
 // An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
 @Test(arguments: ["<reply@example.org>", "<new@example.org>"], Departure.allCases)
 private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure: Departure)
@@ -372,11 +382,7 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
   let base = await store.read()
   var state = try IMAPState.decode(base.document)
   if departure == .undated {
-    let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
-    let cache = state.mailboxes[index].cache
-    state.mailboxes[index].cache = .init(
-      uidValidity: cache.uidValidity, uidNext: cache.uidNext, messages: cache.messages,
-      whole: cache.whole, synchronizedAt: nil)
+    try state.undateInbox()
   }
   if departure == .unnamed {
     let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
@@ -420,6 +426,27 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
   await store.present(messageID, uid: 90, received: new ? 3_000 : 2_000)
   try await worker.refresh(allowBackfill: { false })
   #expect(try await snapshot(inbox).pending == (new ? 1 : 0))
+}
+
+// An imported message can have a date far ahead, and that cache does not say when it was refreshed.
+@Test func imapRuleTakesNewMailAfterAMessageFromTheFuture() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.present("<future@example.org>", uid: 3, received: 4_070_908_800_000)
+  try await MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+    .refresh(allowBackfill: { false })
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  try state.undateInbox()
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let worker = Rules([rule("Status", from: "pat@example.org", .archive)])
+    .worker(store, now: Date(timeIntervalSince1970: 2))
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await store.present("<new@example.org>", uid: 90, received: 3_000)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).pending == 1)
 }
 
 // An app from before Mail Rules saw a message leave. Some senders use its Message-ID again.
@@ -959,6 +986,23 @@ func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
   try await worker.refresh(allowBackfill: { false })
   #expect(rules.announced.withLock { $0 }.count == 600)
   #expect(rules.announced.withLock { !$0.contains("Lunch") })
+}
+
+// More mail came than the rules remember, and then the person moved a message out of Spam.
+@Test func aRuleLeavesMovedMailAfterManyArrivals() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  for page in 10..<20 {
+    await gmail.change(
+      (page * 100..<(page + 1) * 100).map(String.init), to: ["INBOX", "UNREAD"],
+      event: "messagesAdded")
+  }
+  await gmail.deliver("2000", from: "info@alza.cz", subject: "Receipt", labels: ["SPAM", "UNREAD"])
+  await gmail.change(["2000"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("2000") == ["INBOX", "UNREAD"])
 }
 
 @Test func theNewestMailWaitsForRulesThatCannotBeRead() async throws {

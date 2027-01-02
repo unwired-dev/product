@@ -2046,9 +2046,11 @@ public actor MailboxWorker {
     let moved = (state.imap?.arrivals ?? []).filter {
       $0.folder == "INBOX" || $0.message.folder == "INBOX"
     }.map { RuleRun.key($0.message) }
-    guard let since = state.inboxRefreshed ?? state.savedInbox.map(\.receivedAt).max() else {
+    guard let refreshed = state.inboxRefreshed ?? state.savedInbox.map(\.receivedAt).max() else {
       return state.settle(moved)
     }
+    // A message can carry a date that is still to come.
+    let since = min(refreshed, timestamp())
     state.settle(moved, recent: Self.arrivalCutoff(since))
     var run = state.ruleRun ?? RuleRun()
     run.began = since

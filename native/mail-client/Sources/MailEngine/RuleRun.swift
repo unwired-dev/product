@@ -177,6 +177,8 @@ extension InboxState {
     }
     let late = stillNew(run.waiting.filter { !arriving.contains($0.message.id) })
     run.waiting = []
+    // So many can have come that the first ones push what was just handled out of `handled`.
+    var seen = Set(run.handled)
     var taken = Set<String>()
     let mailbox = MailRule.Mailbox(owner)
     for arrival in late + new {
@@ -185,7 +187,8 @@ extension InboxState {
       let keys =
         [key, message.id]
         + (arrival.original.map { [RuleRun.look($0)] } ?? [])
-      guard !keys.contains(where: run.handled.contains) else { continue }
+      guard !keys.contains(where: seen.contains) else { continue }
+      seen.insert(key)
       run.handle([key])
       let actions = rules.filter {
         $0.accepts(
