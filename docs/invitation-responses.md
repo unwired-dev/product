@@ -432,19 +432,20 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - A change counts when it has the UID and the organizer of the added meeting, comes from the
   organizer's address and is newer than what the calendar has. `SEQUENCE` decides that first, then
   `DTSTAMP`. Two versions with the same `SEQUENCE` and no later `DTSTAMP` are one version, except
-  that a cancellation without a time stamp counts. When they name different times, the calendar
-  keeps the one it has, and the card says nothing. Of two such versions that differ, a
-  synchronization applies neither, and one that waits for the calendar is not made. Opening one of
-  them later does not apply it either. Both give way to a newer version. An update with a `DTSTAMP`
-  that is repeated or cannot be read changes nothing either. The sender's address is the one in
-  `From`, which the mail provider checks but Unwired does not. A message in Spam or with several
-  senders changes nothing, and its card says nothing of it.
+  that a cancellation counts when it or the other version has no time stamp, because nobody cancels
+  a meeting before inviting to it. When they name different times, the calendar keeps the one it
+  has, and the card says nothing. Of two such versions that differ, a synchronization applies
+  neither, and one that waits for the calendar is not made. Opening one of them later does not apply
+  it either. Both give way to a newer version. An update with a `DTSTAMP` that is repeated or cannot
+  be read changes nothing either. The sender's address is the one in `From`, which the mail provider
+  checks but Unwired does not. A message in Spam or with several senders changes nothing, and its
+  card says nothing of it.
 - An update of one meeting of a series, by its `RECURRENCE-ID`, changes only that meeting. An update
   of the series changes its other meetings. When it gives the series other times, it also moves
   those that were changed alone, which keep their own title, place, notes and alerts. When the
   series only gets more or fewer meetings, those stay as they are, and a meeting that the person
-  added on its own is left out of it. A meeting that was added on its own follows only its own
-  updates, and the cancellation of the whole series.
+  added on its own is left out of it, also when they deleted it. A meeting that was added on its own
+  follows only its own updates, and the cancellation of the whole series.
 - Only what the organizer changed is written: the title, the place or the time. A title or a place
   that the person edited stays until the organizer changes that one too. Alerts, notes and invited
   people are not touched, nor are the gaps of meetings that the person deleted from a series.

@@ -166,9 +166,9 @@ extension InvitationEvent {
     let meeting = meeting(for: invitation)
     let change = change(meeting) ?? change(nil)
     // A change that was made stays the one that its message tells of. Another message can have the
-    // same version.
+    // same version. One that another contradicts gives way to a later change of its series.
     let own = change.map {
-      $0.sequence == invitation.sequence && $0.stamp == invitation.stamp
+      $0.unclear != true && $0.sequence == invitation.sequence && $0.stamp == invitation.stamp
         && ($0.event.map { !invitation.cancelled && $0 == wanted(invitation) }
           ?? invitation.cancelled)
     }
@@ -198,8 +198,7 @@ extension InvitationEvent {
     if let meeting, latest == nil {
       // Only what differs from its series is sent about one meeting.
       guard let current = current(meeting) else {
-        if order == .older { return .older }
-        return invitation.start.at == meeting ? .same : .newer
+        return order ?? (invitation.start.at == meeting ? .same : .newer)
       }
       return wanted(invitation) == current ? .same : order ?? .newer
     }

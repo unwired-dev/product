@@ -7284,6 +7284,39 @@ func aMeetingOlderThanItsSeriesOfAnOlderVersionChangesNothing() async throws {
   let moved = movedMeeting.replacing("SEQUENCE:2", with: "SEQUENCE:1")
   _ = try await calendar.place(of: mail.open(stamped(moved, 2)))
   #expect(await device.saves == 0)
+  // A later version that only makes the meeting longer counts, also against what came before it.
+  let longer = meeting("20261110T120000").replacing("DURATION:PT1H", with: "DURATION:PT2H")
+  _ = try await calendar.place(of: mail.open(stamped(longer, 5)))
+  _ = try await calendar.place(of: mail.open(stamped(moved, 4)))
+  let changed = try #require(await device.meetings[event]?.values.first)
+  #expect(await device.saves == 1)
+  #expect(changed.end?.at == changed.start.at + 2 * hour)
+}
+
+/// The organizer extends a series after two changes of one meeting that nothing tells apart.
+@Test(.hangLimit) @MainActor
+func aLaterSeriesLeavesAContradictedChangeOfItsMeetingUnmade() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(weekly)
+  defer { observing.cancel() }
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  let versions = [movedMeeting, movedMeeting.replacing("T150000", with: "T170000")]
+  for (index, version) in versions.enumerated() {
+    await letters.receive(version, day: 2 + index, from: "pat@example.org")
+  }
+  await letters.commitUnrelated()
+  let worker = try #require(reader.context).worker
+  _ = try await worker.open(profile: "personal")
+  await calendar.catchUp(worker, offline: false)
+  let longer = weekly.replacing("COUNT=3", with: "COUNT=4")
+    .replacing("SEQUENCE:1", with: "SEQUENCE:3")
+  _ = try await calendar.place(of: mail.open(longer))
+  for version in versions { _ = try? await calendar.place(of: mail.open(version)) }
+  #expect(await device.saves == 1)
+  #expect(await device.meetings[event]?.isEmpty != false)
 }
 
 /// An IMAP message keeps only the first address of its From header.
