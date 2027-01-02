@@ -489,6 +489,33 @@
       try await waitUntil { mobile.inbox.selection?.message == "2" }
     }
 
+    @Test func unreadableSnoozesCanStillBringBackTheMessage() async throws {
+      let gmail = Gmail(count: 2), vault = Collections(gmail.scope)
+      let earlier = await gmail.worker()
+      try await earlier.refresh(allowBackfill: { false })
+      let window = try await earlier.open(profile: "personal")
+      let rows = try await earlier.saved(.inboxes, in: window, query: nil, pins: []).rows
+      try await MailCollections(vault, profile: "personal", workers: [earlier])
+        .snooze(#require(rows.first { $0.message.id == "2" }), .reply)
+      await gmail.keep(snoozes: vault.open(.snoozes))
+      await gmail.failSnoozes(.locked)
+      let worker = await gmail.worker()
+      let mobile = scene([worker]), owner = mobile.connections[0]
+      mobile.restore(
+        .init(
+          mailbox: owner.bookmark(), unifiedProfile: owner.profileBookmark, view: "SNOOZED",
+          reader: owner.bookmark("2")))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.coverage.first?.snoozeFailure == .locked }
+      mobile.loaded()
+      #expect(mobile.inbox.selection == nil && mobile.place?.reader != nil)
+      await gmail.failSnoozes(nil)
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.inbox.selection?.message == "2" }
+      #expect(mobile.destination == .snoozed)
+    }
+
     @Test func anotherMailboxsFailureDoesNotKeepTheRestoredMessage() async throws {
       let stores = [Gmail(count: 1), Gmail(count: 2)]
       let workers = [await stores[0].worker(), await stores[1].worker()]

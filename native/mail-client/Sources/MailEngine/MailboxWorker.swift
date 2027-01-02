@@ -597,6 +597,7 @@ public actor MailboxWorker {
     }
     result.categoryFailure = categoryFailure
     result.snoozeFailure = snoozeFailure
+    result.missesSnoozes = view == .snoozed && snoozeFailure != nil
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
       // Some servers give the Inbox itself one of these roles.

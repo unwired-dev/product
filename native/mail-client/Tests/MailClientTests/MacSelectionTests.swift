@@ -2472,6 +2472,33 @@
       #expect(inbox.selectionCount == (commands == [.selectAll] ? 2 : nil))
     }
 
+    @Test func unreadableSnoozesCanStillBringBackTheMessage() async throws {
+      let gmail = Gmail(count: 2), vault = Collections(gmail.scope)
+      let earlier = await gmail.worker()
+      try await earlier.refresh(allowBackfill: { false })
+      let window = try await earlier.open(profile: "personal")
+      let rows = try await earlier.saved(.inboxes, in: window, query: nil, pins: []).rows
+      try await MailCollections(vault, profile: "personal", workers: [earlier])
+        .snooze(#require(rows.first { $0.message.id == "2" }), .reply)
+      await gmail.keep(snoozes: vault.open(.snoozes))
+      await gmail.failSnoozes(.locked)
+      let worker = await gmail.worker()
+      let connection = worker.scope.connection.id
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}],
+          restoring: MacPlace(
+            profile: "personal", view: .init(mailbox: nil, snoozed: true),
+            selected: .init(mailbox: connection, id: "2", epoch: nil, receivedAt: nil))))
+      let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { inbox.model.snapshot?.coverage.first?.snoozeFailure == .locked }
+      #expect(inbox.model.selection == nil && inbox.place?.selected?.id == "2")
+      await gmail.failSnoozes(nil)
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { inbox.model.selection?.message == "2" }
+    }
+
     @Test(arguments: [false, true])
     func anotherViewEndsSelecting(calendar: Bool) async throws {
       let window = try await Window(mailboxes: 1)

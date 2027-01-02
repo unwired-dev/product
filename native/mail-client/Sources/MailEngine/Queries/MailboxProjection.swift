@@ -117,7 +117,7 @@ public struct MailboxProjection: Sendable {
     /// Whether the view's saved mail could not all be read, so that a missing message may return.
     /// Gmail's history is one pass for every view.
     package var unreadable: Bool {
-      failure != nil || !failedFolders.isDisjoint(with: folders + ["ALL_MAIL"])
+      failure != nil || missesSnoozes || !failedFolders.isDisjoint(with: folders + ["ALL_MAIL"])
     }
     public internal(set) var savedBodies = 0
     public internal(set) var checkedBodies = 0
@@ -146,6 +146,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var categoryFailure: MailboxFailure?
     /// Why the saved Snoozes could not be read.
     package internal(set) var snoozeFailure: MailboxFailure?
+    /// Whether this is Snoozed and the saved Snoozes, which name its mail, could not be read.
+    var missesSnoozes = false
     var downloading = false
     var pages = 0
     package var revision: Int?

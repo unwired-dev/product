@@ -966,6 +966,28 @@ func refusedSnoozeAddsNoMailToTheInbox(openingAWindow: Bool) async throws {
   await mac.close()
 }
 
+@Test(.hangLimit) @MainActor func openSearchWithUnreadableHistoryFollowsAnUnsnooze() async throws {
+  let gmail = Gmail(count: 3, account: #function)
+  for id in ["1", "2"] { await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon") }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  for id in ["1", "2"] { try await mac.store.snooze(mac.row(id), .reply) }
+  let row = try await mac.row("2", in: .snoozed)
+  await gmail.loseFiles(true)
+  mac.open(.snoozed, query: "Lisbon")
+  let listed = try #require(
+    await mac.next { $0.rows.count == 2 && $0.coverage.first?.searchPending == false })
+  #expect(listed.coverage.first?.partial == true)
+  let server = Gate()
+  defer { server.open() }
+  await gmail.beforeDeviceCheck { try? await server.hold() }
+  try await mac.store.snooze(row, nil)
+  await mac.next { $0.rows.map(\.message.id) == ["1"] }
+  server.open()
+  await mac.close()
+}
+
 @Test(.hangLimit) @MainActor func refusedSnoozeAddsNoMailToAListOfOlderPages() async throws {
   let gmail = Gmail(count: 700)
   for id in ["501", "700"] {
