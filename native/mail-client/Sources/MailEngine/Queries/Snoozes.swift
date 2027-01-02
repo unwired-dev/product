@@ -263,12 +263,19 @@ extension MailboxWorker {
 
   /// Of the mail that left the newest Inbox mail, keeps what is snoozed until older mail was read,
   /// also once its Snooze ends.
-  func keepSnoozed(in state: inout InboxState) {
+  func keepSnoozed(in state: inout InboxState, over base: MailboxDocument) throws {
     // Snoozes that were not read yet could be about any of it.
-    guard snoozes.revision >= 0 else { return }
+    guard snoozes.revision >= 0,
+      state.imap?.snoozedMail?.isEmpty == false || state.snoozedMail?.isEmpty == false
+    else { return }
     let snoozed = snoozed(in: state)
-    let kept = Set(
-      published?.imap?.snoozedMail?.map(\.id) ?? published?.snoozedMail?.map(\.id) ?? [])
+    // The saved document has it also before this process published any.
+    let saved =
+      imap != nil
+      ? try IMAPState.decode(base.document).snoozedMail?.map(\.id)
+      : try InboxState.decode(base.document, owner: owner, graph: graph != nil)
+        .snoozedMail?.map(\.id)
+    let kept = Set(saved ?? [])
     if let imap = state.imap {
       let rows = (imap.snoozedMail ?? []).filter {
         (kept.contains($0.id) || snoozed[$0.row.conversation] != nil) && !imap.hasRead($0)
@@ -493,7 +500,8 @@ extension InboxState {
     }
   }
 
-  /// The Inbox mail in the window, in the changes since history was read, and in new history files.
+  /// The Inbox mail in the window, what was kept beside it, in the changes since history was read,
+  /// and in new history files.
   fileprivate func inboxMail(_ files: [String: String]) -> [InboxMessage] {
     func rows<Row: Decodable>(_: Row.Type) -> [Row] {
       files.values.flatMap { (try? JSONDecoder().decode([Row].self, from: Data($0.utf8))) ?? [] }
@@ -508,7 +516,9 @@ extension InboxState {
     let history =
       isGraph ? graphHistory?.folders.first { $0.folder == "INBOX" }?.history : history
     var saved = [String: InboxMessage]()
-    for message in rows(InboxMessage.self) + messages { saved[message.id] = message }
+    for message in rows(InboxMessage.self) + (snoozedMail ?? []) + messages {
+      saved[message.id] = message
+    }
     for change in history?.changes ?? [] { saved[change.id] = change.message }
     let removed = removedIDs
     return saved.values.filter { $0.left != true && !moving($0.id) && !removed.contains($0.id) }

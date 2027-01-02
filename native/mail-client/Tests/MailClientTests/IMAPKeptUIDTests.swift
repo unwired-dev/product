@@ -566,6 +566,29 @@ private func imapSnoozedListsAMessageWhoseUndoWaits(read: Bool) async throws {
   #expect(!listed.contains(1) && listed.contains(2))
 }
 
+@Test @MainActor private func imapDueMailWithoutAPlaceOutlivesARelaunch() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let vault = Collections(server.scope)
+  let store = MailCollections(vault, profile: "personal", workers: [worker])
+  try await store.snooze(worker.row(1, .inboxes, in: inbox), .reply)
+  await server.deliver(201...201, answering: 150)
+  try await worker.refresh(allowBackfill: { false })
+  try await store.snooze(worker.row(1, .snoozed, in: inbox), nil)
+
+  // The system refreshes the mail before any window opens.
+  let relaunched = MailboxWorker(mailbox: server, profile: "personal")
+  await relaunched.adopt(snoozes: vault.open(.snoozes))
+  await server.deliver(202...202, answering: 150)
+  try await relaunched.refresh(allowBackfill: { false })
+  let window = try await relaunched.open(profile: "personal")
+  #expect(try await relaunched.uids(.inboxes, in: window).contains(1))
+}
+
 @Test @MainActor private func imapSnoozedOffersNoChangeWhileARestoreWaits() async throws {
   let server = KeptUIDServer(["INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": []])
   let worker = MailboxWorker(mailbox: server, profile: "personal")

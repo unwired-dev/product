@@ -596,6 +596,26 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await mac.close()
 }
 
+@Test @MainActor func dueThreadWithoutAPlaceInTheWindowOutlivesARelaunch() async throws {
+  let gmail = Gmail(count: 200)
+  let vault = Collections(gmail.scope)
+  let mac = try Device(gmail, vault: vault)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("1"), .until(tonight))
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  try await mac.worker.refresh(allowBackfill: { false })
+  await gmail.keep(snoozes: vault.open(.snoozes))
+  await mac.close()
+
+  // The system refreshes the mail before any window opens.
+  let relaunched = try Device(gmail, vault: vault)
+  relaunched.wait(until: tonight)
+  await gmail.deliver("301", from: "jonas@example.org", subject: "Ropes")
+  try await relaunched.worker.refresh(allowBackfill: { false })
+  #expect(try await relaunched.ids(.inboxes).contains("1"))
+  await relaunched.close()
+}
+
 @Test(.hangLimit) @MainActor
 func openWindowListsADueThreadThatItsWindowHasNoPlaceFor() async throws {
   let gmail = Gmail(count: 200)

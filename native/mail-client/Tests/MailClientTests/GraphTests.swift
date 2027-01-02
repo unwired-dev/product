@@ -173,6 +173,10 @@
             if (command === 'move') graph.move(item,'archive')
             if (command === 'junk') graph.move(item,'junkemail')
             if (command === 'reply') reply = graph.deliver({subject:'Re: Itinerary', conversation:'plans'})
+            if (command === 'burst') {
+              graph.deliver({subject:'Re: Synthetic message 199', conversation:'conversation-200'})
+              for (let i = 0; i < 200; i++) graph.deliver({subject:'Newer'})
+            }
             if (command === 'moveReply') graph.move(reply,'archive')
             if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
@@ -1335,6 +1339,27 @@
     #expect(try await snoozed() == [oldest.message.id])
     while try await worker.backfillStep() {}
     #expect(try await snoozed() == [oldest.message.id])
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphReplyBelowTheWindowEndsASnoozeBeforeHistoryIsRead() async throws {
+    let store = try Outlook(messages: 200, pageSize: 50)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Synthetic message 199" })
+    #expect(row.message.conversation == "conversation-200")
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("burst")
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+    #expect(rows.contains { $0.message.subject == "Re: Synthetic message 199" })
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.isEmpty)
   }
 
   @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {

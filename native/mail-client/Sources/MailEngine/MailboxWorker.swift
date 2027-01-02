@@ -962,7 +962,7 @@ public actor MailboxWorker {
     if latest.revision <= base.revision.number { unsavedPreviews = known }
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
-    keepSnoozed(in: &state)
+    try keepSnoozed(in: &state, over: base)
     answerSnoozes(in: &state, files: files ?? [:])
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
