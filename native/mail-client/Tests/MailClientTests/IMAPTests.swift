@@ -291,7 +291,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .from:
       var arrival = row
       arrival["uid"] = acceptsMoves ? uid : next
-      return try json(["messages": [arrival]])
+      return try json(["messages": absent ? [] : [arrival]])
     case .newest(let count, _):
       #expect(count == 200)
       return try json(["messages": absent ? [] : [row]])

@@ -2027,7 +2027,7 @@ public actor MailboxWorker {
     guard !state.unlisted else { return state.settle([]) }
     let refreshed =
       state.imap.map { $0.cache("INBOX")?.synchronizedAt } ?? state.synchronizedAt
-    guard let since = refreshed ?? state.messages.map(\.receivedAt).max() else { return }
+    guard let since = refreshed ?? state.savedInbox.map(\.receivedAt).max() else { return }
     state.settle([], recent: Self.arrivalCutoff(since))
     var run = state.ruleRun ?? RuleRun()
     run.began = since
@@ -2154,6 +2154,8 @@ public actor MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        // The server can say that saved mail is gone.
+        settleSaved(&state)
         let changed = state.changed
         func finished() -> Bool {
           if paused {

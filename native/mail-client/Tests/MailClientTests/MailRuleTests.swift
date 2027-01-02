@@ -206,25 +206,61 @@ func rulesLeaveMailFromBeforeTheUpdate(importing: Bool) async throws {
   #expect(await gmail.state("20000") == ["UNREAD"])
 }
 
-// An app from before Mail Rules saved the Inbox. Then the person moved the message away, elsewhere or in
-// that app, and back.
-@Test(arguments: ["<reply@example.org>", "<new@example.org>"], [false, true])
-func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, queued: Bool) async throws {
+/// How a message that an older app saved leaves the Inbox before the rules first run.
+private enum Departure: CaseIterable {
+  case elsewhere, queued
+  /// As `queued`, from a cache that does not say when it was last refreshed.
+  case undated
+  /// The download of older mail finds it gone before a refresh does.
+  case history
+}
+
+// An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
+@Test(arguments: ["<reply@example.org>", "<new@example.org>"], Departure.allCases)
+private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure: Departure)
+  async throws
+{
   let store = IMAPFixture()
   await store.allowMoves()
   let older = MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
   try await older.refresh(allowBackfill: { false })
-  if queued {
+  if departure == .queued || departure == .undated {
     let inbox = try await older.open(profile: "personal")
     let row = try #require(try await snapshot(inbox).rows.first)
     try await older.organize(.archive, row, in: inbox)
   }
+  if departure == .history { try await older.backfillStep() }
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  if departure == .undated {
+    let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+    let cache = state.mailboxes[index].cache
+    state.mailboxes[index].cache = .init(
+      uidValidity: cache.uidValidity, uidNext: cache.uidNext, messages: cache.messages,
+      whole: cache.whole, synchronizedAt: nil)
+  }
+  if departure == .history {
+    let index = try #require(state.history?.firstIndex { $0.folder == "INBOX" })
+    state.history?[index].checking = 0
+  }
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
   let worker = Rules([rule("Status", from: "pat@example.org", .archive)])
     .worker(store, now: Date(timeIntervalSince1970: 2))
   let inbox = try await worker.open(profile: "personal")
-  if queued {
-    try await worker.reconnect()
-    #expect(try await snapshot(inbox).rows.isEmpty)
+  if departure != .elsewhere {
+    if departure == .history {
+      await store.expungeSource()
+      try await worker.backfillStep()
+    } else {
+      try await worker.reconnect()
+    }
+    #expect(try await worker.read().1.imap?.cache("INBOX")?.messages.isEmpty == true)
+  }
+  // The first refresh of an undated cache only dates it.
+  if departure == .undated {
+    await store.expungeSource()
+    try await worker.refresh(allowBackfill: { false })
   }
   await store.present(messageID, uid: 90)
   try await worker.refresh(allowBackfill: { false })
