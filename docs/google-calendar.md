@@ -75,9 +75,9 @@ do not show. Times use the device's time zone; an all-day event keeps its dates.
 ## Where it is
 
 Calendar follows Pins in the sidebar and in iPhone's Mailboxes. iPhone shows a
-week to choose a day from and the rest of that week as a list. iPad shows one
-day and opens the month and the calendars from the button beside the month's name.
-Mac keeps them in the middle column and shows a [week or a day](#the-mac-week). On iPad an event shorter than 44pt
+week to choose a day from and the rest of that week as a list. iPad and Mac
+show a [week or a day](#the-week-on-ipad-and-mac). iPad opens the month and the calendars from
+the button beside the month's name, and Mac keeps them in the middle column. On iPad an event shorter than 44pt
 also takes touches from the free space around it, and the small month keeps the
 37pt days of its frame. Settings › Calendar connects,
 selects and disconnects calendars for every Mail Profile. iPhone and iPad open a
@@ -85,15 +85,16 @@ Profile's calendar once it has a mailbox, and Settings says so where it has none
 After the last mailbox is removed they open Settings no more, so the page that adds
 one offers Calendar, which selects and disconnects calendars as Settings does.
 
-[#1746](https://github.com/unwired-dev/product/issues/1746) owns the multi-day and month views on
-iPhone and iPad,
+[#1746](https://github.com/unwired-dev/product/issues/1746) owns the month views on iPhone and iPad,
+which wait for an approved design,
 [#1749](https://github.com/unwired-dev/product/issues/1749) creating events, and
 [#1754](https://github.com/unwired-dev/product/issues/1754) the display settings.
 
-## The Mac week
+## The week on iPad and Mac
 
-The Mac opens the calendar on the current week. Day and Week in the toolbar change
-how much shows, beside the place and short name of the device's time zone. A day in
+The calendar opens on the current week. Day and Week above it change
+how much shows, beside the place and short name of the device's time zone. On iPad a swipe to
+the side, or VoiceOver's three-finger swipe, shows the week or the day before or after. A day in
 the small month opens its week, whose row is marked there. Both choices last as long
 as the window's Profile.
 

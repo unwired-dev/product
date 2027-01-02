@@ -1093,8 +1093,6 @@
     "noEvents": "No events",
     "attendees": "Attendees",
     "organizer": "{{name}} (organizer)",
-    "previousDay": "Previous Day",
-    "nextDay": "Next Day",
     "connect": "Connect Calendar",
     "connectDetail": "Connect a calendar to see events.",
     "noMailbox": "Add an email account to {{profile}} to open its calendar.",

@@ -449,7 +449,8 @@ struct MiniMonth: View {
           }
           .background {
             if page.layout == .week, week.contains(page.day) {
-              colors.quiet.frame(height: 20).clipShape(.rect(cornerRadius: 5))
+              colors.quiet.frame(height: touch ? 32 : 20)
+                .clipShape(.rect(cornerRadius: touch ? 7 : 5))
             }
           }
         }
@@ -774,7 +775,10 @@ struct EventChip: View {
         // Over the system's glass, which is too light in Dark for secondary text.
         .presentationBackground(colors.panel.opacity(0.75))
       #else
-        .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
+        .background {
+          ArrowlessPopover(
+            above: nil, gap: narrow ? MailSpacing.m : MailSpacing.s, beside: narrow)
+        }
       #endif
     }
   }
@@ -886,7 +890,7 @@ struct CalendarFreshness: View {
   }
 }
 
-/// The hours of one day, or of a week on the Mac, with whatever needs the person's attention above
+/// The hours of one day or of a week, with whatever needs the person's attention above
 /// them, or the message that stands in for them.
 struct CalendarDay: View {
   let page: CalendarPage
@@ -901,9 +905,7 @@ struct CalendarDay: View {
         // The frames' iPad pane ends before the window does.
         DayGrid(page: page, scale: scale).padding(.trailing, scale == 1 ? 0 : MailSpacing.s)
       } else {
-        #if os(macOS)
-          WeekGrid(page: page)
-        #endif
+        WeekGrid(page: page, scale: scale).padding(.trailing, scale == 1 ? 0 : MailSpacing.s)
       }
     }
   }

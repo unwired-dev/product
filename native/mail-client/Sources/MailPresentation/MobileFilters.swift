@@ -112,10 +112,13 @@
     /// Nil takes the side of the source with more room in the window.
     let above: Bool?
     var gap: CGFloat = 13
+    /// Stands at the source's left or right instead, where the window has more room.
+    var beside = false
     var reader: UIView?
     func makeUIViewController(context: Context) -> PlacementController {
       let controller = PlacementController()
       controller.gap = gap
+      controller.beside = beside
       controller.reader = reader
       controller.above = above
       return controller
@@ -128,6 +131,7 @@
 
     final class PlacementController: UIViewController {
       var gap: CGFloat = 13
+      var beside = false
       weak var reader: UIView?
       var above: Bool? = true {
         didSet {
@@ -186,14 +190,22 @@
         } else if popover.sourceRect != placed {
           anchor = popover.sourceRect
         }
-        let height = popover.presentedViewController.preferredContentSize.height
+        let size = popover.presentedViewController.preferredContentSize
+        let height = size.height
         guard !anchor.isNull, height > 0 else { return }
         let source = popover.sourceView
         let middle = source?.convert(anchor, to: nil).midY ?? 0
         let above = above ?? (middle > (source?.window?.bounds.midY ?? 0))
-        let rect = CGRect(
-          x: anchor.minX, y: above ? anchor.minY - gap - height : anchor.maxY + gap,
-          width: anchor.width, height: height)
+        let window = source?.convert(anchor, to: nil).midX ?? 0
+        let leading = window > (source?.window?.bounds.midX ?? 0)
+        let rect =
+          beside
+          ? CGRect(
+            x: leading ? anchor.minX - gap - size.width : anchor.maxX + gap,
+            y: anchor.midY - height / 2, width: size.width, height: height)
+          : CGRect(
+            x: anchor.minX, y: above ? anchor.minY - gap - height : anchor.maxY + gap,
+            width: anchor.width, height: height)
         guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else {
           return
         }

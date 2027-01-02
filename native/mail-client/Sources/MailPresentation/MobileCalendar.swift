@@ -99,6 +99,8 @@
             colors.separator.frame(height: 1)
           }
           Button {
+            // A wider iPad window opens the details beside this day.
+            page.openDay = day
             page.open = event.id
           } label: {
             HStack(spacing: MailSpacing.m) {
@@ -238,13 +240,17 @@
     }
   }
 
-  /// iPad's day, beside Mailboxes.
+  /// iPad's week or day, beside Mailboxes.
   struct PadCalendar: View {
     @Bindable var page: CalendarPage
     /// Brings Mailboxes back. Nil while they show.
     let showSidebar: (() -> Void)?
     @State private var choosing = false
+    /// The side that the next days come from.
+    @State private var edge = Edge.trailing
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
     @Environment(MobileScene.self) private var scene: MobileScene?
 
     var body: some View {
@@ -271,19 +277,23 @@
           .popover(isPresented: $choosing) {
             calendars.background { ArrowlessPopover(above: false, gap: 10) }
           }
-          Text(page.monthTitle).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
-            // The swipe's 44pt target leaves the row as high as its buttons.
-            .commandHeader(scene).frame(height: 41)
-          Spacer(minLength: 0)
-          HStack(spacing: 0) {
-            Button(catalog.text("calendar.previousDay"), systemImage: "chevron.left") {
-              page.day = page.day(-1, from: page.day)
+          // A narrow pane leaves out the time zone first.
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: MailSpacing.m) {
+              title(page.monthTitle)
+              Spacer(minLength: 0)
+              Text(page.zoneTitle).font(.subheadline).lineLimit(1)
+                .padding(.horizontal, MailSpacing.xl).frame(minHeight: 41)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityLabel(
+                  catalog.text("calendar.timeZoneLabel", values: ["zone": page.zoneTitle]))
             }
-            Button(catalog.text("calendar.nextDay"), systemImage: "chevron.right") {
-              page.day = page.day(1, from: page.day)
-            }
+            title(page.monthTitle).frame(maxWidth: .infinity, alignment: .leading)
+            title(page.format(page.day) { $0.month(.abbreviated).year() })
+              .frame(maxWidth: .infinity, alignment: .leading)
           }
-          .labelStyle(StepLabel()).glassEffect(.regular.interactive(), in: .capsule)
+          .layoutPriority(-1)
+          layouts(colors)
           Button {
             page.day = page.today
           } label: {
@@ -294,7 +304,16 @@
         }
         .buttonStyle(.plain).padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.l)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        CalendarDay(page: page, scale: MailScale.ipadList) { choosing = true }
+        ZStack {
+          CalendarDay(page: page, scale: MailScale.ipadList) { choosing = true }
+            .id(page.shownDays.first)
+            .transition(reduceMotion ? .opacity : .push(from: edge))
+        }
+        .clipped()
+        .gesture(StepGesture { step(direction == .rightToLeft ? -$0 : $0) })
+        .accessibilityScrollAction {
+          if $0 == .leading { step(-1) } else if $0 == .trailing { step(1) }
+        }
       }
       .foregroundStyle(colors.primary).background(colors.content.ignoresSafeArea())
       .toolbarVisibility(.hidden, for: .navigationBar)
@@ -315,11 +334,68 @@
       .foregroundStyle(MailColors(scheme: scheme).primary)
     }
 
-    private struct StepLabel: LabelStyle {
-      func makeBody(configuration: Configuration) -> some View {
-        // A bare icon would leave VoiceOver without the button's name.
-        Label(configuration).labelStyle(.iconOnly).font(.subheadline.weight(.semibold))
-          .frame(width: 44, height: 41).touchTarget(height: 41)
+    private func step(_ direction: Int) {
+      guard page.content == .events else { return }
+      edge = direction > 0 ? .trailing : .leading
+      withAnimation(.snappy) { page.step(direction) }
+    }
+
+    private func title(_ text: String) -> some View {
+      Text(text).font(.headline).lineLimit(1).fixedSize().accessibilityAddTraits(.isHeader)
+        // The swipe's 44pt target leaves the row as high as its buttons.
+        .commandHeader(scene).frame(height: 41)
+    }
+
+    /// The system's segmented control takes Search's accent in the whole app, and cannot leave its
+    /// own track out.
+    private func layouts(_ colors: MailColors) -> some View {
+      HStack(spacing: 0) {
+        ForEach([CalendarPage.Layout.day, .week], id: \.self) { layout in
+          let chosen = page.layout == layout
+          Button {
+            page.layout = layout
+          } label: {
+            Text(page.catalog.text(layout == .day ? "calendar.day" : "calendar.week"))
+              .font(.subheadline.weight(chosen ? .semibold : .regular)).lineLimit(1)
+              .padding(.horizontal, MailSpacing.m).frame(minWidth: 66, minHeight: 32)
+              .background(chosen ? colors.quiet : .clear, in: .capsule).touchTarget(height: 32)
+          }
+          .accessibilityAddTraits(chosen ? .isSelected : [])
+        }
+      }
+      .padding(4.5).glassEffect(.regular.interactive(), in: .capsule).fixedSize()
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel(page.catalog.text("calendar.layout"))
+    }
+  }
+
+  /// A swipe to the side, with a finger or on a trackpad, beside a scroll up or down. A swipe to the
+  /// left gives 1.
+  private struct StepGesture: UIGestureRecognizerRepresentable {
+    let step: (Int) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+      let pan = UIPanGestureRecognizer()
+      pan.allowedScrollTypesMask = .continuous
+      pan.maximumNumberOfTouches = 1
+      pan.delegate = context.coordinator
+      return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+      guard pan.state == .ended else { return }
+      // Where the swipe was going counts, so that a short flick is enough.
+      let reach = pan.translation(in: pan.view).x + pan.velocity(in: pan.view).x / 5
+      if abs(reach) > 80 { step(reach < 0 ? 1 : -1) }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+      func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+        let speed = pan.velocity(in: pan.view)
+        return abs(speed.x) > 2 * abs(speed.y)
       }
     }
   }

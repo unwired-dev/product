@@ -268,7 +268,7 @@ public typealias CalendarSignIn =
 
   enum Content: Equatable { case loading, unreadable, unconnected, unselected, events }
 
-  /// How much of the calendar the Mac shows at once. iPad shows one day, and iPhone its own list.
+  /// How much of the calendar iPad and the Mac show at once. iPhone shows its own list.
   enum Layout { case day, week }
 
   /// What a window's read depends on. Another page starts its own.
@@ -378,6 +378,11 @@ public typealias CalendarSignIn =
   private var span: DateInterval? { showsEvents ? week(of: day) : nil }
   var holding: Holding { Holding(page: ObjectIdentifier(self), revision: calendars.revision) }
 
+  /// Shows the days before or after the ones on screen.
+  func step(_ direction: Int) {
+    day = day(direction * (layout == .week ? 7 : 1), from: day)
+  }
+
   func days(inWeekOf day: CalendarDate) -> [CalendarDate] {
     let first = CalendarDate(week(of: day).start, in: zone)
     return (0..<7).map { self.day($0, from: first) }
@@ -388,11 +393,8 @@ public typealias CalendarSignIn =
 
   /// The weeks that show the day's month, which can begin and end in its neighbours.
   var month: [[CalendarDate]] {
-    var first = CalendarDate(year: day.year, month: day.month, day: 1)
-    #if os(macOS)
-      // Its days are the Mac's only way to an earlier week, also from a month that begins with one.
-      first = self.day(-1, from: first)
-    #endif
+    // Its days lead to an earlier week, also from a month that begins with one.
+    let first = self.day(-1, from: CalendarDate(year: day.year, month: day.month, day: 1))
     return (0..<6).map { days(inWeekOf: self.day($0 * 7, from: first)) }
   }
 
