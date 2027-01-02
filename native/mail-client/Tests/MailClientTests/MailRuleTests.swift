@@ -152,6 +152,24 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("11") == ["UNREAD"])
 }
 
+// Another device archives a message while the Inbox is first listed. The person takes it back, and then
+// Gmail forgets its history.
+@Test func aRuleLeavesMailThatLeftDuringTheFirstListing() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  await gmail.beforeHistory { await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved") }
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.read().1.messages.contains { $0.id == "10" })
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
 // Before the next launch the full Inbox loses a message, so it is listed again before the history names
 // the new one.
 @Test func aRuleTakesMailThatASecondListingShowsFirst() async throws {
@@ -213,6 +231,8 @@ private enum Departure: CaseIterable {
   case undated
   /// The download of older mail finds it gone before a refresh does.
   case history
+  /// As `elsewhere`, after another app saved it there as a draft.
+  case draft
 }
 
 // An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
@@ -223,7 +243,9 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
   let store = IMAPFixture()
   await store.allowMoves()
   let older = MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+  if departure == .draft { await store.setFlags(["\\Draft"]) }
   try await older.refresh(allowBackfill: { false })
+  await store.setFlags([])
   if departure == .queued || departure == .undated {
     let inbox = try await older.open(profile: "personal")
     let row = try #require(try await snapshot(inbox).rows.first)
@@ -248,7 +270,7 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
   let worker = Rules([rule("Status", from: "pat@example.org", .archive)])
     .worker(store, now: Date(timeIntervalSince1970: 2))
   let inbox = try await worker.open(profile: "personal")
-  if departure != .elsewhere {
+  if departure != .elsewhere && departure != .draft {
     if departure == .history {
       await store.expungeSource()
       try await worker.backfillStep()

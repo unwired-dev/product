@@ -90,7 +90,7 @@ extension InboxState {
   mutating func settle(_ ids: [String], recent: String = "") {
     let waiting = Set((ruleRun?.waiting ?? []).map(\.message.id))
     let keys = savedInbox.filter {
-      $0.receivedAt >= recent && $0.draft != true && !waiting.contains($0.id)
+      $0.receivedAt >= recent && !waiting.contains($0.id)
     }.map(ruleKey)
     guard !(ids + keys).isEmpty else { return }
     var run = ruleRun ?? RuleRun()

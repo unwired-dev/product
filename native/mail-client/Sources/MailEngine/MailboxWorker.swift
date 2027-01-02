@@ -1941,6 +1941,8 @@ public actor MailboxWorker {
           let more = rules != nil && !step.done
           versions.merge(step.versions) { first, _ in first }
           if rules != nil { state.settle(moved: step.moved) }
+          // What left while the Inbox was first listed is not new when it returns.
+          if rules != nil, since == nil { state.settle(moved: step.left) }
           // Gmail forgot what changed since the first listing. What that found is not new.
           if step.expired, since == nil, let began = state.ruleRun?.began {
             state.settle([], recent: Self.arrivalCutoff(began))
