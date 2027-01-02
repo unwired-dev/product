@@ -171,6 +171,9 @@ struct InboxState: Codable, Sendable {
   /// What the last commit took from the newest Inbox mail before older mail was read. It can still be
   /// snoozed while that commit is saved.
   var leavingMail: [InboxMessage]?
+  /// Snoozed mail as it was before it moved to a folder that Microsoft's list of folders does not
+  /// have. No view or search lists it.
+  var unplacedMail: [InboxMessage]?
   var rules: RuleRun?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
@@ -213,7 +216,7 @@ struct InboxState: Codable, Sendable {
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
             "transfers", "previews", "snoozesAnswered", "snoozedMail", "leavingMail",
-            "historyAhead", "gmailArrivals", "rules", "endings",
+            "unplacedMail", "historyAhead", "gmailArrivals", "rules", "endings",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }
@@ -252,6 +255,7 @@ struct InboxState: Codable, Sendable {
     document["snoozesAnswered"] = nil
     document["snoozedMail"] = nil
     document["leavingMail"] = nil
+    document["unplacedMail"] = nil
     document["historyAhead"] = nil
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)

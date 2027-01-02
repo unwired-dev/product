@@ -90,7 +90,7 @@
         let refuseFiles = false
         let replaceFile = false, omitDraft = false, attachItem = false
         let deliverAfterDelta = false
-        let purged = false, left = null
+        let purged = false, left = null, unlisted = null
         let draft = false
         let unsent, reply, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
         let senders = []
@@ -175,10 +175,11 @@
             }
             if (command === 'move') graph.move(item,'archive')
             if (command === 'moveBack') graph.move(item,'inbox')
-            if (command === 'moveToNewFolder') graph.move(item,graph.createFolder('Projects'))
-            if (command === 'moveToHiddenFolder') {
-              const hidden = graph.createFolder('Hidden'); graph.move(item,hidden); graph.deleteFolder(hidden)
+            if (command === 'moveToUnlisted') {
+              unlisted = graph.createFolder('Projects')
+              graph.move(item,unlisted)
             }
+            if (command === 'list') unlisted = null
             if (command === 'returnArrival') {
               graph.restore(arrival); returned++; modified = '2026-09-01T01:00:00Z'
             }
@@ -230,6 +231,11 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (unlisted && url?.includes('mailFolders?')) {
+              const page = JSON.parse(result.body)
+              result.body = JSON.stringify({...page,
+                value:page.value.filter(each => each.id !== unlisted)})
+            }
             // Only the folder that it left names it.
             if (left && url?.includes('delta') && !url.toLowerCase().includes(left)) {
               const page = JSON.parse(result.body)
@@ -1601,10 +1607,10 @@
     #expect(try await snoozed() == 0)
   }
 
-  // Another client makes the folder after this device read the list of folders. Microsoft lists no
-  // folder for mail that it keeps after it was deleted for good.
-  @Test(.hangLimit, arguments: ["moveToNewFolder", "moveToHiddenFolder"]) @MainActor
-  func graphSnoozedListsWhatMovedToAFolderMadeDuringTheSync(command: String) async throws {
+  // Another client makes the folder after this device read the list of folders, or Microsoft lists
+  // it late or never.
+  @Test(.hangLimit, arguments: ["list", "move", "moveBack", "delete", "unsnooze"]) @MainActor
+  func graphSnoozedFindsWhatMovedToAFolderThatIsNotListed(next: String) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1613,14 +1619,27 @@
     let row = try #require(
       try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
         .first { $0.message.subject == "Itinerary" })
-    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
-      .snooze(row, .reply)
-    await store.raceRead("mailFolders?") { try await store.command(command) }
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("moveToUnlisted")
     for _ in 0..<2 {
       try await worker.refresh(allowBackfill: { false })
-      let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
-      #expect(rows.count == (command == "moveToNewFolder" ? 1 : 0))
+      for view in [MailboxSelection.snoozed, .unified(.all)] {
+        let rows = try await worker.saved(view, in: inbox, query: nil, pins: []).rows
+        #expect(!rows.contains { $0.message.subject == "Itinerary" })
+      }
+      #expect(await store.read().document?.contains("unplacedMail") == true)
     }
+    if next == "unsnooze" {
+      try await collections.snooze(row, nil)
+    } else {
+      try await store.command(next)
+    }
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+    #expect(rows.count == (["delete", "unsnooze"].contains(next) ? 0 : 1))
+    #expect(await store.read().document?.contains("unplacedMail") == false)
   }
 
   // The Inbox is read first and has the message again when the Archive's new list leaves it out.

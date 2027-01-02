@@ -335,6 +335,11 @@ extension MailboxWorker {
     let waiting = snoozes.revision < 0 ? state : nil
     state.imap?.leavingMail = nil
     state.leavingMail = nil
+    if waiting == nil, let unplaced = state.unplacedMail {
+      let snoozed = snoozed(in: state)
+      let rows = unplaced.filter { snoozed[$0.conversation] != nil }
+      state.unplacedMail = rows.isEmpty ? nil : rows
+    }
     var messages = (state.imap?.snoozedMail ?? []) + (waiting?.imap?.leavingMail ?? [])
     var rows = (state.snoozedMail ?? []) + (waiting?.leavingMail ?? [])
     guard !messages.isEmpty || !rows.isEmpty else { return }

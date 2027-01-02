@@ -238,11 +238,7 @@ struct GraphReader: Sendable {
     throw MailboxFailure.unavailable
   }
 
-  enum Missing: Error {
-    case folder
-    /// Mail is in these folders, which the list of folders does not have.
-    case listed(Set<String>)
-  }
+  enum Missing: Error { case folder }
   struct Delta {
     let ids: Set<String>
     /// Those that left the folder. They can be back by now.

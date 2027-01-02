@@ -885,9 +885,9 @@ and corrects all of them and the downloaded mail. Mail that a list dropped befor
 snoozed is kept until the next step, which asks for it too. A snoozed message that only the downloaded older mail has is corrected when that
 mail is downloaded again, as in All Mail. The sync also asks Microsoft where a snoozed message went
 that left an opened folder, and keeps it when that is another folder except Junk or Trash, opened or not.
-When that folder is missing from the list of folders, which was read earlier in the same sync, the sync
-reads the list again. Mail in a folder that Microsoft still does not list, or beyond the 250 that the
-app lists, is not in Snoozed. It also keeps snoozed mail that another client moves to an
+When Microsoft's list of folders does not have that folder, such as one that another client made
+during the sync, the message is missing from Snoozed, and each later sync asks for it again until its
+folder is listed, it moved on or its Snooze ended. The list has at most 250 folders. It also keeps snoozed mail that another client moves to an
 opened Microsoft folder and that its 200 newest messages leave out, then or later, or whose folder
 gives up its place among the eight cached ones. Junk and Trash keep none, and a deleted folder's mail
 goes with it, also what was downloaded as older mail. What was read of a message in its new folder

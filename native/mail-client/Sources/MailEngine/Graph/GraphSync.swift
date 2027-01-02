@@ -37,15 +37,13 @@ extension GraphReader {
   // A page is published only together with its next cursor. On a conflict
   // the worker discards the entire response and reads the winner's cursor.
   // `snoozed` are the snoozed Threads, or nil while they are unknown, and `new` those that no
-  // earlier step knew. Snoozed mail in a folder that neither the saved list of folders nor `hidden`
-  // has throws `Missing.listed`.
+  // earlier step knew.
   func advance(
-    _ state: inout InboxState, view: String, roles: Roles, hidden: Set<String>,
-    snoozed: Set<String>?, new: Set<String>
+    _ state: inout InboxState, view: String, roles: Roles, snoozed: Set<String>?, new: Set<String>
   ) async throws -> Step {
     try await locate(
-      state.aside.filter { new.contains($0.conversation) }, in: &state, roles: roles, hidden: hidden
-    )
+      state.aside.filter { new.contains($0.conversation) }
+        + (view == "INBOX" ? state.unplacedMail ?? [] : []), in: &state, roles: roles)
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
@@ -150,19 +148,20 @@ extension GraphReader {
     // It can be snoozed until this is saved, and the next step then asks about it.
     state.keepAside(gone.filter { !cached.contains($0.id) })
     try await locate(
-      gone.filter { snoozed?.contains($0.conversation) == true }, in: &state, roles: roles,
-      hidden: hidden)
+      gone.filter { snoozed?.contains($0.conversation) == true }, in: &state, roles: roles)
     return Step(
       done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,
       changed: ids, left: left, removed: page?.removed ?? [], versions: versions)
   }
 
   /// Asks Microsoft where this mail is now, and keeps what is in a folder that this device knows.
+  /// Another client can have made its folder since the list of folders was read, and the next sync
+  /// asks again about mail in a folder that is not listed.
   /// The downloaded mail can have it where it was, and a delta that expired does not say that it
   /// left.
-  private func locate(
-    _ rows: [InboxMessage], in state: inout InboxState, roles: Roles, hidden: Set<String>
-  ) async throws {
+  private func locate(_ rows: [InboxMessage], in state: inout InboxState, roles: Roles)
+    async throws
+  {
     guard !rows.isEmpty else { return }
     let ids = Set(rows.map(\.id)), cached = state.cachedIDs
     let downloaded = state.graphHistory?.folders.map(\.folder) ?? []
@@ -170,11 +169,12 @@ extension GraphReader {
       ["INBOX", "ARCHIVE", "SENT"] + (state.labels ?? []).map(\.id) + downloaded
         + rows.flatMap(\.labels))
     let placed = try await placed(ids, roles: roles).map(\.row)
-    // Another client can make a folder after this device read the list of them.
-    let unlisted = Set(placed.map { $0.labels[0] }).subtracting(folders).subtracting(roles.values)
-      .subtracting(hidden)
-    guard unlisted.isEmpty else { throw Missing.listed(unlisted) }
     let found = placed.filter { folders.contains($0.labels[0]) }
+    let listed = folders.union(roles.values)
+    var unplaced = Set(placed.filter { !listed.contains($0.labels[0]) }.map(\.id))
+    state.unplacedMail =
+      (state.unplacedMail ?? []).filter { !ids.contains($0.id) }
+      + rows.filter { unplaced.remove($0.id) != nil }
     state.setAside(
       found.filter { $0.inView("ALL_MAIL") && !cached.contains($0.id) }, replacing: ids)
     for folder in downloaded {
