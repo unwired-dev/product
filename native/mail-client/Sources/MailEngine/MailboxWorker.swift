@@ -196,6 +196,8 @@ public actor MailboxWorker {
   var snoozeDue: Task<Void, Never>?
   /// Saved mail that is older than these Snoozes can have ended them.
   var snoozesUnexamined = false
+  /// The snoozed Threads that a step of a synchronization knew. The next one asks about the others.
+  var checkedSnoozes = Set<String>()
   // The saved mailbox whose mail was last compared with the Snoozes, and the document of those.
   var snoozesCompared = (mail: -1, snoozes: -1)
   var snoozeExamination: Task<Void, Never>?
@@ -2419,9 +2421,8 @@ public actor MailboxWorker {
           settleSaved(&state)
           let snoozed = snoozedThreads
           let step = try await gmail.advance(
-            &state, initial: base.document == nil, skipping: failedFolders, snoozed: snoozed)
-          // This did not ask what became of mail that was snoozed meanwhile.
-          if attempt < 2, snoozedThreads != snoozed { continue }
+            &state, initial: base.document == nil, skipping: failedFolders, snoozed: snoozed,
+            new: (snoozed ?? []).subtracting(checkedSnoozes))
           if let failed = step.failed {
             // A single unavailable view leaves its saved rows readable.
             failedFolders.insert(failed)
@@ -2453,6 +2454,7 @@ public actor MailboxWorker {
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: more, in: &state)
           try await commit(state, over: base, settled: step.left)
+          checkedSnoozes.formUnion(snoozed ?? [])
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
@@ -3145,15 +3147,11 @@ extension MailboxWorker {
         }
         let since = state.synchronizedAt
         settleSaved(&state)
-        let step: GraphReader.Step
+        let step: GraphReader.Step, snoozed = snoozedThreads
         do {
-          let snoozed = snoozedThreads
-          step = try await graph.advance(&state, view: view, roles: roles, snoozed: snoozed)
-          // This did not ask what became of mail that was snoozed meanwhile.
-          if conflicts < 2, snoozedThreads != snoozed {
-            conflicts += 1
-            continue
-          }
+          step = try await graph.advance(
+            &state, view: view, roles: roles, snoozed: snoozed,
+            new: (snoozed ?? []).subtracting(checkedSnoozes))
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
@@ -3188,6 +3186,7 @@ extension MailboxWorker {
         try await commit(
           state, over: base, files: state.historyNames == files ? nil : [:],
           settled: view == "INBOX" ? step.left : [])
+        checkedSnoozes.formUnion(snoozed ?? [])
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
           followable = latest.revision

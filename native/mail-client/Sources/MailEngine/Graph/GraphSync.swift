@@ -36,10 +36,12 @@ extension GraphReader {
 
   // A page is published only together with its next cursor. On a conflict
   // the worker discards the entire response and reads the winner's cursor.
-  // `snoozed` are the snoozed Threads, or nil while they are unknown.
+  // `snoozed` are the snoozed Threads, or nil while they are unknown, and `new` those that no
+  // earlier step knew.
   func advance(
-    _ state: inout InboxState, view: String, roles: Roles, snoozed: Set<String>?
+    _ state: inout InboxState, view: String, roles: Roles, snoozed: Set<String>?, new: Set<String>
   ) async throws -> Step {
+    try await locate(state.aside.filter { new.contains($0.conversation) }, in: &state, roles: roles)
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
@@ -120,8 +122,7 @@ extension GraphReader {
           ? displaced.filter { snoozed?.contains($0.conversation) != false } : displaced)
     }
     // Microsoft does not say where a message went that left the folder.
-    let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
-      .filter { $0.inView(view) }
+    let aside = state.aside.filter { $0.inView(view) }
     // A new listing does not say whether the folder still has what it has no place for.
     let checked = relisted ? Set(aside.map(\.id)) : ids.intersection(aside.map(\.id))
     if relisted {
@@ -139,22 +140,32 @@ extension GraphReader {
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
     // An opened folder can be listed anew without the older mail that was moved there.
-    let saved = state.cachedIDs.union(state.asideIDs)
-    let gone = Set(
-      (before + aside).filter {
-        !saved.contains($0.id) && snoozed?.contains($0.conversation) == true
-      }.map(\.id))
-    let opened = Set((state.views ?? []).map(\.label) + ["INBOX"])
-    let moved = try await placed(gone, views: opened, roles: roles).map(\.row)
-    state.keepAside(moved)
-    // The downloaded mail has it where it was, and a delta that expired does not say that it left.
-    for folder in opened {
-      let here = moved.filter { $0.inView(folder) }
-      state.graphHistory?.record(
-        folder, ids: folder == view ? gone : Set(here.map(\.id)), rows: here)
-    }
+    let here = window.union(state.aside.filter { $0.inView(view) }.map(\.id))
+    let gone = (before + aside).filter { !here.contains($0.id) }
+    let cached = state.cachedIDs
+    // It can be snoozed until this is saved, and the next step then asks about it.
+    state.keepAside(gone.filter { !cached.contains($0.id) })
+    try await locate(
+      gone.filter { snoozed?.contains($0.conversation) == true }, in: &state, roles: roles)
     return Step(
       done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,
       changed: ids, left: left, removed: page?.removed ?? [], versions: versions)
+  }
+
+  /// Asks Microsoft where this mail is now, and keeps what is in the Inbox, an opened folder or its
+  /// own. The downloaded mail can have it where it was, and a delta that expired does not say that
+  /// it left.
+  private func locate(_ rows: [InboxMessage], in state: inout InboxState, roles: Roles)
+    async throws
+  {
+    guard !rows.isEmpty else { return }
+    let ids = Set(rows.map(\.id)), cached = state.cachedIDs
+    let folders = Set((state.views ?? []).map(\.label) + ["INBOX"] + rows.flatMap(\.labels))
+    let found = try await placed(ids, views: folders, roles: roles).map(\.row)
+    state.setAside(
+      found.filter { $0.inView("ALL_MAIL") && !cached.contains($0.id) }, replacing: ids)
+    for folder in state.graphHistory?.folders.map(\.folder) ?? [] {
+      state.graphHistory?.record(folder, ids: ids, rows: found.filter { $0.inView(folder) })
+    }
   }
 }

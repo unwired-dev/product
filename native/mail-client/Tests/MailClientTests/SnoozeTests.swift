@@ -1276,16 +1276,21 @@ func snoozedLosesWhatAllMailHadBeforeGmailsHistoryExpired(returns: Bool) async t
   await mac.close()
 }
 
-private enum Relisting: CaseIterable { case history, save, list }
+private enum Relisting: CaseIterable { case history, save, list, saveOfList }
 
 /// Another device changed the message, and it is snoozed here during a step of the new listing.
-@Test(.hangLimit, arguments: [false, true], Relisting.allCases) @MainActor
+@Test(
+  .hangLimit,
+  arguments: [(false, false), (false, true), (true, false), (true, true)], Relisting.allCases)
+@MainActor
 private func snoozeDuringANewGmailListingKnowsWhatBecameOfItsMail(
-  deleted: Bool, step: Relisting
+  _ mail: (deleted: Bool, downloaded: Bool), step: Relisting
 ) async throws {
+  let (deleted, downloaded) = mail
   let gmail = Gmail(count: 2)
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
+  if downloaded { while try await mac.worker.backfillStep() {} }
   if deleted {
     _ = try await mac.worker.folder("ALL_MAIL", in: mac.worker.open(profile: "personal"))
   }
@@ -1297,6 +1302,8 @@ private func snoozeDuringANewGmailListingKnowsWhatBecameOfItsMail(
   switch step {
   case .history: await gmail.beforeHistory { try? await reply.hold() }
   case .save: await gmail.duringCommit { try? await reply.hold() }
+  case .saveOfList:
+    await gmail.duringCommit { await gmail.duringCommit { try? await reply.hold() } }
   // Of All Mail, or else of the Inbox.
   case .list where deleted: await gmail.beforePage { try? await reply.hold() }
   case .list: await gmail.duringMetadata { try? await reply.hold() }

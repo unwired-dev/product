@@ -362,9 +362,11 @@ extension MailboxWorker {
       ?? state.history?.displayed.complete
     let listed = Set(state.messages.map(\.id))
     // Microsoft's folders are read one after another, and Gmail's lists anew when its history
-    // expired, so the Inbox can still list what moved.
+    // expired, so the Inbox can still list what moved. The downloaded mail has the rest, and the next
+    // step corrects it for what was snoozed since a list dropped it.
     rows.removeAll {
-      complete == true || listed.contains($0.id) && $0.inView("INBOX")
+      complete == true && checkedSnoozes.contains($0.conversation)
+        || listed.contains($0.id) && $0.inView("INBOX")
     }
     let rest = rows.partition { !kept.contains($0.id) && !snoozed.contains($0.conversation) }
     let (held, leaving) = (Array(rows[..<rest]), Array(rows[rest...]))

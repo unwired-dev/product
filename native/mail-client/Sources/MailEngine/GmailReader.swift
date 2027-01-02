@@ -551,19 +551,23 @@ extension GmailReader {
     return (false, page.versions)
   }
 
-  /// A new listing does not say whether Gmail still has the mail that it has no place for.
-  private func checkAside(_ state: inout InboxState, besides checked: Set<String>) async throws {
-    let ids = state.asideIDs.subtracting(checked)
-    let rows = try await fetch(ids).rows
-    state.setAside(rows.filter { $0.inView("ALL_MAIL") }, replacing: ids)
-    state.history?.record(ids, rows: rows)
+  /// A new listing does not say what became of the mail that it leaves out. Asks Gmail about what
+  /// is of these Threads.
+  private func check(
+    _ rows: [InboxMessage], of threads: Set<String>?, in state: inout InboxState
+  ) async throws {
+    let ids = Set(rows.filter { threads?.contains($0.conversation) == true }.map(\.id))
+    guard !ids.isEmpty else { return }
+    state.apply(ids, rows: try await fetch(ids).rows)
   }
 
-  /// `snoozed` are the snoozed Threads, or nil while they are unknown.
+  /// `snoozed` are the snoozed Threads, or nil while they are unknown, and `new` those that no
+  /// earlier step knew.
   func advance(
     _ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [],
-    snoozed: Set<String>?
+    snoozed: Set<String>?, new: Set<String>
   ) async throws -> Step {
+    try await check(state.aside, of: new, in: &state)
     let checkpoint = state.checkpoint
     guard let start = checkpoint.historyId else { throw MailboxFailure.invalidated }
     if initial || checkpoint.kind == "backfill" {
@@ -571,14 +575,12 @@ extension GmailReader {
       var listing = InboxState.View.Listing(
         historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
       var rows = state.messages
-      let aside = state.asideIDs, before = rows
       let (restart, versions) = try await list("INBOX", messages: &rows, listing: &listing)
-      let kept = Set(rows.map(\.id))
+      let kept = Set(rows.map(\.id)), dropped = state.messages.filter { !kept.contains($0.id) }
       state.replaceInbox(rows)
-      // It can have been snoozed since the history expired.
-      state.keepAside(
-        before.filter { !kept.contains($0.id) && snoozed?.contains($0.conversation) == true })
-      try await checkAside(&state, besides: aside)
+      // It can be snoozed until this is saved, and the next step then asks about it.
+      state.keepAside(dropped)
+      try await check(dropped, of: snoozed, in: &state)
       state.notificationHistoryId = state.notificationHistoryId ?? id
       state.checkpoint =
         restart || listing.pageToken != nil
@@ -591,25 +593,17 @@ extension GmailReader {
     if let index = listed,
       var view = state.views?[index], var listing = view.listing
     {
-      let restart: Bool, dropped: [InboxMessage], checked: Set<String>, found: [InboxMessage]
+      let restart: Bool, before = view.messages
       do {
-        let before = view.messages
         restart = try await list(view.label, messages: &view.messages, listing: &listing).restart
-        let kept = Set(view.messages.map(\.id))
-        dropped = before.filter { !kept.contains($0.id) }
-        // It can have been snoozed since the history expired.
-        checked = Set(
-          dropped.filter { snoozed?.contains($0.conversation) == true }.map(\.id)
-        ).subtracting(state.asideIDs)
-        found = try await fetch(checked).rows
+        let kept = Set(view.messages.map(\.id)), dropped = before.filter { !kept.contains($0.id) }
+        view.listing = restart || listing.pageToken != nil ? listing : nil
+        state.views?[index] = view
+        state.keepAside(dropped)
+        try await check(dropped, of: snoozed, in: &state)
       } catch MailboxFailure.unavailable {
         return Step(failed: view.label)
       }
-      view.listing = restart || listing.pageToken != nil ? listing : nil
-      state.views?[index] = view
-      state.keepAside(dropped)
-      state.setAside(found.filter { $0.inView("ALL_MAIL") }, replacing: checked)
-      state.history?.record(checked, rows: found)
       state.notificationHistoryId = state.notificationHistoryId ?? start
       if view.listing == nil, let id = UInt64(listing.historyId), id < (UInt64(start) ?? 0) {
         state.checkpoint = .init(historyId: listing.historyId)
@@ -624,10 +618,9 @@ extension GmailReader {
       state.history?.total = profile.messagesTotal
       // No later history says what became of this mail. The new lists can leave it out, and a saved
       // one can still have what is gone.
-      let saved = state.messages + (state.views ?? []).flatMap(\.messages)
-      let ids = state.asideIDs.union(
-        saved.filter { snoozed?.contains($0.conversation) == true }.map(\.id))
-      state.apply(ids, rows: try await fetch(ids).rows)
+      try await check(
+        state.messages + (state.views ?? []).flatMap(\.messages) + state.aside, of: snoozed,
+        in: &state)
       state.checkpoint = .init(kind: "backfill", historyId: profile.historyId, seen: [])
       state.notificationHistoryId = String(
         max(UInt64(observed) ?? 0, UInt64(profile.historyId) ?? 0))

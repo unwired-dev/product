@@ -881,8 +881,8 @@ Until older mail is read, the mailbox's own document keeps the snoozed mail that
 out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
 it later. When their change history expired, a new list does not say whether that mail still exists,
 so the sync asks for each snoozed message that the Inbox, the opened folders or that document list,
-and corrects all of them and the downloaded mail. It reads a step again when a Thread was snoozed
-during its requests. A snoozed message that only the downloaded older mail has is corrected when that
+and corrects all of them and the downloaded mail. Mail that a list dropped before its Thread was
+snoozed is kept until the next step, which asks for it too. A snoozed message that only the downloaded older mail has is corrected when that
 mail is downloaded again, as in All Mail. The sync also asks Microsoft where a snoozed message went
 that left a folder, and keeps it when that is the Inbox or another opened folder. It also keeps snoozed mail that another client moves to an
 opened Microsoft folder and that its 200 newest messages leave out, then or later, or whose folder

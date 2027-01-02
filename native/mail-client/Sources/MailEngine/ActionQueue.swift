@@ -281,7 +281,9 @@ struct InboxState: Codable, Sendable {
     messages = rows
   }
 
-  var asideIDs: Set<String> { Set(((snoozedMail ?? []) + (leavingMail ?? [])).map(\.id)) }
+  /// What was kept for Snoozed, and what can still be snoozed before the next commit.
+  var aside: [InboxMessage] { (snoozedMail ?? []) + (leavingMail ?? []) }
+  var asideIDs: Set<String> { Set(aside.map(\.id)) }
 
   /// Keeps mail for Snoozed, in place of what it has of these messages.
   mutating func setAside(_ rows: [InboxMessage], replacing ids: Set<String> = []) {
