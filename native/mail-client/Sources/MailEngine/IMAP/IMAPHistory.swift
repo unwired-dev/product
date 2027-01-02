@@ -403,6 +403,8 @@ extension IMAPReader {
         state.mailboxes[box].cache.messages.removeAll { removedIDs.contains($0.id) }
       }
       history.bodies?.removeAll { removedIDs.contains($0) }
+      // A full window does not show whether mail that waits for the rules has left.
+      state.rules?.settle(left: removedIDs)
       if kept.isEmpty {
         history.segments.remove(at: index)
       } else if kept.count != known.count {

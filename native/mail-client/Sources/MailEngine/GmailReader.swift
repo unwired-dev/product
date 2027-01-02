@@ -503,8 +503,10 @@ extension GmailReader {
         entry = entry[prefix.range.upperBound...].trimmingCharacters(in: .whitespaces)
       }
       let address = (entry.wholeMatch(of: named)?.1 ?? entry[...])
-        .trimmingCharacters(in: .whitespaces)
-      if MailRule.isAddress(address) { found.append(address) }
+        // A comment beside the @ leaves a space there.
+        .split(separator: "@", omittingEmptySubsequences: false)
+        .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "@")
+      if let address = MailRule.address(address) { found.append(address) }
       if end == ";" { open = nil }
     }
     return Array(found.prefix(open ?? found.count))

@@ -1815,6 +1815,9 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
   (["To": "\"mara+receipts@example.org\" <pat@example.org>"], false),
   (["To": "mara+receipts@example.org <pat@example.org>"], false),
   (["To": "pat@example.org (mara+receipts@example.org)"], false),
+  (["To": "Mara <mara+receipts(work)@example.org>"], true),
+  (["To": "\"mara+receipts\"@example.org"], true),
+  (["To": "Mara mara+receipts@example.org"], false),
   (["To": "\"\u{301},mara+receipts@example.org,M\" <pat@example.org>"], false),
   (["To": "a:b:mara+receipts@example.org"], false),
   (["To": "a:b:<mara+receipts@example.org>;"], false),
@@ -1859,6 +1862,28 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   await store.present("<new@example.org>", uid: 90, received: 3_000)
   try await worker.refresh(allowBackfill: { false })
   #expect(try await snapshot(inbox).pending == 1)
+}
+
+// The history can find first that mail left the Inbox, also when the full window does not show it.
+@Test func imapHistoryDropsWaitingMailThatLeft() async throws {
+  let store = IMAPFixture()
+  let older = Rules(nil).worker(store)
+  try await older.refresh(allowBackfill: { false })
+  try await older.backfillStep()
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let message = try #require(state.cache("INBOX")?.messages.first)
+  #expect(message.row.addressees == ["pat@example.org", "sam@example.org"])
+  state.rules = .init(waiting: [.init(message: message.row, original: message)])
+  let index = try #require(state.history?.firstIndex { $0.folder == "INBOX" })
+  state.history?[index].checking = 0
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  await store.expungeSource()
+  try await Rules(nil).worker(store).backfillStep()
+  let rules = try IMAPState.decode(await store.read().document).rules
+  #expect(rules?.waiting.isEmpty == true)
+  #expect(rules?.handled == [RuleRun.key(message)])
 }
 
 #if os(macOS)
@@ -2385,6 +2410,11 @@ func conditionsReadOnlyOnePlainAddress(text: String, valid: Bool) {
   #expect(!matches(.init(field: .to, match: .equals, value: "receipts@example.net")))
   #expect(!matches(.init(field: .to, value: "not an")))
   #expect(!matches(.init(field: .to, value: "sam@example.org")))
+  // A server quotes the odd dots, and also an address that a sender put before the @.
+  message.addressees = ["\"pat..lee\"@example.org", "\"sam@example.org\"@example.net"]
+  #expect(matches(.init(field: .to, match: .equals, value: "pat..lee@example.org")))
+  #expect(!matches(.init(field: .to, value: "sam@example.org")))
+  message.addressees = ["pat@example.org", "Mara+Receipts@example.net"]
   // Each condition can match another recipient.
   #expect(
     matches(.init(field: .to, value: "pat@"), .init(field: .to, value: "mara+"), all: true))

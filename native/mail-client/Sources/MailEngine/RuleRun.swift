@@ -109,6 +109,14 @@ struct RuleRun: Codable, Equatable {
     handled = handled.filter { !new.contains($0) } + keys
   }
 
+  /// Waiting mail that left is not new when it returns.
+  mutating func settle(left: Set<String>) {
+    let gone = waiting.filter { left.contains($0.message.id) }
+    guard !gone.isEmpty else { return }
+    handle(gone.map { $0.original.map(Self.key) ?? $0.message.id })
+    waiting.removeAll { left.contains($0.message.id) }
+  }
+
   // IMAP mail that the person moved in has two keys.
   mutating func trim() { handled = handled.suffix(2 * Self.limit) }
 }

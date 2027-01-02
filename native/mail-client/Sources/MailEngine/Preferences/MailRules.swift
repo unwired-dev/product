@@ -25,7 +25,7 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
       guard !text.isEmpty else { return false }
       return switch field {
       case .from: oneSender && MailRule.isAddress(message.address) && matches(message.address)
-      case .to: message.addressees?.contains { MailRule.isAddress($0) && matches($0) } == true
+      case .to: message.addressees?.compactMap(MailRule.address).contains(where: matches) == true
       case .subject: matches(message.subject)
       case .list: matches(message.list ?? "")
       }
@@ -78,6 +78,13 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
     !name.allSatisfy(\.isWhitespace) && !conditions.isEmpty && !actions.isEmpty
       && conditions.allSatisfy { !$0.text.isEmpty }
       && actions.allSatisfy { $0 != .move(to: "") && $0 != .label("") }
+  }
+
+  /// Servers and senders quote a part before the @ that has odd dots, which a person types without
+  /// the quotes.
+  static func address(_ text: String) -> String? {
+    let plain = text.replacing(#/^"([^"]*)"@/#) { "\($0.1)@" }
+    return isAddress(plain) ? plain : nil
   }
 
   /// A quoted part before the @ is refused, because a sender can put another address in it, such as
