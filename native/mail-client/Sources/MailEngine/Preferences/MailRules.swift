@@ -80,8 +80,16 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
       && actions.allSatisfy { $0 != .move(to: "") && $0 != .label("") }
   }
 
+  /// A quoted part before the @ is refused, because a sender can put another address in it, such as
+  /// "pat@example.org"@example.net. Providers do deliver mail with odd dots before the @.
   static func isAddress(_ text: String) -> Bool {
-    text.wholeMatch(of: #/[^\s,;:<>"@()\[\]\\]+@[^\s,;:<>"@()\[\]\\]+/#) != nil
+    text.wholeMatch(
+      of:
+        #/
+        [^\s,;:<>"@()\[\]\\]+ @
+        (?: [^\s,;:<>"@()\[\]\\.]+ (?: \. [^\s,;:<>"@()\[\]\\.]+ )*
+          | \[ [^\s,;<>"@()\[\]\\]+ \] )
+      /#) != nil
   }
 
   /// `oneSender` is false for mail whose reader kept only the first of several senders.

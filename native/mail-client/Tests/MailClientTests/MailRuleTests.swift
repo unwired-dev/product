@@ -2328,6 +2328,19 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   }
 #endif
 
+@Test(arguments: [
+  ("pat@example.org", true), ("pat..lee@localhost", true), ("alerts@[192.0.2.1]", true),
+  ("alerts@[IPv6:2001:db8::1]", true), ("[pat@example.org]", false), ("pat@example..org", false),
+  ("pat@example.org.", false),
+  // Else a sender could match a rule for another sender's address.
+  ("\"pat@example.org\"@example.net", false),
+])
+func conditionsReadOnlyOnePlainAddress(text: String, valid: Bool) {
+  #expect(MailRule.isAddress(text) == valid)
+  #expect(GmailReader.namesSeveral("Pat <\(text)>") == !valid)
+  #expect(GmailReader.addresses("Pat <\(text)>") == (valid ? [text] : []))
+}
+
 // The cached window can lag behind the history, which then knows first that a message left the Inbox.
 @Test func graphHistoryDropsTheRecipientsOfMailThatLeft() {
   var message = InboxMessage(
