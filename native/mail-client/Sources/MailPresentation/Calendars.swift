@@ -116,16 +116,19 @@ public typealias CalendarSignIn =
         guard !Task.isCancelled else { return }
         if failures == nil { unopened.insert(read) }
         if let failures, read.choice == choice {
+          // It also read the shorter periods within it, such as the weeks of a month.
+          let reopened = unopened.filter(read.covers)
+          unopened.subtract(reopened)
           if let days {
-            // It also read the shorter periods within it, such as the weeks of a month.
             for (earlier, missed) in failed[profile, default: [:]]
             where read.covers(Read(profile: profile, days: earlier, choice: choice)) {
               let still = missed.intersection(failures)
               failed[profile]?[earlier] = still.isEmpty ? nil : still
             }
-            failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
+            for period in reopened.compactMap(\.days) + [days] {
+              failed[profile, default: [:]][period] = failures.isEmpty ? nil : failures
+            }
           }
-          unopened = unopened.filter { !read.covers($0) }
         }
         attempts[read] = instant()
         reading[read] = nil
