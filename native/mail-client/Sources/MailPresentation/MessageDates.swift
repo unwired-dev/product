@@ -220,6 +220,7 @@ struct DatedText: View {
     struct ID: Hashable { let date: Int, part: Int }
     let id: ID
     let box: CGRect
+    let baseline: CGFloat
   }
   private struct Source: Equatable {
     let text: AttributedString
@@ -230,6 +231,19 @@ struct DatedText: View {
     // A new text comes before its own dates.
     let ranges = lookup == nil ? [] : dates.map { range($0) }
     marked(ranges.compactMap(\.self).count == ranges.count ? ranges.compactMap(\.self) : [])
+      // The dots that WebKit draws under a date in a document. The system's own are dashes of 3 points.
+      .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
+        GeometryReader { proxy in
+          Path { path in
+            for place in places(layouts, in: proxy) {
+              let y = place.baseline.rounded() + 1.5
+              path.move(to: CGPoint(x: place.box.minX.rounded(), y: y))
+              path.addLine(to: CGPoint(x: place.box.maxX, y: y))
+            }
+          }
+          .stroke(MailColors(scheme: scheme).secondary, style: StrokeStyle(lineWidth: 1, dash: [1]))
+        }
+      }
       .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
         if let lookup, !dates.isEmpty {
           GeometryReader { proxy in
@@ -270,11 +284,8 @@ struct DatedText: View {
     guard !ranges.isEmpty else { return Text(text) }
     var result = Text(AttributedString()), start = text.startIndex
     for (index, range) in ranges.enumerated() {
-      var date = AttributedString(text[range])
-      date.underlineStyle = Text.LineStyle(
-        pattern: .dot, color: MailColors(scheme: scheme).secondary)
       let before = Text(AttributedString(text[start..<range.lowerBound]))
-      let mark = Text(date).customAttribute(Mark(index: index))
+      let mark = Text(AttributedString(text[range])).customAttribute(Mark(index: index))
       result = Text(joined: "\(result)\(before)\(mark)")
       start = range.upperBound
     }
@@ -291,7 +302,8 @@ struct DatedText: View {
           defer { parts[index, default: 0] += 1 }
           return Place(
             id: .init(date: index, part: parts[index, default: 0]),
-            box: run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y))
+            box: run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y),
+            baseline: run.typographicBounds.origin.y + origin.y)
         }
       }
     }
@@ -403,7 +415,12 @@ public final class DocumentDates: NSObject, WKScriptMessageHandler {
     found = dates.map { (source.substring(with: NSRange($0.range)), $0) }
     _ = try? await view?.callAsyncJavaScript(
       """
-      const line = 'underline dotted color-mix(in srgb, currentColor 70%, transparent)';
+      // Secondary text, or a fainter shade of a color that the sender chose.
+      const ink = getComputedStyle(document.body).color;
+      const line = (element) => 'cursor: pointer; text-decoration: underline dotted 1px ' + (
+        getComputedStyle(element).color === ink
+          ? 'light-dark(#4f4f54, #b0b0b5)' : 'color-mix(in srgb, currentColor 70%, transparent)'
+      ) + ' !important';
       // From the end, so that the places before a mark stay where they were.
       for (let index = ranges.length - 1; index >= 0; index -= 1) {
         const [start, end] = ranges[index];
@@ -419,9 +436,7 @@ public final class DocumentDates: NSObject, WKScriptMessageHandler {
           const mark = document.createElement('unwired-date');
           part.replaceWith(mark);
           mark.append(part);
-          mark.style.cursor = 'pointer';
-          mark.dataset.line = line;
-          mark.style.textDecoration = line;
+          mark.style.cssText = mark.dataset.line = line(mark);
           mark.onclick = () => {
             const { left, top, width, height } = mark.getClientRects()[0];
             const page = document.documentElement.getBoundingClientRect();

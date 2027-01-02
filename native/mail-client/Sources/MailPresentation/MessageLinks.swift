@@ -85,7 +85,7 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
         for (const date of dates) date.style.textDecoration = '';
         setTimeout(() => {
           for (const link of links) link.href = address + link.dataset.link;
-          for (const date of dates) date.style.textDecoration = date.dataset.line;
+          for (const date of dates) date.style.cssText = date.dataset.line;
         });
       };
       // The document takes its whole height, so only the reader can scroll to the focused link.

@@ -283,10 +283,11 @@ struct ThreadMessageView<Document: View>: View {
       DatedText(
         text: plainText(body), lookup: body.isFlattened ? nil : dates, message: message
       )
-      .modifier(DatePresentation(lookup: lookup, message: message, compact: compact))
       #if os(iOS)
         .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
       #endif
+      // After the message's line height, which is not the card's.
+      .modifier(DatePresentation(lookup: lookup, message: message, compact: compact))
       .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
       .onGeometryChange(for: Bool.self) {
         let top = $0.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0

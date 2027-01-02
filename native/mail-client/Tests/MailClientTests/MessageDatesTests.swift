@@ -127,6 +127,14 @@
         $0.split(whereSeparator: \.isWhitespace).joined(separator: " ")
       }
       #expect(marked == ["Thursday", "at 17:00", "11/12"])
+      // The document's own rule for lines must not replace the date's.
+      let line = try await view.callAsyncJavaScript(
+        """
+        const style = getComputedStyle(document.querySelector('unwired-date'));
+        return [style.textDecorationStyle, style.textDecorationThickness,
+          style.textDecorationColor === style.color].join(' ');
+        """, contentWorld: .defaultClient)
+      #expect(line as? String == "dotted 1px false")
       // The marks change no words.
       #expect(try await view.evaluateJavaScript("document.body.innerText") as? String == original)
       // The sender's page cannot learn of a choice or make one.
