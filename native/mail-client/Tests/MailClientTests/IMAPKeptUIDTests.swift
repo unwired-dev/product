@@ -1221,6 +1221,29 @@ private func imapSnoozeEndsAtASavedReplyThatTheFirstSyncTakesAway(readable: Bool
   #expect(try await relaunched.uids(.inboxes, in: window) == [1, 2])
 }
 
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+private func imapSnoozeEndsAtAReplyThatAnotherProcessSaved(first: Bool) async throws {
+  let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
+  let (device, mac, inbox, _) = try await keptUIDs(mail)
+  let vault = Collections(device.scope)
+  let (server, phone, window, _) = try await keptUIDs(mail)
+  try await MailCollections(vault, profile: "personal", workers: [mac])
+    .snooze(mac.row(2, .inboxes, in: inbox), .reply)
+
+  func snooze() async throws {
+    await phone.adopt(snoozes: vault.open(.snoozes))
+    try await waitUntil { await !phone.snoozesUnexamined }
+  }
+  if !first { try await snooze() }
+  await server.deliver(3...3, answering: 2)
+  // It does not know of the Snooze yet.
+  try await MailboxWorker(mailbox: server, profile: "personal").refresh()
+  if first { try await snooze() }
+  await server.move(3, from: "INBOX", to: "Archive")
+  try await phone.refresh()
+  #expect(try await phone.uids(.inboxes, in: window) == [1, 2])
+}
+
 @Test(.hangLimit) @MainActor
 private func imapSnoozeKnowsMailThatJustLostItsPlace() async throws {
   let server = KeptUIDServer(["INBOX": [], "Archive": [], "Spam": [], "Trash": []])

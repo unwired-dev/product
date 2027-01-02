@@ -905,8 +905,9 @@ notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has
 the end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker
 therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could
-read only some of it, or when mail was being saved as the Snooze came. A sync without an open window does
-so before it asks the provider, whose answer can take the reply out of the Inbox. It saves an end found this way in
+read only some of it, or when mail was being saved as the Snooze came. A sync waits for
+that before it asks the provider, whose answer can take the reply out of the Inbox, and compares
+again when another process saved mail meanwhile. The worker saves an end found this way in
 the Snooze document also while the mailbox waits for a new sign-in and cannot be written. The Gmail
 document keeps the history ID of the last message that Gmail added to each Thread in the Inbox, for
 at most 1,000 Threads, and not for messages that the first listing or the recovery of an expired

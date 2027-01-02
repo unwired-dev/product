@@ -195,7 +195,7 @@ public actor MailboxWorker {
   var snoozeDue: Task<Void, Never>?
   /// Saved mail that is older than these Snoozes can have ended them.
   var snoozesUnexamined = false
-  var examiningSnoozes = false
+  var snoozeExamination: Task<Void, Never>?
   /// The Snoozes that they ended, until the Snooze document says so.
   var snoozesEnded = [ThreadSnooze]()
   // The account's badge, which counts this Inbox.
@@ -2166,11 +2166,14 @@ public actor MailboxWorker {
     try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
     await loadSnoozes()
-    // This pass can take a saved reply out of the Inbox, and no window had it compared.
-    if snoozesUnexamined, published == nil,
-      let saved = try? await read(displayOnly: true, locally: true).1
-    {
-      await examineSnoozes(in: saved)
+    // This pass can take a saved reply out of the Inbox, also one that another process saved.
+    if !snoozes.value.isEmpty {
+      if let saved = try? await read(displayOnly: true, locally: true).0,
+        saved.revision.number > latest.revision
+      {
+        snoozesUnexamined = true
+      }
+      await examineSnoozes()
     }
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
