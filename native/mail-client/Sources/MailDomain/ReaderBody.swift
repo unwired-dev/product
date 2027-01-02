@@ -10,7 +10,7 @@ public struct ReaderBody: Sendable {
   /// Whether the plain text only describes images, whose layout the reader refused.
   package var onlyDescribes = false
   /// Whether the plain text came from a document, without what marked its quotations and links.
-  package var isFlattened = false
+  package let isFlattened: Bool
   /// Whether the plain text is on the screen, because the document could not be shown.
   package var showsPlain = false
 
@@ -101,8 +101,9 @@ public struct ReaderBody: Sendable {
     isDraft = draft
   }
 
-  package init(plainText: String, rich: Rich?) {
+  package init(plainText: String, rich: Rich?, isFlattened: Bool = false) {
     self.plainText = plainText
+    self.isFlattened = isFlattened
     self.rich = rich
   }
 }

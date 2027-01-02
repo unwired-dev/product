@@ -27,9 +27,8 @@ package nonisolated(nonsending) func readerBody(
   else {
     // A refused layout, such as a very wide table, still leaves its text.
     if plain == nil, let html, let readable = try await readableText(html: html) {
-      var body = ReaderBody(plainText: readable.text, rich: nil)
+      var body = ReaderBody(plainText: readable.text, rich: nil, isFlattened: true)
       body.onlyDescribes = readable.describes
-      body.isFlattened = true
       return body
     }
     return ReaderBody(plainText: plain ?? "", rich: nil)
@@ -70,14 +69,12 @@ package nonisolated(nonsending) func readerBody(
     <style>\(style)</style>
     </head><body>\(content.markup)</body></html>
     """
-  var body = ReaderBody(
+  return ReaderBody(
     plainText: plain ?? content.paragraphs.joined(separator: "\n"),
     rich: .init(
       document: document, links: content.links, remoteImages: content.remoteImages,
-      inlineImages: images, text: content.words, hasText: content.hasText)
-  )
-  body.isFlattened = plain == nil
-  return body
+      inlineImages: images, text: content.words, hasText: content.hasText),
+    isFlattened: plain == nil)
 }
 
 func escaped(_ text: String) -> String {

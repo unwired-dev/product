@@ -90,7 +90,8 @@ import Testing
   @Test func aTimeInAnotherZoneMovesTheDate() throws {
     for text in [
       "Thursday at 8 PM PST", "Thursday, 7–8 PM PT", "8 PM PST on Thursday",
-      "2026-11-12T20:00:00-08:00", "2026-11-12T20:00-08:00", "12 November 20:00 (UTC-8)",
+      "2026-11-12T20:00:00-08:00", "2026-11-12T20:00-08:00",
+      "2026-11-12T20:00:00.000-08:00", "12 November 20:00 (UTC-8)",
     ] {
       let found = try read(text)
       let first = try #require(found.first, "\(text)")

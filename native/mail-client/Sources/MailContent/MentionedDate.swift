@@ -227,7 +227,7 @@ private struct Words {
       let end = #"\d{1,2}(?::\d\d)?\s?(?<\#(name)EndHalf>[ap]\.?m\b\.?)"#
       return #"(?<\#(name)Hour>\d{1,2})(?:[:.](?<\#(name)Minute>\d\d)(?::\d\d(?:\.\d+)?)?"#
         + #"(?:\s?(?<\#(name)Half>[ap]\.?m\b\.?))?|\s?(?<\#(name)OnlyHalf>[ap]\.?m\b\.?)"#
-        + #"|(?=\s?[-–]\s?\#(end)))(?:(?<!:\d\d:\d\d|T\d\d:\d\d)\s?[-–]\s?(?<\#(name)End>\d{1,2})(?::\d\d)?"#
+        + #"|(?=\s?[-–]\s?\#(end)))(?:(?<!:\d\d:\d\d|T\d\d:\d\d|:\d\d\.\d{1,9})\s?[-–]\s?(?<\#(name)End>\d{1,2})(?::\d\d)?"#
         + #"(?:\s?(?<\#(name)Last>[ap]\.?m\b\.?))?)?"#
         + #"(?:\s?\(?(?<\#(name)Zone>(?:UTC|GMT)\s?[+−-]\s?\d{1,2}(?::?\d\d)?"#
         + #"|[+-]\d\d:?\d\d|(?:\#(any(Self.zones.keys)))\b)\)?)?"#
