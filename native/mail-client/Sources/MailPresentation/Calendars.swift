@@ -74,14 +74,20 @@ public typealias CalendarSignIn =
   }
 
   /// Deletes what this device still holds of connections that are gone, such as those of a removed
-  /// Mail Profile. What fails is tried again with the next change or launch.
-  public func clean() { Task { try? await library.clean() } }
+  /// Mail Profile. What fails is tried again with the next change or launch. Without `profiles`,
+  /// which Mail Profiles are left is unknown.
+  public func clean(profiles: Set<String>?) {
+    if let profiles { forgetEntering { !profiles.contains($0.profile) } }
+    Task { [library] in try? await library.clean() }
+  }
 
   /// Drops what a closed window was entering, or every window once the account leaves the device.
   public func forgetEntering(in window: String? = nil) {
-    for (place, event) in entering where window == nil || place.window == window {
-      event.page.newEvent = nil
-    }
+    forgetEntering { window == nil || $0.window == window }
+  }
+
+  private func forgetEntering(where isGone: (Place) -> Bool) {
+    for (place, event) in entering where isGone(place) { event.page.newEvent = nil }
   }
 
   func isReading(_ profile: String, _ days: DateInterval?) -> Bool {

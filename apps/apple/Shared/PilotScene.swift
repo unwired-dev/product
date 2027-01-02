@@ -517,7 +517,8 @@ import SwiftUI
         return
       }
       // Profiles or connections can be gone, also where no mailbox opens a window.
-      calendars(for: session.account)?.clean()
+      let profiles = (try? adapter.profiles(account: session.account.id))?.map(\.id)
+      calendars(for: session.account)?.clean(profiles: profiles.map { Set($0 + ["default"]) })
       if let assistance, assistance.accountID == session.account.id {
         do { return try assistance.refresh() } catch MailboxFailure.invalidated {} catch {
           reporting.record(error)

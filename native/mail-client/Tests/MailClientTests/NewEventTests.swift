@@ -146,7 +146,9 @@ import Testing
 
   /// The form can go away with its window or its account, without being closed.
   @Test func anAbandonedEventIsReleased() async throws {
-    for window in ["one", nil] {
+    for release: (Calendars) -> Void in [
+      { $0.forgetEntering(in: "one") }, { $0.forgetEntering() }, { $0.clean(profiles: ["work"]) },
+    ] {
       weak var event: NewEvent?
       weak var calendars: Calendars?
       do {
@@ -155,8 +157,10 @@ import Testing
         event = page.newEvent
         calendars = page.calendars
         page.calendars.forgetEntering(in: "two")
+        page.calendars.clean(profiles: ["default"])
+        page.calendars.clean(profiles: nil)
         #expect(page.newEvent != nil)
-        page.calendars.forgetEntering(in: window)
+        release(page.calendars)
       }
       #expect(event == nil && calendars == nil)
     }

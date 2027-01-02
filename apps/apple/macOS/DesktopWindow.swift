@@ -15,6 +15,8 @@ import SwiftUI
   let window: NSWindow
   private(set) var inbox: MacInbox?
   private(set) var mail: MacMail?
+  /// The account's also while no mailbox is connected.
+  @ObservationIgnored private weak var calendars: Calendars?
   @ObservationIgnored private var notices = MacNotices()
   private var app: UnwiredMac { .shared }
   private var catalog: InterfaceCatalog { app.catalog }
@@ -158,6 +160,7 @@ import SwiftUI
       if kind == .composer { window.close(); return }
     }
     mail = current
+    if let current { calendars = current.calendars }
     guard kind == .inbox, let current else { return }
     let place = try? current.place(token: token.uuidString).map {
       try JSONDecoder().decode(MacPlace.self, from: $0)
@@ -495,7 +498,7 @@ import SwiftUI
 
   func windowWillClose(_ notification: Notification) {
     closed = true
-    mail?.calendars.forgetEntering(in: token.uuidString)
+    calendars?.forgetEntering(in: token.uuidString)
     inbox?.closeReader()
     composer?.tearDown()
     printing?.cancel()
