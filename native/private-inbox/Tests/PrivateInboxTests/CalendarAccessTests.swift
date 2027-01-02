@@ -10,7 +10,10 @@ import Testing
   private let service = "dev.unwired.calendar.tests.\(UUID().uuidString)"
 
   // A registration with one Gmail connection, whose Google account may have calendar scopes.
-  private func registered(_ body: (RegistrationStore, CalendarAccess) async throws -> Void)
+  private func registered(
+    deviceRevoked: @escaping () async throws -> Bool = { false },
+    _ body: (RegistrationStore, CalendarAccess) async throws -> Void
+  )
     async throws
   {
     let keys = DeviceKeychain(service: service, items: .init(RecordingKeychain()))
@@ -25,7 +28,7 @@ import Testing
       keys: keys,
       mailCache: PrivateInboxStore(
         directory: directory, service: service, items: .init(RecordingKeychain()),
-        protectedDataAvailable: { true }))
+        protectedDataAvailable: { true }), deviceRevoked: { _ in try await deviceRevoked() })
     store.stopErrorReporting = {}
     _ = try await store.signIn()
     _ = try await store.authorizeGmail()
@@ -275,6 +278,31 @@ import Testing
         try await access.add(
           event, event: "e1", to: "mara@example.invalid", connection: id, confirming: false)
       }
+    }
+  }
+
+  /// A provider write needs a current proof, as for mail.
+  @Test(arguments: [false, true]) func onlyATrustedDeviceAddsEvents(confirming: Bool) async throws {
+    var revoked: Result<Bool, any Error> = .failure(URLError(.notConnectedToInternet))
+    try await registered(deviceRevoked: { try revoked.get() }) { store, access in
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      google.gmailReply = { _, body in
+        if body != nil { Issue.record("The event was sent") }
+        return (404, Data())
+      }
+      @MainActor func add() async throws {
+        _ = try await access.add(
+          event, event: "e1", to: "mara@example.invalid", connection: id, confirming: confirming)
+      }
+      await #expect {
+        try await add()
+      } throws: {
+        confirming
+          ? $0 as? CalendarAccess.Failure == .unconfirmed : SessionVault.isOffline($0)
+      }
+      revoked = .success(true)
+      await #expect(throws: RegistrationError.revoked) { try await add() }
+      #expect(try store.load()?.product == nil)
     }
   }
 

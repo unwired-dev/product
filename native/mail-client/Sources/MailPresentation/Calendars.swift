@@ -163,10 +163,10 @@ public typealias CalendarSignIn =
   }
 
   /// Adds an event and lets every window read its days again.
-  func add(_ event: NewCalendarEvent, confirming: Bool) async throws {
+  func add(_ event: NewCalendarEvent, confirming: Bool) async throws -> CalendarEvent {
     // A refused permission changes what the account can do.
     defer { chosen() }
-    try await library.add(event, confirming: confirming)
+    return try await library.add(event, confirming: confirming)
   }
 
   func disconnect(_ connection: CalendarConnection) async throws {

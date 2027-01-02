@@ -171,6 +171,23 @@ import Testing
     #expect(tries.map(\.confirming) == [false, true, true])
   }
 
+  /// The answer is lost, and another device moves the event before this one looks for it.
+  @Test func anEventThatWasMovedMeanwhileShowsWhereItIsNow() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    event.allDay = true
+    google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
+    #expect(!(await event.add()))
+    let id = try #require(google.state.withLock { $0.tries.first?.id.event })
+    google.state.withLock {
+      $0.failures["add"] = nil
+      $0.answer = Data(
+        #"{"id":"\#(id)","start":{"date":"2026-11-30"},"end":{"date":"2026-12-01"}}"#.utf8)
+    }
+    #expect(await event.add())
+    #expect(page.day == CalendarDate(year: 2026, month: 11, day: 30))
+  }
+
   /// Google never takes the ID of a deleted event again.
   @Test func anEventThatWasDeletedMeanwhileIsAddedAsANewOne() async throws {
     let page = try await page()
@@ -327,6 +344,13 @@ import Testing
     let event = NewEvent(page, now: now)
     #expect(event.calendars.map(event.title) == ["Home · family", "Mara"])
     #expect(event.note.contains("Home · holidays is read only"))
+    // Another account has one too.
+    let id = try await page.calendars.connect(profile: "default", suggesting: nil)
+    google.state.withLock {
+      $0.lists[id] = [#"{"id":"mara@example.invalid","summary":"Mara","accessRole":"reader"}"#]
+    }
+    await page.refresh()
+    #expect(event.note.contains("and Mara · "))
   }
 
   @Test func aSecondPressSendsNothing() async throws {

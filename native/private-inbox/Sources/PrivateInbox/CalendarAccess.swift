@@ -202,6 +202,10 @@ struct CalendarGrant: Codable {
           if status == 200 { return data }
           guard status == 404 else { throw Self.failure(status, data) }
         }
+        // As for every provider write, the account must still trust this device.
+        guard let product = try saved().product else { throw PrivateInboxError.mailboxInvalidated }
+        try await store.requireTrustedDevice(product)
+        _ = try current()
         let status: Int, data: Data
         do { (status, data) = try await send(events, body) } catch RegistrationError.unavailable {
           // The request never left this device.
@@ -226,6 +230,9 @@ struct CalendarGrant: Codable {
       }
     } catch Failure.authorizationRequired where confirming || !mayExist {
       throw Failure.authorizationRequired
+    } catch RegistrationError.revoked {
+      // Nothing of the account is left on this device.
+      throw RegistrationError.revoked
     } catch { throw mayExist ? Failure.unconfirmed : error }
   }
 

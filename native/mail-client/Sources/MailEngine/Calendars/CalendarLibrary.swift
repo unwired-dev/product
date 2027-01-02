@@ -185,8 +185,11 @@ public actor CalendarLibrary {
   }
 
   /// Adds an event to its calendar and to what this device holds. Only the provider's answer that it
-  /// has the event ends this without an error.
-  public func add(_ event: NewCalendarEvent, confirming: Bool) async throws {
+  /// has the event ends this without an error. Returns the event as the provider has it, which another
+  /// device can have changed since.
+  @discardableResult public func add(_ event: NewCalendarEvent, confirming: Bool) async throws
+    -> CalendarEvent
+  {
     let calendar = event.id.calendar
     let answer = try await operations.add(
       try GoogleCalendarPages.body(event), as: event.id, confirming: confirming)
@@ -198,7 +201,7 @@ public actor CalendarLibrary {
     // It was added, whatever happens here: the next read shows it.
     try? await open()
     guard (try? await requireCurrent(calendar.connection, selecting: calendar.calendar)) != nil
-    else { return }
+    else { return added }
     let read = now()
     latest = max(read, latest + 0.001)
     var account = document?.accounts[calendar.connection] ?? Account(calendars: [])
@@ -208,6 +211,7 @@ public actor CalendarLibrary {
     document?.accounts[calendar.connection] = account
     unsaved = true
     await save()
+    return added
   }
 
   /// Deletes what is still saved of connections and calendars that are gone.

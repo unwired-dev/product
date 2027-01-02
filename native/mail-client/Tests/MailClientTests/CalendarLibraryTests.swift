@@ -285,7 +285,9 @@ extension CalendarSnapshot {
     try await library.add(event, confirming: false)
     for library in [library, self.library()] { #expect(try await titles(library) == ["trip"]) }
     // A read that Google answers from before the event was added does not take it away.
-    google.state.withLock { $0.beforeEvents = { try? await library.add(event, confirming: true) } }
+    google.state.withLock {
+      $0.beforeEvents = { _ = try? await library.add(event, confirming: true) }
+    }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     #expect(try await titles(library) == ["trip", "standup", "review"])
     // Nor does a later read of other days.

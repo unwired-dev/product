@@ -154,7 +154,17 @@ import MailEngine
   /// Which zone the times are in, and which calendars cannot be chosen.
   var note: String {
     let catalog = page.catalog
-    let readOnly = page.readOnly.map(title)
+    // Here no heading names their account, as in the menu.
+    let readOnly = page.readOnly.map { calendar in
+      let title = title(of: calendar)
+      let isNamesake = calendars.contains {
+        $0.name == title && $0.id.connection != calendar.id.connection
+      }
+      return isNamesake
+        ? catalog.text(
+          "calendar.eventCalendar", values: ["calendar": title, "address": calendar.account])
+        : title
+    }
     let note =
       allDay
       ? catalog.text("calendar.newEvent.allDayNote")
@@ -184,14 +194,18 @@ import MailEngine
     refusal = nil
     defer { isSaving = false }
     do {
-      try await page.calendars.add(
+      let added = try await page.calendars.add(
         NewCalendarEvent(
           id: .init(calendar: calendar, event: event),
           title: title.trimmingCharacters(in: .whitespacesAndNewlines), time: time,
           zone: clock.timeZone),
         confirming: isUnconfirmed)
-      // The device can show its times in another zone by now.
-      page.day = allDay ? day(start) : CalendarDate(start, in: page.calendar.timeZone)
+      // Another device can have moved it, and this one can show its times in another zone by now.
+      page.day =
+        switch added.time {
+        case .allDay(let start, _): start
+        case .timed(let start, _): CalendarDate(start, in: page.calendar.timeZone)
+        }
       return true
     } catch CalendarFailure.unconfirmed {
       isUnconfirmed = true
