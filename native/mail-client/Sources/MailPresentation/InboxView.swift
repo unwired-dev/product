@@ -1227,19 +1227,18 @@ struct MailWindow<Document: View, Settings: View>: View {
                 desktop.destination.isInbox,
                 !model.readOnly
               {
-                VStack(spacing: 7) {
-                  Image(systemName: "tray.2").font(.system(size: 26)).padding(.bottom, 11)
-                  .accessibilityHidden(true)
-                  Text(catalog.text("inbox.empty")).font(.system(size: 15, weight: .semibold))
-                  let scope =
-                    connection == nil
-                    ? catalog.text("inbox.allInboxes") : current.address
-                  Text(catalog.text("inbox.emptyDetail", values: ["scope": scope]))
-                  .multilineTextAlignment(.center).padding(.horizontal, MailSpacing.l)
-                }.foregroundStyle(colors.secondary).padding(.top, 35)
+                let scope =
+                  connection == nil
+                  ? catalog.text("inbox.allInboxes") : current.address
+                emptyList("tray.2", catalog.text("inbox.emptyDetail", values: ["scope": scope]))
               }
             }
           #endif
+          .overlay {
+            if listsSnoozed, !searching, !model.isSearch, snapshot.rows.isEmpty {
+              emptyList("clock", catalog.text("snooze.emptyDetail"))
+            }
+          }
         }
         .refreshable { await refresh() }
         #if os(iOS)
@@ -1306,6 +1305,20 @@ struct MailWindow<Document: View, Settings: View>: View {
     } else {
       ProgressView()
     }
+  }
+
+  private func emptyList(_ symbol: String, _ detail: String) -> some View {
+    #if os(macOS)
+      VStack(spacing: 7) {
+        Image(systemName: symbol).font(.system(size: 26)).padding(.bottom, 11)
+          .accessibilityHidden(true)
+        Text(catalog.text("inbox.empty")).font(.system(size: 15, weight: .semibold))
+        Text(detail).multilineTextAlignment(.center).padding(.horizontal, MailSpacing.l)
+      }.foregroundStyle(colors.secondary).padding(.top, 35)
+    #else
+      ContentUnavailableView(
+        catalog.text("inbox.empty"), systemImage: symbol, description: Text(detail))
+    #endif
   }
 
   /// Nil without a query.
