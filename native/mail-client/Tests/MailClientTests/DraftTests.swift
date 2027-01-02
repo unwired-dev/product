@@ -2346,8 +2346,30 @@ func aCommitDuringARemovalKeepsTheRecordOfTheOtherWindow(
   #expect(try await relaunched(vault) == ["Newest"])
 }
 
-/// What the closing editor tells of text that its window does not have.
-enum LateText: CaseIterable { case reported, hidden }
+/// What the closing editor tells of text that its window does not have. Storage refused the earlier
+/// write of hidden text, or did not answer it.
+enum LateText: CaseIterable { case reported, hidden, hiddenRefused, hiddenUnanswered }
+
+/// Both windows typed the same text, and only the first one surely has its record. The second one
+/// undid it, but its editor has that text again.
+@MainActor private func recordTwice(
+  _ late: LateText, _ vault: DraftFixture, draft: Draft, first: DraftSession, second: DraftSession
+) async throws -> Draft {
+  for (window, time) in [(second, 2.0), (first, 3)] {
+    try type("First", at: time, in: window)
+    if window === second {
+      vault.refuseJournal = late == .hiddenRefused
+      vault.loseJournalReply = late == .hiddenUnanswered
+    }
+    try? await window.checkpoint()
+    vault.refuseJournal = false
+  }
+  #expect(try await relaunched(vault) == ["First"])
+  let typed = second.value
+  try second.edit(draft)
+  second.collectText = { [weak second] in late == .reported && (try? second?.edit(typed)) != nil }
+  return typed
+}
 
 // The closing window undid its text, but its editor has that text again. Storage refuses every write
 // after the removal, so the record that the Save of the other window read is all that is left.
@@ -2357,19 +2379,13 @@ func aSaveDuringARemovalKeepsTheTextOfAClosingEditor(_ late: LateText, _ step: C
 {
   let vault = DraftFixture()
   let (repository, draft, first, second) = try await twoWindows(vault)
-  for (window, time) in [(second, 2.0), (first, 3)] {
-    try type("First", at: time, in: window)
-    try await window.checkpoint()
-  }
-  let typed = second.value
-  try second.edit(draft)
-  second.collectText = { [weak second] in late == .reported && (try? second?.edit(typed)) != nil }
+  let typed = try await recordTwice(late, vault, draft: draft, first: first, second: second)
   try type("Second", at: 4, in: first)
   let next = DraftRepository(vault, automaticSync: false)
   next.keepAssets(of: repository)
   let removal: () async throws -> Void = {
     let closing =
-      late == .hidden ? second.retire(draft, hidesText: true) : second.retire(typed)
+      late == .reported ? second.retire(typed) : second.retire(draft, hidesText: true)
     next.adopt([closing, first.retire()].compactMap(\.self), replacing: repository)
     vault.refuseJournal = true
   }
@@ -2382,6 +2398,94 @@ func aSaveDuringARemovalKeepsTheTextOfAClosingEditor(_ late: LateText, _ step: C
   #expect(second.closed)
   _ = await next.finishAdopting()
   #expect(try await relaunched(vault) == ["First"])
+}
+
+// The first window removes its record before a removal closes the other one.
+@Test(arguments: LateText.allCases) @MainActor
+func anUndoLeavesTheRecordToAnEditorWithUnreportedText(_ late: LateText) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let typed = try await recordTwice(late, vault, draft: draft, first: first, second: second)
+  try first.edit(draft)
+  try await first.checkpoint()
+  #expect(try await relaunched(vault) == ["First"])
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  let closing =
+    late == .reported ? second.retire(typed) : second.retire(draft, hidesText: true)
+  next.adopt([closing, first.retire()].compactMap(\.self), replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["First"])
+  #expect(try await relaunched(vault) == ["First"])
+}
+
+// Its record must say that the Draft is gone, or a relaunch does not offer it. Storage can have refused
+// its newest text before.
+@Test(arguments: ["First", "Second"]) @MainActor
+func aDiscardLeavesTheTextOfAnEditorWithUnreportedText(last: String) async throws {
+  let vault = DraftFixture()
+  let (_, _, first, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: second)
+  try await second.checkpoint()
+  if last == "Second" {
+    try type(last, at: 3, in: second)
+    vault.refuseJournal = true
+    await #expect(throws: DraftFailure.stale) { try await second.checkpoint() }
+    vault.refuseJournal = false
+  }
+  second.collectText = { false }
+  try await first.close(discard: true)
+  try await waitUntil { try await relaunched(vault) == [last] }
+  #expect(!second.closed)
+}
+
+// Storage refused the text before both windows moved to the conflict copy, and recorded it there for
+// the first one.
+@Test(arguments: [false, true]) @MainActor
+func aMovedEditorWithUnreportedTextKeepsTheRecordOfTheCopy(removed: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  var copy = draft
+  copy.id = .unique(after: "copy")
+  copy.conflict = true
+  _ = try await repository.create(copy, profile: "personal")
+  try type("First", at: 2, in: second)
+  vault.refuseJournal = true
+  await #expect(throws: DraftFailure.stale) { try await second.checkpoint() }
+  vault.refuseJournal = false
+  repository.follow(draft, to: copy)
+  try type("First", at: 3, in: first)
+  try await first.checkpoint()
+  try second.edit(copy)
+  second.collectText = { false }
+  try first.edit(copy)
+  if removed {
+    let next = DraftRepository(vault, automaticSync: false)
+    next.keepAssets(of: repository)
+    next.adopt(
+      [second.retire(copy, hidesText: true), first.retire()].compactMap(\.self),
+      replacing: repository)
+    #expect(await next.finishAdopting())
+  } else {
+    try await first.checkpoint()
+  }
+  #expect(try await relaunched(vault) == ["First"])
+}
+
+// The Save has nothing to store, so it takes over the version that the other window saved.
+@Test @MainActor func aRemovalOffersNoTextOfAnUnchangedWindow() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  try type("Saved", at: 2, in: first)
+  _ = try await first.save()
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  vault.beforeRead = { remove([first, second], of: repository, adoptedBy: next) }
+  _ = try await second.save()
+  #expect(second.closed)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
 }
 
 /// What can differ around the same text.

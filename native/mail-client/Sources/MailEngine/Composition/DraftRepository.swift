@@ -458,7 +458,7 @@ struct Recovery: Codable {
       for draft in unsaved {
         defer { draft.session.adopted() }
         let (base, records) = (draft.session.base, draft.session.records)
-        let (writes, failed) = (draft.session.unconfirmed, draft.session.failed)
+        let (writes, texts) = (draft.session.unconfirmed, draft.session.recordedTexts)
         // Saved as a conflict copy or discarded, so the text of this window ended.
         if draft.session.discarded
           || draft.edit.map({ $0.id != base.id && !draft.hidesText }) == true
@@ -468,20 +468,19 @@ struct Recovery: Codable {
           continue
         }
         guard let edit = draft.edit else {
-          needed.formUnion(failed)
-          needed.formUnion((records.values + [draft.session.value]).compactMap(\.recordedText))
+          needed.formUnion(texts)
+          if let text = draft.session.value.recordedText { needed.insert(text) }
           await offerCheckpoint(of: base.id)
           continue
         }
         let holders = draft.session.repository.holders
-        let isUndone = base.sameContent(as: edit)
+        let isUndone = draft.isUndone || base.sameContent(as: edit)
         let wasSaved = holders.hasText(edit)
         // A completed Save moved the base to this edit or to its conflict copy.
         let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
           // Its last record can have text that this edit does not.
-          needed.formUnion(failed)
-          needed.formUnion(records.values.compactMap(\.recordedText))
+          needed.formUnion(texts)
         } else {
           claims.merge(records) { $1 }
           unanswered += writes.filter { !$0.sameContent(as: edit) }
@@ -494,8 +493,7 @@ struct Recovery: Codable {
         let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
         text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
-        text.recorded = failed.union(records.values.compactMap(\.recordedText))
-          .filter { text.ids.contains($0.id) }
+        text.recorded = texts.filter { text.ids.contains($0.id) }
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: text))
         storing.append(text)

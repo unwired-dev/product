@@ -7,6 +7,8 @@ public struct UnsavedDraft {
   let session: DraftSession
   /// Nil when the editor was being discarded. The next repository still waits for that Discard.
   let edit: Draft?
+  /// The editor had no unsaved text. A Save can still take over a newer version after that.
+  let isUndone: Bool
   /// The editor held text that it could not report.
   let hidesText: Bool
 }
@@ -188,7 +190,9 @@ public struct UnsavedDraft {
     // The editor can have text that it did not report before.
     if edit.id == value.id { value = edit }
     self.hidesText = hidesText
-    return UnsavedDraft(session: self, edit: discarding ? nil : edit, hidesText: hidesText)
+    return UnsavedDraft(
+      session: self, edit: discarding ? nil : edit, isUndone: base.sameContent(as: edit),
+      hidesText: hidesText)
   }
 
   /// For an editor that no window shows yet.
@@ -324,8 +328,11 @@ public struct UnsavedDraft {
   /// A retry has no new typing, so it leaves the text of another window alone, also of one that is
   /// gone. Nothing may suspend between this and the write.
   private func retry(_ edit: Draft) async throws -> Retry {
+    // An editor that cannot report its text can still need the record. The write takes nothing from it
+    // when the record has the same text, or when a relaunch would offer no record.
     guard let (token, version, isHidden) = try await repository.idleRecord(of: edit.id),
       stillHas(edit)
+        || hidesText && (isHidden || token.isEmpty || version?.sameContent(as: edit) == true)
     else { return .waits }
     // No relaunch would offer what is there, so nobody needs to keep it. The newest text goes first.
     let hides = isHidden || version.map { repository.gives($0, wayTo: edit) } == true
@@ -387,15 +394,24 @@ public struct UnsavedDraft {
 
   /// This window has the unsaved text of the version, also after a move to a conflict copy.
   func shares(_ version: Draft) -> Bool {
-    // Typing can advance past a shared correction before the next write is durable.
-    text != nil && ids.contains(version.id)
+    // Typing can advance past a shared correction before the next write is durable. An editor that
+    // cannot report its text can have any text that this window tried to record.
+    holdsText && (changed || hidesText) && ids.contains(version.id)
       && (value.sameMessage(as: version) || version.sameMessage(as: checkpoints.last?.version)
         || version.sameMessage(as: found.last?.version)
         || hasFailed(version))
   }
 
   private func hasFailed(_ version: Draft) -> Bool {
-    !failed.isEmpty && version.recordedText.map(failed.contains) == true
+    guard !failed.isEmpty, let text = version.recordedText else { return false }
+    return failed.contains { $0.digest == text.digest }
+  }
+
+  /// The texts that this window recorded or tried to record, also as texts of the conflict copy that
+  /// it moved to since.
+  var recordedTexts: Set<RecordedText> {
+    let texts = failed.union(records.values.compactMap(\.recordedText))
+    return texts.union(texts.map { RecordedText(id: value.id, digest: $0.digest) })
   }
 
   /// A relaunch needs the record of this version for the text of this window. After a move, only
