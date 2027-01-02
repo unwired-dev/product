@@ -16,6 +16,11 @@ public struct Invitation: Hashable, Sendable {
   public let attendees: [String]
   public let cancelled: Bool
   public var ambiguous: Bool { weeklyStarts != nil && recurrence != nil }
+  /// Whether a weekly rule of a calendar gives the same meetings. It does not when a clock change
+  /// skips the hour of one.
+  package let steady: Bool
+  /// Whether a calendar can have the meeting as the organizer planned it.
+  public var fitsCalendar: Bool { !cancelled && !ambiguous && steady }
 
   package var organizerName: String? {
     guard
@@ -263,7 +268,10 @@ public struct Invitation: Hashable, Sendable {
       }
       end = finish
     }
-    weeklyStarts = try one("RRULE").map { try Self.weekly($0.value, start: start, line: startLine) }
+    let weekly = try one("RRULE").map {
+      try Self.weekly($0.value, start: start, line: startLine)
+    }
+    (weeklyStarts, steady) = (weekly?.starts, weekly?.steady ?? true)
   }
 
   private static func seconds(_ duration: String, day: Bool) throws -> Double {
@@ -283,7 +291,9 @@ public struct Invitation: Hashable, Sendable {
     return seconds
   }
 
-  private static func weekly(_ raw: String, start: MeetingTime, line: Line) throws -> [Double] {
+  private static func weekly(_ raw: String, start: MeetingTime, line: Line) throws
+    -> (starts: [Double], steady: Bool)
+  {
     var rule = [String: String]()
     for item in raw.uppercased().split(separator: ";", omittingEmptySubsequences: false) {
       let pair = item.split(separator: "=", maxSplits: 1)
@@ -310,18 +320,25 @@ public struct Invitation: Hashable, Sendable {
     guard count != nil || (until ?? -.infinity) >= start.at else { throw MIMEFailure.malformed }
     // Step through the declared wall time, so a gap skips one week without
     // shifting the hour (or the weekday) of all subsequent occurrences.
-    var starts = [start.at], candidate = first
+    var starts = [start.at], candidate = first, steady = true
+    var skips =
+      calendar.dateComponents(units, from: Date(timeIntervalSince1970: start.at / 1000))
+      != wallTime(first)
     while starts.count != count {
       candidate.addTimeInterval(7 * 86400)
       let components = wallTime(candidate)
       guard let date = calendar.date(from: components) else { throw MIMEFailure.malformed }
-      if calendar.dateComponents(units, from: date) != components { continue }
+      if calendar.dateComponents(units, from: date) != components {
+        skips = true
+        continue
+      }
       let at = (date.timeIntervalSince1970 * 1000).rounded()
       if let until, at > until { break }
       guard starts.count < 9999 else { throw MIMEFailure.malformed }
       starts.append(at)
+      if skips { steady = false }
     }
-    return starts
+    return (starts, steady)
   }
 
   package func reply(_ choice: InvitationChoice, from address: String, at date: Date) throws

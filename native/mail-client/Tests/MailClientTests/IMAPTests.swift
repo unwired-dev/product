@@ -118,7 +118,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     overrides["\(uid).\(folder)"] = values
   }
   func undeleteBeforeExpunge() { clearBeforeExpunge = true }
-  func allowMoves() { acceptsMoves = true }
+  func allowMoves(_ value: Bool = true) { acceptsMoves = value }
   private var rejectMoves = false
   func refuseMoves() { rejectMoves = true }
   // While held, a MOVE signals `moving` and waits for the returned continuation.
@@ -132,6 +132,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func interruptRefresh() { failRefresh = true }
   func reset(to value: Int? = nil) { validity = value ?? validity + 1 }
   func resetArchive() { archiveValidity += 1 }
+  private var trashValidity: Int?
+  func resetTrash() { trashValidity = validity + 1 }
+  private func validity(of folder: String) -> Int {
+    folder == "Saved" ? archiveValidity : folder == "Bin" ? trashValidity ?? validity : validity
+  }
+  private var lastCopy = 19
   func useCopy() { mode = "UIDPLUS" }
   func moves(_ enabled: Bool) { mode = enabled ? "MOVE" : "IDLE" }
   func copies(_ count: Int) { sent = count }
@@ -170,9 +176,33 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var threadHeaders = true
   func omitThreadHeaders() { threadHeaders = false }
 
+  private var losesCommitReply = false, unreadable = false
+  // `overtaking` runs while the mailbox looks for that save.
+  private var overtaking: (@Sendable () async -> Void)?
+  func loseCommitReply(
+    unreadable: Bool = false, overtaking: (@Sendable () async -> Void)? = nil
+  ) {
+    losesCommitReply = true
+    self.overtaking = overtaking
+    self.unreadable = unreadable
+  }
+  private var rejectCommit = false
+  func failCommit(unreadable: Bool = false) {
+    rejectCommit = true
+    self.unreadable = unreadable
+  }
   private var cacheOnly = false
   func useCache(_ value: Bool) { cacheOnly = value }
-  func read() -> MailboxDocument {
+  // Runs once, when a read already holds its document.
+  private var onceRead: (@Sendable () async -> Void)?
+  func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
+  func read() async -> MailboxDocument {
+    let document = saved(), action = onceRead
+    onceRead = nil
+    await action?()
+    return document
+  }
+  private func saved() -> MailboxDocument {
     defer { interruptRead = false }
     return MailboxDocument(
       revision: .init(scope: scope, number: revision), document: interruptRead ? nil : document,
@@ -186,9 +216,20 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       conflictsLeft -= 1
       throw .conflict
     }
-    guard expectedRevision == read().revision else { throw .conflict }
+    guard expectedRevision == saved().revision else { throw .conflict }
+    if rejectCommit {
+      rejectCommit = false
+      interruptRead = unreadable
+      throw .unavailable
+    }
     revision += 1
     self.document = document
+    if losesCommitReply {
+      losesCommitReply = false
+      interruptRead = unreadable
+      onceRead = overtaking ?? onceRead
+      throw .unavailable
+    }
     // Fail the next read after the rejection is persisted, before the tail drains.
     interruptRead = rejectDeletion && changes.count == 2
     return .init(scope: scope, number: revision)
@@ -275,7 +316,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .examine(let name), .select(let name):
       selected[try #require(session)] = name
       return try json([
-        "uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next,
+        "uidValidity": validity(of: name), "uidNext": next,
         "messages": 450,
       ])
     case .from:
@@ -389,10 +430,11 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       }
       if destination == imapChoices["junk"] { return try json([:]) }
       throw MailboxFailure.unavailable
-    case .copy:
+    case .copy(_, let destination, _):
       changes.append("copy")
       if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
-      return try json(["uidValidity": archiveValidity, "uid": 20])
+      lastCopy += 1
+      return try json(["uidValidity": validity(of: destination), "uid": lastCopy])
     case .mark(let uid, .deleted, _):
       changes.append("delete \(uid)")
       if rejectDeletion { throw IMAPFailure.rejected }
@@ -730,7 +772,7 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
     }
     if restarting && count == 2 { throw IMAPFailure.rejected }
     guard count == 1 else { return }
-    #expect(try await worker.claimRead(row.message.id, in: inbox))
+    #expect(try await worker.claimRead(row.message.id, in: inbox) == .claimed)
     // The TypeScript client reads only `quiet`, and announces the refusal without it.
     let saved = try IMAPState.decode(await store.read().document).pending?.first
     #expect(saved?.quiet == nil && saved?.claimed == true)
@@ -746,6 +788,61 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   }
   #expect(marks.withLock { $0 } == (restarting ? [true] : []) + [true, !unreadSince])
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
+}
+
+// The save that sends the refused read once more gets no reply, and storage cannot be read then.
+@Test(.hangLimit) func imapReportsARepeatedReadThatWasSavedWithoutAReply() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.organize(.read, rows: [row], in: inbox, quiet: true)
+  let reports = Mutex([0, 0])
+  for window in 0...1 {
+    let claim = try await worker.claimRead(row.message.id, in: inbox) {
+      reports.withLock { $0[window] += 1 }
+    }
+    #expect(claim == .claimed)
+  }
+  let marks = Mutex(0)
+  await store.beforeRequest { [store] request in
+    guard case .mark = request else { return }
+    let first = marks.withLock { marks in
+      marks += 1
+      return marks == 1
+    }
+    if first { await store.loseCommitReply(unreadable: true) }
+    throw IMAPFailure.rejected
+  }
+  try? await worker.reconnect()
+  #expect(reports.withLock { $0 } == [0, 0] && marks.withLock { $0 } == 1)
+  try await worker.reconnect()
+  #expect(reports.withLock { $0 } == [1, 1] && marks.withLock { $0 } == 2)
+  await worker.close(inbox)
+}
+
+// A list can still show the message as read. Mark as Read then has to ask the server again.
+@Test(.hangLimit) func imapRemembersARefusedReadUntilSomeoneSetsIt() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.organize(.read, rows: [row], in: inbox, quiet: true)
+  let shown = try #require(await worker.savedCoverage().reads[row.message.id])
+  await store.beforeRequest { request in
+    if case .mark = request { throw IMAPFailure.rejected }
+  }
+  try await worker.reconnect()
+  #expect(try await worker.claimRead(row.message.id, in: inbox, shown: shown) == .refused)
+  // The list that the person chose from did not show this read.
+  #expect(try await worker.claimRead(row.message.id, in: inbox) == .none)
+  try await worker.organize(.unread, row, in: inbox)
+  #expect(try await worker.claimRead(row.message.id, in: inbox, shown: shown) == .none)
   await worker.close(inbox)
 }
 
@@ -1259,21 +1356,114 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
 @Test func imapRemembersACopyWhoseSourceAnotherClientRemoved() async throws {
   let store = IMAPFixture()
   await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
   await store.beforeRequest { request in
+    // The folder's own list replaces the remembered copy, so that read must not come first.
+    if case .newest = request { throw MailboxFailure.unavailable }
     guard case .mark(_, .deleted, _) = request else { return }
     await store.expunge(3, in: "INBOX")
     throw IMAPFailure.rejected
   }
-  let worker = MailboxWorker(mailbox: store, profile: "personal")
-  try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
   var updates = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await updates.next()?.rows.first)
   _ = try await worker.archive(row, in: inbox)
   try await worker.reconnect()
   let state = try IMAPState.decode(await store.read().document)
-  #expect(state.pending?.isEmpty != false && state.relocations?.isEmpty != false)
+  #expect(state.pending?.isEmpty != false && state.relocations?.map(\.to) == ["9.20.Saved"])
   #expect(state.arrivals?.map(\.id) == ["9.20.Saved"])
+}
+
+// The connection drops once the source is gone. By the next one the server has a second Trash, so
+// nothing more may be deleted, but the first one still holds the copy.
+@Test func imapReturnsACopyFromAFolderThatIsNoLongerTheOnlyTrash() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try #require(try await worker.organize(.trash, row, in: inbox))
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.expunge(3, in: "INBOX")
+  await store.markFiled(as: "\\Trash")
+  try await worker.reconnect()
+  #expect(
+    try IMAPState.decode(await store.read().document).relocations?.map(\.to) == ["7.20.Bin"])
+  #expect(try await worker.undo(undo, in: inbox) == 1)
+  let restore = try #require(try IMAPState.decode(await store.read().document).pending?.first)
+  #expect(restore.message.id == "7.20.Bin" && restore.action.destination == "INBOX")
+  #expect(await store.changes == ["copy", "delete 3"])
+}
+
+// The name of a folder that is no longer listed can open another one, which can have a message with
+// the same UID. Undo must not return that message, also if the list only skipped the folder.
+@Test(arguments: [false, true])
+func imapUndoLeavesTheMessagesOfAnotherFolderWithTheSameName(skipped: Bool) async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.expunge(3, in: "INBOX")
+  await store.markFiled(as: "\\Archive")
+  try await worker.reconnect()
+  #expect(try await worker.undo(undo, in: inbox) == 1)
+  if skipped { await store.skipShared() } else { await store.removeArchive() }
+  try await worker.reconnect()
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty != false)
+  #expect(await store.changes == ["copy", "delete 3"])
+}
+
+// The last two are still listed, but no longer as the only Trash.
+enum LostCopyFolder: CaseIterable { case gone, replaced, unlistable, unopenable, unreadable }
+
+// The connection drops once the source is gone, and the folder that has the copy can then no longer
+// be checked. The changes after this one must still be sent.
+@Test(arguments: LostCopyFolder.allCases, [false, true])
+func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(
+  _ lost: LostCopyFolder, sourceReadOnly: Bool
+) async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let other = try #require(try await worker.folder("Filed", in: inbox).first)
+  let trash = lost == .unopenable || lost == .unreadable
+  _ = try await worker.organize(trash ? .trash : .archive, row, in: inbox)
+  try await worker.organize(.read, other, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.expunge(3, in: "INBOX")
+  if trash { await store.markFiled(as: "\\Trash") } else { await store.removeArchive() }
+  let refused = Mutex(false)
+  await store.beforeRequest { request in
+    switch request {
+    // What the Apple adapter reports if a folder is gone, has no UIDVALIDITY or refuses the read.
+    // The name of the replaced one opens another folder, which has a message with the same UID.
+    case .examine("Saved") where lost == .gone: throw MailboxFailure.unavailable
+    case .examine("Bin") where lost == .unopenable: throw MailboxFailure.unavailable
+    case .flags([20]) where lost == .unreadable: throw MailboxFailure.unavailable
+    case .list where lost == .unlistable && refused.withLock { $0 }:
+      throw MailboxFailure.unavailable
+    case .select("INBOX") where sourceReadOnly:
+      refused.withLock { $0 = true }
+      throw IMAPFailure.rejected
+    default: break
+    }
+  }
+  try await worker.reconnect()
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.pending?.isEmpty != false && state.relocations?.isEmpty != false)
+  #expect(await store.changes == ["copy", "delete 3", "flag"])
 }
 
 @Test func imapExpungeCanSucceedWithoutRemovingTheSource() async throws {

@@ -200,11 +200,13 @@ struct IMAPState: Codable, Sendable {
   var unopened: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
+  // As for Gmail.
+  var endings: [UUID]?
   // The messages of the windows that `decode` left out. Their bodies go with the next commit.
   var retired = Set<String>()
   private enum CodingKeys: String, CodingKey {
     case version, folders, listsAll, mailboxes, capabilities, pending, partialCopies, relocations
-    case arrivals, history, unopened, transfers
+    case arrivals, history, unopened, transfers, endings
   }
 
   static func decode(_ text: String?) throws -> Self {

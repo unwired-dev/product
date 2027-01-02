@@ -5,8 +5,9 @@
 send an [Invitation Response](domain/organization.md) to a single Gmail meeting
 invitation, and [#1815](https://github.com/unwired-dev/product/issues/1815) brings
 the same card to the iPhone and iPad reader. [Microsoft](#microsoft) and
-[IMAP](#imap) mailboxes follow; Add to Calendar
-([#1280](https://github.com/unwired-dev/product/issues/1280)) and organizer
+[IMAP](#imap) mailboxes follow. The Swift apps also
+[add an invitation to a calendar](#add-to-calendar)
+([#1280](https://github.com/unwired-dev/product/issues/1280)); organizer
 updates ([#1281](https://github.com/unwired-dev/product/issues/1281)) follow
 separately.
 
@@ -353,8 +354,81 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   sending, nor stand out while an IMAP response waits in the Outbox; the status row does. The
   Mac card's buttons are AppKit push buttons, which hold no spinner, and the iPhone and iPad
   card matches the Mac. The Swift clients show both, as the frames do.
-- The Swift cards do not offer **Add to Calendar…**, which the frames show under the response
-  ([#1280](https://github.com/unwired-dev/product/issues/1280)).
+- The Expo and React Native macOS cards do not offer **Add to Calendar…**.
+- The card and the prompt say that Unwired keeps an added event up to date, as the
+  [approved frames](https://github.com/unwired-dev/product/issues/1277#issuecomment-6541477161) do.
+  That holds only once [#1281](https://github.com/unwired-dev/product/issues/1281) ships. Until then
+  an update or a cancellation leaves the event as it was added. Only the owner's internal
+  [TestFlight builds](testflight.md) can have **Add to Calendar…** before that: public distribution
+  ([#669](https://github.com/unwired-dev/product/issues/669)) waits for the
+  [launch slices](product/power-user-launch.md#provider-draft-and-invitation-delivery-slices), which
+  include #1281.
+
+## Add to Calendar
+
+- In the Swift apps the card of a Gmail, Microsoft or IMAP invitation ends with a calendar section.
+  It reads **Not in your calendars** · _Adding doesn’t send a response._ and offers
+  **Add to Calendar…**, whoever was invited and whatever was answered. A cancelled, older or
+  ambiguous invitation, one that cannot be read, and one from a removed mailbox have no section. Nor
+  has a weekly series with a meeting in an hour that a clock change skips, because a calendar would
+  add other meetings than those.
+  A Gmail or Microsoft mailbox keeps one answer for all organizers that use one UID, so its card can
+  call another organizer's invitation older. The calendar section tells the organizers apart, and
+  still offers that meeting.
+- Only **Add to Calendar…** asks for access to the device's calendars, the first time. Then a sheet
+  on iPhone, or a popover on iPad and Mac, shows the meeting and the calendars that take events,
+  under their accounts, with the device's default chosen. Accounts with one name each have their own
+  heading, as in the Calendar app. **Add** adds the meeting, and **Cancel** adds nothing. Neither
+  sends a response, and responding adds nothing.
+- The app needs full access, because write-only access can neither list calendars nor find an event
+  again. Without it the section reads **Unwired can’t use your calendars** and opens Settings.
+- After **Add** the section reads **In your {calendar} calendar**, or **Already in your {calendar}
+  calendar** when another copy of the invitation was added, such as one in another mailbox of the
+  Mail Profile. Both offer **Show in Calendar**. Unwired adds a meeting once in a Mail Profile: it
+  matches the UID, the organizer and the `RECURRENCE-ID`. A weekly series holds each of its meetings
+  that was not deleted from it, also one that was moved by less than 730 days, and leaves out those
+  that were added on their own. **Show in Calendar** opens the meeting that the invitation is for on
+  the Mac. On iPhone and iPad it opens the Calendar app at the meeting's time, because iOS has no link
+  to an event.
+- Another Mail Profile learns nothing of what was added, so its copy can add the meeting again.
+- Unwired knows only the events that it added. It does not look for one that the person or another app
+  put in a calendar, so a meeting that is in another calendar that way can be added too.
+- **Couldn’t add to “{calendar}”** means that the calendar was removed or became read-only.
+  **Couldn’t add the event** means that the calendar did not save it, that every calendar is
+  read-only, or that Unwired could not check or record it. **Try Again** uses the same calendar.
+  Nothing was added in either case. Unwired also adds nothing while it cannot tell whether a newer
+  version of the invitation was answered. An answer that is given while the calendar saves the event
+  counts as given after it, so the event stays. An event that Unwired cannot record is removed again. The
+  event's identifier is recorded before the calendar saves the event, so an addition that was
+  interrupted is found and not repeated. A calendar saves a series before meetings can be left out of
+  it, so if the app ends or the calendar becomes read-only just then, those that were added on their
+  own are there twice. Records that
+  cannot be read, such as those of a newer
+  version, show no section and add nothing. The same holds while the calendar account that has the
+  event is turned off or removed from the device, also right after the event was saved, or when
+  another account has a copy of it. An
+  event that was saved but not found since counts as deleted once the app starts again, because a
+  meeting whose event never appears could otherwise never be added. No section is shown either
+  when a calendar server replaced the event's identifier, the calendar it was added to no longer has
+  it, and several others have a copy. A message that stayed open while its mailbox was removed,
+  connected again or moved to another Mail Profile adds nothing.
+- An event that is deleted in the Calendar app, alone or with its calendar, can be added again, and so
+  can one meeting that is deleted from a series. Once a card of its invitation found it gone, that
+  stays so after its calendar account is turned off.
+- What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
+  removing the mailbox removes the record but keeps the event. A copy of the invitation in another
+  mailbox that finds the event records it for its own mailbox too, so removing the first one does not
+  offer the meeting again. What could not be recorded, such as an event that came back, is kept until
+  it is written or the app ends. Nothing about calendars or events
+  reaches the backend or Private Sync, so another device can add the meeting again. A calendar
+  account, such as iCloud, syncs the event itself.
+- An event that is moved in the Calendar app, also to another account, is recorded at its new place
+  when the card of any copy of its invitation finds it there.
+
+The pilot's invitation fixtures add to synthetic calendars. Launch with `-DeviceCalendarFixture` and
+`undecided`, `refused`, `readOnly`, `unsaved` or `copied` for the other states, or `device` for the real
+calendars of the device. The [invitation test](../apps/apple/Tests/PilotInvitationTests.swift) uses
+`device` on a simulator.
 
 ## iPhone and iPad
 
@@ -439,7 +513,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - `apps/apple/Tests/PilotInvitationTests.swift` answers an iCloud Mail invitation in the Swift
   iPhone and iPad app against an in-memory mail server: **Undo** on the card and in the
   Outbox, **Open Invitation**, and an accepted, a refused and an unknown response with
-  **Check Again**.
+  **Check Again**. It also adds the meeting to a simulator's own calendar that is not the default
+  one, finds it there, deletes it, and refuses the system's access prompt.
 - The iPhone and iPad `registration-invitation`
   [Mock Mail journey](mock-mail-sessions.md) opens a Gmail invitation and accepts
   it, keeping captures of the card before and after. It also captures an invitation

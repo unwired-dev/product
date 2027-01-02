@@ -734,6 +734,7 @@ extension RegistrationStore {
   // Removing a cache can delete a large part of the body budget, so it runs off the main actor
   // while the caller keeps the operation gate: registration changes still wait for it to finish.
   func removeMailboxCache(_ id: String) async throws {
+    mailboxFiles[id] = nil
     guard let mailCache else { return }
     let legacy = try load()?.legacyCacheConnection == id
     try await mailCache.perform { try $0.removeMailbox(connection: id, includingLegacy: legacy) }
@@ -758,6 +759,7 @@ extension RegistrationStore {
   }
 
   func removeMailboxCaches() async throws {
+    mailboxFiles = [:]
     guard let mailCache else { return }
     try await mailCache.perform { try $0.removeMailboxes() }
   }

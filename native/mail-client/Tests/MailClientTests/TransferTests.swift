@@ -741,11 +741,15 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
       throw .invalidated
     }
   }
+  private var firstRead: (@Sendable () async -> Void)?
+  func duringFirstRead(_ action: @escaping @Sendable () async -> Void) { firstRead = action }
   func read(_ message: IMAPMessageID) async throws(MailboxFailure) -> MIMEInput {
     reads.append(message)
+    let first = reads.count == 1
+    if first { await firstRead?() }
     await onRead?()
     if unreachable { throw .unavailable }
-    if let firstFailure, reads.count == 1 { throw firstFailure }
+    if let firstFailure, first { throw firstFailure }
     do { return try MIMEInput(message: message, bytes: bytes) } catch { throw .unavailable }
   }
   func save(name: String, bytes: Data, message: String, protecting: Set<String>)

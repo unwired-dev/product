@@ -18,7 +18,21 @@ import Observation
   /// What the list draws.
   var displayed: MailboxProjection? { snapshot ?? (unavailable ? nil : starting) }
   /// The mailbox's list, with the change this device is still saving already applied.
-  private(set) var snapshot: MailboxProjection?
+  private(set) var snapshot: MailboxProjection? {
+    didSet {
+      guard selecting != nil else { return }
+      let listed = listedIDs
+      if listed.isEmpty { selecting = nil } else { selecting?.keep(listed) }
+    }
+  }
+  /// Every listed message, with the mail servers' matches below the saved ones.
+  private var listedIDs: [MailboxProjection.ID] {
+    snapshot.map { ($0.rows + $0.online).map(\.id) } ?? []
+  }
+  /// The listed messages a person picks on the Mac for one change, or nil outside selecting.
+  private(set) var selecting: ListSelection<MailboxProjection.ID>?
+  /// Tells a change that waited whether the person has picked anything else meanwhile.
+  @ObservationIgnored private(set) var picks = 0
   @ObservationIgnored private var published: MailboxProjection?
   /// The mailboxes that showed only saved mail, or needed a sign-in, in the last list.
   @ObservationIgnored private var unreachable = Set<MailboxScope>()
@@ -62,6 +76,8 @@ import Observation
     var rejected = Set<MailboxScope?>()
     /// Tells a new refusal from the one its mailbox already reports.
     private(set) var reports = 0
+    /// Counts the commands that failed, also while an earlier failure still shows.
+    fileprivate(set) var refusals = 0
     /// The star changes that a provider refused. An alert names them, because no list shows them.
     var refusedStars = [RefusedStar]()
 
@@ -92,7 +108,12 @@ import Observation
   /// The last change and whether Undo reverses it. An edited search keeps them.
   @Observable final class LastChange {
     fileprivate(set) var action = SearchCoordinator.Action.archive
+    /// How many messages a change of a selection changed, and whether any had been unread.
+    fileprivate(set) var selection: (count: Int, unread: Bool)?
     fileprivate(set) var undoable = false
+    /// Whether the person discarded part of it.
+    fileprivate var reduced = false
+    fileprivate var command: Command?
     fileprivate var confirmation: Command?
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored let undo = WindowUndo()
@@ -133,12 +154,13 @@ import Observation
     func check() async {
       checks += 1
       let check = checks
-      let ready = await undo.offered()
-      if !changing && check == checks && !Task.isCancelled { undoable = ready }
+      let ready = await undo.offered(), less = await undo.reduced
+      if !changing && check == checks && !Task.isCancelled { (undoable, reduced) = (ready, less) }
     }
   }
   private var last = LastChange()
   var lastChange: SearchCoordinator.Action { last.action }
+  var lastSelection: (count: Int, unread: Bool)? { last.selection }
   /// Only for a model that searches the same mailbox in the same window.
   func keepUndo(of previous: InboxModel) { last = previous.last }
   /// Lets the notices outlive this model with the failures it reports.
@@ -215,8 +237,30 @@ import Observation
   #endif
   /// Whether to say that mail moved or left Trash or Spam, or that its star changed. Without an
   /// Undo, the toast leaves on its own.
-  var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
-  func actionRefused() { failures.insert(nil) }
+  var confirmsChange: Bool {
+    last.confirmation?.refused == false && !last.reduced && !failed
+  }
+  /// Whether a provider refused part of the last change or the person discarded it. The change then
+  /// did less than its toast says.
+  var changeReduced: Bool { last.command?.refused == true || last.reduced }
+  func actionRefused() {
+    failures.insert(nil)
+    notices.refusals += 1
+  }
+
+  /// What VoiceOver hears of: a first failure, or another failed command while one still shows.
+  struct Failure: Equatable {
+    let notices: ObjectIdentifier
+    let shown: Bool
+    let refusals: Int
+    func isNew(since last: Self) -> Bool {
+      shown && (!last.shown || (notices == last.notices && refusals != last.refusals))
+    }
+  }
+  var failure: Failure {
+    .init(notices: ObjectIdentifier(notices), shown: otherFailure, refusals: notices.refusals)
+  }
+
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
@@ -587,9 +631,8 @@ import Observation
 
   /// A listed message, then the other rows, nearest first and the one below before the one above.
   private func nearest(to id: MailboxProjection.ID) -> [MailboxProjection.ID]? {
-    guard let ids = snapshot.map({ ($0.rows + $0.online).map(\.id) }),
-      let index = ids.firstIndex(of: id)
-    else { return nil }
+    let ids = listedIDs
+    guard let index = ids.firstIndex(of: id) else { return nil }
     func distance(_ other: Int) -> Int { 2 * abs(other - index) + (other < index ? 1 : 0) }
     return ids.indices.sorted { distance($0) < distance($1) }.map { ids[$0] }
   }
@@ -604,6 +647,7 @@ import Observation
 
   func select(_ id: MailboxProjection.ID?) {
     selections += 1
+    if id != nil { selecting = nil }
     if let id, id != stepped.first { stepped = [] }
     if id != nil { leaving?.returns = false }
     // A held message may since have joined the list. Releasing a message not held does nothing.
@@ -1241,14 +1285,11 @@ import Observation
       case .archive, .trash, .move: true
       }
     guard offers else { return }
-    let command = Command()
+    let command = Command(), reject = reject(command)
     let report: @Sendable () -> Void = { [weak notices] in
+      guard case .star(let starred) = action else { return reject(id.thread.scope) }
       Task { @MainActor in
         command.refused = true
-        guard case .star(let starred) = action else {
-          notices?.reject(id.thread.scope)
-          return
-        }
         notices?.refusedStars.append(
           .init(starred: starred, message: row.message, scope: id.thread.scope))
       }
@@ -1271,6 +1312,62 @@ import Observation
     }
   }
 
+  #if os(macOS)
+    /// The picked messages, in list order.
+    var chosen: [MailboxProjection.Row] {
+      guard let selecting, let snapshot else { return [] }
+      return (snapshot.rows + snapshot.online).filter { selecting.chosen.contains($0.id) }
+    }
+
+    /// Whether every picked message takes the change. Mark as Read passes over those already read,
+    /// but a mail server's match takes none.
+    func offersSelection(_ action: SearchCoordinator.Action) -> Bool {
+      let rows = changing(action)
+      return !rows.isEmpty && !chosen.contains(where: \.found)
+        && rows.allSatisfy {
+          switch action {
+          case .archive: canArchive($0)
+          case .trash: canTrash($0)
+          case .toggleRead: canMarkRead($0)
+          default: false
+          }
+        }
+    }
+
+    private func changing(_ action: SearchCoordinator.Action) -> [MailboxProjection.Row] {
+      let rows = chosen
+      guard action == .toggleRead, rows.contains(where: \.message.unread) else { return rows }
+      return rows.filter(\.message.unread)
+    }
+
+    /// Makes one change with one Undo to every picked message, and ends selecting.
+    /// `then` hears how many messages changed, also when none still needed it.
+    func changeSelection(
+      _ action: SearchCoordinator.Action, then: ((_ count: Int, _ unread: Bool) -> Void)? = nil
+    ) {
+      guard offersSelection(action) else { return }
+      let rows = changing(action), unread = rows.contains(where: \.message.unread)
+      // A message can show as read while its automatic read can still be refused.
+      let picked = chosen, reads = snapshot?.reads ?? [:]
+      let view = opened ?? .inboxes, command = Command()
+      let report = reject(command)
+      selecting = nil
+      apply(
+        action, unread: unread,
+        preview: { [weak self] list in
+          rows.reduce(list) { list, row in
+            // The list can already show the read state asked for.
+            action == .toggleRead && list.row(row.id)?.message.unread != unread
+              ? list
+              : list.previewing(
+                action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
+          }
+        }, command: command, then: { [last] in then?(last.selection?.count ?? 0, unread) },
+        unchanged: { then?(0, unread) }
+      ) { try await $0.apply(action, to: picked, reads: reads, report: report) }
+    }
+  #endif
+
   /// The selected message's own folders or labels that it can move to.
   var destinations: [GmailLabel] {
     guard canChange, let selected else { return [] }
@@ -1286,7 +1383,7 @@ import Observation
 
   func move(_ id: MailboxProjection.ID, to target: SearchCoordinator.MoveTarget) {
     guard canChange, snapshot?.row(id) != nil else { return }
-    let report = reject
+    let report = reject(Command())
     apply(.move(target.folder), to: id, preview: { $0.removing(id) }) { window in
       try await window.move(id, to: target, report: { report(id.thread.scope) })
     }
@@ -1294,19 +1391,27 @@ import Observation
 
   func restore() {
     guard canUndo else { return }
-    let report = reject
+    let report = reject(Command())
     apply { try await $0.undo(report: report) }
   }
 
   /// Tells this window that a mailbox refused a change, whichever list it shows by then.
-  private var reject: @Sendable (MailboxScope) -> Void {
-    { [weak notices] scope in Task { @MainActor in notices?.reject(scope) } }
+  private func reject(_ command: Command) -> @Sendable (MailboxScope) -> Void {
+    { [weak notices] scope in
+      Task { @MainActor in
+        // A provider can refuse several messages of one command.
+        if !command.refused { notices?.refusals += 1 }
+        command.refused = true
+        notices?.reject(scope)
+      }
+    }
   }
 
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
+    unread: Bool? = nil,
     preview: ((MailboxProjection) -> MailboxProjection)? = nil, command: Command = Command(),
-    then: (() -> Void)? = nil,
+    then: (() -> Void)? = nil, unchanged: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window, !last.changing else { return }
@@ -1350,6 +1455,7 @@ import Observation
         return await last.check()
       }
       if self.window === window { endPreview(saved: outcome.changed > 0) }
+      if outcome.changed == 0 && outcome.failures.isEmpty { unchanged?() }
       if action == .toggleRead {
         if outcome.changed == 0 && outcome.failures.isEmpty {
           last.changing = false
@@ -1361,15 +1467,21 @@ import Observation
       report(outcome.failures.keys.map(Optional.some), from: window)
       // Undo still belongs to the last change that went through.
       if outcome.changed > 0, let action {
+        // The person can have discarded part of it while another mailbox still saved its own.
+        _ = await last.undo.offered()
+        let reduced = await last.undo.reduced
         last.action = action
-        // Before the next command can start. No list shows the star or where mail went, so a
-        // search does not end them.
+        last.command = command
+        last.reduced = reduced
+        last.selection = unread.map { (outcome.changed, $0) }
+        // Before the next command can start. No list shows the star, where mail went or how many
+        // messages changed, so a search does not end them.
         let unseen =
           switch action {
           case .star, .move: true
-          default: false
+          default: unread != nil
           }
-        if !command.refused, unseen || self.window === window {
+        if !command.refused, !reduced, unseen || self.window === window {
           if unseen || action == .restore { last.confirm(command) }
           then?()
         }
@@ -1414,6 +1526,7 @@ import Observation
 
   /// Once the list that asked is gone, the scene reports what failed.
   private func report(_ failed: [MailboxScope?], from window: SearchCoordinator) {
+    if !failed.isEmpty { notices.refusals += 1 }
     if self.window === window {
       failures.formUnion(failed)
     } else {
@@ -1421,6 +1534,20 @@ import Observation
     }
   }
 }
+
+#if os(macOS)
+  extension InboxModel: SelectableList {
+    var selectable: [MailboxProjection.ID] { listedIDs }
+    var openRow: MailboxProjection.ID? { selection }
+
+    func pick(_ next: ListSelection<MailboxProjection.ID>?) {
+      // The picked messages take the reader's place.
+      if selecting == nil, next != nil { closeReader() }
+      picks += 1
+      selecting = next
+    }
+  }
+#endif
 
 /// One message of the open Thread, as far as the reader has read it.
 @Observable final class ThreadMessage: Identifiable {

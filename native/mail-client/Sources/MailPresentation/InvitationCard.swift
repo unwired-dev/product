@@ -278,20 +278,24 @@ extension InboxConnection {
   @ObservationIgnored private var said: InvitationNotice?
   // Counts the person's actions. Each one makes a new read due and replaces one under way.
   private var actions = 0
+  /// Counts the reads that reached the card, also those that left the status as it was.
+  private(set) var reads = 0
   @ObservationIgnored private let announce: (String) -> Void
 
   init(
     status: InvitationStatus? = nil, provider: DeliveryProvider? = nil,
-    announce: @escaping (String) -> Void = {
-      // The pressed button or the alert closes, and VoiceOver's new focus would cut this short.
-      var text = AttributedString($0)
-      text.accessibilitySpeechAnnouncementPriority = .high
-      AccessibilityNotification.Announcement(text).post()
-    }
+    announce: @escaping (String) -> Void = InvitationResponse.announcement
   ) {
     self.status = status
     self.provider = provider
     self.announce = announce
+  }
+
+  nonisolated static func announcement(_ text: String) {
+    // The pressed button or the alert closes, and VoiceOver's new focus would cut this short.
+    var text = AttributedString(text)
+    text.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(text).post()
   }
 
   /// The Outbox still has work to do for this response.
@@ -382,6 +386,7 @@ extension InboxConnection {
       guard reason != nil || status == nil else { return false }
       failure = reason ?? .locked
     }
+    reads += 1
     speak(reader: reader, in: host, after: before)
     return true
   }
@@ -731,6 +736,9 @@ struct InvitationCard: View {
     private let quiet = Font.Weight.regular
   #endif
   @State private var response = InvitationResponse()
+  @State private var addition = InvitationAddition()
+  @Environment(\.invitationCalendar) private var calendar
+  @Environment(\.openURL) private var openURL
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var size
   private var colors: MailColors { MailColors(scheme: scheme) }
@@ -768,8 +776,25 @@ struct InvitationCard: View {
         TimelineView(.explicit([.distantPast, response.undoEnds])) { _ in
           response(event, summary)
         }
+        if let calendar, offersCalendar(event),
+          let notice = addition.notice(organizer: summary.organizer, catalog: catalog)
+        {
+          colors.separator.frame(height: 1)
+          place(notice, event, summary, in: calendar)
+        }
       }
       .modifier(surface)
+      .task(id: ObjectIdentifier(reader)) {
+        await addition.followChanges(reader, in: calendar, for: host, after: response)
+      }
+      .task(id: ObjectIdentifier(reader)) {
+        await addition.follow(reader, in: calendar, for: host, after: response)
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.activation)) { _ in
+        // The person can have changed the permission in Settings.
+        guard let calendar, response.reads > 0 else { return }
+        Task { await addition.refresh(reader, in: calendar, for: host) }
+      }
       .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: host) }
       .task(id: response.follows(host.outgoing)) { await response.follow(reader: reader, in: host) }
       .tint(colors.primary)
@@ -879,31 +904,144 @@ struct InvitationCard: View {
       ProgressView()
     } else {
       VStack(alignment: .leading, spacing: 10) {
-        if let notice = response.notice(reader: reader, in: host) { status(notice) }
+        if let notice = response.notice(reader: reader, in: host) {
+          status(notice, sending: response.sending)
+        }
         if answerable { actions }
       }
     }
   }
 
-  private func status(_ notice: InvitationNotice) -> some View {
+  private func symbol(_ icon: String) -> Font {
+    #if os(macOS)
+      if icon == "calendar.badge.plus" { return .body }
+    #endif
+    return compact && icon == "clock" ? .subheadline : symbol
+  }
+
+  private func status(_ notice: InvitationNotice, sending: Bool = false) -> some View {
     HStack(alignment: .top, spacing: 8) {
       Group {
-        if response.sending {
+        if sending {
           ProgressView().controlSize(.small).frame(width: 17)
         } else {
-          Image(systemName: notice.icon).font(
-            compact && notice.icon == "clock" ? .subheadline : symbol
-          )
-          .foregroundStyle(tint(notice.tone))
+          Image(systemName: notice.icon).font(symbol(notice.icon))
+            .foregroundStyle(tint(notice.tone))
         }
       }
-      .frame(minWidth: 17).accessibilityHidden(true)
+      // The frames draw the lock in its own width, and the others in one column.
+      .frame(minWidth: notice.icon == "lock.fill" ? nil : 17).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(notice.title).fontWeight(.semibold)
         Text(notice.detail).foregroundStyle(colors.secondary)
       }
     }
     .accessibilityElement(children: .combine)
+  }
+
+  #if os(iOS)
+    private static let activation = UIApplication.didBecomeActiveNotification
+    private static let settings = UIApplication.openSettingsURLString
+  #else
+    private static let activation = NSApplication.didBecomeActiveNotification
+    private static let settings =
+      "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Calendars"
+  #endif
+
+  /// Only a meeting that can still take place, from a mailbox that is still here. Adding does not
+  /// depend on the response, and `addition` itself leaves out a version that is not the newest.
+  private func offersCalendar(_ event: MessageReader.Event) -> Bool {
+    guard event.fitsCalendar else { return false }
+    // Until the status is read, a newer version can have been answered.
+    guard response.status != nil || response.failure != nil else { return false }
+    if response.failure == .mailbox { return false }
+    guard case .pending(let entry) = response.status else { return true }
+    return entry.state != .failed || entry.problem != .mailbox
+  }
+
+  /// Where the meeting is among this device's calendars. The Mac has room for the action beside it.
+  private func place(
+    _ notice: InvitationNotice, _ event: MessageReader.Event, _ summary: InvitationSummary,
+    in calendar: InvitationCalendar
+  ) -> some View {
+    #if os(macOS)
+      let layout = HStackLayout(spacing: MailSpacing.m)
+    #else
+      let layout = VStackLayout(alignment: .leading, spacing: 10)
+    #endif
+    return layout {
+      status(notice).frame(maxWidth: .infinity, alignment: .leading)
+      row { placeAction(in: calendar) }.disabled(addition.busy)
+        .popover(isPresented: asking(sheet: false)) { prompt(event, summary, in: calendar) }
+        #if os(iOS)
+          .sheet(isPresented: asking(sheet: true)) { prompt(event, summary, in: calendar) }
+        #endif
+    }
+  }
+
+  @ViewBuilder private func placeAction(in calendar: InvitationCalendar) -> some View {
+    switch addition.state {
+    case .place(.accessOff):
+      Button(title("calendar.openSettings" + Self.platform)) {
+        if let url = URL(string: Self.settings) { openURL(url) }
+      }
+    case .place(.added(_, let event, let meeting, _)):
+      Button(title("calendar.show")) {
+        Task {
+          if let url = await calendar.link(to: event, meeting: meeting) { openURL(url) }
+        }
+      }
+    case .failed:
+      Button(catalog.text("common.retry")) {
+        Task { await addition.retry(reader, in: calendar, for: host) }
+      }
+    default:
+      Button(title("calendar.offer")) {
+        Task { await addition.begin(reader, in: calendar, for: host) }
+      }
+    }
+  }
+
+  #if os(iOS)
+    private static let platform = ""
+  #else
+    private static let platform = "_mac"
+  #endif
+
+  private func asking(sheet: Bool) -> Binding<Bool> {
+    Binding(
+      get: { addition.choice != nil && sheet == Self.hasSheets(compact) },
+      set: { if !$0 { addition.choice = nil } })
+  }
+
+  private static func hasSheets(_ compact: Bool) -> Bool {
+    #if os(iOS)
+      compact
+    #else
+      false
+    #endif
+  }
+
+  @ViewBuilder private func prompt(
+    _ event: MessageReader.Event, _ summary: InvitationSummary, in calendar: InvitationCalendar
+  ) -> some View {
+    if let asked = addition.choice {
+      // The prompt still reads its choice while it closes, where an unwrapped binding would trap.
+      let choice = Binding(
+        get: { addition.choice ?? asked },
+        set: { if addition.choice != nil { addition.choice = $0 } })
+      let add = { _ = Task { await addition.add(reader, in: calendar, for: host) } }
+      let cancel = { addition.choice = nil }
+      #if os(iOS)
+        InvitationCalendarPrompt(
+          choice: choice, event: event, summary: summary, catalog: catalog, add: add,
+          cancel: cancel, sheet: compact)
+      #else
+        InvitationCalendarPrompt(
+          choice: choice, event: event, summary: summary, catalog: catalog, add: add,
+          cancel: cancel)
+      #endif
+    }
   }
 
   private func tint(_ tone: InvitationNotice.Tone) -> Color {
