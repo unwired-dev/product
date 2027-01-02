@@ -41,9 +41,11 @@ extension GraphReader {
   func advance(
     _ state: inout InboxState, view: String, roles: Roles, snoozed: Set<String>?, new: Set<String>
   ) async throws -> Step {
-    try await locate(
-      state.aside.filter { new.contains($0.conversation) }
-        + (view == "INBOX" ? state.unplacedMail ?? [] : []), in: &state, roles: roles)
+    try await locate(state.aside.filter { new.contains($0.conversation) }, in: &state, roles: roles)
+    for row in view == "INBOX" ? state.unplacedMail ?? [] : [] {
+      // New mail does not wait for one that cannot be read. The next sync asks for it again.
+      do { try await locate([row], in: &state, roles: roles) } catch MailboxFailure.unavailable {}
+    }
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
@@ -163,7 +165,7 @@ extension GraphReader {
     async throws
   {
     guard !rows.isEmpty else { return }
-    let ids = Set(rows.map(\.id)), cached = state.cachedIDs
+    let ids = Set(rows.map(\.id))
     let downloaded = state.graphHistory?.folders.map(\.folder) ?? []
     let folders = Set(
       ["INBOX", "ARCHIVE", "SENT"] + (state.labels ?? []).map(\.id) + downloaded
@@ -175,6 +177,8 @@ extension GraphReader {
     state.unplacedMail =
       (state.unplacedMail ?? []).filter { !ids.contains($0.id) }
       + rows.filter { unplaced.remove($0.id) != nil }
+    state.dropCopies(of: ids, keeping: placed)
+    let cached = state.cachedIDs
     state.setAside(
       found.filter { $0.inView("ALL_MAIL") && !cached.contains($0.id) }, replacing: ids)
     for folder in downloaded {

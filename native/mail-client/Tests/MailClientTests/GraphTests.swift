@@ -90,7 +90,7 @@
         let refuseFiles = false
         let replaceFile = false, omitDraft = false, attachItem = false
         let deliverAfterDelta = false
-        let purged = false, left = null, unlisted = null
+        let purged = false, left = null, unlisted = null, unreadable = false
         let draft = false
         let unsent, reply, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
         let senders = []
@@ -180,6 +180,11 @@
               graph.move(item,unlisted)
             }
             if (command === 'list') unlisted = null
+            if (command === 'failItem') unreadable = true
+            if (unreadable && url?.includes(`/messages/${item}?`)) {
+              console.log(JSON.stringify({status:503,body:''}))
+              continue
+            }
             if (command === 'returnArrival') {
               graph.restore(arrival); returned++; modified = '2026-09-01T01:00:00Z'
             }
@@ -1640,6 +1645,57 @@
     let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
     #expect(rows.count == (["delete", "unsnooze"].contains(next) ? 0 : 1))
     #expect(await store.read().document?.contains("unplacedMail") == false)
+  }
+
+  // The Archive cannot be read while another client moves the message back and then on.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLeavesOutTheCopyOfAFolderThatCannotBeRead(expired: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("move")
+    #expect(try await worker.folder("ARCHIVE", in: inbox).map(\.message.id) == [row.message.id])
+    try await store.command("failArchive")
+    try await store.command("moveBack")
+    try await worker.refresh(allowBackfill: { false })
+    for command in ["moveToUnlisted", "delete"] {
+      try await store.command(command)
+      if expired { try await store.command("expire") }
+      try await worker.refresh(allowBackfill: { false })
+      let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+      #expect(rows.isEmpty, "\(command)")
+      let archived = try await worker.saved(.unified(.archive), in: inbox, query: nil, pins: [])
+      #expect(archived.rows.isEmpty, "\(command)")
+    }
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphMailThatCannotBePlacedDoesNotHoldUpTheInbox() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func listed() async throws -> [InboxMessage] {
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows.map(\.message)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("moveToUnlisted")
+    try await worker.refresh(allowBackfill: { false })
+    for command in ["failItem", "reply"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await listed().contains { $0.subject == "Re: Itinerary" })
   }
 
   // The Inbox is read first and has the message again when the Archive's new list leaves it out.

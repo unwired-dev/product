@@ -309,6 +309,22 @@ struct InboxState: Codable, Sendable {
     leavingMail?.removeAll(where: gone)
   }
 
+  /// Drops this mail from each opened folder that it is not in, as `placed` says. That folder can
+  /// have failed to say that the mail left.
+  mutating func dropCopies(of ids: Set<String>, keeping placed: [InboxMessage]) {
+    for index in views?.indices ?? 0..<0 {
+      guard var view = views?[index] else { continue }
+      let here = Set(placed.filter { $0.inView(view.label) }.map(\.id))
+      let rows = view.messages.filter { !ids.contains($0.id) || here.contains($0.id) }
+      guard rows.count < view.messages.count else { continue }
+      if view.messages.count == 200 {
+        view.checkpoint?.refillUntil = view.messages.last?.receivedAt
+      }
+      view.messages = rows
+      views?[index] = view
+    }
+  }
+
   mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
     func merge(_ before: [InboxMessage], view: String) -> (rows: [InboxMessage], refill: Bool) {
       let next = before.filter { !ids.contains($0.id) } + rows.filter { $0.inView(view) }
