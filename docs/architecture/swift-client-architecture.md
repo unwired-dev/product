@@ -1398,8 +1398,7 @@ The interactive iPhone pilot includes a [Reading UI test](../../apps/apple/Tests
 Generate the project with `--testing` alone. On a fresh iPhone simulator the
 test opens the same unread message twice, first with Personal set to Manually
 and then to Immediately. It checks the Inbox row after each opening.
-The [link UI test](../../apps/apple/Tests/PilotLinkTests.swift) runs on iPhone and iPad.
-Uninstall the pilot first, because the app reopens the message from its last run. The test opens
+The [link UI test](../../apps/apple/Tests/PilotLinkTests.swift) runs on iPhone and iPad. It opens
 a link by touch and from its menu, then cancels and proceeds past a suspicious one.
 Safari opens, but the destinations are synthetic.
 The [slash menu UI test](../../apps/apple/Tests/PilotSlashMenuTests.swift) runs
@@ -1413,6 +1412,7 @@ it also enters a new password for a refused IMAP mailbox. The fixture contacts n
 always shows a refusal.
 The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
+On iPhone and iPad it ends the app while a message is on screen and checks that the message reopens.
 It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
 and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
@@ -2531,14 +2531,21 @@ the message has no folder or Archive and its mailbox cannot give it to another
 connection. Snooze remains unavailable.
 The pilot has no delivery service or access to personal files.
 
-Scene storage holds digests for the mailbox, its folder and the selected message. All
-Inboxes, Pins and a Unified Mailbox also save a digest of the account and Profile, so they can
-reopen without a selection if the reader’s mailbox disappears. A Unified Mailbox saves its
+Each iPhone and iPad window saves its place when it changes, in the encrypted
+[`window-places.enc`](../private-inbox-storage.md) that the Mac windows use. iOS writes scene
+storage only when the app leaves the screen, so a crash would lose the place
+([#4930](https://github.com/unwired-dev/product/issues/4930)). A window has one place, which
+names its Profile and opens only among that Profile's mailboxes. The place holds the
+mailbox's identifier and digests for its folder and the selected message. All
+Inboxes, Pins and a Unified Mailbox reopen without a selection if the
+reader’s mailbox disappears. A Unified Mailbox saves its
 role, and an open message the number of older pages its list showed, so a relaunch pages back to
-it. Restoration matches these digests only against the current workers, their saved
+it. Restoration matches the digests only against the current workers, their saved
 folders and visible rows. A folder that is gone reopens its mailbox's Inbox. Saved mail that
 cannot be read offers Try Again and keeps the place. Search text,
-Draft content and authorization callbacks stay out of scene storage. Cold
+Draft content and authorization callbacks are not saved. When a new account runtime replaces
+the window's, the window hands its place over itself, because the last save may not have
+finished. The pilot saves places only with the launch argument `-MobilePlaces YES`. Cold
 routes take precedence over a saved selection. A link to a message outside
 the loaded Inbox cannot reveal it. A thread link selects its matching Inbox
 row. The registration screen supports Gmail consent. To offer Microsoft mail, set

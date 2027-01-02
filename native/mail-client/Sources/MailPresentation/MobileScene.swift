@@ -65,7 +65,7 @@ extension InboxConnection {
   var profile: String { worker.scope.profile ?? "personal" }
   var sender: Draft.Sender { .init(connection: worker.scope.connection.id, address: address) }
 
-  // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
+  // A window's place names its folder and message by digest, never by address, query or identifier.
   func bookmark(_ message: String? = nil) -> String { digest(place + [message]) }
   func bookmark(folder: String) -> String { digest(place + ["folder", folder]) }
   private var place: [String?] {
@@ -246,7 +246,11 @@ struct InboxFilter: Equatable {
   /// Mailboxes takes the list's place: iPhone's first page, and the sidebar of an iPad window that
   /// is too narrow for three columns.
   var showsMailboxes = false {
-    didSet { if showsMailboxes { inbox.forgetStep() } }
+    didSet {
+      guard showsMailboxes else { return }
+      inbox.forgetStep()
+      keepPlace()
+    }
   }
   private(set) var inbox: InboxModel
   /// The selection always names one of `connections`, which a scene never changes.
@@ -360,6 +364,7 @@ struct InboxFilter: Equatable {
       // The filter is of the list that the Outbox stands in for.
       outgoing?.folder = nil
       showsCalendar = false
+      keepPlace()
     }
   }
   var editingFilters = false
@@ -382,6 +387,7 @@ struct InboxFilter: Equatable {
         showsMailboxes = false
         showsCalendar = false
         if !oldValue {
+          keepPlace()
           recents.read()
           coverReader()
         }
@@ -721,6 +727,17 @@ struct InboxFilter: Equatable {
   private var restoredFolder: String?
   private var restoredPages = 0
   private var reopened = false
+  /// This window's name among the saved places.
+  private let window: String
+  private let places: (any PlaceOperations)?
+  /// The window's last place, also from the account's last runtime. It may not be saved yet, and
+  /// it outlives the open message, which closes when the window hides its mail.
+  @ObservationIgnored private var kept: (place: Place, saved: Bool)?
+  @ObservationIgnored private(set) var reopening: Task<Void, Never>?
+  @ObservationIgnored private var unsaved: Data?
+  @ObservationIgnored private(set) var saving: Task<Void, Never>?
+  /// The last runtime's saves of this window. They end first, so that none replaces a newer place.
+  @ObservationIgnored private let earlierSaving: Task<Void, Never>?
 
   public init(
     connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
@@ -729,7 +746,8 @@ struct InboxFilter: Equatable {
     pins: MobilePins = MobilePins(), recents: RecentSearches = RecentSearches(),
     calendars: Calendars? = nil, calendarSignIn: CalendarSignIn? = nil, settings: Bool = false,
     savePDF: SavePDF? = nil,
-    transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
+    transfer: (@Sendable () -> any RemoteImages)? = nil, window: String = "",
+    places: (any PlaceOperations)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
@@ -738,6 +756,10 @@ struct InboxFilter: Equatable {
     self.calendars = calendars
     self.calendarSignIn = calendarSignIn
     self.savePDF = savePDF
+    self.window = window
+    self.places = places
+    kept = previous?.kept
+    earlierSaving = previous?.saving ?? previous?.earlierSaving
     self.preferences = preferences
     self.writing = writing
     self.drafts = drafts
@@ -882,13 +904,13 @@ struct InboxFilter: Equatable {
     return composer?.retire()
   }
 
-  /// What scene restoration keeps outside the vault: digests, a Unified Mailbox's role and a count.
+  /// Digests, a Unified Mailbox's role and a count.
   struct Place: Equatable {
     var mailbox, unifiedProfile, view, reader: String?
     var pages = 0
   }
 
-  /// Nil once the account's next runtime took over, whose window reads the saved place.
+  /// Nil once the account's next runtime took over, whose window continues from it.
   var place: Place? {
     guard !retired else { return nil }
     // A relaunch reopens the message that Search covers.
@@ -920,6 +942,80 @@ struct InboxFilter: Equatable {
   private var listedPages: Int { inbox.snapshot?.coverage.map(\.revealed).max() ?? 0 }
   /// How many of them it shows again once it lists what Search or a relaunch covers.
   private var pagesBehindSearch: Int { covered?.pages ?? restoredPages }
+
+  /// The saved form of a `Place`. It names the mailbox, so that removing the mailbox clears it. What
+  /// is left reopens the Profile.
+  private struct SavedPlace: Codable {
+    struct View: Codable { var mailbox, folder, unified: String? }
+    struct Selection: Codable {
+      let mailbox, id: String
+      let pages: Int
+    }
+    let profile: String
+    let view: View
+    let selected: Selection?
+  }
+
+  /// Saves the place at once, because iOS gives an app that it ends on screen no later chance. A
+  /// choice that leaves the place as it is calls this too, so that an earlier one being read or
+  /// waiting for its Profile does not open over it, now or in the next launch.
+  func keepPlace() {
+    guard let place else { return }
+    reopening?.cancel()
+    kept = (place, false)
+    guard let places,
+      let owner = connections.first(where: { $0.bookmark() == place.mailbox })
+    else { return }
+    let mailbox = owner.worker.scope.connection.id.rawValue
+    let unified = place.unifiedProfile != nil
+    unsaved = try? JSONEncoder().encode(
+      SavedPlace(
+        profile: owner.profile,
+        view: .init(
+          mailbox: mailbox, folder: unified ? nil : place.view,
+          unified: unified ? place.view ?? "INBOXES" : nil),
+        selected: place.reader.map { .init(mailbox: mailbox, id: $0, pages: place.pages) }))
+    guard saving == nil else { return }
+    saving = Task {
+      await earlierSaving?.value
+      while let next = unsaved {
+        unsaved = nil
+        let saved = (try? await places.save(next, window: window)) != nil
+        if unsaved == nil { kept?.saved = saved }
+      }
+      saving = nil
+    }
+  }
+
+  /// Opens this window where it last was. A place that cannot open now, as while its mailbox is
+  /// unavailable, stays saved until the person goes elsewhere.
+  func reopen() {
+    if let kept {
+      restore(kept.place)
+      if reopened { keepPlace(); return }
+    }
+    guard let places else { return }
+    let start = place
+    reopening = Task {
+      guard let data = try? await places.place(window: window),
+        let saved = try? JSONDecoder().decode(SavedPlace.self, from: data),
+        // The person can already have gone elsewhere, or chosen the list that is open.
+        !Task.isCancelled, place == start, !searching,
+        // Only a removal takes the mailbox from a saved place. Any other place that did not open
+        // waits for its mailbox, and one that was not saved has only earlier places here.
+        kept.map({ $0.saved && saved.view.mailbox == nil }) ?? true
+      else { return }
+      let peers = connections(in: saved.profile)
+      let named = peers.first { $0.worker.scope.connection.id.rawValue == saved.view.mailbox }
+      let unified = saved.view.unified != nil || saved.view.mailbox == nil
+      restore(
+        Place(
+          mailbox: named?.bookmark(), unifiedProfile: unified ? peers.first?.profileBookmark : nil,
+          view: unified ? saved.view.unified : saved.view.folder, reader: saved.selected?.id,
+          pages: saved.selected?.pages ?? 0))
+      if reopened, let place { kept = (place, true) }
+    }
+  }
 
   func restore(_ place: Place) {
     guard !routed, composer == nil, !opening else { return }
@@ -969,6 +1065,8 @@ struct InboxFilter: Equatable {
   }
 
   func observe() async {
+    await reopening?.value
+    guard !Task.isCancelled else { return }
     let current = inbox
     if let saved = restoredFolder {
       // Only the folder's digest is saved, so its mailbox's own folders name it before the first list.
@@ -1216,7 +1314,7 @@ struct InboxFilter: Equatable {
   func navigate(_ route: Route) {
     guard !retired, !opening else { return }
     // Choosing the current Profile again changes nothing, so an open composer stays.
-    if case .profile(activeProfile) = route { return }
+    if case .profile(activeProfile) = route { keepPlace(); return }
     palette = false
     editingFilters = false
     guard let composer else { show(route); return }
@@ -1243,6 +1341,13 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
+    defer {
+      switch route {
+      case .drafts, .draft, .account, .sendingIdentities: break
+      // The route can end where the window already was, and then nothing else saves the place.
+      default: keepPlace()
+      }
+    }
     cancelReveal(for: route)
     account = false
     showSendingIdentities = false

@@ -784,7 +784,7 @@ public final class PrivateInboxStore: Sendable {
       expectedRevision: expectedRevision, document: document)
   }
 
-  // Where each Mac Inbox window was in the account's mail, kept like its sent unsubscribe requests.
+  // Where each Inbox window was in the account's mail, kept like its sent unsubscribe requests.
   func openWindowPlaceDocument(owner: String) throws -> (revision: Int, document: String?) {
     try openDocument("window-places.enc", authenticating: windowPlacesAssociatedData, owner: owner)
   }
@@ -795,6 +795,44 @@ public final class PrivateInboxStore: Sendable {
     try commitDocument(
       "window-places.enc", authenticating: windowPlacesAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
+  }
+
+  // Reads and replaces the document in one step of the store's queue. `edit` returns nil to keep it.
+  func editWindowPlaceDocument(owner: String, _ edit: (String?) throws -> String?) throws {
+    let opened = try openWindowPlaceDocument(owner: owner)
+    guard let updated = try edit(opened.document) else { return }
+    _ = try commitWindowPlaceDocument(
+      owner: owner, expectedRevision: opened.revision, document: updated)
+  }
+
+  // A window in a removed mailbox keeps its Profile and the view of the Profile's other mailboxes.
+  // Losing every place is harmless, so a document that cannot be read, as on a locked device, goes.
+  private func forgetPlaces(in connection: String) throws {
+    let file = "window-places.enc"
+    guard let stored = try? readOwned(file, authenticating: windowPlacesAssociatedData),
+      let root = try? JSONSerialization.jsonObject(with: Data(stored.document.utf8))
+        as? [String: Any], let places = root["places"] as? [[String: Any]]
+    else { return try removeURLs([directory.appending(path: file)]) }
+    var changed = false
+    let kept = places.map { row in
+      guard var place = row["place"] as? [String: Any] else { return row }
+      var view = place["view"] as? [String: Any] ?? [:]
+      let selected = place["selected"] as? [String: Any]
+      let shown = view["mailbox"] as? String == connection
+      guard shown || selected?["mailbox"] as? String == connection else { return row }
+      changed = true
+      if shown { (view["mailbox"], view["folder"]) = (nil, nil) }
+      (place["view"], place["selected"]) = (view, nil)
+      return row.merging(["place": place]) { $1 }
+    }
+    guard changed else { return }
+    let document = try JSONSerialization.data(withJSONObject: ["places": kept])
+    let next = DraftStore(
+      revision: stored.revision + 1, owner: stored.owner,
+      document: String(decoding: document, as: UTF8.self))
+    try write(
+      try JSONEncoder().encode(next), file: file, key: try existingKey(),
+      authenticating: windowPlacesAssociatedData)
   }
 
   // The account's Saved Searches, kept like its window places.
@@ -1153,8 +1191,8 @@ public final class PrivateInboxStore: Sendable {
     }
   }
 
-  // Needs no key, so a locked device can still forget a connection's cache, bodies and
-  // Downloaded Attachments.
+  // Needs no key, so a locked device can still forget a connection's cache, bodies, Downloaded
+  // Attachments and window places.
   public func removeMailbox(connection: String, includingLegacy: Bool = false) throws {
     let path = try connectionPath(connection, "")
     try unlockedTransaction {
@@ -1162,6 +1200,7 @@ public final class PrivateInboxStore: Sendable {
         ([path] + (includingLegacy ? ["mailbox.enc", "bodies"] : [])).map {
           directory.appending(path: $0)
         } + [try attachmentURL(connection), mailExportStaging])
+      try forgetPlaces(in: connection)
     }
   }
 
@@ -1977,7 +2016,7 @@ final class ImportedAssets: @unchecked Sendable {
   func contains(_ id: String) -> Bool { lock.withLock { ids.contains(id) } }
 }
 
-#if DEBUG && os(macOS)
+#if DEBUG
   // The signed pilot has no registration. Keep its local transactions and checkpoint
   // tokens identical to DraftAccess, with a separate directory and Keychain service.
   public struct PilotDraftStore: Sendable {
@@ -2023,6 +2062,16 @@ final class ImportedAssets: @unchecked Sendable {
     public func saveWindowPlaces(_ document: String, expected: Int) throws {
       _ = try store.commitWindowPlaceDocument(
         owner: owner, expectedRevision: expected, document: document)
+    }
+
+    public func readWindowPlaces() async throws -> String? {
+      try await store.perform { try $0.openWindowPlaceDocument(owner: owner).document }
+    }
+
+    public func editWindowPlaces(_ edit: @escaping @Sendable (String?) throws -> String?)
+      async throws
+    {
+      try await store.perform { try $0.editWindowPlaceDocument(owner: owner, edit) }
     }
 
     public func read() async throws -> (revision: Int, document: String?) {
