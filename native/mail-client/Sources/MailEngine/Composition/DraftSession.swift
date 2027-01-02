@@ -54,7 +54,7 @@ public struct UnsavedDraft {
   /// Another window can have left an older record to this one later. Text that the Draft has or had
   /// gives way to text that it never had. After a move, the text belongs to the conflict copy.
   private var newestRecord: Draft? {
-    let versions = (checkpoints + found).map(\.version)
+    let versions = (checkpoints + found).map(\.version) + [shared].compactMap(\.self)
     let current = versions.filter { $0.id == value.id }
     var newest = (current.isEmpty ? versions : current).max {
       let (isNew, isNextNew) = (repository.isNew($0), repository.isNew($1))
@@ -116,6 +116,9 @@ public struct UnsavedDraft {
   /// The texts of all writes that failed since the last one that storage took. Another window can have
   /// recorded one of them, which is then what a relaunch has of this window.
   private(set) var failed = Set<RecordedText>()
+  /// The text of this window that the record of another window had. That window can replace or remove
+  /// its record without this one.
+  private var shared: Draft?
   /// Its edit has no record, because the only one is another window's or storage refused the write.
   private(set) var gaveWay = false
   private var staged = [String: DraftAsset]()
@@ -293,7 +296,10 @@ public struct UnsavedDraft {
       gaveWay = retry == .isShared || !value.sameContent(as: edit)
       isStored = retry != .writes
       // Only the record of the other window has the text of this one from here on.
-      if retry == .isShared, hidesText, let text = edit.recordedText { failed.insert(text) }
+      if retry == .isShared, let text = edit.recordedText {
+        failed.insert(text)
+        shared = edit
+      }
     }
     if changed, !isStored {
       repository.claim(edit, for: self)
@@ -314,7 +320,7 @@ public struct UnsavedDraft {
       // Two writes can overlap. The one that completes last has the record.
       repository.replaceRecords(with: edit, of: self)
       unconfirmed.removeAll { $0.id == edit.id }
-      failed = []
+      (failed, shared) = ([], nil)
       found.removeAll { $0.version.id == edit.id }
       checkpoints.removeAll { $0.version.id == edit.id }
       checkpoints.append((edit, token))
@@ -326,7 +332,7 @@ public struct UnsavedDraft {
       // Another window can have left the record of the original to this one.
       if !isStored, ids.count > 1 { repository.resumeAutosaves() }
     } else {
-      if !differs, !hidesText { failed = [] }
+      if !differs, !hidesText { (failed, shared) = ([], nil) }
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }

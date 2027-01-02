@@ -2910,6 +2910,95 @@ func aMovedWindowWithMoreInputKeepsItsRecordedText(discards: Bool) async throws 
   try await waitUntil { vault.recovery.isEmpty }
 }
 
+// The other window can go on typing. Its record then no longer stands for the first one.
+@Test(arguments: [nil, DraftSession.Close.saved, .discard]) @MainActor
+func aMovedWindowWithMoreInputKeepsItsTextWithoutTheSharedRecord(_ end: DraftSession.Close?)
+  async throws
+{
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  first.follow(draft, to: copy)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Kept", at: 3, in: second)
+  try await second.checkpoint()
+  repository.autosaveDelay = .milliseconds(20)
+  first.collectText = { false }
+  try first.edit(copy)
+  try await first.checkpoint()
+  try #require(first.records.isEmpty && Array(vault.recovery.keys) == [copy.id])
+  try type("Replacement", at: 4, in: second)
+  try await second.checkpoint()
+  if let end {
+    try await second.close(end)
+  } else {
+    try second.edit(copy)
+    try await second.checkpoint()
+  }
+  try await waitUntil { Array(vault.recovery.keys) == [copy.id] && !first.records.isEmpty }
+  #expect(try await relaunched(vault) == ["Kept"])
+}
+
+// The removal comes before the first window could store its text with the copy, which the other window
+// has too. Storage can refuse that window's text until later.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aRemovalOffersAMovedTextOnce(hidesBoth: Bool, refused: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  first.follow(draft, to: copy)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Kept", at: 3, in: second)
+  if hidesBoth {
+    try await second.checkpoint()
+    try second.edit(copy)
+  }
+  try first.edit(copy)
+  vault.refuseJournal = refused
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt(
+    [first.retire(copy, hidesText: true), second.retire(second.value, hidesText: hidesBoth)]
+      .compactMap(\.self), replacing: repository)
+  #expect(await next.finishAdopting() == (hidesBoth || !refused))
+  #expect(try await next.recovered(profile: "personal").map(\.id) == [copy.id])
+  #expect(try await relaunched(vault) == ["Kept"])
+  try await next.discardRecovery(id: copy.id, profile: "personal")
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
+}
+
+// A third window still has the original open with the same text, which needs the record there.
+@Test @MainActor func aRemovalKeepsAMovedTextThatTheOriginalStillHas() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, third) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  for (window, time) in [(first, 2.0), (third, 3)] {
+    try type("Kept", at: time, in: window)
+    try await window.checkpoint()
+  }
+  first.follow(draft, to: copy)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Kept", at: 4, in: second)
+  try first.edit(copy)
+  try third.edit(draft)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt(
+    [
+      first.retire(copy, hidesText: true), second.retire(), third.retire(draft, hidesText: true),
+    ].compactMap(\.self), replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await relaunched(vault) == ["Kept", "Kept"])
+}
+
 // The window undid its text before it moved, so only its record tells when that text was typed.
 @Test(arguments: [false, true]) @MainActor
 func aClockSetBackKeepsTheOrderOfEditsAfterAMove(undone: Bool) async throws {

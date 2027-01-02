@@ -135,6 +135,9 @@ struct Recovery: Codable {
     /// The recorded texts of closed editors that could not report their text. Their records may still
     /// have to say that the Draft is gone.
     var unreported = Set<RecordedText>()
+    /// Recorded texts that closed editors took along to a conflict copy, and that copy. Their records
+    /// are still those of the original.
+    var moved = [RecordedText: Draft.ID]()
     /// The recovery records being written that offer their text without its Draft.
     var orphaning = [Task<String, Error>]()
 
@@ -198,6 +201,7 @@ struct Recovery: Codable {
     holders.unanswered = []
     holders.obsolete = [:]
     holders.unconfirmed = [:]
+    holders.moved = [:]
     holders.known = nil
     for repository in holders.repositories.allObjects { repository.forgetText() }
   }
@@ -507,6 +511,13 @@ struct Recovery: Codable {
       var claims = [String: Draft]()
       var unanswered = [Draft]()
       var needed = Set<RecordedText>()
+      var (moved, unmoved) = ([RecordedText: Draft.ID](), Set<RecordedText>())
+      func need(_ texts: Set<RecordedText>, for id: Draft.ID) {
+        needed.formUnion(texts)
+        for text in texts {
+          if text.id == id { unmoved.insert(text) } else { moved[text] = id }
+        }
+      }
       let unsaved = unsaved.filter { $0.session.repository.vault.accountID == vault.accountID }
       // A Save or Discard can still give its record to another one of these windows.
       for draft in unsaved { await draft.session.settle() }
@@ -523,7 +534,7 @@ struct Recovery: Codable {
           continue
         }
         guard let edit = draft.edit else {
-          needed.formUnion(texts)
+          need(texts, for: base.id)
           if let text = draft.session.value.recordedText { needed.insert(text) }
           await offerCheckpoint(of: base.id)
           continue
@@ -535,7 +546,7 @@ struct Recovery: Codable {
         let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
           // Its last record can have text that this edit does not.
-          needed.formUnion(texts)
+          need(texts, for: base.id)
         } else {
           claims.merge(records) { $1 }
           unanswered += writes.filter { !$0.sameContent(as: edit) }
@@ -565,6 +576,9 @@ struct Recovery: Codable {
       // A Discard meanwhile can have left the text of an older record to store.
       storing += unstored
       unstored = []
+      // Another window can have the same text in the original.
+      unmoved.formUnion(storing.compactMap(\.edit.recordedText))
+      holders.moved.merge(moved.filter { !unmoved.contains($0.key) }) { $1 }
       if !holders.unanswered.isEmpty { _ = try? await records() }
       holders.unreported.formUnion(needed)
       await storeUnreported()
@@ -578,6 +592,8 @@ struct Recovery: Codable {
         if await !store(texts) { refused += texts }
         storing.removeAll { $0.edit.id == id }
       }
+      // Loading the recoveries tries again.
+      if !holders.moved.isEmpty, (try? await readRecovery()) != nil { settleMoves() }
       await releaseRecords()
       // The account can end during these writes.
       if holders.accountEnded { forgetText() }
@@ -690,6 +706,24 @@ struct Recovery: Codable {
       offer(unsaved)
     }
     return true
+  }
+
+  /// A text that is offered for a conflict copy is not offered for the original too. Its record there
+  /// is only needed until the copy has one.
+  private func settleMoves() {
+    guard refused.isEmpty, storing.isEmpty else { return }
+    for (text, copy) in holders.moved {
+      guard let record = recovery(of: text.id), let token = record.token, record.stored == nil,
+        record.version.recordedText == text,
+        recovery(of: copy)?.version.recordedText?.digest == text.digest
+      else { continue }
+      holders.claims[token] = record.version
+      for unsaved in unstored
+      where unsaved.edit.id == copy && unsaved.edit.recordedText?.digest == text.digest {
+        unsaved.records.insert(token)
+      }
+    }
+    holders.moved = [:]
   }
 
   /// Finds out who still needs the records of closed windows. A relaunch needs them for a text that is
@@ -827,6 +861,7 @@ struct Recovery: Codable {
         continue
       }
       try await readRecovery()
+      settleMoves()
     } while adopting != nil
   }
 
