@@ -27,42 +27,20 @@
     }
   }
 
-  /// Keep the maintained profile-windows document readable on rollback.
   @MainActor public struct MacWindowPlaces {
     let open: () throws -> (revision: Int, document: String?)
     let commit: (String, Int) throws -> Void
 
-    private func read() throws -> (Int, [[String: Any]]) {
-      let (revision, document) = try open()
-      guard let document else { return (revision, []) }
-      guard
-        let root = try JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any],
-        let places = root["places"] as? [Any]
-      else { throw MailboxFailure.invalidated }
-      return (revision, places.compactMap { $0 as? [String: Any] })
-    }
-
     public func place(token: String) throws -> Data? {
-      guard !token.isEmpty,
-        let row = try read().1.first(where: { $0["window"] as? String == token }),
-        let place = row["place"] as? [String: Any]
-      else { return nil }
-      return try JSONSerialization.data(withJSONObject: place)
+      try PlaceDocument.place(window: token, in: open().document)
     }
 
     public func savePlace(_ data: Data, token: String) throws {
-      guard !token.isEmpty,
-        let place = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let profile = place["profile"] as? String, !profile.isEmpty, place["view"] is [String: Any]
-      else { throw MailboxFailure.invalidated }
-      let (revision, places) = try read()
-      let earlier = places.first { $0["window"] as? String == token }
-      if let old = earlier?["place"] as? NSDictionary, old.isEqual(to: place) { return }
-      var updated = places.filter { $0["window"] as? String != token }
-      updated.append(["window": token, "place": place])
-      let encoded = try JSONSerialization.data(withJSONObject: ["places": Array(updated.suffix(32))]
-      )
-      try commit(String(decoding: encoded, as: UTF8.self), revision)
+      let (revision, document) = try open()
+      guard let updated = try PlaceDocument.saving(data, window: token, in: document) else {
+        return
+      }
+      try commit(updated, revision)
     }
   }
 #endif

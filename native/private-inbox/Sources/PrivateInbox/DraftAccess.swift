@@ -112,6 +112,31 @@ import Synchronization
     }
   #endif
 
+  // Restoring the registration holds the gate while servers answer, and the app can end meanwhile.
+  // A place skips it: the owner's check and the turn in the store's queue are one step, and a removal
+  // changes the owner before it takes its own turn to erase.
+  private func placeWork<T: Sendable>(
+    _ work: @escaping @Sendable (PrivateInboxStore, String) throws -> T
+  ) async throws -> T {
+    try validate()
+    let (cache, owner) = try store.draftOwner()
+    return try await withCheckedThrowingContinuation { continuation in
+      PrivateInboxStore.queue.async {
+        continuation.resume(with: Result { try work(cache, owner) })
+      }
+    }
+  }
+
+  public func readWindowPlaces() async throws -> String? {
+    try await placeWork { try $0.openWindowPlaceDocument(owner: $1).document }
+  }
+
+  public func editWindowPlaces(_ edit: @escaping @Sendable (String?) throws -> String?)
+    async throws
+  {
+    try await placeWork { try $0.editWindowPlaceDocument(owner: $1, edit) }
+  }
+
   public func unsubscribeRequests() async throws -> (revision: Int, document: String?) {
     try await local { try $0.openUnsubscribeRequestDocument(owner: $1) }
   }

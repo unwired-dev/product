@@ -1,3 +1,5 @@
+import Foundation
+
 public enum MailCollection: Sendable { case searches, pins }
 public typealias CollectionRecord = (id: String, version: Int, updatedAt: Double, content: String?)
 
@@ -17,4 +19,10 @@ public typealias CollectionRecord = (id: String, version: Int, updatedAt: Double
 @MainActor public protocol RecentSearchOperations: Sendable {
   func recentSearches() async throws -> StoredPreferences
   func saveRecentSearches(_ document: String, expected: Int) async throws -> Int
+}
+
+/// The last place of each window in one encrypted document, which stays on this device.
+@MainActor public protocol PlaceOperations {
+  func place(window: String) async throws -> Data?
+  func save(_ place: Data, window: String) async throws
 }
