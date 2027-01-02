@@ -2488,6 +2488,78 @@ func aMovedEditorWithUnreportedTextKeepsTheRecordOfTheCopy(removed: Bool) async 
   #expect(try await relaunched(vault).isEmpty)
 }
 
+// Showing Bcc is a change, but no text that the Draft never had. The autosave of either window could
+// replace the record.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func anAutosaveLeavesTheRecordToAnEditorWithUnreportedText(own: Bool, undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: second)
+  try await second.checkpoint()
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 3)
+  try first.edit(shown)
+  let last = undone ? draft : shown
+  try second.edit(last)
+  second.collectText = { false }
+  try await (own ? second : first).checkpoint()
+  #expect(try await relaunched(vault) == ["First"])
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt(
+    [first.retire(), second.retire(last, hidesText: true)].compactMap(\.self),
+    replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["First"])
+  #expect(try await relaunched(vault) == ["First"])
+}
+
+// The input was cancelled, which changes nothing that the editor would report.
+@Test(arguments: [false, true]) @MainActor
+func anAutosaveGoesOnOnceTheEditorCanReportItsText(undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, _, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: second)
+  try await second.checkpoint()
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 3)
+  try second.edit(undone ? draft : shown)
+  second.collectText = { false }
+  repository.autosaveDelay = .milliseconds(20)
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["First"])
+  second.collectText = { true }
+  try await waitUntil { try await relaunched(vault) == (undone ? [] : [""]) }
+}
+
+// The second window starts input while the Discard is stored. Then a removal closes it, or the app ends.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aDiscardLeavesTheRecordOfInputThatStartedMeanwhile(removed: Bool, undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: second)
+  try await second.checkpoint()
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 3)
+  try first.edit(shown)
+  let last = undone ? draft : shown
+  vault.beforeCommit = {
+    try second.edit(last)
+    second.collectText = { false }
+  }
+  try await first.close(discard: true)
+  if removed {
+    let next = DraftRepository(vault, automaticSync: false)
+    next.keepAssets(of: repository)
+    next.adopt([second.retire(last, hidesText: true)].compactMap(\.self), replacing: repository)
+    #expect(await next.finishAdopting())
+    #expect(try await next.recovered(profile: "personal").map(\.subject) == ["First"])
+  } else {
+    try await second.checkpoint()
+  }
+  #expect(try await relaunched(vault) == ["First"])
+}
+
 /// What can differ around the same text.
 enum ComposerDifference: CaseIterable { case bcc, sender, recipient }
 

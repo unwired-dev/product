@@ -2250,7 +2250,11 @@ offer no record of the Draft, and the older one waits until it is stored. A Save
 that is still running when a removal closes the windows leaves the other ones the record that they
 need, and a text that it saved or discarded is not offered. A Save or Discard consumes every record of its window that no other window needs, in the same commit, also one
 that storage kept without a reply. It first asks the other editors for text that they did not report
-yet, and leaves its last record to a window whose editor cannot report its text. If storage refuses to remove a record of a closed window, nothing
+yet, and leaves its last record to a window whose editor cannot report its text, for example while an
+input method composes. An autosave of a window without text that the Draft never had, also of that
+window itself, leaves such a record alone too. It asks again every two seconds until the editor can
+report its text. If the Draft ends meanwhile, the recorded text is stored again as text without its
+Draft. If storage refuses to remove a record of a closed window, nothing
 offers it while the app runs, and the next change of a Draft or retry of an autosave removes it,
 unless an open window needs it. If storing the last text fails for another reason than a
 lock or a registration change, it is offered from memory. If the app then ends before a later

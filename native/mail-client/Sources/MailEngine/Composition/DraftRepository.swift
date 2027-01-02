@@ -56,6 +56,7 @@ struct Recovery: Codable {
   // replaces this one can still read or hold them. Each checkpoint has its own token.
   private static var discarded = Set<String>()
   private var adopting: Task<Void, Never>?
+  private var asking: Task<Void, Never>?
   /// The recoveries being discarded. Storing their text meanwhile would bring it back.
   private var discarding: Task<Void, Never>?
   // Edits that a changed or locked registration kept out of the journal.
@@ -123,6 +124,9 @@ struct Recovery: Codable {
     var unanswered = [Draft]()
     /// Nothing offers these records, also while storage refuses to remove them.
     var obsolete = [String: Draft.ID]()
+    /// The recorded texts of closed editors that could not report their text. Their records may still
+    /// have to say that the Draft is gone.
+    var unreported = Set<RecordedText>()
     /// The recovery records being written that offer their text without its Draft.
     var orphaning = [Task<String, Error>]()
 
@@ -184,6 +188,7 @@ struct Recovery: Codable {
     holders.texts = [:]
     holders.claims = [:]
     holders.unanswered = []
+    holders.unreported = []
     holders.obsolete = [:]
     holders.unconfirmed = [:]
     for repository in holders.repositories.allObjects { repository.forgetText() }
@@ -511,6 +516,8 @@ struct Recovery: Codable {
       storing += unstored
       unstored = []
       if !holders.unanswered.isEmpty { _ = try? await records() }
+      holders.unreported.formUnion(needed)
+      await storeUnreported()
       // Text that its Draft never had goes first, because other text leaves the record that it needs.
       while let id = (storing.first { !isKnown($0) } ?? storing.first)?.edit.id {
         let texts = storing.filter { $0.edit.id == id }
@@ -521,6 +528,20 @@ struct Recovery: Codable {
       // The account can end during these writes.
       if holders.accountEnded { forgetText() }
     }
+  }
+
+  private func storeUnreported() async {
+    guard !holders.unreported.isEmpty, let records = try? await records(),
+      let document = try? await read().document
+    else { return }
+    for (id, record) in records
+    where record.orphaned != true && isNew(record.version)
+      && !document.drafts.contains(where: { $0.id == id })
+      && record.version.recordedText.map(holders.unreported.contains) == true
+    {
+      storing.append(Unsaved(record.version, base: record.base ?? record.version))
+    }
+    holders.unreported = []
   }
 
   /// Offers the text of an editor again that opened too late for its window. The repository that
@@ -673,11 +694,14 @@ struct Recovery: Codable {
     holders.hasText(recorded) && !holders.hasText(edit)
   }
 
-  /// The same for an open window.
+  func isNew(_ edit: Draft) -> Bool { !holders.hasText(edit) }
+
+  /// The same for an open window, whose own editor can have such text too.
   func givesWay(_ edit: Draft, of editor: DraftSession) -> Bool {
     guard holders.hasText(edit) else { return false }
     return editors.compactMap(\.value).contains {
-      $0 !== editor && $0.unsaved(in: edit.id).map { !holders.hasText($0) } ?? false
+      if $0 !== editor, !$0.closed { $0.askEditor() }
+      return $0.needsNewText(in: edit.id)
     } || holders.claims.contains { $1.id == edit.id && backsNewText($1, token: $0) }
   }
 
@@ -1070,6 +1094,18 @@ struct Recovery: Codable {
       !$0.closed && ($0.gaveWay || $0.hasLeftRecord)
     }
     if waits { retryAutosaves() }
+  }
+
+  /// An editor that cannot report its text holds up autosaves. It does not tell when it can again.
+  func askEditorsAgain() {
+    guard asking == nil,
+      editors.contains(where: { $0.value?.closed == false && $0.value?.hidesText == true })
+    else { return }
+    asking = Task { [weak self, delay = autosaveDelay] in
+      try? await Task.sleep(for: delay)
+      self?.asking = nil
+      self?.resumeAutosaves()
+    }
   }
 
   /// Collects the text of every editor before the first retry, because a retry must know what the

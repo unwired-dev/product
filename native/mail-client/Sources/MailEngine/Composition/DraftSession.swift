@@ -44,11 +44,14 @@ public struct UnsavedDraft {
   /// Open, or closed by `retire` with text that the next repository still has to store.
   var holdsText: Bool { !closed || retired && !discarded && (changed || hidesText) }
   /// The text that this window still needs. Of an editor that cannot report its text, only the last
-  /// record tells.
+  /// record tells, unless the window has text that the Draft never had.
   private var text: Draft? {
     guard holdsText else { return nil }
-    return changed ? value : closed || hidesText ? (found.last ?? checkpoints.last)?.version : nil
+    if hidesText, !hasNewText, let record = found.last ?? checkpoints.last { return record.version }
+    return changed ? value : nil
   }
+
+  private var hasNewText: Bool { changed && repository.isNew(value) }
 
   /// The next repository has its edit and its records from here on.
   func adopted() { retired = false }
@@ -73,7 +76,7 @@ public struct UnsavedDraft {
   /// Set by the composer. Takes the text that only its editor holds. Returns false when it cannot.
   @ObservationIgnored package var collectText: (() -> Bool)?
   /// The editor holds text that it could not report.
-  private var hidesText = false
+  private(set) var hidesText = false
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
   private var busy = false
@@ -161,10 +164,19 @@ public struct UnsavedDraft {
     // Typing since the retry began has its own autosave.
     if retrying, timer != nil { return }
     followPending()
+    var retrying = retrying
+    if !retrying, !hasNewText {
+      // The record can be all that there is of text that only the editor has. That is no new typing.
+      let known = value
+      hidesText = collectText?() == false
+      retrying = hidesText || !value.sameContent(as: known)
+    }
     timer?.cancel()
     timer = nil
     let prior = writing
-    let task = Task { [base, value] in
+    // Storing the recorded text again tells a relaunch that its Draft is gone.
+    let recorded = retrying && hidesText ? text.flatMap { $0.id == value.id ? $0 : nil } : nil
+    let task = Task { [base, value = recorded ?? value, retrying] in
       _ = await prior?.result
       try await writeCheckpoint(value, base: base, retrying: retrying)
       // Typing during the retry can restore the text that it just replaced or removed, so write that
@@ -207,7 +219,10 @@ public struct UnsavedDraft {
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
     let before = needed
     // Only now, because a write that fails again still needs the record.
-    defer { resumeOthers(after: before) }
+    defer {
+      resumeOthers(after: before)
+      repository.askEditorsAgain()
+    }
     await confirmWrites()
     let differs = !edit.sameContent(as: base)
     gaveWay = differs && repository.givesWay(edit, of: self)
@@ -219,7 +234,7 @@ public struct UnsavedDraft {
       gaveWay = true
       let retry = try await retry(edit)
       guard retry != .waits else { return }
-      gaveWay = retry == .isShared
+      gaveWay = retry == .isShared || !value.sameContent(as: edit)
       isStored = retry != .writes
     }
     if changed, !isStored {
@@ -253,7 +268,7 @@ public struct UnsavedDraft {
       // Another window can have left the record of the original to this one.
       if !isStored, ids.count > 1 { repository.resumeAutosaves() }
     } else {
-      if !differs { failed = [] }
+      if !differs, !hidesText { failed = [] }
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
@@ -267,6 +282,13 @@ public struct UnsavedDraft {
   /// old one only until the next one is stored.
   func unsaved(in id: Draft.ID) -> Draft? {
     value.id == id || !isStored && needed.contains(id) ? text : nil
+  }
+
+  /// It needs the record of that Draft for text that the Draft never had. Its editor can have any text
+  /// that storage refused.
+  func needsNewText(in id: Draft.ID) -> Bool {
+    unsaved(in: id).map(repository.isNew) == true
+      || holdsText && hidesText && !failed.isEmpty && ids.contains(id)
   }
 
   /// Its Draft has a record of this window, so it needs none of the Drafts that it moved from.
@@ -352,7 +374,7 @@ public struct UnsavedDraft {
   }
 
   /// Takes text that the editor could not report before. That is no new typing, so it gets a retry.
-  private func askEditor() {
+  func askEditor() {
     let known = value
     if collectForRetry(), !value.sameContent(as: known) {
       Task { try? await checkpoint(retrying: true) }
