@@ -2,38 +2,8 @@ import Foundation
 import MailContent
 import MailDomain
 
-/// An invitation that the person added to a calendar of this device.
-struct InvitationEvent: Codable, Equatable {
-  let uid, organizer: String
-  let sequence: Int
-  /// Which meeting of a series it is.
-  let recurrence: Double?
-  /// What names the message the person added it from. An IMAP message gets another identifier when
-  /// it moves to another folder, but keeps its Message-ID. Empty in what another mailbox recorded.
-  var message: [String]
-  /// Recorded before the calendar saves the event, so the calendar tells whether it is there.
-  var event: DeviceEvent.ID
-  /// True once the calendar no longer had the event, because a calendar account that is turned off
-  /// cannot tell. The record stays, because an account that was just turned on gets its events back
-  /// later.
-  var gone: Bool?
-  /// The meetings that a series did not have, for the same reason. In order, because a record is
-  /// read only when it is written again as it was.
-  var missing: [Double]?
-
-  /// Whether both are versions of one meeting or one series. Another organizer can use the same UID.
-  func shares(_ invitation: Invitation) -> Bool {
-    uid == invitation.uid && organizer.lowercased() == invitation.organizer.lowercased()
-  }
-
-  /// The meeting of this series that the invitation is for.
-  func meeting(for invitation: Invitation) -> Double? {
-    recurrence == nil ? invitation.recurrence : nil
-  }
-}
-
-/// Adds invitations to the calendars of this device when the person asks. It sends nothing, and
-/// what it records stays on this device.
+/// Adds invitations to the calendars of this device when the person asks, and keeps those events as
+/// their organizers change them. It sends nothing, and what it records stays on this device.
 public actor InvitationCalendar {
   public enum Place: Equatable, Sendable {
     /// The person refused access to the calendars.
@@ -42,6 +12,33 @@ public actor InvitationCalendar {
     /// `meeting` is the one of a series that the invitation is for. `here` tells an event added
     /// from this message from one added from another copy.
     case added(to: DeviceCalendar, event: DeviceEvent.ID, meeting: Double?, here: Bool)
+    /// The invitation changes what the person added earlier, or is older than that.
+    case update(Update)
+    /// The organizer cancelled the meeting, and no calendar has it.
+    case cancelled
+  }
+
+  /// What became of an organizer's change. `was` is what the calendar had before it.
+  public enum Update: Equatable, Sendable {
+    public struct Event: Equatable, Sendable {
+      public let calendar: DeviceCalendar
+      public let id: DeviceEvent.ID
+      public let meeting: Double?
+    }
+
+    /// `offline` tells that the mailbox could not be reached when the organizer sent it.
+    case moved(Event, was: DeviceEvent, offline: Bool)
+    case removed(calendar: String)
+    /// The calendar has a newer version.
+    case older(Event)
+    /// Someone else than the organizer sent it.
+    case stranger(Event, sender: String)
+    /// The person deleted the event, so it is not added again.
+    case deleted(was: DeviceEvent?)
+    case accessOff(calendar: String, was: DeviceEvent)
+    case calendarGone(String, was: DeviceEvent?)
+    /// The calendar did not save it, such as one that became read-only. It is tried again.
+    case unsaved(Event, was: DeviceEvent)
   }
 
   /// The calendar saved the event, but nothing tells whether it is still there. Its record stays.
@@ -63,6 +60,11 @@ public actor InvitationCalendar {
   /// nothing, and the old record alone could then let an event be added again, or block one that is
   /// in no calendar. Nothing else writes these records.
   private var pending: [String: (files: UUID?, records: [InvitationEvent])] = [:]
+  /// What the searches for changes read, so that a change that waits is not read again.
+  private var read: [MessageKey: Invitation?] = [:]
+  private var failures: [MessageKey: Int] = [:]
+
+  private struct MessageKey: Hashable { let mailbox, message: String }
 
   public init(_ device: any DeviceCalendarOperations, store: any InvitationEventStore) {
     self.device = device
@@ -80,17 +82,337 @@ public actor InvitationCalendar {
     await device.link(to: event, meeting: meeting)
   }
 
-  /// Never asks for permission.
+  /// Never asks for permission. Applies the invitation first if its organizer changes with it what the
+  /// person added.
   public func place(of reader: MessageReader) async throws -> Place {
     try await inTurn { [self] in
-      guard let invitation = reader.invitation, invitation.fitsCalendar,
-        let context = reader.context
-      else { return .nowhere }
-      switch await device.access() {
-      case .off: return .accessOff
-      case .undecided: return .nowhere
-      case .on:
-        return try await held(invitation, in: reader, at: context).place ?? .nowhere
+      guard let invitation = reader.invitation, let context = reader.context else {
+        return .nowhere
+      }
+      let row = context.row
+      return try await place(
+        of: Mail(
+          invitation: invitation, sender: row.message.address,
+          names: Self.names(reader, at: context),
+          junk: await context.worker.isJunk(row.message), offline: false),
+        at: context.scope)
+    }
+  }
+
+  /// A message with an invitation.
+  private struct Mail: Sendable {
+    let invitation: Invitation
+    let sender: String
+    let names: [String]
+    let junk, offline: Bool
+
+    var fromOrganizer: Bool { sender.lowercased() == invitation.organizer.lowercased() }
+  }
+
+  /// Reads what organizers of added events sent to the Inbox since, and applies their last changes
+  /// without opening the messages. What could not be read or applied is tried again at the next
+  /// synchronization.
+  func catchUp(_ worker: MailboxWorker, offline: Bool) async {
+    let scope = worker.scope, mailbox = scope.connection.id.rawValue
+    guard await device.access() == .on, let saved = try? await read(scope)[mailbox] else { return }
+    var organizers: [String: String] = [:]
+    for record in saved.records where record.gone != true {
+      let organizer = record.organizer.lowercased(), searched = record.searched ?? ""
+      organizers[organizer] = min(organizers[organizer] ?? searched, searched)
+    }
+    guard !organizers.isEmpty else { return }
+    let messages = await worker.inboxMail(from: organizers)
+    var mails: [(mail: Mail, message: InboxMessage)] = []
+    /// The first message of each organizer that is to be tried again.
+    var waiting: [String: String] = [:]
+    func wait(for message: InboxMessage) {
+      let sender = message.address.lowercased()
+      waiting[sender] = min(waiting[sender] ?? message.receivedAt, message.receivedAt)
+    }
+    for message in messages {
+      guard !Task.isCancelled else { return }
+      let key = MessageKey(mailbox: mailbox, message: message.id)
+      if read[key] == nil {
+        // A message that can never be read is not asked for at each synchronization, only again
+        // once the app starts.
+        guard failures[key, default: 0] < 3 else {
+          wait(for: message)
+          continue
+        }
+        do { read[key] = .some(try await worker.invitation(in: message)) } catch {
+          if [.unavailable, .invalidated].contains(error as? MailboxFailure) {
+            failures[key, default: 0] += 1
+          }
+          wait(for: message)
+        }
+      }
+      guard case .some(.some(let invitation)) = read[key],
+        saved.records.contains(where: { $0.concerns(invitation) })
+      else { continue }
+      mails.append(
+        (
+          Mail(
+            invitation: invitation, sender: message.address, names: [message.id], junk: false,
+            offline: offline), message
+        ))
+    }
+    // Only the last version of a meeting is applied, and a series before its single meetings of the
+    // same version.
+    func rank(_ mail: Mail, _ message: InboxMessage) -> (Int, Double, Double, String) {
+      let invitation = mail.invitation
+      return (
+        invitation.sequence, invitation.stamp ?? 0, invitation.recurrence ?? 0, message.receivedAt
+      )
+    }
+    mails.sort { rank($0.mail, $0.message) < rank($1.mail, $1.message) }
+    struct Meeting: Hashable {
+      let uid, organizer: String
+      let recurrence: Double?
+    }
+    var last: [Meeting: Int] = [:]
+    for (index, (mail, _)) in mails.enumerated() {
+      let invitation = mail.invitation
+      last[
+        Meeting(
+          uid: invitation.uid, organizer: invitation.organizer.lowercased(),
+          recurrence: invitation.recurrence)] = index
+    }
+    for index in last.values.sorted() {
+      guard !Task.isCancelled else { return }
+      let (mail, message) = mails[index]
+      do {
+        let place = try await inTurn { [self] in try await place(of: mail, at: scope) }
+        switch place {
+        case .accessOff, .update(.accessOff): return
+        case .update(.unsaved): wait(for: message)
+        default: break
+        }
+      } catch { wait(for: message) }
+    }
+    let found = Dictionary(
+      messages.map { ($0.address.lowercased(), $0.receivedAt) }, uniquingKeysWith: max)
+    _ = try? await inTurn { [self, organizers, waiting] in
+      var saved = try await read(scope)
+      for (index, record) in (saved[mailbox]?.records ?? []).enumerated() {
+        let organizer = record.organizer.lowercased()
+        // An event that was added meanwhile was not looked for.
+        guard let from = organizers[organizer], record.searched ?? "" >= from,
+          let to = waiting[organizer] ?? found[organizer], to > record.searched ?? ""
+        else { continue }
+        saved[mailbox]?.records[index].searched = to
+      }
+      try await settle(&saved, at: scope)
+      return .nowhere
+    }
+  }
+
+  private func place(of mail: Mail, at scope: MailboxScope) async throws -> Place {
+    let invitation = mail.invitation
+    guard !invitation.ambiguous, invitation.cancelled || invitation.fitsCalendar else {
+      return .nowhere
+    }
+    let access = await device.access()
+    let none: Place = invitation.cancelled ? .cancelled : .nowhere
+    switch access {
+    case .undecided: return none
+    case .off:
+      let known = Self.known(invitation, in: try await read(scope))
+      guard known.live, known.age != .older else { return invitation.cancelled ? none : .accessOff }
+      if known.age == .newer, mail.fromOrganizer, !mail.junk {
+        for record in known.records {
+          guard let calendar = record.calendar,
+            let was = record.current(record.meeting(for: invitation))
+          else { continue }
+          return .update(.accessOff(calendar: calendar, was: was))
+        }
+      }
+      return invitation.cancelled ? Self.removal(of: invitation, in: known.records) : .accessOff
+    case .on: break
+    }
+
+    var (place, saved, calendars, _) = try await held(invitation, named: mail.names, at: scope)
+    let known = Self.known(invitation, in: saved)
+    guard !known.records.isEmpty else { return place ?? none }
+    let event: Update.Event? = known.records.lazy.compactMap { record in
+      calendars[record.event].map {
+        Update.Event(calendar: $0, id: record.event, meeting: record.meeting(for: invitation))
+      }
+    }.first
+    switch known.age {
+    case .older:
+      // The meeting was cancelled or deleted after this version, so this one is not offered.
+      guard known.live, let event else { return .cancelled }
+      return .update(.older(event))
+    case .same:
+      if invitation.cancelled { return Self.removal(of: invitation, in: known.records) }
+      guard let event,
+        let change = known.records.lazy.compactMap({
+          $0.change($0.meeting(for: invitation))
+        }).first, let was = change.was, change.event?.sameTime(as: was) == false
+      else { return place ?? none }
+      return .update(.moved(event, was: was, offline: change.offline == true))
+    case .newer: break
+    }
+
+    // Nothing that looks like junk changes a calendar, and nothing on the card says that it did.
+    guard !mail.junk else { throw DeviceCalendarFailure.unknownPlace }
+    guard mail.fromOrganizer else {
+      return event.map { .update(.stranger($0, sender: mail.sender)) } ?? none
+    }
+    if known.live {
+      guard event != nil else { throw DeviceCalendarFailure.unknownPlace }
+      return try await apply(
+        mail, to: known.records, in: calendars, among: &saved, at: scope)
+    }
+    // An interrupted cancellation had removed the event before this could be recorded.
+    if invitation.cancelled {
+      let interrupted = known.records.filter {
+        $0.change($0.meeting(for: invitation))?.pending == true
+      }
+      guard !interrupted.isEmpty else { return .cancelled }
+      for record in interrupted { finish(record, for: invitation, among: &saved) }
+      try await settle(&saved, at: scope)
+      return Self.removal(of: invitation, in: interrupted)
+    }
+    for record in known.records {
+      let meeting = record.meeting(for: invitation)
+      // The organizer cancelled this one earlier, so the person deleted nothing.
+      if (record.change(meeting) ?? record.change(nil)).map({ $0.event == nil }) == true {
+        return .nowhere
+      }
+      let was = record.current(meeting)
+      // As far as is known, the series never had this meeting.
+      if meeting != nil, was == nil { return .nowhere }
+      if let calendar = record.calendar, await !device.has(record.event.calendar) {
+        return .update(.calendarGone(calendar, was: was))
+      }
+      return .update(.deleted(was: was))
+    }
+    return .nowhere
+  }
+
+  /// What the mailboxes recorded of the meeting, those first that a calendar still has. Only the
+  /// newest version counts, but every event that is still there must get it.
+  private static func known(_ invitation: Invitation, in saved: [String: Saved])
+    -> (records: [InvitationEvent], live: Bool, age: InvitationEvent.Age)
+  {
+    let all = saved.sorted { $0.key < $1.key }.flatMap(\.value.records)
+      .filter { $0.concerns(invitation) }
+    let live = all.filter { $0.has(invitation) }
+    let records = live.isEmpty ? all : live
+    let ages = records.map { $0.age(of: invitation) }
+    let order: [InvitationEvent.Age] =
+      live.isEmpty ? [.older, .same, .newer] : [.older, .newer, .same]
+    let age = order.first(where: ages.contains) ?? .newer
+    return (records.filter { $0.age(of: invitation) == age }, !live.isEmpty, age)
+  }
+
+  private static func removal(of invitation: Invitation, in records: [InvitationEvent]) -> Place {
+    for record in records {
+      guard let change = record.change(record.meeting(for: invitation)), change.event == nil,
+        let calendar = record.calendar
+      else { continue }
+      return .update(.removed(calendar: calendar))
+    }
+    return .cancelled
+  }
+
+  /// Changes the events as the organizer did. The change is recorded first, so that one that is
+  /// interrupted is made once more and is not taken for something that the person did.
+  private func apply(
+    _ mail: Mail, to records: [InvitationEvent],
+    in calendars: [DeviceEvent.ID: DeviceCalendar], among saved: inout [String: Saved],
+    at scope: MailboxScope
+  ) async throws -> Place {
+    let invitation = mail.invitation
+    var place: Place = .cancelled
+    var unsaved: Place?
+    var changed: Set<DeviceEvent.ID> = []
+    for record in records {
+      guard let calendar = calendars[record.event], changed.insert(record.event).inserted
+      else { continue }
+      let meeting = record.meeting(for: invitation)
+      let was = record.current(meeting)
+      let wanted = record.wanted(invitation)
+      var change = InvitationChange(
+        meeting: meeting, sequence: invitation.sequence, stamp: invitation.stamp,
+        event: invitation.cancelled ? nil : wanted, was: was, pending: true,
+        offline: mail.offline ? true : nil)
+      let before = saved
+      Self.each(record.event, in: &saved) { $0.record(change) }
+      do { try await settle(&saved, at: scope) } catch {
+        // The calendar was not changed, so the record must not say later that it may have been.
+        for (mailbox, now) in before {
+          pending[mailbox] = now.records == now.written ? nil : (now.files, now.records)
+        }
+        throw error
+      }
+      var found: DeviceEvent.Found?
+      do {
+        if invitation.cancelled {
+          _ = try await device.cancel(record.event, meeting: meeting)
+        } else {
+          found = try await device.update(record.event, meeting: meeting, from: was, to: wanted)
+          // The person deleted it just now. The next read says so.
+          guard found != nil else { throw DeviceCalendarFailure.unknownPlace }
+        }
+      } catch let error as DeviceCalendarFailure {
+        guard let was, [.calendarUnavailable, .notSaved].contains(error) else { throw error }
+        unsaved = .update(
+          .unsaved(.init(calendar: calendar, id: record.event, meeting: meeting), was: was))
+        continue
+      }
+      change.pending = nil
+      Self.each(record.event, in: &saved) {
+        $0.record(change)
+        if let found {
+          $0.event = found.event
+          $0.calendar = found.calendar.title
+        } else if let meeting {
+          $0.missing = Set(($0.missing ?? []) + [meeting]).sorted()
+        } else {
+          $0.gone = true
+        }
+      }
+      // The change is made. What cannot be recorded now stays pending.
+      try? await settle(&saved, at: scope)
+      guard let found else {
+        place = record.calendar.map { .update(.removed(calendar: $0)) } ?? .cancelled
+        continue
+      }
+      if let was, !wanted.sameTime(as: was) {
+        place = .update(
+          .moved(
+            .init(calendar: found.calendar, id: found.event, meeting: meeting), was: was,
+            offline: mail.offline))
+      } else {
+        place = .added(
+          to: found.calendar, event: found.event, meeting: meeting,
+          here: !Set(record.message).isDisjoint(with: mail.names))
+      }
+    }
+    return unsaved ?? place
+  }
+
+  private func finish(
+    _ record: InvitationEvent, for invitation: Invitation, among saved: inout [String: Saved]
+  ) {
+    guard var change = record.change(record.meeting(for: invitation)) else { return }
+    change.pending = nil
+    Self.each(record.event, in: &saved) { $0.record(change) }
+  }
+
+  /// Every mailbox that recorded the event learns what became of it.
+  private static func each(
+    _ event: DeviceEvent.ID, in saved: inout [String: Saved],
+    _ change: (inout InvitationEvent) -> Void
+  ) {
+    for (mailbox, records) in saved.mapValues(\.records) {
+      for index in records.indices where records[index].event == event {
+        if var record = saved[mailbox]?.records[index] {
+          change(&record)
+          saved[mailbox]?.records[index] = record
+        }
       }
     }
   }
@@ -126,8 +448,14 @@ public actor InvitationCalendar {
       let context = reader.context
     else { throw DeviceCalendarFailure.notSaved }
     guard await device.access() == .on else { throw DeviceCalendarFailure.accessOff }
-    let (place, records, calendars, told) = try await held(invitation, in: reader, at: context)
+    let scope = context.scope
+    let names = Self.names(reader, at: context)
+    let (place, records, calendars, told) = try await held(invitation, named: names, at: scope)
     if let place { return place }
+    // The organizer cancelled it, or the person deleted a newer version of it.
+    let known = Self.known(invitation, in: records)
+    guard known.records.isEmpty || known.age != .older else { return .cancelled }
+    let target = await device.calendars().all.first { $0.id == calendar }?.title
 
     // The meetings of a series that were added on their own.
     let alone = records.values.flatMap(\.records).filter { record in
@@ -140,11 +468,14 @@ public actor InvitationCalendar {
     let skipped = Set(alone.compactMap(\.recurrence))
     let mailbox = context.scope.connection.id.rawValue
     let own = records[mailbox] ?? Saved()
-    let names = Self.names(reader, at: context)
+    let meeting = DeviceEvent(
+      title: title, location: invitation.location, start: invitation.start, end: invitation.end,
+      timeZone: invitation.timeZone, lastStart: invitation.weeklyStarts?.last)
     @Sendable func new(_ event: DeviceEvent.ID) -> InvitationEvent {
       InvitationEvent(
         uid: invitation.uid, organizer: invitation.organizer, sequence: invitation.sequence,
-        recurrence: invitation.recurrence, message: names, event: event)
+        recurrence: invitation.recurrence, message: names, event: event, stamp: invitation.stamp,
+        added: meeting, calendar: target, searched: context.row.message.receivedAt)
     }
     // Until a calendar has the event, its record must not say later that one may have it.
     pending[mailbox] = (own.files, own.records)
@@ -161,7 +492,7 @@ public actor InvitationCalendar {
         to: calendar,
         record: { event in
           let revision = try await put(
-            own.records + [new(event)], of: mailbox, replacing: own, at: context)
+            own.records + [new(event)], of: mailbox, replacing: own, at: scope)
           // The mailbox can have been removed meanwhile, and the files that were missing can show
           // another meeting. The person can open another message during the checks.
           try await reader.requireCurrent()
@@ -171,7 +502,7 @@ public actor InvitationCalendar {
           for left in (0..<5).reversed() {
             try await check()
             // A mailbox that added the meeting can have joined the Mail Profile.
-            let now = try await read(context)
+            let now = try await read(scope)
             guard Self.shared(now, by: invitation) == earlier else { throw Changed(found: [:]) }
             if let mail, mail == now[mailbox]?.mail { break }
             guard left > 0 else { throw DeviceCalendarFailure.notSaved }
@@ -194,7 +525,7 @@ public actor InvitationCalendar {
         })
     } catch {
       guard let changed = error as? Changed else {
-        if var saved = try? await read(context) { try? await settle(&saved, at: context) }
+        if var saved = try? await read(scope) { try? await settle(&saved, at: scope) }
         throw error
       }
       for case (let event, .found) in changed.found { unverified.remove(event.local) }
@@ -206,7 +537,10 @@ public actor InvitationCalendar {
         pending[mailbox] = (now.files, now.records)
       }
       // The meeting can be in a calendar after all.
-      guard let place = try await held(invitation, in: reader, at: context, after: told).place
+      guard
+        let place = try await held(
+          invitation, named: names, at: scope, after: told
+        ).place
       else { throw DeviceCalendarFailure.notSaved }
       return place
     }
@@ -221,14 +555,14 @@ public actor InvitationCalendar {
     }
     do {
       written = try await write(
-        own.records + [added], of: mailbox, replacing: written, at: context)
+        own.records + [added], of: mailbox, replacing: written, at: scope)
     } catch {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
       // `added` can name a copy by now, which is not this addition's to remove.
       if (try? await device.remove(event)) != nil {
         unverified.remove(event.local)
         pending[mailbox] = (own.files, own.records)
-        if var saved = try? await read(context) { try? await settle(&saved, at: context) }
+        if var saved = try? await read(scope) { try? await settle(&saved, at: scope) }
         throw error
       }
     }
@@ -236,7 +570,7 @@ public actor InvitationCalendar {
     let found = await follow(&added, for: invitation)
     if added != recorded || pending[mailbox] != nil {
       _ = try? await write(
-        own.records + [added], of: mailbox, replacing: written, at: context)
+        own.records + [added], of: mailbox, replacing: written, at: scope)
     }
     guard let found else { throw Unverified() }
     return .added(to: found.calendar, event: found.event, meeting: nil, here: true)
@@ -264,8 +598,8 @@ public actor InvitationCalendar {
   }
 
   /// The records of the Mail Profile that has the message.
-  private func read(_ context: MessageReader.Context) async throws -> [String: Saved] {
-    var saved = try await store.invitationEvents(beside: context.scope).mapValues { saved in
+  private func read(_ scope: MailboxScope) async throws -> [String: Saved] {
+    var saved = try await store.invitationEvents(beside: scope).mapValues { saved in
       let records = try saved.document.map {
         try decodeDraftValue([InvitationEvent].self, Data($0.utf8))
       }
@@ -273,7 +607,7 @@ public actor InvitationCalendar {
         files: saved.files, mail: saved.mail, revision: saved.revision, records: records ?? [],
         written: records ?? [])
     }
-    let open = context.scope.connection.id.rawValue
+    let open = scope.connection.id.rawValue
     saved[open] = saved[open] ?? Saved()
     for (mailbox, now) in saved {
       // A mailbox that was removed and connected again starts over, maybe in another Mail Profile.
@@ -285,22 +619,22 @@ public actor InvitationCalendar {
 
   /// Writes what the mailboxes are to record. What fails stays pending.
   private func settle(
-    _ saved: inout [String: Saved], at context: MessageReader.Context
+    _ saved: inout [String: Saved], at scope: MailboxScope
   ) async throws {
     for (mailbox, now) in saved {
       pending[mailbox] = now.records == now.written ? nil : (now.files, now.records)
     }
     for (mailbox, now) in saved where now.records != now.written {
-      saved[mailbox] = try await write(now.records, of: mailbox, replacing: now, at: context)
+      saved[mailbox] = try await write(now.records, of: mailbox, replacing: now, at: scope)
     }
   }
 
   private func write(
     _ records: [InvitationEvent], of mailbox: String, replacing saved: Saved,
-    at context: MessageReader.Context
+    at scope: MailboxScope
   ) async throws -> Saved {
     pending[mailbox] = (saved.files, records)
-    let revision = try await put(records, of: mailbox, replacing: saved, at: context)
+    let revision = try await put(records, of: mailbox, replacing: saved, at: scope)
     pending[mailbox] = nil
     var saved = saved
     (saved.revision, saved.records, saved.written) = (revision, records, records)
@@ -309,11 +643,11 @@ public actor InvitationCalendar {
 
   private func put(
     _ records: [InvitationEvent], of mailbox: String, replacing saved: Saved,
-    at context: MessageReader.Context
+    at scope: MailboxScope
   ) async throws -> Int {
     try await store.saveInvitationEvents(
       String(decoding: try JSONEncoder().encode(records), as: UTF8.self),
-      of: mailbox, files: saved.files, beside: context.scope, expected: saved.revision)
+      of: mailbox, files: saved.files, beside: scope, expected: saved.revision)
   }
 
   private enum Lookup: Equatable {
@@ -372,21 +706,21 @@ public actor InvitationCalendar {
   /// has those with the invitation's meeting or one meeting of its series, and `told` what the
   /// lookups told, by the names that the events have now.
   private func held(
-    _ invitation: Invitation, in reader: MessageReader, at context: MessageReader.Context,
+    _ invitation: Invitation, named names: [String], at scope: MailboxScope,
     after earlier: Found = [:]
   ) async throws -> (
     place: Place?, records: [String: Saved], calendars: [DeviceEvent.ID: DeviceCalendar],
     told: Found
   ) {
-    var saved = try await read(context)
-    let open = context.scope.connection.id.rawValue
+    var saved = try await read(scope)
+    let open = scope.connection.id.rawValue
     let found = await look(
       for: invitation, in: saved.values.flatMap(\.records).filter { $0.shares(invitation) },
       after: earlier)
     let (told, calendars) = Self.update(&saved, for: invitation, found: found, open: open)
-    try await settle(&saved, at: context)
+    try await settle(&saved, at: scope)
     let place = try place(
-      of: invitation, named: Self.names(reader, at: context), in: open, among: saved, calendars)
+      of: invitation, named: names, in: open, among: saved, calendars)
     return (place, saved, calendars, told)
   }
 
@@ -431,6 +765,8 @@ public actor InvitationCalendar {
         // The message is not in the open mailbox.
         var copy = record
         copy.message = []
+        // Its changes can be in this mailbox, before those that the other one was searched for.
+        copy.searched = nil
         saved[open]?.records.append(copy)
       }
     }
@@ -448,7 +784,7 @@ public actor InvitationCalendar {
     }
     // Another copy of a series can have the meetings that this one did not.
     if found.event.local != record.event.local { record.missing = nil }
-    (record.event, record.gone) = (found.event, nil)
+    (record.event, record.gone, record.calendar) = (found.event, nil, found.calendar.title)
     if record.recurrence == nil, let meeting = invitation.recurrence {
       var missing = Set(record.missing ?? [])
       if found.has { missing.remove(meeting) } else { missing.insert(meeting) }

@@ -111,17 +111,20 @@ final class PilotInvitationTests: XCTestCase {
 
   /// Opens the invitation with the device's own calendars, before the system asked for permission.
   /// A launch can restore the message that was open.
-  @MainActor private func openInvitation() -> (app: XCUIApplication, offer: XCUIElement) {
+  @MainActor private func openInvitation(with update: [String] = [])
+    -> (app: XCUIApplication, offer: XCUIElement)
+  {
     let app = XCUIApplication()
     app.resetAuthorizationStatus(for: .calendar)
-    app.launchArguments = [
-      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "invitation",
-      "-DeviceCalendarFixture", "device",
-    ]
+    app.launchArguments =
+      [
+        "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "invitation",
+        "-DeviceCalendarFixture", "device",
+      ] + update
     app.launchEnvironment["TZ"] = "Europe/Prague"
     app.launch()
     let message = app.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review")
+      NSPredicate(format: "label CONTAINS %@", "Invitation: Q4 roadmap review")
     ).firstMatch
     let offer = app.buttons["Add to Calendar…"]
     if !offer.waitForExistence(timeout: 5) {
@@ -236,6 +239,61 @@ final class PilotInvitationTests: XCTestCase {
     XCTAssertTrue(delete.waitForNonExistence(timeout: 10))
     app.activate()
     XCTAssertTrue(status("Not in your calendars").waitForExistence(timeout: 10))
+  }
+
+  /// #1281: the organizer's update moves the event in the simulator's own calendar.
+  @MainActor func testAnUpdateMovesTheAddedEvent() throws {
+    continueAfterFailure = false
+    try XCTSkipUnless(
+      ProcessInfo.processInfo.environment["SIMULATOR_UDID"] != nil,
+      "A device has the person's own calendars")
+    let (app, offer) = openInvitation(with: ["-InvitationUpdate", "arrives"])
+    defer { app.terminate() }
+    func status(_ words: String) -> XCUIElement {
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+    offer.tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 10))
+    answer(alert, "Allow Full Access")
+    let confirm = app.buttons["Add"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+    confirm.tap()
+    XCTAssertTrue(status("In your").waitForExistence(timeout: 10))
+
+    let update = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Updated invitation")
+    ).firstMatch
+    if !update.exists || !update.isHittable { app.navigationBars.buttons.firstMatch.tap() }
+    XCTAssertTrue(update.waitForExistence(timeout: 10))
+    update.tap()
+    XCTAssertTrue(status("Moved in your").waitForExistence(timeout: 10))
+    let show = app.buttons["Show in Calendar"]
+    if !show.isHittable { app.swipeUp() }
+    show.tap()
+    let calendar = XCUIApplication(bundleIdentifier: "com.apple.mobilecal")
+    XCTAssertTrue(calendar.wait(for: .runningForeground, timeout: 15))
+    let event = calendar.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review"))
+    XCTAssertTrue(event.firstMatch.waitForExistence(timeout: 15))
+    let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    capture.name = "Moved in Calendar"
+    capture.lifetime = .keepAlways
+    add(capture)
+    event.firstMatch.tap()
+    let day = calendar.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS '7 Nov' OR label CONTAINS 'Nov 7'"))
+    XCTAssertTrue(day.firstMatch.waitForExistence(timeout: 10))
+
+    // Deleted there, the event does not come back.
+    calendar.buttons["Delete Event"].tap()
+    let sure = calendar.buttons["delete-alert-button"].firstMatch
+    XCTAssertTrue(sure.waitForExistence(timeout: 5))
+    sure.tap()
+    XCTAssertTrue(sure.waitForNonExistence(timeout: 10))
+    app.activate()
+    XCTAssertTrue(status("You deleted this event").waitForExistence(timeout: 10))
+    XCTAssertTrue(offer.exists)
   }
 
   /// #1280: a refusal in the system's alert adds nothing and leaves the response as it was.

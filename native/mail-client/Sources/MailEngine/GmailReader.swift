@@ -222,6 +222,12 @@ struct GmailReader: Sendable {
     return try await payload.download(file, fetch: fetch)
   }
 
+  /// Nil when the message has no invitation.
+  func calendar(_ message: InboxMessage) async throws -> String? {
+    let (payload, fetch) = try await parts(message)
+    return try await payload.text("text/calendar", fetch: fetch)
+  }
+
   /// Without another request for a message that was just `read`.
   func body(_ message: InboxMessage, saved: CachedBody?, read: Received?) async throws
     -> CachedBody

@@ -20,6 +20,14 @@ import SwiftUI
 
   /// `-DeviceCalendarFixture device` adds to the real calendars of the device.
   @MainActor func sampleCalendars() -> Calendars {
+    if let update = InvitationUpdateSample.current, update != .arrives,
+      let store = try? ScenarioInvitationEvents(update)
+    {
+      return Calendars(
+        ScenarioCalendars(profile: "personal"),
+        invitations: InvitationCalendar(
+          ScenarioDeviceCalendars(.allowed, after: update), store: store))
+    }
     let fixture = UserDefaults.standard.string(forKey: "DeviceCalendarFixture")
     let device: any DeviceCalendarOperations =
       fixture == "device" ? AppleDeviceCalendars() : ScenarioDeviceCalendars()
@@ -106,7 +114,8 @@ import SwiftUI
         ["invitation", "response", "unsubscribe"].contains(sample)
       {
         // Its mailboxes stay apart from the interactive pilot's, which has the same identifier.
-        let name = identifier + "." + sample
+        let name = [identifier, sample, InvitationUpdateSample.current?.rawValue]
+          .compactMap(\.self).joined(separator: ".")
         let folder = URL.applicationSupportDirectory.appending(path: name)
         // Its Outbox is in memory, so an earlier launch's answer must not stay either.
         if sample == "response" { try? FileManager.default.removeItem(at: folder) }
@@ -139,11 +148,13 @@ import SwiftUI
       // Xcode previews take no launch settings, so they show the design's mail.
       let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
       if environment["UNWIRED_MAC_DESIGN"] == "invitation" {
-        let name = identifier + ".design-invitation"
+        let update = InvitationUpdateSample.current
+        let name = [identifier, "design-invitation", update?.rawValue]
+          .compactMap(\.self).joined(separator: ".")
         let folder = URL.applicationSupportDirectory.appending(path: name)
         try await createDirectory(folder)
         let fixture = MobileMailbox.gmail
-        let seed = try fixture.seed(tablet: true, sample: .invitation)
+        let seed = try fixture.seed(tablet: true, sample: .invitation, update: update)
         let store = PilotMailbox(
           provider: try fixture.provider(
             account: "mac-invitation", directory: folder, unread: seed.unread),
@@ -626,7 +637,8 @@ import SwiftUI
           gmailWaits.keep(stores.map(\.scope))
           refresh = RefreshCoordinator(
             outbox: outbox, workers: workers, replacing: refresh,
-            refusals: coordinator.refusals, hold: adapter.holdDelivery,
+            refusals: coordinator.refusals,
+            invitations: calendars(for: account)?.invitations, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
             // Publishing Profiles can end this Outbox, which would lose a provider's answer.
             deliverable: { [weak self] in

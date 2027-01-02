@@ -61,7 +61,7 @@ public enum MobileMailbox: String, Sendable {
   }
 
   public func seed(
-    tablet: Bool, sample: Sample = .inbox, now: Date = .now,
+    tablet: Bool, sample: Sample = .inbox, update: InvitationUpdateSample? = nil, now: Date = .now,
     calendar: Calendar = .current
   )
     throws
@@ -76,6 +76,7 @@ public enum MobileMailbox: String, Sendable {
       read: Bool = false, subject: String? = nil, preview: String? = nil
     ) throws {
       let (sender, title, snippet) = example.example
+      let update = id == "roadmap" && update == .arrives ? nil : update
       let text = preview ?? snippet
       guard let day = calendar.date(byAdding: .day, value: -daysAgo, to: now),
         let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)
@@ -84,7 +85,7 @@ public enum MobileMailbox: String, Sendable {
       let ana = id == "132"
       let from =
         switch example {
-        case .lena: "lena.fischer@northwind.example"
+        case .lena: update?.sender ?? "lena.fischer@northwind.example"
         case .ana: "ana.kovac@gmail.com"
         default: "sender\(example.rawValue)@example.test"
         }
@@ -130,6 +131,7 @@ public enum MobileMailbox: String, Sendable {
       }
       if example == .lena {
         let day = sample == .meeting ? "20261113" : "20261106"
+        let start = update?.time ?? "\(day)T130000"
         let repeats = [Sample.series, .ambiguous].contains(sample)
         let recurrence =
           (repeats ? "\nRRULE:FREQ=WEEKLY;COUNT=7" : "")
@@ -138,12 +140,12 @@ public enum MobileMailbox: String, Sendable {
         body["calendar"] = """
           BEGIN:VCALENDAR
           VERSION:2.0
-          METHOD:REQUEST
+          METHOD:\(update?.method ?? "REQUEST")
           BEGIN:VEVENT
           UID:roadmap@northwind.example
-          DTSTART;TZID=Europe/Lisbon:\(day)T130000
-          DURATION:PT1H\(recurrence)
-          ORGANIZER;CN=Lena Fischer:mailto:\(from)
+          DTSTART;TZID=Europe/Lisbon:\(start)
+          DURATION:PT1H\(recurrence)\(update?.fields ?? "")
+          ORGANIZER;CN=Lena Fischer:mailto:lena.fischer@northwind.example
           ATTENDEE;RSVP=TRUE:mailto:\(address)
           SUMMARY:Q4 roadmap review
           LOCATION:Room 3\\, Northwind Prague office
@@ -185,6 +187,11 @@ public enum MobileMailbox: String, Sendable {
       } else {
         if sample.invites {
           try add("roadmap", .lena, 0, 9, 41, read: true)
+          if update == .arrives {
+            try add(
+              "update", .lena, 0, 9, 52, read: true,
+              subject: "Updated invitation: Q4 roadmap review")
+          }
         } else {
           try add("lease", .tomas, 0, 9, 41)
         }
@@ -234,11 +241,13 @@ public enum MobileMailbox: String, Sendable {
     }
     let travel = rows.filter { ($0["labels"] as? [String])?.contains("Label_1") == true }
     if !travel.isEmpty { views.append(["label": "Label_1", "messages": travel]) }
-    let document = try json([
+    var fields: [String: Any] = [
       "version": 1, "messages": rows, "labels": labels, "views": views,
       "checkpoint": ["kind": "current", "historyId": "1"],
       "synchronizedAt": now.ISO8601Format(.init(includingFractionalSeconds: true)),
-    ])
+    ]
+    if let answer = update?.answer { fields["responses"] = [answer] }
+    let document = try json(fields)
     guard sample == .thread, self == .gmail else { return (document, bodies, unread) }
     let thread = try ScenarioThread.filling((document, bodies), address: address)
     return (thread.document, thread.bodies, unread)

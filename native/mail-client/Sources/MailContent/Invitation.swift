@@ -6,6 +6,8 @@ public struct Invitation: Hashable, Sendable {
   public let uid, organizer: String
   public let summary, location: String?
   public let sequence: Int
+  /// When the organizer wrote this version, which tells versions with one `sequence` apart.
+  package let stamp: Double?
   public let start: MeetingTime
   public let end: MeetingTime?
   public let recurrence: Double?
@@ -236,6 +238,8 @@ public struct Invitation: Hashable, Sendable {
     else { throw MIMEFailure.malformed }
     self.uid = uid
     self.sequence = sequence
+    let stamps = fields["DTSTAMP"] ?? []
+    stamp = stamps.count == 1 && stamps[0].value.hasSuffix("Z") ? try? stamps[0].time().at : nil
     self.organizer = address
     organizerLine = organizer
     cancelled = method == "CANCEL"

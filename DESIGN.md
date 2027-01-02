@@ -1401,6 +1401,11 @@ decides for what cannot be customized in a provided control:
   sheet has the system's height, scale, dimming and grabber, as the Swift Calendar sheets below.
   Where a second line would hold a single word, such as "affected." in C2 (716:250821), the system
   moves one more word to it.
+- **Swift organizer updates** ([#1281](https://github.com/unwired-dev/product/issues/1281)): U3
+  ([Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=716-241022)) shows "Your response
+  to the series still applies." and no buttons. The card of one moved meeting keeps its own status with
+  Accept, Maybe and Decline, as the owner decided on 2027-01-02, because the organizer asks about that
+  meeting. U4 to U8 and U11 draw only the changed rows. The card keeps its other rows and the response.
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in

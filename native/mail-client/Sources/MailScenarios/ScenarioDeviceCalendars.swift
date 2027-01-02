@@ -20,6 +20,11 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   private var permission: DeviceCalendarAccess
   private var writable = calendars
   public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
+  /// The meetings of a series that were changed alone, by the start they had at first.
+  public private(set) var meetings: [DeviceEvent.ID: [Double: DeviceEvent]] = [:]
+  /// How often a change was saved.
+  public private(set) var saves = 0
+  private var gone: Set<DeviceCalendar.ID> = []
   private var count = 0
   private var keepsSkipped = false
   private var destination: DeviceCalendar.ID?
@@ -36,7 +41,8 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
         ?? .allowed)
   }
 
-  public init(_ state: State) {
+  /// After an `update` the sample invitation is in the Work calendar.
+  public init(_ state: State, after update: InvitationUpdateSample? = nil) {
     self.state = state
     permission =
       switch state {
@@ -48,6 +54,16 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       events[.init(local: "copy", calendar: "work", account: "", shared: nil)] = (
         DeviceEvent(title: "", location: nil, start: time, end: nil, timeZone: nil), "work"
       )
+    }
+    guard let update else { return }
+    events[InvitationUpdateSample.event] = update.calendar.map { ($0, "work") }
+    switch update {
+    case .accessOff: permission = .off
+    case .unsaved, .unsavedCancellation: writable = []
+    case .calendarGone:
+      gone = ["work"]
+      writable.removeAll { $0.id == "work" }
+    default: break
     }
   }
 
@@ -87,10 +103,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       state = .allowed
       throw DeviceCalendarFailure.notSaved
     }
-    let whole = DeviceEvent(
-      title: event.title, location: event.location, start: event.start, end: event.end,
-      timeZone: event.timeZone, lastStart: event.lastStart)
-    events[id] = (keepsSkipped ? whole : event, calendar)
+    events[id] = (keepsSkipped ? event.leavingOut([]) : event, calendar)
     changed()
     if let destination {
       self.destination = nil
@@ -107,6 +120,81 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     guard state != .readOnly, writable.contains(where: { $0.id == calendar }) else {
       throw .calendarUnavailable
     }
+  }
+
+  public func has(_ calendar: DeviceCalendar.ID) -> Bool {
+    !gone.contains(calendar) && Self.calendars.contains { $0.id == calendar }
+  }
+
+  /// The person deleted a calendar with its events.
+  public func delete(_ calendar: DeviceCalendar.ID) {
+    gone.insert(calendar)
+    writable.removeAll { $0.id == calendar }
+    events = events.filter { $0.value.calendar != calendar }
+    changed()
+  }
+
+  /// The person deleted one meeting of a series.
+  public func delete(_ meeting: Double, of event: DeviceEvent.ID) {
+    guard let (series, calendar) = events[event] else { return }
+    events[event] = (series.leavingOut(series.skipped.union([meeting])), calendar)
+    changed()
+  }
+
+  /// The person edited the event.
+  public func edit(_ event: DeviceEvent.ID, to edited: DeviceEvent) {
+    guard let calendar = events[event]?.calendar else { return }
+    events[event] = (edited, calendar)
+    changed()
+  }
+
+  private func changeable(_ event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> (id: DeviceEvent.ID, event: DeviceEvent, calendar: String)?
+  {
+    guard permission == .on else { throw .accessOff }
+    guard let found = try find(event, meeting: meeting), found.has,
+      let (saved, calendar) = events[found.event]
+    else { return nil }
+    guard writable.contains(where: { $0.id == calendar }) else { throw .calendarUnavailable }
+    guard state != .unsaved else {
+      state = .allowed
+      throw .notSaved
+    }
+    saves += 1
+    return (found.event, saved, calendar)
+  }
+
+  public func update(
+    _ event: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, to new: DeviceEvent
+  ) throws(DeviceCalendarFailure) -> DeviceEvent.Found? {
+    guard let (id, saved, calendar) = try changeable(event, meeting: meeting) else { return nil }
+    let now = meeting.map { meetings[id]?[$0] ?? old ?? new } ?? saved
+    let moves = old?.sameTime(as: new) != true
+    let time = moves ? new : now
+    let merged = DeviceEvent(
+      title: old?.title == new.title ? now.title : new.title,
+      location: old != nil && old?.location == new.location ? now.location : new.location,
+      start: time.start, end: time.end, timeZone: time.timeZone, lastStart: time.lastStart,
+      skipped: moves
+        ? Set(saved.skipped.compactMap { start in old.flatMap { new.start(of: start, in: $0) } })
+        : now.skipped)
+    if let meeting {
+      meetings[id, default: [:]][meeting] = merged
+    } else {
+      events[id] = (merged, calendar)
+      if moves { meetings[id] = nil }
+    }
+    changed()
+    return try find(id, meeting: nil)
+  }
+
+  public func cancel(_ event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> Bool
+  {
+    guard let (id, saved, calendar) = try changeable(event, meeting: meeting) else { return false }
+    events[id] = meeting.map { (saved.leavingOut(saved.skipped.union([$0])), calendar) }
+    changed()
+    return true
   }
 
   public func remove(_ event: DeviceEvent.ID) throws(DeviceCalendarFailure) {
@@ -166,15 +254,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   }
 
   private static func has(_ meeting: Double, in series: DeviceEvent) -> Bool {
-    guard let last = series.lastStart, meeting >= series.start.at, meeting <= last,
-      !series.skipped.contains(meeting)
-    else { return false }
-    var days = Calendar(identifier: .gregorian)
-    days.timeZone = series.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
-    let weeks = Int(((meeting - series.start.at) / 604_800_000).rounded())
-    let start = Date(timeIntervalSince1970: series.start.at / 1000)
-    return days.date(byAdding: .weekOfYear, value: weeks, to: start)
-      == Date(timeIntervalSince1970: meeting / 1000)
+    !series.skipped.contains(meeting) && series.starts?.contains(meeting) == true
   }
 
   public func link(to event: DeviceEvent.ID, meeting: Double?) -> URL? { nil }
@@ -192,6 +272,14 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   private func changed() { for listener in listeners.values { listener.yield() } }
 }
 
+extension DeviceEvent {
+  fileprivate func leavingOut(_ skipped: Set<Double>) -> DeviceEvent {
+    DeviceEvent(
+      title: title, location: location, start: start, end: end, timeZone: timeZone,
+      lastStart: lastStart, skipped: skipped)
+  }
+}
+
 /// What a synthetic device records of the events it added, until the process ends.
 public actor ScenarioInvitationEvents: InvitationEventStore {
   private var documents: [String: StoredPreferences]
@@ -206,6 +294,11 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
       #"[{"uid":"roadmap@northwind.example","organizer":"lena.fischer@northwind.example","sequence":0,"message":["copy"],"event":{"local":"copy","calendar":"work","account":""}}]"#
     )
   ])
+
+  /// What adding the sample invitation recorded before the update.
+  public init(_ update: InvitationUpdateSample) throws {
+    self.init(["copy": (1, try update.record)])
+  }
 
   public func invitationEvents(beside mailbox: MailboxScope) -> [String: StoredInvitationEvents] {
     documents.mapValues { (nil, [], $0.revision, $0.document) }

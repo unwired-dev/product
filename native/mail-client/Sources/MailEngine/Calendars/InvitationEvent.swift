@@ -1,0 +1,145 @@
+import Foundation
+import MailContent
+import MailDomain
+
+/// An invitation that the person added to a calendar of this device.
+struct InvitationEvent: Codable, Equatable {
+  let uid, organizer: String
+  /// Of the version that was added. What the organizer changed since is in `changes`.
+  let sequence: Int
+  /// Which meeting of a series it is.
+  let recurrence: Double?
+  /// What names the message the person added it from. An IMAP message gets another identifier when
+  /// it moves to another folder, but keeps its Message-ID. Empty in what another mailbox recorded.
+  var message: [String]
+  /// Recorded before the calendar saves the event, so the calendar tells whether it is there.
+  var event: DeviceEvent.ID
+  /// True once the calendar no longer had the event, because a calendar account that is turned off
+  /// cannot tell. The record stays, because an account that was just turned on gets its events back
+  /// later.
+  var gone: Bool?
+  /// The meetings that a series did not have, for the same reason. In order, because a record is
+  /// read only when it is written again as it was.
+  var missing: [Double]?
+  /// When the organizer wrote the version that was added.
+  var stamp: Double?
+  /// What was added. Nil in the records of older versions of the app.
+  var added: DeviceEvent?
+  /// The name of its calendar, for when that one is gone.
+  var calendar: String?
+  /// The last change that the organizer made to the event, and to each meeting of a series alone.
+  var changes: [InvitationChange]?
+  /// This mailbox has been searched for changes up to a message that arrived at this time.
+  var searched: String?
+
+  /// Whether both are versions of one meeting or one series. Another organizer can use the same UID.
+  func shares(_ invitation: Invitation) -> Bool {
+    uid == invitation.uid && organizer.lowercased() == invitation.organizer.lowercased()
+  }
+
+  /// The meeting of this series that the invitation is for.
+  func meeting(for invitation: Invitation) -> Double? {
+    recurrence == nil ? invitation.recurrence : nil
+  }
+}
+
+/// What the organizer changed after the person added the meeting.
+struct InvitationChange: Codable, Equatable {
+  /// The one meeting of a series that changed. Nil when the whole event did.
+  let meeting: Double?
+  let sequence: Int
+  let stamp: Double?
+  /// What the calendar is to have. Nil once the organizer cancelled it.
+  let event: DeviceEvent?
+  /// What the calendar had before, if that is known.
+  let was: DeviceEvent?
+  /// Recorded before the calendar saves the change, so that one that was interrupted is known and
+  /// made once more.
+  var pending: Bool?
+  /// Whether it was found when the mailbox could be reached again.
+  let offline: Bool?
+}
+
+extension InvitationEvent {
+  enum Age { case older, same, newer }
+
+  /// Whether the invitation is about this event or one meeting of it. A series says nothing about a
+  /// meeting that was added alone, unless the organizer cancelled all of it.
+  func concerns(_ invitation: Invitation) -> Bool {
+    shares(invitation)
+      && (recurrence == nil || recurrence == invitation.recurrence
+        || invitation.cancelled && invitation.recurrence == nil)
+  }
+
+  /// Whether a calendar has what the invitation is about, as far as this is known.
+  func has(_ invitation: Invitation) -> Bool {
+    gone != true && meeting(for: invitation).map { missing?.contains($0) != true } ?? true
+  }
+
+  func change(_ meeting: Double?) -> InvitationChange? {
+    changes?.first { $0.meeting == meeting }
+  }
+
+  /// What the calendar has of the event, or of one meeting of it, unless the person changed it.
+  func current(_ meeting: Double?) -> DeviceEvent? {
+    if let change = change(meeting) { return change.pending == true ? change.was : change.event }
+    guard let meeting else { return added }
+    guard let series = current(nil), series.starts?.contains(meeting) == true else { return nil }
+    return DeviceEvent(
+      title: series.title, location: series.location,
+      start: MeetingTime(at: meeting, allDay: series.start.allDay),
+      end: series.end.map {
+        MeetingTime(at: meeting + $0.at - series.start.at, allDay: $0.allDay)
+      }, timeZone: series.timeZone)
+  }
+
+  /// What the organizer wants the calendar to have. An invitation can leave out its title.
+  func wanted(_ invitation: Invitation) -> DeviceEvent {
+    DeviceEvent(
+      title: invitation.summary ?? current(meeting(for: invitation))?.title ?? "",
+      location: invitation.location, start: invitation.start, end: invitation.end,
+      timeZone: invitation.timeZone, lastStart: invitation.weeklyStarts?.last)
+  }
+
+  /// How the invitation compares to the version that the calendar has. Organizers can send a
+  /// version again with another time stamp, and can change or cancel one without counting it.
+  func age(of invitation: Invitation) -> Age {
+    let meeting = meeting(for: invitation)
+    let change = change(meeting) ?? change(nil)
+    let (sequence, stamp) = change.map { ($0.sequence, $0.stamp) } ?? (sequence, stamp)
+    guard invitation.sequence == sequence else {
+      return invitation.sequence < sequence ? .older : .newer
+    }
+    let order: Age? =
+      if let known = stamp, let new = invitation.stamp, known != new {
+        new < known ? .older : .newer
+      } else { nil }
+    let cancelled = change.map { $0.event == nil } ?? false
+    if cancelled != invitation.cancelled { return order ?? (cancelled ? .older : .newer) }
+    if let meeting, self.change(meeting) == nil {
+      // Only what differs from its series is sent about one meeting.
+      guard let current = current(meeting) else {
+        return invitation.start.at == meeting ? .same : .newer
+      }
+      return wanted(invitation) == current ? .same : order ?? .newer
+    }
+    guard let event = change?.event ?? added, !invitation.cancelled, wanted(invitation) != event
+    else {
+      return change?.pending == true ? .newer : .same
+    }
+    return order ?? .same
+  }
+
+  mutating func record(_ change: InvitationChange) {
+    var others = (changes ?? []).filter { $0.meeting != change.meeting }
+    if change.meeting == nil, change.pending != true {
+      let moved = change.event.flatMap { event in change.was.map { !event.sameTime(as: $0) } }
+      if moved != false {
+        // The meetings of a series that moved have other names, and none is on its own.
+        others = []
+        missing = nil
+      }
+    }
+    changes = others + [change]
+  }
+}

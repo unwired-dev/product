@@ -85,21 +85,8 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     event.calendar = calendar
     event.title = meeting.title
     event.location = meeting.location
-    event.isAllDay = meeting.start.allDay
-    if meeting.start.allDay {
-      // DATE endpoints are UTC days, and the last one is not part of the meeting.
-      event.startDate = Self.start(meeting.start)
-      event.endDate = Self.localDay(meeting.end.map { $0.at - 86_400_000 } ?? meeting.start.at)
-    } else {
-      event.timeZone = meeting.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
-      event.startDate = Self.start(meeting.start)
-      event.endDate = Self.date(meeting.end?.at ?? meeting.start.at)
-    }
-    if let last = meeting.lastStart {
-      event.addRecurrenceRule(
-        EKRecurrenceRule(
-          recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(end: Self.date(last))))
-    }
+    Self.set(event, at: meeting)
+    event.recurrenceRules = Self.rules(meeting)
     let record = try await record(
       DeviceEvent.ID(
         local: event.calendarItemIdentifier, calendar: id,
@@ -133,6 +120,118 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       throw DeviceCalendarFailure.notSaved
     }
     return (name, record)
+  }
+
+  private static func set(_ event: EKEvent, at meeting: DeviceEvent) {
+    event.isAllDay = meeting.start.allDay
+    event.startDate = start(meeting.start)
+    if meeting.start.allDay {
+      // DATE endpoints are UTC days, and the last one is not part of the meeting.
+      event.endDate = localDay(meeting.end.map { $0.at - 86_400_000 } ?? meeting.start.at)
+    } else {
+      event.timeZone = meeting.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+      event.endDate = date(meeting.end?.at ?? meeting.start.at)
+    }
+  }
+
+  private static func rules(_ meeting: DeviceEvent) -> [EKRecurrenceRule]? {
+    meeting.lastStart.map {
+      [
+        EKRecurrenceRule(
+          recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(end: date($0)))
+      ]
+    }
+  }
+
+  public func has(_ calendar: DeviceCalendar.ID) -> Bool {
+    store.calendar(withIdentifier: calendar) != nil
+  }
+
+  /// The event or the one meeting of it, in a calendar that takes changes.
+  private func changeable(_ id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
+    -> (event: EKEvent, calendar: EKCalendar)?
+  {
+    guard access() == .on else { throw .accessOff }
+    guard let whole = try event(id), let calendar = whole.calendar else { return nil }
+    guard let event = meeting == nil ? whole : self.meeting(Self.date(meeting ?? 0), of: whole)
+    else { return nil }
+    guard calendar.allowsContentModifications else { throw .calendarUnavailable }
+    return (event, calendar)
+  }
+
+  public func update(
+    _ id: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, to new: DeviceEvent
+  ) throws(DeviceCalendarFailure) -> DeviceEvent.Found? {
+    guard let (event, calendar) = try changeable(id, meeting: meeting) else { return nil }
+    let moves = old?.sameTime(as: new) != true
+    var deleted: [Double] = []
+    do {
+      if moves, meeting == nil, let old {
+        // A change that was interrupted after this can be at the new times already. None of the old
+        // ones would be found then, and the person deleted none of them.
+        let moved = old.start != new.start && event.startDate == Self.start(new.start)
+        let series = moved ? new : old
+        let (found, changed) = meetings(of: event, in: series)
+        deleted = (series.starts ?? []).filter { !found.contains(Self.date($0)) }
+          .compactMap { new.start(of: $0, in: series) }
+        // A meeting that was changed on its own would stay at its time.
+        for meeting in changed { try store.remove(meeting, span: .thisEvent, commit: false) }
+      }
+      if old?.title != new.title, !new.title.isEmpty { event.title = new.title }
+      if old == nil || old?.location != new.location { event.location = new.location }
+      if moves {
+        Self.set(event, at: new)
+        if meeting == nil { event.recurrenceRules = Self.rules(new) }
+      }
+      try store.save(event, span: meeting == nil ? .futureEvents : .thisEvent, commit: true)
+      // Saving other times brings back what the person deleted.
+      for start in deleted {
+        guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
+        try store.remove(meeting, span: .thisEvent, commit: false)
+      }
+      try store.commit()
+    } catch {
+      store.reset()
+      throw .notSaved
+    }
+    guard let whole = meeting == nil ? event : try self.event(id) else { return nil }
+    return .init(
+      event: Self.name(whole, in: calendar), calendar: Self.calendar(calendar), has: true)
+  }
+
+  public func cancel(_ id: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure) -> Bool {
+    guard let (event, _) = try changeable(id, meeting: meeting) else { return false }
+    do {
+      try store.remove(event, span: meeting == nil ? .futureEvents : .thisEvent, commit: true)
+    } catch {
+      store.reset()
+      throw .notSaved
+    }
+    return true
+  }
+
+  /// When the meetings that the series still has were to start at first, and those that were changed
+  /// on their own. Calendar searches at most four years.
+  private func meetings(of series: EKEvent, in old: DeviceEvent) -> (Set<Date>, [EKEvent]) {
+    guard let name = series.calendarItemExternalIdentifier else { return ([], []) }
+    let margin = 730.0 * 86_400
+    let last = Self.date(old.lastStart ?? old.start.at).addingTimeInterval(margin)
+    var from = Self.date(old.start.at).addingTimeInterval(-margin)
+    var starts: Set<Date> = [], changed: [EKEvent] = []
+    while from < last {
+      let to = min(from.addingTimeInterval(1400 * 86_400), last)
+      for event in store.events(
+        matching: store.predicateForEvents(
+          withStart: from, end: to, calendars: [series.calendar]))
+      {
+        let own = event.calendarItemExternalIdentifier
+        guard own == name || own?.hasPrefix(name + "/RID=") == true else { continue }
+        // A meeting across the edge of two searches is found twice.
+        if starts.insert(event.occurrenceDate).inserted, own != name { changed.append(event) }
+      }
+      from = to
+    }
+    return (starts, changed)
   }
 
   private func writable(_ id: DeviceCalendar.ID) throws(DeviceCalendarFailure) -> EKCalendar {

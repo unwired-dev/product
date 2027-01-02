@@ -293,7 +293,9 @@
         var result = [InboxConnection]()
         var stores = [any MailboxStore]()
         for (index, fixture) in mailboxes.enumerated() {
-          let seed = try fixture.seed(tablet: tablet, sample: sample)
+          let seed = try fixture.seed(
+            tablet: tablet, sample: sample,
+            update: sample == .invitation ? .current : nil)
           let provider = try fixture.provider(
             account: store.accountID, directory: directory, unread: seed.unread)
           let mailbox = PilotMailbox(

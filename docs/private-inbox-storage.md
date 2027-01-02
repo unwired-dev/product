@@ -715,7 +715,10 @@ account purge removes both.
 Which invitations the Swift client [added to a calendar](invitation-responses.md#add-to-calendar)
 ([#1280](https://github.com/unwired-dev/product/issues/1280)) is kept for each connection, in a
 sealed `invitation-events.enc` beside its `categories.enc`: the meeting's UID, organizer and
-instance, the message, and the event's identifiers and calendar on this device.
+instance, the message, and the event's identifiers and calendar on this device. For
+[organizer updates](invitation-responses.md#organizer-updates) it also keeps what was added, the last
+change of the event and of each meeting of a series, and the arrival time up to which the mailbox was
+searched for changes.
 Only mailboxes of the same Mail Profile read it. Unlike the categories, it stays when the provider
 gives the account another address. It never leaves the device, and removing the mailbox or the
 account removes it.

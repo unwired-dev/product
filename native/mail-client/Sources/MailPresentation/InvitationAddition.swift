@@ -17,6 +17,8 @@ extension EnvironmentValues {
     /// The chosen calendar was removed or takes no events.
     case unavailable(calendar: String)
     case failed(Failure)
+    /// The mailbox was removed from Unwired, so what the organizer changes is no longer applied.
+    case kept(calendar: String, event: DeviceEvent.ID, meeting: Double?)
   }
 
   enum Failure: String {
@@ -37,6 +39,9 @@ extension EnvironmentValues {
 
   private(set) var state: State?
   private(set) var busy = false
+  var update: InvitationCalendar.Update? {
+    if case .place(.update(let update)) = state { update } else { nil }
+  }
   /// The calendars changed during an action, so what they have is read after it.
   @ObservationIgnored private var changed = false
   /// Counts the reads of what the calendars have. Only the latest one reaches the card.
@@ -79,36 +84,47 @@ extension EnvironmentValues {
   func refresh(
     _ reader: MessageReader, in calendar: InvitationCalendar, for host: any InvitationHost
   ) async {
-    guard reader.invitation?.fitsCalendar == true else { return }
+    guard let event = reader.invitation, event.changesCalendar else { return }
     guard !busy else { return changed = true }
     reads += 1
     let read = reads
     let place: InvitationCalendar.Place?
-    var unverified = false
+    var failure: (any Error)?
     do { place = try await calendar.place(of: reader) } catch {
       place = nil
-      unverified = error is InvitationCalendar.Unverified
+      failure = error
     }
-    // Also for a copy that someone forwarded, whose status says nothing about answers.
-    let answered = try? await host.outbox?.answeredNewer(reader)
+    // Also for a copy that someone forwarded, whose status says nothing about answers. Finding them
+    // can download a message, and a cancellation is not offered.
+    let answered = event.cancelled ? false : try? await host.outbox?.answeredNewer(reader)
     guard !Task.isCancelled, read == reads else { return }
     guard !busy else { return changed = true }
     // Answers that cannot be read do not say that the newer one is gone.
     let older = answered ?? (state == .older)
     // The person can no longer choose, such as after Settings took the access away.
-    if place != .nowhere || older { choice = nil }
-    if older { return state = .older }
+    if place?.offers != true || older { choice = nil }
+    // A newer version can have been answered elsewhere, but the calendar has one here.
+    if case .update(.older) = place {} else if older { return state = .older }
     // What cannot be read says nothing, neither that the meeting is in a calendar nor that it is
     // in none. Nor did a failure add nothing once another window saved the event.
     guard let place else {
-      if case .place = state { state = nil }
-      if unverified { state = nil }
+      switch (failure, state?.event) {
+      case (let failure as MailboxFailure, let (calendar, event, meeting)?)
+      where failure == .invalidated:
+        state = .kept(calendar: calendar, event: event, meeting: meeting)
+      case (is InvitationCalendar.Unverified, _): state = nil
+      default:
+        switch state {
+        case .place: state = nil
+        case nil, .older, .unavailable, .failed, .kept: break
+        }
+      }
       return
     }
-    if place == .nowhere {
+    if place.offers {
       switch state {
       case .failed, .unavailable: return
-      case nil, .older, .place: break
+      case nil, .older, .place, .kept: break
       }
     }
     state = .place(place)
@@ -124,7 +140,7 @@ extension EnvironmentValues {
     await act(on: reader, in: calendar, for: host) {
       let access = await calendar.requestAccess()
       let place = try await calendar.place(of: reader)
-      guard access == .on, place == .nowhere else {
+      guard access == .on, place.offers else {
         return .place(access == .on ? place : .accessOff)
       }
       // A newer version can have been answered since the card was read.
@@ -210,8 +226,7 @@ extension EnvironmentValues {
       state = ended
       if let event = reader.invitation,
         let notice = notice(
-          organizer: InvitationSummary(event, catalog: host.catalog).organizer,
-          catalog: host.catalog)
+          for: event, mailbox: host.readerMailbox?.address ?? "", catalog: host.catalog)
       {
         announce(notice.spoken(host.catalog))
       }
@@ -219,12 +234,17 @@ extension EnvironmentValues {
     if changed { await refresh(reader, in: calendar, for: host) }
   }
 
-  func notice(organizer: String, catalog: InterfaceCatalog) -> InvitationNotice? {
+  func notice(
+    for event: MessageReader.Event, mailbox: String, catalog: InterfaceCatalog
+  ) -> InvitationNotice? {
+    let summary = InvitationSummary(event, catalog: catalog)
+    let organizer = summary.organizer, warning = "exclamationmark.triangle.fill"
     func text(_ key: String, _ values: [String: String] = [:]) -> String {
-      catalog.text("invitation.calendar." + key, values: values)
+      catalog.text(
+        "invitation.calendar." + key, values: values.merging(["name": summary.firstName]) { $1 })
     }
     return switch state {
-    case nil, .older: nil
+    case nil, .older, .place(.cancelled): nil
     case .place(.nowhere):
       .init("calendar.badge.plus", .accent, text("absent"), text("absentDetail"))
     case .place(.accessOff):
@@ -232,18 +252,122 @@ extension EnvironmentValues {
     case .place(.added(let calendar, _, _, here: true)):
       .init(
         "calendar", .accent, text("added", ["calendar": calendar.title]),
-        text("addedDetail", ["name": organizer]))
+        catalog.text("invitation.calendar.addedDetail", values: ["name": organizer]))
     case .place(.added(let calendar, _, _, here: false)):
       .init(
         "calendar", .accent, text("already", ["calendar": calendar.title]), text("alreadyDetail"))
+    case .place(.update(.moved(let moved, _, _))) where moved.meeting != nil:
+      .init(
+        "calendar", .accent, text("movedOne", ["calendar": moved.calendar.title]),
+        text("movedOneDetail"))
+    case .place(.update(.moved(let moved, _, let offline))):
+      .init(
+        "calendar", .accent, text("moved", ["calendar": moved.calendar.title]),
+        offline
+          ? text("movedOfflineDetail")
+          : text(
+            "movedDetail",
+            [
+              "when": InvitationTime(
+                start: event.start, end: event.end, zone: nil, name: "", catalog: catalog,
+                weeklyStarts: event.weeklyStarts, year: false
+              ).when
+            ]))
+    case .place(.update(.removed(let calendar))):
+      .init("minus.circle", .quiet, text("removed", ["calendar": calendar]), text("removedDetail"))
+    case .place(.update(.older)):
+      .init("info.circle", .quiet, text("newer"), text("newerDetail"))
+    case .place(.update(.stranger(let event, _))):
+      .init(
+        warning, .warning, text("notApplied"),
+        catalog.text(
+          "invitation.calendar.strangerDetail",
+          values: ["name": organizer, "calendar": event.calendar.title]))
+    case .place(.update(.deleted)):
+      .init("info.circle", .quiet, text("notApplied"), text("deletedDetail"))
+    case .place(.update(.accessOff(let calendar, let was))):
+      .init(
+        "lock.fill", .quiet, text("notApplied"),
+        text(
+          "waitingDetail",
+          ["calendar": calendar, "when": was.shown(beside: event, catalog: catalog)]
+        ))
+    case .place(.update(.calendarGone(let calendar, _))):
+      .init(
+        warning, .warning, text("notApplied"), text("calendarGoneDetail", ["calendar": calendar]))
+    case .place(.update(.unsaved(let kept, let was))):
+      .init(
+        warning, .warning, text("notApplied"),
+        text(
+          event.cancelled ? "unsavedCancellationDetail" : "unsavedDetail",
+          ["calendar": kept.calendar.title, "when": was.shown(beside: event, catalog: catalog)]))
     case .unavailable(let calendar):
       .init(
-        "exclamationmark.triangle.fill", .warning, text("unavailable", ["calendar": calendar]),
-        text("unavailableDetail"))
+        warning, .warning, text("unavailable", ["calendar": calendar]), text("unavailableDetail"))
     case .failed(let failure):
+      .init(warning, .destructive, text("failed"), text(failure.rawValue))
+    case .kept(let calendar, _, _):
       .init(
-        "exclamationmark.triangle.fill", .destructive, text("failed"), text(failure.rawValue))
+        "info.circle", .quiet, text("kept"),
+        text("keptDetail", ["address": mailbox, "calendar": calendar]))
     }
+  }
+}
+
+extension MessageReader.Event {
+  /// Whether a calendar can take the meeting or lose it.
+  var changesCalendar: Bool { cancelled ? !ambiguous : fitsCalendar }
+}
+
+extension InvitationCalendar.Place {
+  /// The person can add the meeting, also again after they deleted it or its calendar.
+  var offers: Bool {
+    switch self {
+    case .nowhere, .update(.deleted), .update(.calendarGone): true
+    default: false
+    }
+  }
+}
+
+extension InvitationCalendar.Update {
+  /// What the calendar had, when the invitation changes that.
+  var was: DeviceEvent? {
+    switch self {
+    case .moved(_, let was, _), .accessOff(_, let was), .unsaved(_, let was): was
+    case .deleted(let was), .calendarGone(_, let was): was
+    case .removed, .older, .stranger: nil
+    }
+  }
+}
+
+extension InvitationAddition.State {
+  /// The event that a calendar has for the card.
+  var event: (calendar: String, id: DeviceEvent.ID, meeting: Double?)? {
+    switch self {
+    case .place(.added(let calendar, let event, let meeting, _)): (calendar.title, event, meeting)
+    case .place(.update(.moved(let event, _, _))), .place(.update(.older(let event))),
+      .place(.update(.stranger(let event, _))), .place(.update(.unsaved(let event, _))):
+      (event.calendar.title, event.id, event.meeting)
+    case .kept(let calendar, let event, let meeting): (calendar, event, meeting)
+    default: nil
+    }
+  }
+}
+
+extension DeviceEvent {
+  /// The day, with the times when the invitation is on the same one.
+  fileprivate func shown(beside event: MessageReader.Event, catalog: InterfaceCatalog) -> String {
+    func day(_ time: MeetingTime) -> String {
+      Date(timeIntervalSince1970: time.at / 1000).formatted(
+        Date.FormatStyle(
+          locale: catalog.locale, timeZone: time.allDay ? .gmt : .autoupdatingCurrent
+        ).weekday(.abbreviated).day().month(.abbreviated))
+    }
+    return day(start) == day(event.start)
+      ? InvitationTime(
+        start: start, end: end, zone: nil, name: "", catalog: catalog, weeklyStarts: starts,
+        year: false
+      ).when : day(start)
   }
 }
 

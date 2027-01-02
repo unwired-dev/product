@@ -25,7 +25,7 @@ public struct DeviceCalendar: Identifiable, Hashable, Sendable {
 }
 
 /// A meeting to save in a calendar of this device.
-public struct DeviceEvent: Equatable, Sendable {
+public struct DeviceEvent: Codable, Equatable, Sendable {
   public let title: String
   public let location: String?
   public let start: MeetingTime
@@ -84,6 +84,35 @@ extension DeviceEvent {
   }
 }
 
+extension DeviceEvent {
+  /// When each meeting of a weekly series starts. Nil for a single meeting.
+  public var starts: [Double]? {
+    guard let lastStart else { return nil }
+    var days = Calendar(identifier: .gregorian)
+    days.timeZone = timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+    let first = Date(timeIntervalSince1970: start.at / 1000)
+    return (0..<9999).lazy.compactMap {
+      days.date(byAdding: .weekOfYear, value: $0, to: first)
+    }.map { ($0.timeIntervalSince1970 * 1000).rounded() }.prefix { $0 <= lastStart }
+  }
+
+  /// Which meeting of the series `old` became, when the organizer moved the whole series here. A
+  /// series that starts some weeks later has lost its first meetings.
+  public func start(of old: Double, in series: DeviceEvent) -> Double? {
+    guard let starts, let index = series.starts?.firstIndex(of: old) else { return nil }
+    // A clock change moves a start by an hour.
+    let shift = start.at - series.start.at
+    let weeks = Int((shift + (shift < 0 ? -3_600_000 : 3_600_000)) / 604_800_000)
+    return starts.indices.contains(index - weeks) ? starts[index - weeks] : nil
+  }
+
+  /// Whether both are at the same times, each meeting of a series included.
+  public func sameTime(as other: DeviceEvent) -> Bool {
+    start == other.start && end == other.end && timeZone == other.timeZone
+      && lastStart == other.lastStart
+  }
+}
+
 public enum DeviceCalendarAccess: Sendable { case undecided, off, on }
 
 public enum DeviceCalendarFailure: Error {
@@ -114,7 +143,17 @@ public protocol DeviceCalendarOperations: Sendable {
     record: @Sendable (DeviceEvent.ID) async throws -> Record,
     confirm: @Sendable (DeviceEventSearch) throws -> Void
   ) async throws -> (event: DeviceEvent.ID, record: Record)
-  /// Throws also when the event is not found.
+  /// Gives the event, or one meeting of it, what its organizer changed from `old` to `new`. Without
+  /// `old` it gets all of `new`. What the person changed meanwhile stays, and so do the gaps of the
+  /// meetings that they deleted from a series. Nil once the event or the meeting is gone.
+  func update(
+    _ event: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, to new: DeviceEvent
+  ) async throws(DeviceCalendarFailure) -> DeviceEvent.Found?
+  /// Removes what its organizer cancelled: the event, or one meeting of it. False if it was gone.
+  func cancel(_ event: DeviceEvent.ID, meeting: Double?) async throws(DeviceCalendarFailure) -> Bool
+  /// Whether this device still has the calendar, also one that takes no events.
+  func has(_ calendar: DeviceCalendar.ID) async -> Bool
+  /// Removes an event that was just added. Throws also when the event is not found.
   func remove(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure)
   /// Nil once the event is gone. `meeting` names one meeting of a series by the start it had at
   /// first, in milliseconds since 1970.

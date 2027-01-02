@@ -125,6 +125,38 @@ extension GraphReader {
     return (body, read)
   }
 
+  /// Nil when the message has no invitation.
+  func calendar(_ id: String) async throws -> String? {
+    let (message, _) = try await message(id)
+    return try await calendar(
+      of: message, files: message.hasAttachments == true ? files(id) : [])
+  }
+
+  private func calendar(of message: Body, files: [File]) async throws -> String? {
+    let id = message.id
+    let limit = 4 * 1024 * 1024
+    if ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"].contains(
+      message.type)
+    {
+      if files.reduce(0, { $0 + min($1.size, limit + 1) }) <= limit {
+        let reply = try await request(.read(Self.root + "messages/\(id)/$value"))
+        guard reply.status == 200 else { throw MailboxFailure.unavailable }
+        if reply.body.utf8.count <= limit {
+          return try? MIMEMessage(bytes: Data(reply.body.utf8)).calendar()
+        }
+      }
+    } else if let file = files.first(where: {
+      $0.contentType?.lowercased() == "text/calendar"
+    })
+      ?? files.first(where: { $0.contentType?.lowercased() == "application/ics" }),
+      file.size <= 256 * 1024
+    {
+      return String(
+        decoding: try await bytes(id, file: file, limit: 256 * 1024), as: UTF8.self)
+    }
+    return nil
+  }
+
   /// Hands `save` the body, and whether all of it could be read.
   func body(
     _ read: Received, preserveCompleteBody: Bool, save: (CachedBody, Bool) async throws -> Void
@@ -146,26 +178,7 @@ extension GraphReader {
     var calendarFailed = false
     if failure == nil {
       do {
-        let limit = 4 * 1024 * 1024
-        if ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"].contains(
-          message.type)
-        {
-          if metadata.reduce(0, { $0 + min($1.size, limit + 1) }) <= limit {
-            let reply = try await request(.read(Self.root + "messages/\(id)/$value"))
-            guard reply.status == 200 else { throw MailboxFailure.unavailable }
-            if reply.body.utf8.count <= limit {
-              calendar = try? MIMEMessage(bytes: Data(reply.body.utf8)).calendar()
-            }
-          }
-        } else if let file = metadata.first(where: {
-          $0.contentType?.lowercased() == "text/calendar"
-        })
-          ?? metadata.first(where: { $0.contentType?.lowercased() == "application/ics" }),
-          file.size <= 256 * 1024
-        {
-          calendar = String(
-            decoding: try await bytes(id, file: file, limit: 256 * 1024), as: UTF8.self)
-        }
+        calendar = try await self.calendar(of: message, files: metadata)
       } catch MailboxFailure.unavailable { calendarFailed = true } catch MailboxFailure
         .authorizationRequired
       { calendarFailed = true }

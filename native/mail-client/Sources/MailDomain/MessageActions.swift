@@ -7,7 +7,11 @@ public struct MeetingTime: Codable, Hashable, Sendable {
   public let allDay: Bool
 
   package init(_ date: Date, allDay: Bool) {
-    at = (date.timeIntervalSince1970 * 1000).rounded()
+    self.init(at: (date.timeIntervalSince1970 * 1000).rounded(), allDay: allDay)
+  }
+
+  package init(at: Double, allDay: Bool) {
+    self.at = at
     self.allDay = allDay
   }
 }

@@ -70,6 +70,8 @@ import Synchronization
   private var dirty = false
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
   private let refusals: RefusedMail
+  /// Keeps the events that the person added to a calendar of this device up to date.
+  private let invitations: InvitationCalendar?
 
   /// The workers that the next runtime can keep, with their requests, failures and history.
   public var reusable: [MailboxWorker] { outbox.isCurrent ? all : [] }
@@ -79,6 +81,7 @@ import Synchronization
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
     replacing previous: RefreshCoordinator? = nil, refusals: RefusedMail = RefusedMail(),
+    invitations: InvitationCalendar? = nil,
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
     deliverable: @escaping () async -> Void = {},
@@ -92,6 +95,7 @@ import Synchronization
     all = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.workers = all.filter { !$0.quarantined }
     self.refusals = refusals
+    self.invitations = invitations
     outbox.refusals = refusals
     self.hold = hold
     self.release = release
@@ -409,6 +413,7 @@ import Synchronization
         _ = requested.withLock { $0.remove(id) }
         progress[id]?.refreshing = false
       }
+      let unreachable = progress[id]?.syncFailure == .unavailable
       repeat {
         guard !Task.isCancelled else { return .ignored }
         if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id,
@@ -435,6 +440,8 @@ import Synchronization
           }
         }
       } while pendingSignal[id] != nil
+      // Part of the pass, so that an app that a push woke up is not suspended before it ends.
+      await invitations?.catchUp(worker, offline: unreachable)
       return .synchronized
     }
     running[id] = task

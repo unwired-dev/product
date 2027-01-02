@@ -7,9 +7,9 @@ invitation, and [#1815](https://github.com/unwired-dev/product/issues/1815) brin
 the same card to the iPhone and iPad reader. [Microsoft](#microsoft) and
 [IMAP](#imap) mailboxes follow. The Swift apps also
 [add an invitation to a calendar](#add-to-calendar)
-([#1280](https://github.com/unwired-dev/product/issues/1280)); organizer
-updates ([#1281](https://github.com/unwired-dev/product/issues/1281)) follow
-separately.
+([#1280](https://github.com/unwired-dev/product/issues/1280)) and
+[keep it up to date](#organizer-updates)
+([#1281](https://github.com/unwired-dev/product/issues/1281)).
 
 ## Behavior
 
@@ -355,21 +355,19 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   Mac card's buttons are AppKit push buttons, which hold no spinner, and the iPhone and iPad
   card matches the Mac. The Swift clients show both, as the frames do.
 - The Expo and React Native macOS cards do not offer **Add to Calendar…**.
-- The card and the prompt say that Unwired keeps an added event up to date, as the
-  [approved frames](https://github.com/unwired-dev/product/issues/1277#issuecomment-6541477161) do.
-  That holds only once [#1281](https://github.com/unwired-dev/product/issues/1281) ships. Until then
-  an update or a cancellation leaves the event as it was added. Only the owner's internal
-  [TestFlight builds](testflight.md) can have **Add to Calendar…** before that: public distribution
-  ([#669](https://github.com/unwired-dev/product/issues/669)) waits for the
-  [launch slices](product/power-user-launch.md#provider-draft-and-invitation-delivery-slices), which
-  include #1281.
+- An organizer's update that names several meetings, a repetition other than weekly, or some later
+  meetings of a series (`RANGE=THISANDFUTURE`) changes no event.
+- [Organizer updates](#organizer-updates) were tested with synthetic mail and the calendars of a
+  simulator. Real mailboxes, calendar accounts that synchronize, and real devices are qualified in
+  [#1282](https://github.com/unwired-dev/product/issues/1282).
 
 ## Add to Calendar
 
 - In the Swift apps the card of a Gmail, Microsoft or IMAP invitation ends with a calendar section.
   It reads **Not in your calendars** · _Adding doesn’t send a response._ and offers
-  **Add to Calendar…**, whoever was invited and whatever was answered. A cancelled, older or
-  ambiguous invitation, one that cannot be read, and one from a removed mailbox have no section. Nor
+  **Add to Calendar…**, whoever was invited and whatever was answered. An ambiguous invitation and one
+  that cannot be read have no section, and a cancelled or older one has one only when it tells what
+  became of [an added event](#organizer-updates). Nor
   has a weekly series with a meeting in an hour that a clock change skips, because a calendar would
   add other meetings than those.
   A Gmail or Microsoft mailbox keeps one answer for all organizers that use one UID, so its card can
@@ -425,10 +423,64 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - An event that is moved in the Calendar app, also to another account, is recorded at its new place
   when the card of any copy of its invitation finds it there.
 
+### Organizer updates
+
+- What an organizer changes or cancels is applied by itself, but only to an event that was added with
+  **Add to Calendar…**. Unwired reads the invitation's calendar part for this, never the text of a
+  message.
+- A change counts when it has the UID and the organizer of the added meeting, comes from the
+  organizer's address and is newer than what the calendar has. `SEQUENCE` decides that first, then
+  `DTSTAMP`. Two versions with the same `SEQUENCE` and no later `DTSTAMP` are one version, except that
+  a cancellation without a time stamp counts. The sender's address is the one in `From`, which the
+  mail provider checks but Unwired does not. A message in Spam changes nothing, and its card says
+  nothing of it.
+- An update of one meeting of a series, by its `RECURRENCE-ID`, changes only that meeting. An update
+  of the series changes its other meetings, and when it moves the series, also those that were changed
+  alone. A meeting that was added on its own follows only its own updates, and the cancellation of the
+  whole series.
+- Only what the organizer changed is written: the title, the place or the time. A title or a place
+  that the person edited stays until the organizer changes that one too. Alerts, notes and invited
+  people are not touched, nor are the gaps of meetings that the person deleted from a series.
+- Updates are applied when a card with one opens, and after each synchronization of the mailbox, also
+  one that a push starts, for messages in the Inbox that were not opened. Unwired then reads only
+  mail from the organizers of added events that arrived since it last looked. Only the last version
+  of a meeting is applied. A message that could not be read, or a change that could not be made, is
+  tried again at the next synchronization, and a message that the provider cannot give is left after
+  three times until the app starts again. Without background activity, such as after the app was
+  closed, updates wait for the next time it runs.
+- A change is recorded before the calendar saves it. If the app ends between the two, the change is
+  made again, which gives the same event, and never a second one.
+- The card of the update tells what became of it:
+
+  | Card                                          | When                                                                                                |
+  | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+  | **Moved in your {calendar} calendar**         | The event has the new time. A change that was found after the mailbox could not be reached says so. |
+  | **One meeting moved in your … calendar**      | Only that meeting of the series has the new time.                                                   |
+  | **Removed from your {calendar} calendar**     | The organizer cancelled it.                                                                         |
+  | **Your calendar already has a newer version** | This version is older than the change that was applied.                                             |
+  | **Update not applied**                        | See below. The event stays as it was.                                                               |
+  | **No longer kept up to date**                 | The mailbox was removed from Unwired while its message was open. The event stays.                   |
+
+  **Update not applied** gives the reason: calendar access is off, the calendar did not save the
+  change, the calendar is no longer on the device, the person deleted the event, or the sender is not
+  the organizer. The first two are tried again. A deleted event is never added back by itself, but
+  the card offers **Add to Calendar…** for the new version.
+
+- An update that changes only the title or the place shows **In your {calendar} calendar** again.
+- An update never changes the response. The card asks for a new one as
+  [after any moved meeting](#behavior).
+- Removing the mailbox removes the record, so its organizers' changes are no longer applied. Another
+  mailbox of the Mail Profile that recorded the event goes on.
+- While the calendar account that has the event is turned off, the card says nothing and the change
+  waits.
+
 The pilot's invitation fixtures add to synthetic calendars. Launch with `-DeviceCalendarFixture` and
 `undecided`, `refused`, `readOnly`, `unsaved` or `copied` for the other states, or `device` for the real
-calendars of the device. The [invitation test](../apps/apple/Tests/PilotInvitationTests.swift) uses
-`device` on a simulator.
+calendars of the device. The [invitation tests](../apps/apple/Tests/PilotInvitationTests.swift) use
+`device` on a simulator. `-InvitationUpdate` shows the card of an organizer's update after the meeting
+was added: `moved`, `cancelled`, `meeting`, `deleted`, `accessOff`, `calendarGone`, `older`, `offline`,
+`stranger`, `unsaved` or `unsavedCancellation`. With `arrives` the Inbox has the invitation and its
+update, and nothing is added yet.
 
 ## iPhone and iPad
 

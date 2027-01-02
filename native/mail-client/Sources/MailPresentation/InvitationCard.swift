@@ -12,7 +12,7 @@ struct InvitationTime {
   init(
     start: MeetingTime, end: MeetingTime?, zone: String?, name: String,
     catalog: InterfaceCatalog, device: TimeZone = .autoupdatingCurrent,
-    weeklyStarts: [Double]? = nil, year: Bool = true
+    weeklyStarts: [Double]? = nil, year: Bool = true, includeDay: Bool = true
   ) {
     let first = Date(timeIntervalSince1970: start.at / 1000)
     let last = end.map { Date(timeIntervalSince1970: $0.at / 1000) }
@@ -46,7 +46,7 @@ struct InvitationTime {
     }
     when =
       Self.weekly(first, last, starts: weeklyStarts, catalog: catalog, device: device)
-      ?? describe(local, includeDay: true)
+      ?? describe(local, includeDay: includeDay)
     // CLDR maps aliases to one zone, but keeps cities with the same offset distinct.
     func clock(_ id: String) -> String {
       let key = Locale.identifier(.bcp47, from: "en@timezone=" + id)
@@ -751,13 +751,18 @@ struct InvitationCard: View {
     if let event = reader.invitation {
       let summary = InvitationSummary(event, catalog: catalog)
       let badge = badge(summary)
+      // What someone else than the organizer sent is theirs alone.
+      let stranger = stranger
       VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 8) {
-          Image(systemName: summary.cancelled ? "xmark" : "calendar")
-            .font(symbol)
-            .foregroundStyle(summary.cancelled ? colors.secondary : colors.ink)
+          let (icon, tone): (String, InvitationNotice.Tone) =
+            stranger != nil
+            ? ("exclamationmark.triangle.fill", .warning)
+            : summary.cancelled ? ("xmark", .quiet) : ("calendar", .accent)
+          Image(systemName: icon).font(symbol).foregroundStyle(tint(tone))
             .frame(minWidth: 20).accessibilityHidden(true)
-          Text(summary.heading).foregroundStyle(colors.secondary)
+          Text(stranger.map { title("updateFrom", ["address": $0]) } ?? summary.heading)
+            .foregroundStyle(colors.secondary)
             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
           if let badge {
             Text(badge).foregroundStyle(colors.ink)
@@ -769,15 +774,17 @@ struct InvitationCard: View {
         .font(heading).accessibilityElement(children: .combine)
         Text(event.summary ?? title("untitled")).font(titleFont)
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 18 / 15))
-          .strikethrough(summary.cancelled).accessibilityAddTraits(.isHeader)
+          .strikethrough(summary.cancelled && stranger == nil).accessibilityAddTraits(.isHeader)
         details(event, summary)
-        colors.separator.frame(height: 1)
-        // Undo ends at its deadline, also before the Outbox is read again.
-        TimelineView(.explicit([.distantPast, response.undoEnds])) { _ in
-          response(event, summary)
+        if answers {
+          colors.separator.frame(height: 1)
+          // Undo ends at its deadline, also before the Outbox is read again.
+          TimelineView(.explicit([.distantPast, response.undoEnds])) { _ in
+            response(event, summary)
+          }
         }
         if let calendar, offersCalendar(event),
-          let notice = addition.notice(organizer: summary.organizer, catalog: catalog)
+          let notice = addition.notice(for: event, mailbox: mailbox.address, catalog: catalog)
         {
           colors.separator.frame(height: 1)
           place(notice, event, summary, in: calendar)
@@ -833,21 +840,37 @@ struct InvitationCard: View {
     InvitationSurface(font: font, inset: inset, compact: compact, color: colors.commandField)
   }
 
+  /// The sender of an update that did not come from the organizer.
+  private var stranger: String? {
+    if case .stranger(_, let sender) = addition.update { sender } else { nil }
+  }
+
+  /// A change that is not the organizer's, or older than what the calendar has, asks for no answer.
+  private var answers: Bool {
+    switch (addition.update, response.status) {
+    case (.stranger, _), (.older, .unanswered), (.older, .updated): false
+    default: true
+    }
+  }
+
   private func badge(_ summary: InvitationSummary) -> String? {
+    if stranger != nil { return nil }
     if summary.cancelled { return title("cancelled") }
-    return switch response.status {
-    case .updated: title("updated")
-    case .older: title("olderVersion")
+    return switch (addition.update, response.status) {
+    case (.older, _), (_, .older): title("olderVersion")
+    case (.moved, _), (.deleted, _), (.accessOff, _), (.calendarGone, _), (.unsaved, _),
+      (_, .updated):
+      title("updated")
     default: nil
     }
   }
 
   private func details(_ event: MessageReader.Event, _ summary: InvitationSummary) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      row("when", summary.time.when, summary.time.organizerTime, summary.repeats, earlier)
+      row("when", summary.time.when, summary.time.organizerTime, summary.repeats, earlier(event))
       if let location = event.location, !location.isEmpty { row("where", location) }
       row("organizer", summary.organizer, event.organizerName == nil ? nil : event.organizer)
-      if !event.cancelled, !event.ambiguous, !older {
+      if !event.cancelled, !event.ambiguous, !older, answers {
         if event.invites(mailbox.address) {
           let provider =
             mailbox.canSend ? mailbox.invitationProvider(catalog) : title("receiveOnly")
@@ -865,11 +888,25 @@ struct InvitationCard: View {
     if case .older = response.status { true } else { false }
   }
 
-  private var earlier: String? {
-    guard case .updated(let prior) = response.status, let start = prior.start else { return nil }
+  /// What an update changed: the answered time, or what the calendar had.
+  private func earlier(_ event: MessageReader.Event) -> String? {
+    if stranger != nil { return event.cancelled ? nil : title("proposed") }
+    guard !event.cancelled else { return nil }
+    if case .updated(let prior) = response.status, let start = prior.start {
+      let time = InvitationTime(
+        start: start, end: prior.end, zone: nil, name: "", catalog: catalog, year: false)
+      return title("was", ["when": time.when])
+    }
+    guard let was = addition.update?.was, was.start != event.start || was.end != event.end
+    else { return nil }
+    let one = event.recurrence != nil
+    let sameDay = Calendar.autoupdatingCurrent.isDate(
+      Date(timeIntervalSince1970: was.start.at / 1000),
+      inSameDayAs: Date(timeIntervalSince1970: event.start.at / 1000))
     let time = InvitationTime(
-      start: start, end: prior.end, zone: nil, name: "", catalog: catalog, year: false)
-    return title("was", ["when": time.when])
+      start: was.start, end: was.end, zone: nil, name: "", catalog: catalog,
+      weeklyStarts: was.starts, year: false, includeDay: !one || !sameDay)
+    return title(one ? "wasOneMeeting" : "was", ["when": time.when])
   }
 
   private func row(_ key: String, _ value: String, _ lines: String?...) -> some View {
@@ -951,7 +988,8 @@ struct InvitationCard: View {
   /// Only a meeting that can still take place, from a mailbox that is still here. Adding does not
   /// depend on the response, and `addition` itself leaves out a version that is not the newest.
   private func offersCalendar(_ event: MessageReader.Event) -> Bool {
-    guard event.fitsCalendar else { return false }
+    guard event.changesCalendar else { return false }
+    if case .kept = addition.state { return true }
     // Until the status is read, a newer version can have been answered.
     guard response.status != nil || response.failure != nil else { return false }
     if response.failure == .mailbox { return false }
@@ -971,24 +1009,39 @@ struct InvitationCard: View {
     #endif
     return layout {
       status(notice).frame(maxWidth: .infinity, alignment: .leading)
-      row { placeAction(in: calendar) }.disabled(addition.busy)
-        .popover(isPresented: asking(sheet: false)) { prompt(event, summary, in: calendar) }
-        #if os(iOS)
-          .sheet(isPresented: asking(sheet: true)) { prompt(event, summary, in: calendar) }
-        #endif
+      if acts {
+        row { placeAction(in: calendar) }.disabled(addition.busy)
+          .popover(isPresented: asking(sheet: false)) { prompt(event, summary, in: calendar) }
+          #if os(iOS)
+            .sheet(isPresented: asking(sheet: true)) { prompt(event, summary, in: calendar) }
+          #endif
+      }
+    }
+  }
+
+  /// Nothing is left to do about an event that is gone or that a stranger wants to change.
+  private var acts: Bool {
+    switch addition.update {
+    case .removed, .stranger: false
+    default: true
     }
   }
 
   @ViewBuilder private func placeAction(in calendar: InvitationCalendar) -> some View {
     switch addition.state {
-    case .place(.accessOff):
+    case .place(.accessOff), .place(.update(.accessOff)):
       Button(title("calendar.openSettings" + Self.platform)) {
         if let url = URL(string: Self.settings) { openURL(url) }
       }
-    case .place(.added(_, let event, let meeting, _)):
+    case .place(.added), .place(.update(.moved)), .place(.update(.older)),
+      .place(.update(.unsaved)), .kept:
       Button(title("calendar.show")) {
         Task {
-          if let url = await calendar.link(to: event, meeting: meeting) { openURL(url) }
+          if let (_, event, meeting) = addition.state?.event,
+            let url = await calendar.link(to: event, meeting: meeting)
+          {
+            openURL(url)
+          }
         }
       }
     case .failed:
