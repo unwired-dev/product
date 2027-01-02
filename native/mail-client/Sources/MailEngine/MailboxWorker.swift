@@ -1941,9 +1941,11 @@ public actor MailboxWorker {
             }
           }
           // The person made the rule's read theirs meanwhile, so the next pass leaves the message.
-          if let first = published?.pending?.first, first.id == head.id,
-            first.rule?.read != head.rule?.read
-          {
+          // Another process can have saved that, which only `prepared` shows.
+          if [prepared, published].contains(where: {
+            $0?.pending?.first?.id == head.id
+              && $0?.pending?.first?.rule?.read != head.rule?.read
+          }) {
             try await removeUnsentAttempt(of: head)
             continue
           }

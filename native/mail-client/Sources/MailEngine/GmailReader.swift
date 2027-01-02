@@ -444,10 +444,12 @@ struct GmailReader: Sendable {
       if id > boundary { added.formUnion(arrivals) }
     }
     let (rows, versions) = try await fetch(changed.subtracting(deleted))
+    // New mail that changed again before it was read here: only later history says how.
+    let outdated = added.contains { versions[$0].flatMap(UInt64.init).map { $0 > end } == true }
     return Delta(
       id: more ? String(last) : page.historyId, ids: deleted.union(changed), rows: rows,
       arrivals: rows.filter { added.contains($0.id) && $0.unread && $0.inView("INBOX") },
-      moved: moved, versions: versions, more: more)
+      moved: moved, versions: versions, more: more || outdated)
   }
 
   func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws

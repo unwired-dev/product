@@ -1496,6 +1496,48 @@ func markAsReadOutlastsARuleThatTakesItsReadBack(sending: Bool) async throws {
   }
 }
 
+// Gmail names the message with the label that another device applied. The person takes the label off
+// before the Mac reads the message, so only later history says so.
+@Test func aRuleLeavesMailWhoseLabelIsTakenOffWhileItIsRead() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .label("Work"))]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", labels: ["INBOX", "UNREAD", "Label_2"])
+  await gmail.duringMetadata {
+    await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsRemoved")
+  }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+}
+
+// As below, but another process claims the read before this one hears that its attempt is saved.
+@Test func aReadClaimedInAnotherProcessBeforeTheMoveIsSentKeepsTheMessage() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules([rule("Receipts", .read, .move(to: "Work"))])
+  let worker = rules.worker(gmail), other = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let claimed = Mutex(false)
+  await gmail.beforeReply {
+    await gmail.beforeLabels {
+      await gmail.beforeCommitReply {
+        guard let inbox = try? await other.open(profile: "personal") else { return }
+        let claim = try? await other.claimRead("10", in: inbox)
+        claimed.withLock { $0 = claim == .claimed }
+      }
+    }
+  }
+  try await worker.reconnect()
+  #expect(claimed.withLock { $0 })
+  #expect(await gmail.state("10") == ["INBOX"])
+  #expect(try await snapshot(inbox).pending == 0)
+}
+
 // The person makes the rule's read theirs while the queue prepares the move, as it reads the labels or
 // checks the message a last time. The message then stays, as when they did so before.
 @Test(arguments: [false, true])
