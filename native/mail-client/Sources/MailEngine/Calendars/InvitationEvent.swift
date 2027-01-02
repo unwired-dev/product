@@ -62,6 +62,8 @@ struct InvitationChange: Codable, Equatable {
   /// The organizer sent another change that nothing tells apart from this one. It is not made, but
   /// gives way to a newer one.
   var unclear: Bool?
+  /// True until a calendar is asked to save it, so the calendar certainly does not have it.
+  var held: Bool?
   /// Whether it was found when the mailbox could be reached again.
   let offline: Bool?
 
@@ -169,6 +171,12 @@ extension InvitationEvent {
     // Nothing tells whether it or what contradicts it is the last one.
     if self.change(meeting)?.unclear == true { return order ?? .same }
     let cancelled = change.map { $0.event == nil } ?? false
+    if let meeting, self.change(meeting) == nil, invitation.cancelled, !cancelled,
+      !invitation.unclearStamp
+    {
+      // One meeting of a series can be cancelled in the version that has the series.
+      return order ?? .newer
+    }
     if cancelled != invitation.cancelled {
       if let order { return order }
       // A cancellation without a time stamp counts, but not one that contradicts itself.

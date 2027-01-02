@@ -88,6 +88,10 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
   }
   private var received: [String: String] = [:]
   private(set) var bodiesRead: [String] = []
+  private var unavailable: Set<String> = []
+  func setAvailable(_ available: Bool, day: Int) {
+    if available { unavailable.remove("m\(day)") } else { unavailable.insert("m\(day)") }
+  }
   func send(from address: String, junk: Bool) {
     text = text.replacing("pat@example.org", with: address)
     guard junk else { return }
@@ -294,6 +298,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
   func body(id: String, readOnly: Bool) throws -> String? {
     if Self.onlyLocally { Issue.record("The message was read remotely") }
     bodiesRead.append(id)
+    if unavailable.contains(id) { throw MailboxFailure.unavailable }
     return try exportBody(id: id)
   }
   func exportBody(id: String) throws -> String? {
@@ -6459,7 +6464,7 @@ func aChangeKnowsEveryVersionThatWasTried() async throws {
   _ = try await calendar.place(of: mail.open(revised(invitation)))
   _ = try await calendar.place(of: renamed)
   await device.set(.on)
-  await store.saved.refuse(after: 0)
+  await store.saved.refuse(after: 1)
   await store.fail(after: 2)
   _ = try? await calendar.place(of: renamed)
   #expect(await device.events[event]?.event.title == "Retro")
@@ -6840,8 +6845,12 @@ func aContradictedCancellationIsNotMadeWhenItIsOpenedAgain() async throws {
 }
 
 /// The app saw both versions before the person opens one of them.
-@Test(.hangLimit) @MainActor
-func openingOneOfTwoVersionsThatArrivedTogetherMakesNeither() async throws {
+@Test(
+  .hangLimit,
+  arguments: [
+    [cancelled(invitation), revised(invitation)], [cancelled(invitation, sequence: 1), invitation],
+  ]) @MainActor
+func openingOneOfTwoVersionsThatArrivedTogetherMakesNeither(sent: [String]) async throws {
   let (reader, _, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let worker = try #require(reader.context).worker
@@ -6849,7 +6858,7 @@ func openingOneOfTwoVersionsThatArrivedTogetherMakesNeither() async throws {
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
   let (event, before) = try #require(await device.events.first)
-  let versions = [cancelled(invitation), revised(invitation)].map { stamped($0, 1) }
+  let versions = sent.map { stamped($0, 1) }
   for (index, version) in versions.enumerated() {
     await letters.receive(version, day: 2 + index, from: "pat@example.org")
   }
@@ -6868,8 +6877,8 @@ func openingOneOfTwoVersionsThatArrivedTogetherMakesNeither() async throws {
 }
 
 /// The organizer's last version has the title that was added, and only another one was never made.
-@Test(.hangLimit) @MainActor
-func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson() async throws {
+@Test(.hangLimit, arguments: ["Retro", "Mine"]) @MainActor
+func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson(sent: String) async throws {
   let mail = OpenedInvitations()
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
@@ -6881,7 +6890,7 @@ func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson() async throws {
       title: "Mine", location: before.event.location, start: before.event.start,
       end: before.event.end, timeZone: before.event.timeZone))
   await device.set(.off)
-  for title in ["Retro", "Planning"] {
+  for title in [sent, "Planning"] {
     _ = try? await calendar.place(
       of: mail.open(
         stamped(revised(invitation), 1)
@@ -6892,6 +6901,52 @@ func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson() async throws {
   let now = try #require(await device.events[event]?.event)
   #expect(now.title == "Mine")
   #expect(now.start.at == before.event.start.at + 27 * hour)
+}
+
+/// The message that could not be read can have the last version.
+@Test(.hangLimit) @MainActor
+func catchingUpWaitsForAMessageThatCouldNotBeRead() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let worker = try #require(reader.context).worker
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  await letters.receive(cancelled(invitation), day: 2, from: "pat@example.org")
+  await letters.receive(revised(invitation, sequence: 3), day: 3, from: "pat@example.org")
+  await letters.commitUnrelated()
+  _ = try await worker.open(profile: "personal")
+  await letters.setAvailable(false, day: 3)
+  await calendar.catchUp(worker, offline: false)
+  #expect(await device.saves == 0)
+  await letters.setAvailable(true, day: 3)
+  await calendar.catchUp(worker, offline: false)
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 27 * hour)
+}
+
+/// The organizer sends the series and the meeting that it loses as one version.
+@Test(.hangLimit) @MainActor
+func aMeetingIsCancelledInTheVersionThatChangesItsSeries() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(weekly)
+  defer { observing.cancel() }
+  let worker = try #require(reader.context).worker
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let renamed = weekly.replacing("SEQUENCE:1", with: "SEQUENCE:2")
+    .replacing("SUMMARY:Project review", with: "SUMMARY:Retro")
+  for (index, change) in [renamed, cancelled(movedMeeting)].enumerated() {
+    await letters.receive(stamped(change, 1), day: 2 + index, from: "pat@example.org")
+  }
+  await letters.commitUnrelated()
+  _ = try await worker.open(profile: "personal")
+  for _ in 0..<2 { await calendar.catchUp(worker, offline: false) }
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.title == "Retro")
+  #expect(now.skipped == [before.event.start.at + 168 * hour])
+  #expect(await device.saves == 2)
 }
 
 /// A copy of a waiting change that was written earlier does not let an older cancellation pass.

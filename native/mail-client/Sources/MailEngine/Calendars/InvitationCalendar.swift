@@ -168,6 +168,8 @@ public actor InvitationCalendar {
     var mails: [(mail: Mail, message: InboxMessage)] = []
     /// The first message of each organizer that is to be tried again.
     var waiting: [String: String] = [:]
+    /// The organizers with a message that could not be read, which can have their last version.
+    var unread: Set<String> = []
     func wait(for message: InboxMessage) {
       let sender = message.address.lowercased()
       waiting[sender] = min(waiting[sender] ?? message.receivedAt, message.receivedAt)
@@ -187,6 +189,7 @@ public actor InvitationCalendar {
             failures[key, default: 0] += 1
           }
           wait(for: message)
+          unread.insert(message.address.lowercased())
         }
       }
       guard case .some(.some(let invitation)) = read[key],
@@ -225,6 +228,10 @@ public actor InvitationCalendar {
     for index in last.values.sorted() {
       guard !Task.isCancelled else { return }
       let (mail, message) = mails[index]
+      guard !unread.contains(message.address.lowercased()) else {
+        wait(for: message)
+        continue
+      }
       // Nothing tells which of these the organizer wrote last, so the calendar keeps what it has.
       let others = mails.filter {
         Meeting($0.mail.invitation) == Meeting(mail.invitation) && $0.mail.contradicts(mail)
@@ -280,11 +287,18 @@ public actor InvitationCalendar {
           .sorted { $0.meeting ?? 0 < $1.meeting ?? 0 }.map { (record, $0) }
         }
       guard
-        let (record, change) = waiting.first(where: { record, change in
+        let (record, next) = waiting.first(where: { record, change in
           !tried.contains { $0 == (record.event, change) }
         })
       else { return }
+      var change = next
       tried.append((record.event, change))
+      if change.held == true {
+        change.held = nil
+        tried.append((record.event, change))
+        Self.each(record.event, in: &saved) { $0.record(change) }
+        do { try await settle(&saved, at: scope) } catch { continue }
+      }
       _ = try? await make(change, to: record, among: &saved, at: scope)
     }
   }
@@ -306,7 +320,7 @@ public actor InvitationCalendar {
       if known.age == .newer, mail.counts {
         var place: Place?
         for record in known.records {
-          let change = Self.change(of: record, by: mail)
+          let change = Self.change(of: record, by: mail, held: true)
           guard let calendar = record.calendar, let was = change.was else { continue }
           // The message can have left the Inbox once access is back.
           Self.each(record.event, in: &saved) { $0.record(change) }
@@ -333,7 +347,7 @@ public actor InvitationCalendar {
       if !blocked.isEmpty {
         // This one waits for its series, and its message can have left the Inbox by then.
         for record in blocked where known.age == .newer && mail.counts {
-          let change = Self.change(of: record, by: mail)
+          let change = Self.change(of: record, by: mail, held: true)
           guard change.was != nil else { continue }
           Self.each(record.event, in: &recorded) { $0.record(change) }
         }
@@ -485,9 +499,9 @@ public actor InvitationCalendar {
     var saved = try await read(scope)
     for record in saved.values.flatMap(\.records)
     where record.concerns(invitation) && record.has(invitation)
-      && mails.allSatisfy({ record.age(of: $0.invitation) == .newer })
+      && mails.contains(where: { record.age(of: $0.invitation) == .newer })
     {
-      var change = Self.change(of: record, by: mail)
+      var change = Self.change(of: record, by: mail, held: true)
       guard change.meeting == nil || change.was != nil else { continue }
       change.unclear = true
       Self.each(record.event, in: &saved) { $0.record(change) }
@@ -505,10 +519,14 @@ public actor InvitationCalendar {
     return .cancelled
   }
 
-  private static func change(of record: InvitationEvent, by mail: Mail) -> InvitationChange {
+  private static func change(of record: InvitationEvent, by mail: Mail, held: Bool)
+    -> InvitationChange
+  {
     let invitation = mail.invitation, meeting = record.meeting(for: invitation)
     let event = invitation.cancelled ? nil : record.wanted(invitation)
-    let earlier = record.change(meeting).flatMap { $0.pending == true ? $0 : nil }
+    var earlier = record.change(meeting).flatMap { $0.pending == true ? $0 : nil }
+    let wasHeld = earlier?.held == true
+    if !held { earlier?.held = nil }
     // Also for a copy that was written before it.
     if let earlier, earlier.event == event, earlier.sequence == invitation.sequence,
       invitation.stamp ?? 0 <= earlier.stamp ?? 0
@@ -516,11 +534,11 @@ public actor InvitationCalendar {
       return earlier
     }
     var tried = earlier?.tried ?? []
-    if let event = earlier?.event, !tried.contains(event) { tried.append(event) }
+    if !wasHeld, let event = earlier?.event, !tried.contains(event) { tried.append(event) }
     return InvitationChange(
       meeting: meeting, sequence: invitation.sequence, stamp: invitation.stamp, event: event,
       was: record.current(meeting), pending: true, tried: tried.isEmpty ? nil : tried,
-      offline: mail.offline ? true : nil)
+      held: held ? true : nil, offline: mail.offline ? true : nil)
   }
 
   /// Makes a change that is recorded. Returns where the event is, or nil once it is cancelled.
@@ -550,7 +568,7 @@ public actor InvitationCalendar {
       throw DeviceCalendarFailure.unknownPlace
     }
     var made = change
-    (made.pending, made.tried) = (nil, nil)
+    (made.pending, made.tried, made.held) = (nil, nil, nil)
     Self.each(record.event, in: &saved) {
       $0.record(made)
       if let found {
@@ -581,7 +599,7 @@ public actor InvitationCalendar {
     var missed = false
     var changed: Set<DeviceEvent.ID> = []
     for record in records where changed.insert(record.event).inserted {
-      let change = Self.change(of: record, by: mail)
+      let change = Self.change(of: record, by: mail, held: calendars[record.event] == nil)
       let (meeting, was) = (change.meeting, change.was)
       // As far as is known, the series never had this meeting.
       if calendars[record.event] == nil, meeting != nil, was == nil {
