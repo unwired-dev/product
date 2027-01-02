@@ -345,12 +345,27 @@ import Testing
     #expect(event.calendars.map(event.title) == ["Home · family", "Mara"])
     #expect(event.note.contains("Home · holidays is read only"))
     // Another account has one too.
-    let id = try await page.calendars.connect(profile: "default", suggesting: nil)
+    let id = try await page.calendars.connect(
+      profile: "default", suggesting: "petra@example.invalid")
     google.state.withLock {
-      $0.lists[id] = [#"{"id":"mara@example.invalid","summary":"Mara","accessRole":"reader"}"#]
+      $0.lists[id] = [#"{"id":"petra@example.invalid","summary":"Mara","accessRole":"reader"}"#]
     }
     await page.refresh()
-    #expect(event.note.contains("and Mara · "))
+    #expect(event.note.contains("and Mara · petra@example.invalid"))
+    // Neither of two can be chosen.
+    google.state.withLock {
+      $0.lists[id] = [#"{"id":"petra@example.invalid","summary":"Home","accessRole":"reader"}"#]
+      for other in $0.lists.keys where other != id {
+        $0.lists[other] = [
+          #"{"id":"mara@example.invalid","summary":"Home","accessRole":"reader"}"#,
+          #"{"id":"family","summary":"Family","accessRole":"writer"}"#,
+        ]
+      }
+    }
+    await page.refresh()
+    #expect(
+      event.note.contains(
+        "Home · mara@example.invalid, Home · holidays, and Home · petra@example.invalid are read"))
   }
 
   @Test func aSecondPressSendsNothing() async throws {

@@ -96,7 +96,8 @@ public actor CalendarLibrary {
   private var undeleted: Set<PersonalCalendar.ID> = []
   /// The order of the newest read of events.
   private var latest = Date.distantPast
-  /// The order of the newest read that had each event, wherever the event was then.
+  /// The order of the newest read that had each event, wherever the event was then, or of the answer
+  /// that it was deleted.
   private var seen: [CalendarEvent.ID: Date] = [:]
   private var requests = 0
   /// The newest request that answered with each connection's list of calendars.
@@ -197,7 +198,10 @@ public actor CalendarLibrary {
     do { found = try GoogleCalendarPages.event(answer, id: event.id) } catch {
       throw CalendarFailure.unconfirmed
     }
-    guard let added = found else { throw CalendarFailure.deleted }
+    guard let added = found else {
+      await forget(event.id)
+      throw CalendarFailure.deleted
+    }
     // It was added, whatever happens here: the next read shows it.
     try? await open()
     guard (try? await requireCurrent(calendar.connection, selecting: calendar.calendar)) != nil
@@ -212,6 +216,22 @@ public actor CalendarLibrary {
     unsaved = true
     await save()
     return added
+  }
+
+  /// Drops what was kept of an event that was deleted, also from reads that are still under way. A
+  /// later read brings it back when it was restored.
+  private func forget(_ event: CalendarEvent.ID) async {
+    try? await open()
+    latest = max(now(), latest + 0.001)
+    seen[event] = latest
+    let calendar = event.calendar
+    if var account = document?.accounts[calendar.connection] {
+      account.events[calendar.calendar] = account.events[calendar.calendar].map(reconciled)
+      account.added?.removeAll { $0.events.contains { $0.id == event } }
+      document?.accounts[calendar.connection] = account
+      unsaved = true
+    }
+    await save()
   }
 
   /// Deletes what is still saved of connections and calendars that are gone.
@@ -419,7 +439,11 @@ public actor CalendarLibrary {
       let known = Set((mine.added ?? []).flatMap(\.events).map(\.id))
       mine.added =
         (mine.added ?? [])
-        + (theirs.added ?? []).filter { $0.events.allSatisfy { !known.contains($0.id) } }
+        + (theirs.added ?? []).filter { added in
+          added.events.allSatisfy {
+            !known.contains($0.id) && added.order >= seen[$0.id] ?? added.order
+          }
+        }
       mine.settle()
       document?.accounts[id] = mine
     }

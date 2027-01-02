@@ -940,7 +940,8 @@ extension InterfaceCatalog {
   /// Also names the zone at the end when clocks change before it, such as Prague · CEST–CET.
   func zoneTitle(_ zone: TimeZone, from start: Date, to end: Date) -> String {
     let title = zoneTitle(zone, at: start), last = zoneName(zone, at: end)
-    return last == zoneName(zone, at: start) ? title : title + "–" + last
+    return last == zoneName(zone, at: start)
+      ? title : text("calendar.timeZoneChange", values: ["timeZone": title, "last": last])
   }
 
   /// A time, with its zone's name in an hour that clocks repeat: 2:15 CEST, and then 2:15 CET.

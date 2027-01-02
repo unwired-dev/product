@@ -1077,6 +1077,7 @@
     "day": "Day",
     "week": "Week",
     "timeZone": "{{place}} · {{zone}}",
+    "timeZoneChange": "{{timeZone}}–{{last}}",
     "timeInZone": "{{time}} {{zone}}",
     "timeZoneLabel": "Time zone: {{zone}}",
     "openInNewWindow": "Open in New Window",

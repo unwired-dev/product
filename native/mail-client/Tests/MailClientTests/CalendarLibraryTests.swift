@@ -320,6 +320,41 @@ extension CalendarSnapshot {
     #expect(try await library.cached(profile: "default", days: days).events.isEmpty)
   }
 
+  /// The event that replaces it has another ID, so both would show.
+  @Test func anEventThatWasDeletedMeanwhileIsNotKept() async throws {
+    let library = library()
+    let id = try await connect(library)
+    let new = NewCalendarEvent(
+      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
+      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
+      zone: prague)
+    func isKept(_ library: CalendarLibrary) async throws -> Bool {
+      try await library.cached(profile: "default", days: days).events.contains { $0.id == new.id }
+    }
+    let cancelled = Data(#"{"id":"trip","status":"cancelled"}"#.utf8)
+    try await library.add(new, confirming: false)
+    #expect(try await isKept(library))
+    google.state.withLock { $0.answer = cancelled }
+    await #expect(throws: CalendarFailure.deleted) { try await library.add(new, confirming: true) }
+    for library in [library, self.library()] { #expect(try await !isKept(library)) }
+    // The same for one that a read had, and for a read that Google answers from before the deletion.
+    google.state.withLock {
+      $0.events["mara@example.invalid"]?.append(event("trip", "2026-11-06", "2026-11-08"))
+    }
+    clock.withLock { $0 += 60 }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    #expect(try await isKept(library))
+    google.state.withLock {
+      $0.beforeEvents = { _ = try? await library.add(new, confirming: true) }
+    }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    for library in [library, self.library()] { #expect(try await !isKept(library)) }
+    // It was restored in Google Calendar.
+    clock.withLock { $0 += 60 }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    #expect(try await isKept(library))
+  }
+
   @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {
     let first = library()
     _ = try await connect(first)

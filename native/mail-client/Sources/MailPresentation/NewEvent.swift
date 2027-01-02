@@ -157,8 +157,9 @@ import MailEngine
     // Here no heading names their account, as in the menu.
     let readOnly = page.readOnly.map { calendar in
       let title = title(of: calendar)
-      let isNamesake = calendars.contains {
-        $0.name == title && $0.id.connection != calendar.id.connection
+      let isNamesake = page.sources.flatMap(\.calendars).contains {
+        $0.id.connection != calendar.id.connection
+          && [$0.name, self.title(of: $0)].contains(title)
       }
       return isNamesake
         ? catalog.text(
