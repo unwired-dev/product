@@ -295,7 +295,7 @@ public struct SnoozeDatePicker: View {
 
   #if os(macOS)
     private let caption = Font.subheadline
-    private var heading: some View { title }
+    private var heading: some View { title.labelStyle(Heading()).offset(y: -3) }
     private var zone: some View { ClockLine(text: catalog.snoozeZone(at: date)) }
   #else
     private var caption: Font { .footnote }
@@ -343,6 +343,18 @@ struct SnoozeRequest: Identifiable {
     return SnoozeTime.tomorrow.date(after: .now) ?? .now
   }
 }
+
+#if os(macOS)
+  /// The frame sets the title closer to its symbol than a Label does.
+  private struct Heading: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: 5) {
+        configuration.icon
+        configuration.title
+      }
+    }
+  }
+#endif
 
 struct SnoozeButton: ButtonStyle {
   let colors: MailColors

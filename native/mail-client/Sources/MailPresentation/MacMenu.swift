@@ -54,8 +54,8 @@
         string: name,
         attributes: [
           .font: NSFont.menuFont(ofSize: 13), .paragraphStyle: paragraph(height),
-          // AppKit puts the text at the bottom of a taller line.
-          .baselineOffset: (height - 18) / 2,
+          // AppKit puts the text at the bottom of a taller line, and the row has space below it.
+          .baselineOffset: height - 18,
         ])
       if let line {
         title.append(
