@@ -25,6 +25,7 @@
         }
       }
       .foregroundStyle(colors.primary).background(colors.content.ignoresSafeArea())
+      .onAppear { page.isList = true }
       .navigationTitle(catalog.text("calendar.title")).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .principal) {
@@ -82,8 +83,9 @@
         LazyVStack(alignment: .leading, spacing: 0) {
           // It scrolls with the list, which a short window would leave no room for.
           if page.isMonthOpen { MobileMonth(page: page).transition(.opacity) }
-          ForEach(page.notices(on: page.agenda), content: notice)
-          if let loading = page.loading(on: page.agenda) {
+          let days = page.isMonthOpen ? page.shownDays : page.agenda
+          ForEach(page.notices(on: days), content: notice)
+          if let loading = page.loading(on: days) {
             Text(loading).font(.footnote).foregroundStyle(colors.secondary)
               .padding(.vertical, MailSpacing.s)
           }
@@ -102,7 +104,7 @@
               }
             }
           }
-          CalendarFreshness(page: page, days: page.agenda).font(.footnote).padding(
+          CalendarFreshness(page: page, days: days).font(.footnote).padding(
             .top, MailSpacing.l)
         }
         .padding(.horizontal, MailSpacing.l).padding(.bottom, end + MailSpacing.l)
@@ -231,25 +233,22 @@
   /// Weeks to swipe through. The day keeps its weekday in the week that a swipe reaches.
   private struct WeekStrip: View {
     @Bindable var page: CalendarPage
-    /// Two years on either side of today.
-    private static let weeks = -104...104
+    @State private var weeks: ClosedRange<Int>
     @State private var shown: Int?
     @Environment(\.colorScheme) private var scheme
 
-    /// The shown day's week, counted from the present one.
-    private var current: Int {
-      let days = page.calendar.dateComponents(
-        [.day], from: page.date(page.days(inWeekOf: page.today)[0]),
-        to: page.date(page.days(inWeekOf: page.day)[0])
-      ).day
-      return (days ?? 0) / 7
+    init(page: CalendarPage) {
+      self.page = page
+      // The strip begins again below a month, which can be years away.
+      weeks = page.nearbyWeeks
     }
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
+      let current = page.weekOffset
       ScrollView(.horizontal) {
         LazyHStack(spacing: 0) {
-          ForEach(Self.weeks, id: \.self) { week in
+          ForEach(weeks, id: \.self) { week in
             HStack(spacing: 0) {
               ForEach(page.days(inWeekOf: page.day(week * 7, from: page.today)), id: \.self) {
                 cell($0, colors: colors)

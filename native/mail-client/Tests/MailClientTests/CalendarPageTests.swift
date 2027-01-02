@@ -777,8 +777,58 @@ extension CalendarConnection {
     page.layout = .week
     #expect(!page.isLookingUp)
     #expect(page.day == CalendarDate(year: 2027, month: 2, day: 28))
+    // The list of a narrow window keeps its own choice.
+    page.layout = .month
+    let month = page.reading.days
+    page.isList = true
+    #expect(page.reading.days.duration < month.duration)
     page.isMonthOpen = true
-    #expect(page.reading.days.end == page.date(page.day(1, from: page.weeks.last!.last!)))
+    #expect(page.reading.days == month)
+    page.layout = .week
+    page.isList = false
+    #expect(page.reading.days.duration < month.duration)
+  }
+
+  @Test func aMonthShowsTheWeekThatItOpensFrom() async throws {
+    let page = await page()
+    let week = page.days(inWeekOf: today)
+    page.layout = .month
+    #expect(page.isLookingUp && page.events(on: [today])[0].map(\.title) == ["Standup"])
+    #expect(!page.isIncomplete(on: today))
+    let others = page.shownDays.filter { !week.contains($0) }
+    #expect(others.allSatisfy(page.isIncomplete(on:)))
+  }
+
+  @Test func aMonthNamesEachAccountOnlyForTheDaysItMisses() async throws {
+    let page = await page(
+      catalog: InterfaceCatalog(
+        directory: URL(filePath: #filePath).deletingLastPathComponent()
+          .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL,
+        preferred: { ["en"] }))
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: false))
+      $0.lists["other"] = [#"{"id":"work","summary":"Work"}"#]
+      $0.failures["work"] = SessionFailure.offline
+    }
+    // A block of 28 days lies within this month's weeks, and the first account has only that one.
+    page.day = CalendarDate(year: 2027, month: 6, day: 15)
+    await page.refresh()
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    page.layout = .month
+    await page.refresh()
+    #expect(page.gaps.count == 3 && page.gaps.flatMap(\.self) == page.shownDays)
+    let read = try #require(page.gaps.first { $0.contains(page.day) })
+    let expected = page.catalog.text(
+      "calendar.missingDays",
+      values: [
+        "address": "work@example.invalid",
+        "first": page.format(read.first!) { $0.month(.wide).day() },
+        "last": page.format(read.last!) { $0.month(.wide).day() },
+      ])
+    #expect(page.missing(on: read)?.contains(expected) == true)
   }
 
   @Test func aMonthCountsTheEventsThatItHasNoLineFor() {

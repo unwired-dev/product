@@ -307,9 +307,14 @@ public typealias CalendarSignIn =
   }
   /// Whether iPhone shows the day's month above its list, in place of the week.
   var isMonthOpen = false
-  /// The days on screen on iPad and the Mac.
+  /// Whether the page shows that list, as on iPhone and in a narrow iPad window. Each keeps its own
+  /// choice of how much shows.
+  var isList = false
+  /// What of the two choices is on screen.
+  private var extent: Layout { isList ? isMonthOpen ? .month : .day : layout }
+  /// The days on screen. The list goes on to the end of its week.
   var shownDays: [CalendarDate] {
-    switch layout {
+    switch extent {
     case .day: [day]
     case .week: days(inWeekOf: day)
     case .month: weeks.flatMap(\.self)
@@ -386,10 +391,9 @@ public typealias CalendarSignIn =
   var reading: Reading {
     Reading(page: ObjectIdentifier(self), days: period, choice: calendars.choice)
   }
-  private var showsMonth: Bool { layout == .month || isMonthOpen }
   /// The weeks on screen: the day's own, or all of its month's.
   private var period: DateInterval {
-    guard showsMonth, let month = calendar.dateInterval(of: .month, for: date(day)) else {
+    guard extent == .month, let month = calendar.dateInterval(of: .month, for: date(day)) else {
       return week(of: day)
     }
     let first = CalendarDate(month.start, in: zone), last = CalendarDate(month.end - 1, in: zone)
@@ -420,6 +424,16 @@ public typealias CalendarSignIn =
     let first = CalendarDate(week(of: day).start, in: zone)
     return (0..<7).map { self.day($0, from: first) }
   }
+
+  /// The day's week, counted from the present one.
+  var weekOffset: Int {
+    let days = calendar.dateComponents(
+      [.day], from: date(days(inWeekOf: today)[0]), to: date(days(inWeekOf: day)[0])
+    ).day
+    return (days ?? 0) / 7
+  }
+  /// The weeks to swipe through: two years on either side of today and of the day.
+  var nearbyWeeks: ClosedRange<Int> { min(0, weekOffset) - 104...max(0, weekOffset) + 104 }
 
   /// What iPhone shows: the day and the rest of its week.
   var agenda: [CalendarDate] { days(inWeekOf: day).filter { $0 >= day } }
@@ -547,11 +561,12 @@ public typealias CalendarSignIn =
     (snapshot?.sources ?? []).filter { !calendars.removed.contains($0.id) }
   }
 
-  /// What this device holds of the weeks on screen. Nil until it was looked up.
-  private var shown: CalendarSnapshot? {
-    guard let held, held.days.start <= period.start, held.days.end >= period.end else { return nil }
-    return snapshot
+  /// Whether the snapshot tells about these days. Others can be on screen until it is looked up.
+  private func holds(_ days: DateInterval?) -> Bool {
+    guard let held = held?.days, let days else { return false }
+    return held.start <= days.start && held.end >= days.end
   }
+  private func holds(_ day: CalendarDate) -> Bool { holds(day.interval(in: zone)) }
 
   /// The account's chosen calendars that the snapshot tells about. One that was chosen since, even
   /// again, was not looked up yet.
@@ -589,9 +604,9 @@ public typealias CalendarSignIn =
   /// The events of each day.
   func events(on days: [CalendarDate]) -> [[CalendarEvent]] {
     // An event that the person declined stays out, as the approved display settings start.
-    // Another week's events stay out too: how old they are here is not known yet.
-    let events = (shown?.events ?? []).filter { !$0.declined && isKnown($0.id.calendar) }
-    return days.map { events.events(on: $0, in: zone) }
+    // Those of days that were not looked up stay out too: how old they are is not known yet.
+    let events = (snapshot?.events ?? []).filter { !$0.declined && isKnown($0.id.calendar) }
+    return days.map { holds($0) ? events.events(on: $0, in: zone) : [] }
   }
 
   /// Where a day opens: at 8:00, or the line before an earlier event.
@@ -623,17 +638,17 @@ public typealias CalendarSignIn =
   private func parts(_ connection: CalendarConnection, on days: [CalendarDate])
     -> [CalendarSnapshot.Part]
   {
-    let spans = days.compactMap { $0.interval(in: zone) }
+    let spans = days.filter(holds).compactMap { $0.interval(in: zone) }
     return known(connection).flatMap {
-      shown?.parts[.init(connection: connection.id, calendar: $0)] ?? []
+      snapshot?.parts[.init(connection: connection.id, calendar: $0)] ?? []
     }.filter { part in spans.contains { $0.start < part.days.end && $0.end > part.days.start } }
   }
 
   /// The accounts with a chosen calendar whose events for some days, or else for the weeks on
   /// screen, are not on this device.
   private func incomplete(on days: [CalendarDate]? = nil) -> [CalendarConnection] {
-    guard shown != nil else { return [] }
-    let days = days ?? (showsMonth ? weeks.flatMap(\.self) : self.days(inWeekOf: day))
+    let days = (days ?? (extent == .month ? shownDays : self.days(inWeekOf: day))).filter(holds)
+    guard !days.isEmpty else { return [] }
     return sources.map(\.connection).filter {
       known($0) != calendars.selection($0) || parts($0, on: days).contains { $0.read == nil }
     }
@@ -641,10 +656,10 @@ public typealias CalendarSignIn =
   /// Whether events of the day can be missing from it.
   var isIncomplete: Bool { isIncomplete(on: day) }
   func isIncomplete(on day: CalendarDate) -> Bool {
-    shown == nil || !incomplete(on: [day]).isEmpty
+    !holds(day) || !incomplete(on: [day]).isEmpty
   }
   /// Whether this device still looks up what it holds of the weeks on screen.
-  var isLookingUp: Bool { shown == nil && !unreadable }
+  var isLookingUp: Bool { !holds(period) && !unreadable }
   /// What a day without events says. Only a day that was read is free.
   var emptyDay: String {
     catalog.text(isIncomplete ? "calendar.notLoaded" : "calendar.noEvents")
@@ -667,14 +682,26 @@ public typealias CalendarSignIn =
   /// The days on screen that are not fully read, as runs of neighbors.
   var gaps: [[CalendarDate]] { gaps(in: shownDays) }
 
+  /// A month can miss one account at both ends and another throughout, so that a run there ends
+  /// where the missing accounts change.
   func gaps(in days: [CalendarDate]) -> [[CalendarDate]] {
-    days.filter(isIncomplete(on:)).reduce(into: []) { runs, day in
-      if let last = runs.last?.last, self.day(1, from: last) == day {
+    var missing: [String] = []
+    return days.filter(isIncomplete(on:)).reduce(into: []) { runs, day in
+      let accounts = extent == .month ? incomplete(on: [day]).map(\.id) : []
+      if let last = runs.last?.last, self.day(1, from: last) == day, accounts == missing {
         runs[runs.count - 1].append(day)
       } else {
         runs.append([day])
       }
+      missing = accounts
     }
+  }
+
+  /// The days that miss the account's events, unless others stand between them.
+  private func gap(of connection: CalendarConnection, in days: [CalendarDate]) -> [CalendarDate]? {
+    let gap = days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } }
+    guard let first = gap.first, day(gap.count - 1, from: first) == gap.last else { return nil }
+    return gap
   }
 
   /// Names an account whose events are missing from a run of the week's days, and those days.
@@ -688,7 +715,7 @@ public typealias CalendarSignIn =
     let days = run.filter { day in incomplete(on: [day]).contains { $0.id == waiting.id } }
     let message = naming(
       days, loading == nil ? "calendar.missing" : "calendar.loading",
-      ["address": layout == .month ? waiting.address : catalog.source(waiting.address)])
+      ["address": extent == .month ? waiting.address : catalog.source(waiting.address)])
     let unread = incomplete(on: days).map(\.id)
     let others = sources.contains {
       !unread.contains($0.id) && !parts($0.connection, on: days).isEmpty
@@ -700,7 +727,7 @@ public typealias CalendarSignIn =
   /// month has more than once.
   private func naming(_ days: [CalendarDate], _ key: String, _ values: [String: String]) -> String {
     func name(_ day: CalendarDate?) -> String {
-      day.map { format($0) { layout == .month ? $0.month(.wide).day() : $0.weekday(.wide) } } ?? ""
+      day.map { format($0) { extent == .month ? $0.month(.wide).day() : $0.weekday(.wide) } } ?? ""
     }
     return catalog.text(
       key + (days.count == 1 ? "Day" : "Days"),
@@ -720,6 +747,9 @@ public typealias CalendarSignIn =
         !$0.needsSignIn && !failures.contains($0.id)
       })
     else { return nil }
+    if extent == .month, let gap = gap(of: waiting, in: days) {
+      return naming(gap, "calendar.loading", ["address": waiting.address])
+    }
     return catalog.text(
       "calendar.loading", values: ["address": catalog.source(waiting.address)])
   }
@@ -742,12 +772,9 @@ public typealias CalendarSignIn =
         guard refused || failures.contains(connection.id) else { return nil }
         let updated = (updated(connection, on: days)?.date).map(time)
         let missing = incomplete(on: days).contains { $0.id == connection.id }
-        let gap =
-          layout != .day
-          ? days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } } : []
         let detail =
-          if let updated, gap.count < days.count, let first = gap.first,
-            self.day(gap.count - 1, from: first) == gap.last
+          if let updated, extent != .day, let gap = gap(of: connection, in: days),
+            gap.count < days.count
           {
             naming(gap, "calendar.showing", ["time": updated])
           } else if let updated {
@@ -760,7 +787,7 @@ public typealias CalendarSignIn =
             refused ? "calendar.signInDetail" : "calendar.refreshFailed",
             values: [
               // The week names it as its days do.
-              "address": layout == .week && !refused
+              "address": extent == .week && !refused
                 ? catalog.source(connection.address) : connection.address
             ]),
           detail: detail, signIn: refused)
@@ -782,7 +809,7 @@ public typealias CalendarSignIn =
   ) -> CalendarSnapshot.Read? {
     let events = days.flatMap(events(on:)).filter { $0.id.calendar.connection == connection.id }
     return
-      (parts(connection, on: days).compactMap(\.read) + events.compactMap { shown?.reads[$0.id] })
+      (parts(connection, on: days).compactMap(\.read) + events.compactMap { snapshot?.reads[$0.id] })
       .min()
   }
 

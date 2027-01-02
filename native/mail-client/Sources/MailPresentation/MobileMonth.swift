@@ -285,8 +285,10 @@
       let places = weeks.indices.compactMap { row -> (row: Int, days: Range<Int>, used: Int)? in
         let days = weeks[row].indices.filter { run.contains(weeks[row][$0]) }
         guard let first = days.first, let last = days.last else { return nil }
-        // The words need about half of the month's width, and can stand on the week's other days.
-        let wide = CGFloat(days.count) * column >= 440 ? first..<last + 1 : 0..<7
+        // The words need about half of the month's width, and can stand on the week's other days,
+        // unless those have a message of their own.
+        let shared = weeks[row].contains { !run.contains($0) && page.isIncomplete(on: $0) }
+        let wide = shared || CGFloat(days.count) * column >= 440 ? first..<last + 1 : 0..<7
         return (row, wide, lists[row].used[wide].max() ?? 0)
       }
       if let message = page.missing(on: run),

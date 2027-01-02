@@ -112,13 +112,20 @@ final class PilotCalendarTests: XCTestCase {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.08)).tap()
     XCTAssertTrue(attendee.waitForNonExistence(timeout: 5))
     swipe(app, toward: -1)
-    let next = dayButton(months: 1, in: app)
+    let following = self.month(1, after: .now), next = dayButton(following, in: app)
     XCTAssertTrue(next.waitForExistence(timeout: 5))
     XCTAssertTrue(next.isSelected)
     swipe(app, toward: 1)
-    XCTAssertTrue(today.waitForExistence(timeout: 5))
+    let back = self.month(-1, after: following)
+    XCTAssertTrue(
+      dayButton(back, in: app).wait(for: \.isSelected, toEqual: true, timeout: 5))
     // A day of the month before or after brings its month, with the day's events.
-    let other = neighbor(of: .now)
+    var neighbor = self.neighbor(of: back)
+    if neighbor == nil {
+      swipe(app, toward: -1)
+      neighbor = self.neighbor(of: following)
+    }
+    let other = try XCTUnwrap(neighbor)
     dayButton(other, in: app).tap()
     XCTAssertTrue(review.waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts[monthName(other)].exists)
@@ -152,13 +159,19 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertFalse(app.buttons["Today"].exists)
     capture("month")
     drag(today, by: -250)
-    let next = dayButton(months: 1, in: app)
+    let following = month(1, after: .now), next = dayButton(following, in: app)
     XCTAssertTrue(next.waitForExistence(timeout: 5))
     XCTAssertTrue(next.isSelected)
     // A swipe to the right shows the month before, and does not leave the calendar.
     drag(next, by: 250)
-    XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 5))
-    let other = neighbor(of: .now)
+    let back = month(-1, after: following), before = dayButton(back, in: app)
+    XCTAssertTrue(before.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    var neighbor = self.neighbor(of: back)
+    if neighbor == nil {
+      drag(before, by: -250)
+      neighbor = self.neighbor(of: following)
+    }
+    let other = try XCTUnwrap(neighbor)
     dayButton(other, in: app).tap()
     XCTAssertTrue(app.buttons[monthName(other)].firstMatch.waitForExistence(timeout: 5))
     XCTAssertTrue(dayButton(other, in: app).isSelected)
@@ -184,14 +197,16 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(month.waitForExistence(timeout: 10))
     month.tap()
     XCTAssertTrue(dayButton(.now, in: app).waitForExistence(timeout: 5))
-    for month in 0...1 {
-      if pad { swipe(app, toward: -1) } else { drag(dayButton(months: month, in: app), by: -250) }
-      Thread.sleep(forTimeInterval: 1)
+    var shown = Date.now
+    for _ in 0...1 {
+      if pad { swipe(app, toward: -1) } else { drag(dayButton(shown, in: app), by: -250) }
+      shown = self.month(1, after: shown)
+      XCTAssertTrue(dayButton(shown, in: app).wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
     XCTAssertTrue(app.buttons["Try Again"].firstMatch.waitForExistence(timeout: 10))
     capture("month-not-loaded")
-    let day = dayButton(months: 2, in: app)
-    XCTAssertEqual(day.value as? String, "Its events haven’t loaded yet.")
+    XCTAssertEqual(
+      dayButton(shown, in: app).value as? String, "Its events haven’t loaded yet.")
     if pad {
       let named = NSPredicate(format: "label BEGINSWITH 'mara.novak@gmail.com hasn’t loaded for'")
       XCTAssertTrue(app.staticTexts.matching(named).firstMatch.exists)
@@ -208,10 +223,15 @@ final class PilotCalendarTests: XCTestCase {
     }
     openCalendar(app)
     XCTAssertTrue(event(app).waitForExistence(timeout: 10))
+    let month = app.buttons[monthName(.now)].firstMatch
+    month.tap()
     XCUIDevice.shared.orientation = .landscapeLeft
     XCTAssertTrue(event(app).waitForExistence(timeout: 5))
     capture("landscape")
     XCTAssertFalse(app.buttons["Week"].exists || app.buttons["Month"].exists)
+    XCUIDevice.shared.orientation = .portrait
+    XCTAssertTrue(month.waitForExistence(timeout: 5))
+    XCTAssertEqual(month.value as? String, "Expanded")
   }
 
   @MainActor func testTheCalendarKeepsThePaletteAndNewMessage() throws {
@@ -347,18 +367,21 @@ final class PilotCalendarTests: XCTestCase {
     app.buttons[name(day)].firstMatch
   }
 
-  @MainActor private func dayButton(months: Int, in app: XCUIApplication) -> XCUIElement {
-    dayButton(Calendar.current.date(byAdding: .month, value: months, to: .now) ?? .now, in: app)
+  /// The day that a step brings. From the 31st, a step there and back ends on an earlier day.
+  private func month(_ step: Int, after day: Date) -> Date {
+    Calendar.current.date(byAdding: .month, value: step, to: day) ?? day
   }
 
-  /// A day that the month shows from the one before or after it.
-  private func neighbor(of day: Date) -> Date {
+  /// A day that the month shows from the one before or after it. A February of four whole weeks
+  /// shows none.
+  private func neighbor(of day: Date) -> Date? {
     let calendar = Calendar.current
     guard let month = calendar.dateInterval(of: .month, for: day),
       let first = calendar.dateInterval(of: .weekOfYear, for: month.start)?.start
-    else { return day }
-    return first < month.start
-      ? calendar.date(byAdding: .day, value: -1, to: month.start) ?? day : month.end
+    else { return nil }
+    if first < month.start { return calendar.date(byAdding: .day, value: -1, to: month.start) }
+    let last = calendar.dateInterval(of: .weekOfYear, for: month.end)?.start
+    return last == month.end ? nil : month.end
   }
 
   /// Moves iPhone's month from where that day is.
