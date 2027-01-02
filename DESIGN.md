@@ -1099,6 +1099,21 @@ decides for what cannot be customized in a provided control:
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-13389)
   and [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-20520)):
   the mini progress indicator keeps its system size, gray spokes and motion.
+- **Settings Rules** ([Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=93-25733),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=101-57846) and
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=134-102962)): rules belong to a
+  Profile, so each Profile has its own group with its name, footer and New Rule,
+  where the frames draw one group named Rules. A rule's summary names all of its
+  conditions and actions. It says Label where the frames say Category, because the
+  action applies a Gmail label. The iPad editor opens without focus in Description,
+  because focus would raise the keyboard. The Mac editor opens with the name selected, as
+  the system does for a focused field. As for
+  the Mac’s Templates below, separators stand between the rows on Mac and iPad,
+  where the frames draw one above each row and hide the last. The Mac's On and Off keep
+  the contrast of `text/secondary` in Light, where the frame's 50% black is fainter. The
+  system draws the editor sheet's corners, rim and shadow on Mac and iPad.
+  Apply Rules to Inbox Now and Test on Recent Mail
+  are not built yet ([#852](https://github.com/unwired-dev/product/issues/852)).
 - **Filter in iPad portrait:** the frames of
   [Search in iPad portrait](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
   show no Filter while the Inbox is not filtered, which would leave no way to turn a filter on.
@@ -1673,13 +1688,15 @@ app follows under the issue named:
 - **Swift Calendar:** the Swift apps read Google calendars
   ([#1703](https://github.com/unwired-dev/product/issues/1703)) and add events to them
   ([#1749](https://github.com/unwired-dev/product/issues/1749)), so what the frames
-  (iPhone 3659:227562, 1167:26650 and 3659:227468, iPad 3659:228141, 3661:34295 and
-  3661:33801, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
-  - iPad shows one day, with Previous Day and Next Day where the frames draw Day, Week and
-    Month and a time zone. Those wait for #1746. The small month marks the shown day, not
-    its week.
-  - The Mac offers Day and Week (#1745). Month has no approved frame of its own, so it is not
-    offered. The Calendar row's context menu leaves out Remove from Favorites, which waits for
+  (iPhone 3659:227562, 1167:26650, 3659:227468 and 4203:4948, iPad 3659:228141, 3661:34295,
+  3661:33801 and 4203:18953, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
+  - iPad offers Day, Week and Month, and the Mac Day and Week (#1745, #1746), because the Mac's
+    Month has no approved frame of its own. iPad leaves out the time zone where the pane is
+    too narrow for it.
+  - In the month frames (4203:4948 and 4203:18953), today is marked with a ring once another day is selected. In an iPad month, a day too
+    narrow for an event's title and time leaves out the time, and the list of a day near the
+    right edge moves left, to stay 10pt inside the window.
+  - The Calendar row's context menu leaves out Remove from Favorites, which waits for
     #2106. An account whose refresh failed “hasn’t loaded” for its missing days, where the frame
     says “is still loading” beside the failure. That line moves below events that would cover it.
   - The system places that context menu (1164:3087 and 1164:3707) at the pointer. It is as wide as
@@ -1689,12 +1706,14 @@ app follows under the issue named:
     it, about #FAFAFA and #48484A for the frames' #F8F8F8 and #1C1C1D, and its shadow is darker and
     longer, as in the From menu. SwiftUI's `contextMenu` offers no way to change these.
   - In a day, an event's popover opens above or below the event, which is as wide as the day,
-    without an arrow on iPad. In the Mac week it opens beside the event, with the system's arrow.
+    without an arrow on iPad. In a week it opens beside the event, with the system's arrow on the Mac.
     The Mac's has `surface/panel` at 75% over the system's glass, so that events show through it as in
     the frames and secondary text stays legible in Dark.
-  - iPhone's page adds Calendars, a button for the choice that iPad and Mac have beside the
-    month, and +. Above the week it names the month, with Today beside it once another day
-    shows. Today's heading says so.
+  - iPhone's heading for today says so, and a line below the list tells how old the events are.
+    The system's navigation bar places Calendar's title 4pt higher than the frames and draws the
+    Calendars symbol at its own size and color, about 24pt wide for 18pt and #0D0D0D and #F7F7F7
+    for the frames' #3A3D44 and #C8CBD2, whatever foreground style it gets.
+  - The information button beside a calendar is left out, because no frame shows what it opens.
   - Settings lists each Mail Profile's calendars with a switch, Disconnect and Connect
     Calendar. Its Display group waits for #1754.
   - New Event (Mac 4205:231, iPhone 4206:2, iPad 4207:2) offers Google's calendars only. Dates
@@ -1714,7 +1733,7 @@ app follows under the issue named:
     an event's time takes `text/primary` where `text/secondary` misses 4.5:1 on its fill. The
     hour lines show through an event as in the frames, but not behind its text, and not on a day
     that is not fully read.
-  - iPhone's list draws its text in `text/primary` and `text/secondary` and its lines in the
+  - iPhone's week and list draw their text in `text/primary` and `text/secondary` and their lines in the
     separator token. The frames' #3D3D42 at 60% reaches only 3.3:1 on the group in Light, and
     their other text and Dark lines differ from the tokens by a few percent.
   - The system draws a sheet's grabber, about 60 × 4pt and fainter, 6pt below its top, for 36 × 5pt

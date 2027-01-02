@@ -666,6 +666,14 @@ Blocked Domains and unblocked domains
 ([#2477](https://github.com/unwired-dev/product/issues/2477)); see
 [Mute and blocked senders](architecture/product/organization.md#mute-and-blocked-senders).
 
+The account's **Mail Rules**
+([#852](https://github.com/unwired-dev/product/issues/852)) are kept like its Blocked
+Senders, in their own sealed document, `mail-rules.enc`, that no other document opens as.
+Another account reads none, and every account purge removes it. What a device's rules
+already handled is not in this document: it is saved with each mailbox's encrypted cache,
+in the same commit as the arrivals; see
+[Mail Rules](architecture/product/organization.md#mail-rules).
+
 The account's **Inbox preferences**
 ([#2202](https://github.com/unwired-dev/product/issues/2202)), such as each Mail
 Profile's Thread-list density, are kept like its Blocked Senders, in their own sealed

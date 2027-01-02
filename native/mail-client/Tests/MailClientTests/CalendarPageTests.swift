@@ -14,6 +14,11 @@ extension CalendarConnection {
   }
 }
 
+/// Chooses English as Settings does, and saves nothing.
+private final class EnglishDefaults: UserDefaults {
+  override func string(forKey key: String) -> String? { "en" }
+}
+
 @Suite @MainActor final class CalendarPageTests {
   private let google = SyntheticCalendars()
   private nonisolated let clock = Mutex(Date(timeIntervalSince1970: 1_793_800_000))
@@ -51,6 +56,13 @@ extension CalendarConnection {
       Calendars(google, now: { self.now }, instant: { self.instant }), catalog: catalog)
     await page.refresh()
     return page
+  }
+
+  /// English text, dates and lists, whatever this Mac's language and region.
+  private var english: InterfaceCatalog {
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    return InterfaceCatalog(directory: directory, defaults: EnglishDefaults())
   }
 
   private func another(
@@ -194,7 +206,7 @@ extension CalendarConnection {
     let page = await page()
     // Only the read fails: what this device holds can be shown right after it.
     google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
-    await page.calendars.refresh(profile: "personal", days: page.reading.week, force: true)
+    await page.calendars.refresh(profile: "personal", days: page.reading.days, force: true)
     google.state.withLock { $0.failures = [:] }
     await page.reload()
     #expect(page.events(on: today).count == 1)
@@ -205,7 +217,7 @@ extension CalendarConnection {
   @Test func aFailedReadStaysSaidUntilItsOwnDaysAreRead() async throws {
     let page = await page(), settings = another(page.calendars, showsEvents: false)
     google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
-    await page.calendars.refresh(profile: "personal", days: page.reading.week, force: true)
+    await page.calendars.refresh(profile: "personal", days: page.reading.days, force: true)
     google.state.withLock { $0.failures = [:] }
     // Settings reads only the lists.
     await settings.refresh()
@@ -278,7 +290,7 @@ extension CalendarConnection {
   }
 
   @Test func aReadIsDueFiveMinutesAfterTheLast() async throws {
-    let page = await page(), days = page.reading.week
+    let page = await page(), days = page.reading.days
     clock.withLock { $0 += 200 }
     #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(100))
     await page.refresh()
@@ -342,6 +354,150 @@ extension CalendarConnection {
     google.state.withLock { $0.failures = [:] }
     await second.refresh()
     #expect(first.notices.count == 1 && second.notices.isEmpty)
+  }
+
+  /// Refreshes the days a second after the last read, without one account or any connection.
+  private func fail(_ missing: String, _ days: DateInterval, on page: CalendarPage) async {
+    clock.withLock { $0 += 1 }
+    google.state.withLock { $0.failures[missing] = SessionFailure.offline }
+    await page.calendars.refresh(profile: "personal", days: days, force: true)
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
+  }
+
+  @Test(arguments: ["mara@example.invalid", "connections"])
+  func aMonthThatWasReadSettlesTheFailureOfItsWeek(missing: String) async throws {
+    let page = await page()
+    page.layout = .week
+    let week = page.reading.days
+    await fail(missing, week, on: page)
+    #expect(page.notices.count == 1)
+    // An account that waits for sign-in is not read, and says so itself.
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: true))
+    }
+    page.layout = .month
+    clock.withLock { $0 += 1 }
+    await page.refresh()
+    page.layout = .week
+    #expect(page.reading.days == week && !page.unreadable)
+    #expect(page.notices.map(\.signIn) == [true])
+    await fail(missing, week, on: page)
+    #expect(page.notices.count == 2)
+  }
+
+  @Test(arguments: ["mara@example.invalid", "connections"])
+  func aMonthThatWasAskedForEarlierSettlesNothing(missing: String) async throws {
+    let page = await page(), other = another(page.calendars)
+    (page.layout, other.layout) = (.week, .month)
+    clock.withLock { $0 += 1 }
+    let release = hold()
+    let month = Task { await other.refresh() }
+    try await until { requested == 1 }
+    await fail(missing, page.reading.days, on: page)
+    release.finish()
+    await month.value
+    await page.reload()
+    #expect(page.notices.count == 1)
+  }
+
+  @Test(arguments: ["mara@example.invalid", "connections"])
+  func aWeekThatFailsAfterItsMonthWasReadIsSaid(missing: String) async throws {
+    let page = await page(), other = another(page.calendars), google = google
+    (page.layout, other.layout) = (.week, .month)
+    // Each waits for its list of calendars, the month first.
+    let (listed, month) = AsyncStream<Void>.makeStream()
+    google.state.withLock { $0.beforeList = { for await _ in listed {} } }
+    let first = Task { await other.refresh() }
+    try await until { google.state.withLock { $0.beforeList == nil } }
+    clock.withLock { $0 += 1 }
+    let (asked, week) = AsyncStream<Void>.makeStream()
+    google.state.withLock { $0.beforeList = { for await _ in asked {} } }
+    let second = Task { await page.refresh() }
+    try await until { google.state.withLock { $0.beforeList == nil } }
+    clock.withLock { $0 += 1 }
+    month.finish()
+    await first.value
+    clock.withLock { $0 += 1 }
+    // This device's connections fail once the events arrived.
+    google.state.withLock {
+      $0.beforeEvents = {
+        google.state.withLock { $0.failures[missing] = SessionFailure.offline }
+      }
+    }
+    week.finish()
+    await second.value
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
+    #expect(page.notices.count == 1)
+  }
+
+  @Test func aMonthThatReachesAnAccountAfterANewerWeekSettlesNothing() async throws {
+    let page = await page(), other = another(page.calendars), google = google
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: false))
+      $0.lists["other"] = [#"{"id":"work","summary":"Work"}"#]
+    }
+    (page.layout, other.layout) = (.week, .month)
+    // The month waits for the first account.
+    let (listed, release) = AsyncStream<Void>.makeStream()
+    google.state.withLock { $0.beforeList = { for await _ in listed {} } }
+    let month = Task { await other.refresh() }
+    try await until { google.state.withLock { $0.beforeList == nil } }
+    clock.withLock { $0 += 1 }
+    await page.refresh()
+    clock.withLock { $0 += 1 }
+    google.state.withLock { $0.failures["other"] = SessionFailure.offline }
+    release.finish()
+    await month.value
+    await page.reload()
+    await other.reload()
+    #expect(page.sources.count == 2 && page.notices.isEmpty && other.notices.count == 1)
+  }
+
+  @Test func aMonthThatFailsSettlesOnlyTheWeeksThatItRead() async throws {
+    let page = await page(), google = google
+    page.layout = .week
+    await page.refresh()
+    // No part of the month is read.
+    await fail("connections", page.reading.days, on: page)
+    page.layout = .month
+    await fail("mara@example.invalid", page.reading.days, on: page)
+    page.layout = .week
+    await page.reload()
+    #expect(page.events(on: today).count == 1 && page.notices.count == 1)
+    // Its second block of 28 days fails. Each block asks once for its one event.
+    page.layout = .month
+    clock.withLock { $0 += 1 }
+    let standup = event("Standup", 9...9.25)
+    google.state.withLock {
+      $0.events["mara@example.invalid"] = [standup]
+      $0.beforeEvents = {
+        google.state.withLock {
+          $0.beforeEvents = {
+            google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+          }
+        }
+      }
+    }
+    await page.refresh()
+    google.state.withLock { $0.failures = [:] }
+    #expect(page.notices.count == 1)
+    page.layout = .week
+    #expect(page.notices.isEmpty)
+    // A week there settles the rest of the month.
+    page.day = page.day(21, from: today)
+    clock.withLock { $0 += 1 }
+    await page.refresh()
+    page.layout = .month
+    await page.reload()
+    #expect(page.notices.isEmpty)
   }
 
   @Test func aDeclinedEventStaysOut() async {
@@ -451,7 +607,7 @@ extension CalendarConnection {
     clock.withLock { $0 += 300 }
     correction.withLock { $0 = change }
     #expect(page.freshness(on: [page.day]) == age(300, on: page))
-    let days = page.reading.week
+    let days = page.reading.days
     #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(1))
     await page.calendars.refresh(profile: "personal", days: days)
     #expect(requested > requests)
@@ -689,9 +845,7 @@ extension CalendarConnection {
   // A week that begins on the day a block does, or the day after, misses none or one of its days.
   @Test(.enabled(if: !(4...6).contains(Calendar.current.firstWeekday)))
   func aWeekReadInPartNamesItsMissingDays() async throws {
-    let directory = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-    let page = await page(catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    let page = await page(catalog: english)
     page.layout = .week
     // The next block of 28 days begins on a Thursday, in the middle of a week.
     let length = CalendarLibrary.blockLength
@@ -761,6 +915,154 @@ extension CalendarConnection {
     #expect(block?.start == 3_600 && block?.end == (28 - hours) * 3_600)
   }
 
+  @Test func aMonthReadsAllOfItsWeeksAndKeepsTheDay() async {
+    let page = await page()
+    page.day = CalendarDate(year: 2027, month: 1, day: 31)
+    page.layout = .month
+    #expect(page.weeks.allSatisfy { $0.contains { $0.month == 1 } })
+    #expect(page.shownDays.filter { $0.month == 1 }.count == 31)
+    #expect(page.reading.days.start == page.date(page.shownDays[0]))
+    #expect(page.reading.days.end == page.date(page.day(1, from: page.shownDays.last!)))
+    page.step(1)
+    #expect(page.day == CalendarDate(year: 2027, month: 2, day: 28))
+    await page.refresh()
+    #expect(page.gaps.isEmpty)
+    // The week is part of what was read for its month.
+    page.layout = .week
+    #expect(!page.isLookingUp)
+    #expect(page.day == CalendarDate(year: 2027, month: 2, day: 28))
+    // The list of a narrow window keeps its own choice.
+    page.layout = .month
+    let month = page.reading.days
+    page.isList = true
+    #expect(page.reading.days.duration < month.duration)
+    page.isMonthOpen = true
+    #expect(page.reading.days == month)
+    page.layout = .week
+    page.isList = false
+    #expect(page.reading.days.duration < month.duration)
+  }
+
+  @Test func aMonthShowsTheWeekThatItOpensFrom() async throws {
+    let page = await page()
+    let week = page.days(inWeekOf: today)
+    page.layout = .month
+    #expect(page.isLookingUp && page.events(on: [today])[0].map(\.title) == ["Standup"])
+    #expect(!page.isIncomplete(on: today))
+    let others = page.shownDays.filter { !week.contains($0) }
+    #expect(others.allSatisfy(page.isIncomplete(on:)))
+  }
+
+  @Test func aMonthNamesEachAccountOnlyForTheDaysItMisses() async throws {
+    let page = await page(catalog: english)
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: false))
+      $0.lists["other"] = [#"{"id":"work","summary":"Work"}"#]
+      $0.failures["work"] = SessionFailure.offline
+    }
+    // A block of 28 days begins on May 2, whichever day the region's weeks begin on, and the first account has only that one.
+    page.day = CalendarDate(year: 2030, month: 5, day: 15)
+    await page.refresh()
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    page.layout = .month
+    await page.refresh()
+    #expect(page.gaps.count == 3 && page.gaps.flatMap(\.self) == page.shownDays)
+    let read = try #require(page.gaps.first { $0.contains(page.day) })
+    let ends = [read.first!, read.last!].map { page.format($0) { $0.month(.wide).day() } }
+    let expected = "work@example.invalid hasn’t loaded for \(ends[0]) to \(ends[1])."
+    #expect(page.missing(on: read)?.contains(expected) == true)
+  }
+
+  @Test func aDaySaysThatAnotherAccountsEventsAreMissing() async {
+    let page = await page(catalog: english)
+    #expect(page.summary(of: today, with: page.events(on: today)) == "Standup")
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: false))
+      $0.failures["work"] = SessionFailure.offline
+    }
+    await page.refresh()
+    #expect(
+      page.summary(of: today, with: page.events(on: today))
+        == "Some events haven’t loaded yet. Shown: Standup")
+  }
+
+  @Test func aMonthNamesBothEndsThatStillLoad() async throws {
+    let page = await page(catalog: english)
+    page.isList = true
+    page.day = CalendarDate(year: 2030, month: 5, day: 15)
+    await page.refresh()
+    page.isMonthOpen = true
+    await page.reload()
+    let release = hold()
+    let read = Task { await page.refresh() }
+    try await until { page.isReading && requested >= 1 }
+    #expect(page.gaps.count == 2)
+    let names = page.gaps.map { run in
+      let ends = [run.first!, run.last!].map { page.format($0) { $0.month(.wide).day() } }
+      return run.count == 1 ? ends[0] : "\(ends[0]) to \(ends[1])"
+    }.joined(separator: " and ")
+    // No other account is there to be shown.
+    #expect(
+      page.loading(on: page.shownDays) == "mara@example.invalid is still loading for \(names).")
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    release.finish()
+    await read.value
+    // A failed read names them too.
+    #expect(page.loading(on: page.shownDays) == nil && page.gaps.count == 2)
+    #expect(
+      page.notices(on: page.shownDays).first?.detail
+        == "Showing its events from \(clock(now, on: page)). \(names) haven’t loaded yet.")
+    google.state.withLock { $0.failures = [:] }
+    await page.refresh()
+    #expect(page.gaps.isEmpty && page.notices.isEmpty)
+  }
+
+  @Test func aMonthCountsTheEventsThatItHasNoLineFor() {
+    let days = (1...7).map { CalendarDate(year: 2026, month: 11, day: $0 + 1) }
+    let calendar = PersonalCalendar.ID(connection: "grant", calendar: "mara")
+    func event(_ id: String, _ time: CalendarEvent.Time) -> CalendarEvent {
+      CalendarEvent(
+        id: .init(calendar: calendar, event: id), title: id, location: nil, time: time)
+    }
+    let trip = event("trip", .allDay(start: days[1], end: days[4]))
+    let party = event("party", .allDay(start: days[2], end: days[3]))
+    let timed = (0..<4).map {
+      event("\($0)", .timed(start: Date(timeIntervalSince1970: Double($0)), end: .distantFuture))
+    }
+    func week(_ rows: Int, _ events: [Int: [CalendarEvent]]) -> MonthWeek {
+      MonthWeek(days, events: days.indices.map { events[$0] ?? [] }, rows: rows)
+    }
+    func lines(_ week: MonthWeek, _ day: Int) -> [String] {
+      week.lines.filter { $0.days.contains(day) }.sorted { $0.row < $1.row }.map(\.id.event.event)
+    }
+    let full = week(3, [1: [trip] + timed[..<2], 2: [trip, party] + timed[..<1], 3: [trip]])
+    #expect(full.more == Array(repeating: 0, count: 7))
+    #expect(lines(full, 1) == ["trip", "0", "1"])
+    #expect(lines(full, 2) == ["trip", "party", "0"])
+    #expect(full.used == [0, 3, 3, 1, 0, 0, 0])
+    // A line that ended all-day events leave free is taken before those below it.
+    let fair = event("fair", .allDay(start: days[0], end: days[2]))
+    let between = week(3, [0: [fair], 1: [fair, trip], 2: [trip] + timed[..<2], 3: [trip]])
+    #expect(lines(between, 2) == ["0", "trip", "1"])
+    // One more needs the last line to say how many have none.
+    let over = week(3, [0: timed, 1: [trip], 2: [trip], 3: [trip]])
+    #expect(lines(over, 0) == ["0", "1"])
+    #expect(over.more[0] == 2)
+    // An event over days is drawn on all of them or counted on each.
+    let hidden = week(2, [1: [trip], 2: [trip, party] + timed[..<1], 3: [trip]])
+    #expect(lines(hidden, 2) == ["trip"])
+    #expect(hidden.more == [0, 0, 2, 0, 0, 0, 0])
+    let counted = week(1, [1: [trip], 2: [trip, party], 3: [trip]])
+    #expect(counted.lines.isEmpty)
+    #expect(counted.more == [0, 1, 2, 1, 0, 0, 0])
+  }
+
   @Test func eventsInTheHourThatClocksRepeatShareTheWidth() throws {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
@@ -781,9 +1083,7 @@ extension CalendarConnection {
     #expect(blocks.map(\.end) == [10_800, 9_000, 14_400])
     #expect(blocks.map(\.columns) == [2, 2, 1])
     // Their times tell the passes apart.
-    let directory = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-    let catalog = InterfaceCatalog(directory: directory, preferred: { ["en"] })
+    let catalog = english
     let times = [1.75, 2, 2.75, 3, 3.75, 4].map { day.start + $0 * 3_600 }
     let distinct = times.map { catalog.distinctClock($0, zone: calendar.timeZone) }
     let plain = times.map { catalog.clock($0, zone: calendar.timeZone) }
@@ -846,9 +1146,7 @@ extension CalendarConnection {
   }
 
   @Test func aLoadingAccountIsNamedBeforeOneThatFailed() async throws {
-    let directory = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-    let page = await page(catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    let page = await page(catalog: english)
     google.state.withLock {
       $0.connections = [
         CalendarConnection(

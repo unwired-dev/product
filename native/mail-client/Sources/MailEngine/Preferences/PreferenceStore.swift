@@ -1,6 +1,13 @@
 import Foundation
 import MailDomain
 
+/// One Profile's part of a local document that holds every Profile.
+protocol ProfileRecord {
+  /// Takes in the synced record and returns the one to publish, or nil if it holds everything.
+  mutating func merge(_ text: String?) throws -> String?
+  func encoded() throws -> String
+}
+
 // Bound to the account that opened Settings. Never infer the owner from a later session.
 @MainActor public struct PreferenceStore {
   public static let inboxChanged = Notification.Name("PreferenceStore.inboxChanged")
@@ -473,10 +480,13 @@ import MailDomain
       let next: String
       let publish: String?
       var revision = local.revision
-      if file == .blocked {
-        var rules = try BlockedSenders(local.document, profile: profile)
-        publish = try rules.merge(remote?.document)
-        next = try rules.encoded()
+      if file == .blocked || file == .rules {
+        var record: any ProfileRecord =
+          file == .rules
+          ? try MailRules(local.document, profile: profile)
+          : try BlockedSenders(local.document, profile: profile)
+        publish = try record.merge(remote?.document)
+        next = try record.encoded()
       } else {
         var document = try WorkflowPreferences(local.document, profile: profile, file: file)
         let change = try document.merge(remote?.document)

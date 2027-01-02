@@ -4,6 +4,10 @@ import MailDomain
 import MailEngine
 import Observation
 
+#if os(iOS)
+  import UIKit
+#endif
+
 /// Notification payloads are locators, never authority to read a mailbox or send mail.
 nonisolated public enum MailDestination: Equatable, Sendable {
   case message(
@@ -494,7 +498,7 @@ struct InboxFilter: Equatable {
     }
   }
   var profileMailboxes: [InboxConnection] { connections(in: activeProfile) }
-  func connections(in profile: String) -> [InboxConnection] {
+  public func connections(in profile: String) -> [InboxConnection] {
     connections.filter {
       $0.worker.scope.account == connection.worker.scope.account && $0.profile == profile
     }
@@ -803,6 +807,9 @@ struct InboxFilter: Equatable {
     calendar = CalendarPage(
       calendars, profile: id, name: { [weak self] in self?.profile(id).name ?? "" },
       suggesting: calendarAddress(in: id), catalog: catalog, present: calendarSignIn)
+    #if os(iOS)
+      if UIDevice.current.userInterfaceIdiom == .pad { calendar?.layout = .week }
+    #endif
   }
 
   /// The Google address that a Profile's calendar sign-in suggests.

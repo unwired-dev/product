@@ -524,6 +524,7 @@
       "connections": "Accounts",
       "signatures": "Signatures",
       "templates": "Templates",
+      "rules": "Rules",
       "notifications": "Notifications",
       "blockedSenders": "Blocked Senders",
       "reading": "Reading",
@@ -1076,6 +1077,9 @@
     "layout": "View",
     "day": "Day",
     "week": "Week",
+    "month": "Month",
+    "showDay": "Show Day",
+    "more": "{{count}} more",
     "timeZone": "{{place}} · {{zone}}",
     "timeZoneChange": "{{timeZone}}–{{last}}",
     "timeInZone": "{{time}} {{zone}}",
@@ -1094,8 +1098,6 @@
     "noEvents": "No events",
     "attendees": "Attendees",
     "organizer": "{{name}} (organizer)",
-    "previousDay": "Previous Day",
-    "nextDay": "Next Day",
     "connect": "Connect Calendar",
     "connectDetail": "Connect a calendar to see events.",
     "noMailbox": "Add an email account to {{profile}} to open its calendar.",
@@ -1109,14 +1111,14 @@
     "stale": "Google showing {{time}}",
     "showing": "Showing its events from {{time}}.",
     "showingPartly": "Showing its events from {{time}}. Some haven’t loaded yet.",
-    "showingDay": "Showing its events from {{time}}. {{first}} hasn’t loaded yet.",
-    "showingDays": "Showing its events from {{time}}. {{first}} to {{last}} haven’t loaded yet.",
+    "showingDay": "Showing its events from {{time}}. {{days}} hasn’t loaded yet.",
+    "showingDays": "Showing its events from {{time}}. {{days}} haven’t loaded yet.",
+    "dayRange": "{{first}} to {{last}}",
     "notLoaded": "Its events haven’t loaded yet.",
+    "partlyLoaded": "Some events haven’t loaded yet. Shown: {{events}}",
     "loading": "{{address}} is still loading. Other calendars are shown.",
-    "loadingDay": "{{address}} is still loading for {{first}}.",
-    "loadingDays": "{{address}} is still loading for {{first}} to {{last}}.",
-    "missingDay": "{{address}} hasn’t loaded for {{first}}.",
-    "missingDays": "{{address}} hasn’t loaded for {{first}} to {{last}}.",
+    "loadingDays": "{{address}} is still loading for {{days}}.",
+    "missingDays": "{{address}} hasn’t loaded for {{days}}.",
     "othersShown": "{{message}} Other calendars are shown.",
     "saveFailed": "Couldn’t save your calendars. Try again.",
     "disconnectFailed": "Couldn’t disconnect Google. Try again.",
@@ -2580,6 +2582,109 @@
     "deleteSignature": "Delete Signature",
     "changeFailed": "Your signature change wasn’t saved. Check your connection and try again.",
     "noIdentities": "Add an email account that can send mail to give it a signature."
+  },
+  "rules": {
+    "footer": "Rules run on this device as mail arrives, in this order, and sync to your other devices.",
+    "none": "No rules",
+    "new": "New Rule…",
+    "newTitle": "New Rule",
+    "editTitle": "Edit Rule",
+    "on": "On",
+    "off": "Off",
+    "turnOn": "Turn On",
+    "turnOff": "Turn Off",
+    "delete": "Delete Rule",
+    "unavailable": "Your rules couldn’t be read. Choose Try Again to read them again.",
+    "changeFailed": "The change to your rules wasn’t saved. Make it again to try again.",
+    "saveFailed": "The rule wasn’t saved. Choose Save Rule to try again.",
+    "saveFailed_iphone": "The rule wasn’t saved. Choose Save to try again.",
+    "save": "Save Rule",
+    "save_iphone": "Save",
+    "description": "Description",
+    "appliesTo": "Applies to",
+    "appliesTo_iphone": "Applies To",
+    "allMailboxes": "All Mailboxes in {{profile}}",
+    "otherMailbox": "Another Mailbox",
+    "match": {
+      "title": "Conditions to Meet",
+      "if": "If",
+      "sentence": "If {{match}} of the following conditions are met:",
+      "any": "any",
+      "all": "all",
+      "any_iphone": "Any Condition Is Met",
+      "all_iphone": "All Conditions Are Met"
+    },
+    "condition": "Condition",
+    "conditions": "Conditions",
+    "addCondition": "Add Condition",
+    "removeCondition": "Remove Condition",
+    "clause": "{{part}} {{value}}",
+    "field": "Part of the Message",
+    "comparison": "Comparison",
+    "value": "Text",
+    "fields": {
+      "from": "From",
+      "subject": "Subject",
+      "list": "Mailing List"
+    },
+    "matches": {
+      "contains": "contains",
+      "begins": "begins with",
+      "equals": "is"
+    },
+    "rows": {
+      "from": {
+        "contains": "From Contains",
+        "begins": "From Begins With",
+        "equals": "From Is"
+      },
+      "subject": {
+        "contains": "Subject Contains",
+        "begins": "Subject Begins With",
+        "equals": "Subject Is"
+      },
+      "list": {
+        "contains": "Mailing List Contains",
+        "begins": "Mailing List Begins With",
+        "equals": "Mailing List Is"
+      }
+    },
+    "summary": {
+      "rule": "{{conditions}} → {{actions}}",
+      "quoted": "“{{value}}”",
+      "from": {
+        "contains": "From {{value}}",
+        "begins": "From begins with {{value}}",
+        "equals": "From is {{value}}"
+      },
+      "subject": {
+        "contains": "Subject contains {{value}}",
+        "begins": "Subject begins with {{value}}",
+        "equals": "Subject is {{value}}"
+      },
+      "list": {
+        "contains": "Mailing list contains {{value}}",
+        "begins": "Mailing list begins with {{value}}",
+        "equals": "Mailing list is {{value}}"
+      },
+      "move": "Move to {{name}}",
+      "label": "Label {{name}}"
+    },
+    "action": "Action",
+    "perform": "Perform the following actions:",
+    "perform_iphone": "Perform the Following Actions",
+    "addAction": "Add Action",
+    "removeAction": "Remove Action",
+    "actions": {
+      "move": "Move to Folder",
+      "move_iphone": "Move to Mailbox",
+      "label": "Apply Label",
+      "archive": "Archive",
+      "read": "Mark as Read"
+    },
+    "folder": "Folder",
+    "label": "Label",
+    "choose": "Choose…"
   },
   "templates": {
     "edit": "Edit “{{name}}”",

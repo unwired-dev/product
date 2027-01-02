@@ -2,7 +2,7 @@ import Foundation
 
 extension SessionVault {
   public enum PreferenceFile: String, Sendable {
-    case inbox, reading, compose, blocked
+    case inbox, reading, compose, blocked, rules
 
     var record: any SyncedRecord.Type {
       switch self {
@@ -10,6 +10,7 @@ extension SessionVault {
       case .reading: ReadingPreferencesRecord.self
       case .compose: ComposePreferencesRecord.self
       case .blocked: BlockedSendersRecord.self
+      case .rules: MailRulesRecord.self
       }
     }
   }
@@ -24,6 +25,7 @@ extension SessionVault {
       case .reading: return try cache.openReadingPreferenceDocument(owner: owner)
       case .compose: return try cache.openComposePreferenceDocument(owner: owner)
       case .blocked: return try cache.openBlockedSenderDocument(owner: owner)
+      case .rules: return try cache.openMailRuleDocument(owner: owner)
       }
     }.1
   }
@@ -41,6 +43,7 @@ extension SessionVault {
         case .reading: cache.commitReadingPreferenceDocument
         case .compose: cache.commitComposePreferenceDocument
         case .blocked: cache.commitBlockedSenderDocument
+        case .rules: cache.commitMailRuleDocument
         }
       do { return try commit(owner, revision, document) } catch PrivateInboxError.conflict {
         throw WriteFailure.changed

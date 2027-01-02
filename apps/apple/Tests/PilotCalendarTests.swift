@@ -2,6 +2,9 @@ import XCTest
 
 /// #1703: a personal day beside mail. The fixture answers like Google and contacts no server.
 final class PilotCalendarTests: XCTestCase {
+  /// When the app was launched.
+  private var launched = Date.now
+
   @MainActor func testCalendarOpensBesideMailAndLeavesItAsItWas() throws {
     let app = launch("connected")
     defer { app.terminate() }
@@ -36,6 +39,213 @@ final class PilotCalendarTests: XCTestCase {
     inbox.tap()
     XCTAssertTrue(app.buttons["New Message"].firstMatch.waitForExistence(timeout: 10))
     XCTAssertFalse(review.exists)
+  }
+
+  /// #1746: iPad's week, and the day that stays selected in it, in a day and in portrait.
+  @MainActor func testTheIPadWeekKeepsTheSelectedDay() throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
+    let app = launch("connected")
+    defer { app.terminate() }
+    openCalendar(app)
+    let week = app.buttons["Week"].firstMatch, day = app.buttons["Day"].firstMatch
+    XCTAssertTrue(date(0, in: app).waitForExistence(timeout: 10))
+    XCTAssertTrue(week.isSelected)
+    capture("week")
+    swipe(app, toward: -1)
+    XCTAssertTrue(date(7, in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(date(0, in: app).waitForNonExistence(timeout: 5))
+    day.tap()
+    XCTAssertTrue(date(6, in: app).waitForNonExistence(timeout: 5))
+    XCTAssertTrue(date(7, in: app).exists && day.isSelected)
+    capture("day")
+    let attendee = app.staticTexts["Lena Fischer (organizer)"]
+    event(app).tap()
+    XCTAssertTrue(attendee.waitForExistence(timeout: 5))
+    capture("day-event")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.12)).tap()
+    XCTAssertTrue(attendee.waitForNonExistence(timeout: 5))
+    swipe(app, toward: -1)
+    XCTAssertTrue(date(8, in: app).waitForExistence(timeout: 5))
+    swipe(app, toward: 1)
+    XCTAssertTrue(date(7, in: app).waitForExistence(timeout: 5))
+    week.tap()
+    XCTAssertTrue(date(7, in: app).waitForExistence(timeout: 5))
+    XCUIDevice.shared.orientation = .portrait
+    XCTAssertTrue(date(7, in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(week.isSelected)
+    // The week narrows with its pane.
+    XCTAssertTrue(app.buttons["Show Calendars"].firstMatch.isHittable)
+    XCTAssertTrue(app.buttons["Today"].firstMatch.isHittable)
+    capture("week-portrait")
+    assertSelected(7, in: app)
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.buttons["Today"].firstMatch.tap()
+    XCTAssertTrue(date(0, in: app).waitForExistence(timeout: 5))
+    assertSelected(0, in: app)
+    let friday = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH 'Q4 roadmap review, Friday'")
+    ).firstMatch
+    XCTAssertTrue(friday.waitForExistence(timeout: 5))
+    friday.tap()
+    XCTAssertTrue(attendee.waitForExistence(timeout: 5))
+    capture("week-event")
+  }
+
+  /// #1746: iPad's month, whose days list their events, and the day that stays selected.
+  @MainActor func testTheIPadMonthListsADaysEvents() throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
+    let app = launch("connected")
+    defer { app.terminate() }
+    openCalendar(app)
+    let month = app.buttons["Month"].firstMatch
+    XCTAssertTrue(month.waitForExistence(timeout: 10))
+    month.tap()
+    let today = dayButton(launched, in: app)
+    XCTAssertTrue(today.waitForExistence(timeout: 10))
+    XCTAssertTrue(today.isSelected && month.isSelected)
+    // The day is there before its events are read.
+    expectation(
+      for: NSPredicate(format: "value CONTAINS 'Q4 roadmap review'"), evaluatedWith: today)
+    waitForExpectations(timeout: 10)
+    capture("month")
+    today.tap()
+    let review = event(app), attendee = app.staticTexts["Lena Fischer (organizer)"]
+    XCTAssertTrue(review.waitForExistence(timeout: 5))
+    capture("month-day")
+    review.tap()
+    XCTAssertTrue(attendee.waitForExistence(timeout: 5))
+    capture("month-event")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.08)).tap()
+    XCTAssertTrue(attendee.waitForNonExistence(timeout: 5))
+    swipe(app, toward: -1)
+    let following = self.month(1, after: launched), next = dayButton(following, in: app)
+    XCTAssertTrue(next.waitForExistence(timeout: 5))
+    XCTAssertTrue(next.isSelected)
+    swipe(app, toward: 1)
+    let back = self.month(-1, after: following)
+    XCTAssertTrue(
+      dayButton(back, in: app).wait(for: \.isSelected, toEqual: true, timeout: 5))
+    // A day of the month before or after brings its month, with the day's events.
+    var neighbor = self.neighbor(of: back)
+    if neighbor == nil {
+      swipe(app, toward: -1)
+      neighbor = self.neighbor(of: following)
+    }
+    let other = try XCTUnwrap(neighbor)
+    dayButton(other, in: app).tap()
+    XCTAssertTrue(review.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts[monthName(other)].exists)
+    capture("month-neighbor")
+    app.buttons["Show Day"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Day"].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    XCTAssertTrue(heading(other, in: app).waitForExistence(timeout: 5))
+    month.tap()
+    XCUIDevice.shared.orientation = .portrait
+    XCTAssertTrue(dayButton(other, in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(dayButton(other, in: app).isSelected)
+    XCTAssertTrue(app.buttons["Today"].firstMatch.isHittable)
+    capture("month-portrait")
+  }
+
+  /// #1746: iPhone's month, opened from its name, and a day chosen in it.
+  @MainActor func testTheIPhoneMonthOpensInPlace() throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
+    let app = launch("connected")
+    defer { app.terminate() }
+    openCalendar(app)
+    let now = app.buttons[monthName(launched)].firstMatch
+    XCTAssertTrue(event(app).waitForExistence(timeout: 10))
+    capture("week")
+    XCTAssertEqual(now.value as? String, "Collapsed")
+    now.tap()
+    let today = dayButton(launched, in: app)
+    XCTAssertTrue(today.waitForExistence(timeout: 5))
+    XCTAssertEqual(now.value as? String, "Expanded")
+    XCTAssertTrue(today.isSelected)
+    XCTAssertFalse(app.buttons["Today"].exists)
+    capture("month")
+    drag(today, by: -250)
+    let following = month(1, after: launched), next = dayButton(following, in: app)
+    XCTAssertTrue(next.waitForExistence(timeout: 5))
+    XCTAssertTrue(next.isSelected)
+    // A swipe to the right shows the month before, and does not leave the calendar.
+    drag(next, by: 250)
+    let back = month(-1, after: following), before = dayButton(back, in: app)
+    XCTAssertTrue(before.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    var neighbor = self.neighbor(of: back)
+    if neighbor == nil {
+      drag(before, by: -250)
+      neighbor = self.neighbor(of: following)
+    }
+    let other = try XCTUnwrap(neighbor)
+    dayButton(other, in: app).tap()
+    XCTAssertTrue(app.buttons[monthName(other)].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(dayButton(other, in: app).isSelected)
+    capture("month-neighbor")
+    // The week below the name keeps the day.
+    let name = app.buttons[monthName(other)].firstMatch
+    name.tap()
+    expectation(for: NSPredicate(format: "value == 'Collapsed'"), evaluatedWith: name)
+    waitForExpectations(timeout: 5)
+    XCTAssertTrue(dayButton(other, in: app).isSelected)
+    // The month opens in view, also from the end of the list.
+    app.swipeUp(velocity: .fast)
+    name.tap()
+    XCTAssertTrue(
+      dayButton(other, in: app).wait(for: \.isHittable, toEqual: true, timeout: 5))
+    capture("month-from-the-end")
+    name.tap()
+    app.buttons["Today"].firstMatch.tap()
+    XCTAssertTrue(now.waitForExistence(timeout: 5))
+    XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 5))
+  }
+
+  /// #1746: a month that cannot be read is not shown as free.
+  @MainActor func testAMonthThatCannotBeReadSaysSo() throws {
+    let app = launch("offline")
+    defer { app.terminate() }
+    openCalendar(app)
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let month = pad ? app.buttons["Month"].firstMatch : app.buttons[monthName(launched)].firstMatch
+    XCTAssertTrue(month.waitForExistence(timeout: 10))
+    XCTAssertTrue(event(app).waitForExistence(timeout: 10))
+    month.tap()
+    XCTAssertTrue(dayButton(launched, in: app).waitForExistence(timeout: 5))
+    var shown = launched
+    for _ in 0...1 {
+      if pad { swipe(app, toward: -1) } else { drag(dayButton(shown, in: app), by: -250) }
+      shown = self.month(1, after: shown)
+      XCTAssertTrue(dayButton(shown, in: app).wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+    XCTAssertTrue(app.buttons["Try Again"].firstMatch.waitForExistence(timeout: 10))
+    capture("month-not-loaded")
+    XCTAssertEqual(
+      dayButton(shown, in: app).value as? String, "Its events haven’t loaded yet.")
+    if pad {
+      let named = NSPredicate(format: "label BEGINSWITH 'mara.novak@gmail.com hasn’t loaded for'")
+      XCTAssertTrue(app.staticTexts.matching(named).firstMatch.exists)
+    }
+  }
+
+  /// A large iPhone in landscape is as wide as an iPad, and its week has no approved design.
+  @MainActor func testIPhoneOffersNoWeekInLandscape() throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
+    let app = launch("connected")
+    defer {
+      XCUIDevice.shared.orientation = .portrait
+      app.terminate()
+    }
+    openCalendar(app)
+    XCTAssertTrue(event(app).waitForExistence(timeout: 10))
+    let month = app.buttons[monthName(launched)].firstMatch
+    month.tap()
+    XCUIDevice.shared.orientation = .landscapeLeft
+    XCTAssertTrue(event(app).waitForExistence(timeout: 5))
+    capture("landscape")
+    XCTAssertFalse(app.buttons["Week"].exists || app.buttons["Month"].exists)
+    XCUIDevice.shared.orientation = .portrait
+    XCTAssertTrue(month.waitForExistence(timeout: 5))
+    XCTAssertEqual(month.value as? String, "Expanded")
   }
 
   @MainActor func testTheCalendarKeepsThePaletteAndNewMessage() throws {
@@ -83,10 +293,7 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(event(app).waitForExistence(timeout: 10))
     // The fixture refuses the second read, as Google does for an expired grant.
     if UIDevice.current.userInterfaceIdiom == .pad {
-      app.buttons["Next Day"].firstMatch.tap()
-      for _ in 0..<7 where !app.buttons["Sign In"].firstMatch.waitForExistence(timeout: 1) {
-        app.buttons["Next Day"].firstMatch.tap()
-      }
+      swipe(app, toward: -1)
     } else {
       event(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
         forDuration: 0.05,
@@ -94,7 +301,8 @@ final class PilotCalendarTests: XCTestCase {
     }
     let signIn = app.buttons["Sign In"].firstMatch
     XCTAssertTrue(signIn.waitForExistence(timeout: 10))
-    XCTAssertTrue(event(app).exists)
+    if UIDevice.current.userInterfaceIdiom == .pad { swipe(app, toward: 1) }
+    XCTAssertTrue(event(app).waitForExistence(timeout: 5))
     capture("expired")
     signIn.tap()
     XCTAssertTrue(signIn.waitForNonExistence(timeout: 10))
@@ -200,6 +408,88 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(calendar.waitForExistence(timeout: 5))
   }
 
+  /// The heading or the hours of the day that many days from now.
+  @MainActor private func date(_ days: Int, in app: XCUIApplication) -> XCUIElement {
+    heading(Calendar.current.date(byAdding: .day, value: days, to: launched) ?? launched, in: app)
+  }
+
+  @MainActor private func heading(_ day: Date, in app: XCUIApplication) -> XCUIElement {
+    // Today's heading begins with Today.
+    app.descendants(matching: .any).matching(
+      NSPredicate(format: "label ENDSWITH %@", name(day))
+    ).firstMatch
+  }
+
+  /// The app's months, which are Gregorian whatever calendar the device uses.
+  private var gregorian: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.firstWeekday = Calendar.current.firstWeekday
+    return calendar
+  }
+
+  private var english: Date.FormatStyle {
+    Date.FormatStyle(locale: Locale(identifier: "en_US"), calendar: gregorian)
+  }
+
+  private func name(_ day: Date) -> String {
+    day.formatted(english.weekday(.wide).month(.wide).day().year())
+  }
+
+  private func monthName(_ day: Date) -> String {
+    day.formatted(english.month(.wide).year())
+  }
+
+  /// A day of the month, or of iPhone's week.
+  @MainActor private func dayButton(_ day: Date, in app: XCUIApplication) -> XCUIElement {
+    app.buttons[name(day)].firstMatch
+  }
+
+  /// The day that a step brings. From the 31st, a step there and back ends on an earlier day.
+  private func month(_ step: Int, after day: Date) -> Date {
+    gregorian.date(byAdding: .month, value: step, to: day) ?? day
+  }
+
+  /// A day that the month shows from the one before or after it. A February of four whole weeks
+  /// shows none.
+  private func neighbor(of day: Date) -> Date? {
+    let calendar = gregorian
+    guard let month = calendar.dateInterval(of: .month, for: day),
+      let first = calendar.dateInterval(of: .weekOfYear, for: month.start)?.start
+    else { return nil }
+    if first < month.start { return calendar.date(byAdding: .day, value: -1, to: month.start) }
+    let last = calendar.dateInterval(of: .weekOfYear, for: month.end)?.start
+    return last == month.end ? nil : month.end
+  }
+
+  /// Moves iPhone's month from where that day is.
+  @MainActor private func drag(_ day: XCUIElement, by distance: CGFloat) {
+    let app = day.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let middle = XCUIApplication().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+    let start = middle.withOffset(CGVector(dx: -distance / 2, dy: app.screenPoint.y))
+    start.press(
+      forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)),
+      withVelocity: .fast, thenHoldForDuration: 0)
+  }
+
+  /// Looks at the one day that iPad's Day shows, and returns to the week.
+  @MainActor private func assertSelected(_ days: Int, in app: XCUIApplication) {
+    app.buttons["Day"].firstMatch.tap()
+    for beside in [days - 1, days + 1] {
+      XCTAssertTrue(date(beside, in: app).waitForNonExistence(timeout: 5))
+    }
+    XCTAssertTrue(date(days, in: app).exists)
+    app.buttons["Week"].firstMatch.tap()
+    XCTAssertTrue(date(days, in: app).waitForExistence(timeout: 5))
+  }
+
+  /// Moves iPad's hours to the next week with -1, and to the one before with 1.
+  @MainActor private func swipe(_ app: XCUIApplication, toward direction: CGFloat) {
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.8))
+    start.press(
+      forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: direction * 250, dy: 0)),
+      withVelocity: .fast, thenHoldForDuration: 0)
+  }
+
   @MainActor private func event(_ app: XCUIApplication) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Q4 roadmap review'")).firstMatch
   }
@@ -238,14 +528,19 @@ final class PilotCalendarTests: XCTestCase {
     _ calendars: String, over fixture: String = "inbox"
   ) -> XCUIApplication {
     continueAfterFailure = false
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      XCUIDevice.shared.orientation = .landscapeLeft
-    }
+    XCUIDevice.shared.orientation =
+      UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
     let app = XCUIApplication()
     app.launchArguments = [
       "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", fixture,
       "-CalendarFixture", calendars, "-dev.unwired.preference.command-palette-hint", "seen",
     ]
+    // Today is the same day for the app and for all of the journey: none begins just before midnight.
+    let calendar = Calendar.current, soon = Date.now + 600
+    if !calendar.isDateInToday(soon) {
+      Thread.sleep(until: calendar.startOfDay(for: soon) + 1)
+    }
+    launched = .now
     app.launch()
     return app
   }
