@@ -79,8 +79,8 @@ struct Recovery: Codable {
     /// The tokens of the records that its window wrote or was given. Until this text is stored, they
     /// are what a relaunch has of it.
     var records = Set<String>()
-    /// The texts of these records and of the writes that got no reply. Storage can have kept one of
-    /// those, and the record of another window can have the same text.
+    /// The texts of these records and of the writes that failed. Storage can have kept one of those,
+    /// and the record of another window can have the same text.
     var recorded = [Draft]()
     /// Its Draft and, until that has a record, the ones that its window moved from. The same text in
     /// another Draft is unrelated.
@@ -225,7 +225,7 @@ struct Recovery: Codable {
     let records = try await records()
     settleClaims()
     // That can have given another record to the window of this commit.
-    let own = consuming(tokens(of: records))
+    let own = consuming(tokens(of: records)) ?? []
     return own.union(holders.obsolete.keys).union(
       records.values.filter { record in
         guard record.orphaned == true, let text = record.version.fingerprint else { return false }
@@ -295,8 +295,9 @@ struct Recovery: Codable {
     try DraftDocument.removals(in: await vault.read().document)
   }
 
-  /// The tokens that a commit consumes. It gets the records once they are read for the commit.
-  typealias Consuming = ([(version: Draft, token: String)]?) -> Set<String>
+  /// The tokens that a commit consumes. It gets the records once they are read for the commit. Nil
+  /// when only they can tell.
+  typealias Consuming = ([(version: Draft, token: String)]?) -> Set<String>?
 
   // The closure may be replayed once, so it only changes the supplied document. Each attempt asks
   // again which records to consume, because another window can save meanwhile.
@@ -310,20 +311,22 @@ struct Recovery: Codable {
       try await validating?()
       var document = opened.document
       let result = try change(&document)
+      let changed = opened.document.drafts.filter { !document.drafts.contains($0) }
       var consumed = consuming(nil)
+      // Another window can need a record by the time it is read, so this replaces the first answer.
+      if document.drafts != opened.document.drafts {
+        consumed = try await outdatedRecords(changing: changed, in: document, consuming: consuming)
+      } else if consumed == nil {
+        consumed = consuming(tokens(of: try await records()))
+      }
       // An identical peer Save can still leave this editor's older checkpoint to consume.
-      if consumed.isEmpty && document.drafts == opened.document.drafts
+      if consumed?.isEmpty != false && document.drafts == opened.document.drafts
         && document.synced == opened.document.synced
         && NSDictionary(dictionary: document.delivery).isEqual(to: opened.document.delivery)
       {
         return (opened.revision, result)
       }
       let encoded = try document.encode()
-      let changed = opened.document.drafts.filter { !document.drafts.contains($0) }
-      if document.drafts != opened.document.drafts {
-        consumed.formUnion(
-          try await outdatedRecords(changing: changed, in: document, consuming: consuming))
-      }
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
       let active = holders.editors.compactMap(\.value).filter(\.holdsAssets)
@@ -341,7 +344,7 @@ struct Recovery: Codable {
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
-          consuming: consumed, closingEmpty: closingEmpty?())
+          consuming: consumed ?? [], closingEmpty: closingEmpty?())
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         for draft in document.drafts where !opened.document.drafts.contains(draft) {
@@ -446,14 +449,14 @@ struct Recovery: Codable {
       }
       var claims = [String: Draft]()
       var unanswered = [Draft]()
-      var needed = Set<String>()
+      var needed = [Draft]()
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
         defer { draft.session.adopted() }
         let (base, records) = (draft.session.base, draft.session.records)
-        let writes = draft.session.unconfirmed
+        let (writes, failed) = (draft.session.unconfirmed, draft.session.failed)
         guard let edit = draft.edit else {
-          needed.formUnion(records.keys)
+          needed += records.values + failed + [draft.session.value]
           await offerCheckpoint(of: base.id)
           continue
         }
@@ -464,7 +467,7 @@ struct Recovery: Codable {
         let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
           // Its last record can have text that this edit does not.
-          needed.formUnion(records.keys)
+          needed += records.values + failed
         } else {
           claims.merge(records) { $1 }
           unanswered += writes.filter { !$0.sameContent(as: edit) }
@@ -474,15 +477,20 @@ struct Recovery: Codable {
         let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
         text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
-        text.recorded = (records.values + writes).filter { text.ids.contains($0.id) }
+        text.recorded = (records.values + failed).filter { text.ids.contains($0.id) }
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: text))
         storing.append(text)
       }
       // Only now, because each record can be the only copy of a text in any of these windows.
       holders.claims.merge(claims) { $1 }
-      for token in needed { holders.claims[token] = nil }
       holders.unanswered += unanswered
+      // The record of another window can have the same text.
+      let isNeeded = { (version: Draft) in
+        needed.contains { $0.id == version.id && $0.sameText(as: version) }
+      }
+      holders.claims = holders.claims.filter { !isNeeded($1) }
+      holders.unanswered.removeAll(where: isNeeded)
       // A Discard meanwhile can have left the text of an older record to store.
       storing += unstored
       unstored = []
@@ -983,6 +991,11 @@ struct Recovery: Codable {
     for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
   }
 
+  /// The record belongs to an open window.
+  func isHeld(_ token: String) -> Bool {
+    editors.compactMap(\.value).contains { !$0.closed && $0.records[token] != nil }
+  }
+
   /// A Draft has one record. A window with other text writes its own again later.
   func replaceRecords(with edit: Draft, of editor: DraftSession) {
     for other in editors.compactMap(\.value) where other !== editor { other.loseRecord(to: edit) }
@@ -1002,6 +1015,11 @@ struct Recovery: Codable {
     holders.claims.merge(records) { $1 }
     holders.unanswered += writes
     settleClaims()
+  }
+
+  /// The newest text of a Draft goes first when several windows retry.
+  func hasNewerRetry(than edit: Draft, besides editor: DraftSession) -> Bool {
+    editors.compactMap(\.value).contains { $0 !== editor && $0.retriesNewer(than: edit) }
   }
 
   /// Whether another open window may need the record of this version.

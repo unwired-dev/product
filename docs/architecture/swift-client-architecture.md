@@ -2238,13 +2238,13 @@ or has stored it under its conflict copy. Text that a window undid before it clo
 offered, unless its editor held input that it could not report. The older recovery records of
 the closed windows, also those of a Draft that a window moved from, are removed only once the
 last text of these windows is stored. That includes the record of another window with a text that
-one of them had recorded. Until then, text that the original Draft has or had leaves
+one of them had recorded or tried to record. Until then, text that the original Draft has or had leaves
 such a record alone too. A window that moved to a conflict copy needs the record of the
 original only until the copy has one. Until then, another window that no longer needs that record
 leaves it to the moved window. A window whose record was replaced by newer text of another window
-writes its own again once that one saves, closes or undoes it. If storage refused newer text of two
-windows that recorded the same text, the newest one replaces that record at the next retry. A Save or
-Discard consumes every record of its window that no other window needs, in the same commit, also one
+writes its own again once that one saves, closes or undoes it, and so does a window whose write
+storage refused. If storage refused newer text of two windows that recorded the same text, the newest
+one replaces that record at the next retry. A Save or Discard consumes every record of its window that no other window needs, in the same commit, also one
 that storage kept without a reply. If storage refuses to remove a record of a closed window, nothing
 offers it while the app runs, and the next change of a Draft or retry of an autosave removes it,
 unless an open window needs it. If storing the last text fails for another reason than a

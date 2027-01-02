@@ -71,7 +71,10 @@ public struct UnsavedDraft {
   private var found = [(version: Draft, token: String)]()
   /// Writes without a reply. Storage may have kept the record of one of them.
   private(set) var unconfirmed = [Draft]()
-  /// Its edit has no record, because the only one is another window's.
+  /// The texts of all writes that failed since the last one that storage took. Another window can have
+  /// recorded one of them, which is then what a relaunch has of this window.
+  private(set) var failed = [Draft]()
+  /// Its edit has no record, because the only one is another window's or storage refused the write.
   private(set) var gaveWay = false
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
@@ -199,6 +202,7 @@ public struct UnsavedDraft {
     if changed, !isStored {
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
+      if !failed.contains(edit) { failed.append(edit) }
       let token: String
       do {
         token = try await repository.journal(edit, base: base, profile: profile)
@@ -206,10 +210,15 @@ public struct UnsavedDraft {
         unconfirmed.removeAll { $0.id == edit.id }
         found.append((edit, record.token))
         throw SessionFailure.locked
+      } catch {
+        // The record of another window can be all that storage has, so try again once that one is gone.
+        gaveWay = true
+        throw error
       }
       // Two writes can overlap. The one that completes last has the record.
       repository.replaceRecords(with: edit, of: self)
       unconfirmed.removeAll { $0.id == edit.id }
+      failed = []
       found.removeAll { $0.version.id == edit.id }
       checkpoints.removeAll { $0.version.id == edit.id }
       checkpoints.append((edit, token))
@@ -221,6 +230,7 @@ public struct UnsavedDraft {
       // Another window can have left the record of the original to this one.
       if !isStored, ids.count > 1 { repository.resumeAutosaves() }
     } else {
+      if !differs { failed = [] }
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
@@ -303,11 +313,12 @@ public struct UnsavedDraft {
     // The same text again takes nothing from a window that shares it.
     let isSame = (records[token] ?? version)?.sameContent(as: edit) == true
     if isSame { return hides ? .writes : isOwn ? .isStored : .isShared }
-    // No relaunch would offer this one, so its own window need not keep it for another.
-    if isOwn, hides { return .writes }
+    // No relaunch would offer this one, so nobody needs to keep it.
+    if hides { return repository.hasNewerRetry(than: edit, besides: self) ? .waits : .writes }
     // Another window can have recorded a text again that this one recorded before.
     guard let shared = records[token] ?? version,
-      isOwn || hides || records.values.contains(where: { $0.sameContent(as: shared) })
+      isOwn || records.values.contains(where: { $0.sameContent(as: shared) })
+        || repository.isHeld(token) && failed.contains(where: { $0.sameContent(as: shared) })
     else { return .waits }
     return repository.mayBeShared(shared, besides: self, replacing: edit) ? .waits : .writes
   }
@@ -346,12 +357,20 @@ public struct UnsavedDraft {
       || repository.hasEnded(value) || repository.givesWay(value, of: self)
   }
 
+  /// A retry of this window stores newer text of the same Draft.
+  func retriesNewer(than edit: Draft) -> Bool {
+    !closed && !busy && changed && timer == nil && !hidesText && value.id == edit.id
+      && value.updatedAt > edit.updatedAt && !repository.hasEnded(value)
+      && !repository.givesWay(value, of: self)
+  }
+
   /// This window has the unsaved text of the version, also after a move to a conflict copy.
   func shares(_ version: Draft) -> Bool {
     // Typing can advance past a shared correction before the next write is durable.
     changed && ids.contains(version.id)
       && (value.sameText(as: version) || version.sameText(as: checkpoints.last?.version)
-        || version.sameText(as: found.last?.version))
+        || version.sameText(as: found.last?.version)
+        || failed.contains { $0.id == version.id && $0.sameText(as: version) })
   }
 
   /// A relaunch needs the record of this version for the text of this window. After a move, only
@@ -445,8 +464,9 @@ public struct UnsavedDraft {
   /// window moved from. The cleanup after the commit gives a record that another window needs to that
   /// window.
   /// `read` is what storage has right before the commit. It answers for the writes without a reply.
-  private func unsharedRecords(_ read: [(version: Draft, token: String)]? = nil) -> Set<String> {
+  private func unsharedRecords(_ read: [(version: Draft, token: String)]? = nil) -> Set<String>? {
     if let read { confirmWrites(in: read) }
+    guard unconfirmed.isEmpty else { return nil }
     return Set(records.filter { repository.otherEditor(needing: $1, besides: self) == nil }.keys)
   }
 
@@ -474,6 +494,7 @@ public struct UnsavedDraft {
     base = saved.draft
     value = saved.draft
     ids = [saved.draft.id]
+    failed = []
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
@@ -491,7 +512,7 @@ public struct UnsavedDraft {
   package enum Close { case keep, discard, empty, saved }
 
   var emptyClose: EmptyDraftClose {
-    (value.id, unsharedRecords())
+    (value.id, unsharedRecords() ?? [])
   }
 
   package func close(_ action: Close) async throws {

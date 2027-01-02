@@ -1430,9 +1430,13 @@ private let sender = Draft.Sender(
     }
     repository.retryAutosaves()
     try await waitUntil { collected }
-    // Time for the retries to write.
-    try await Task.sleep(for: .seconds(0.5))
-    #expect(try await recovered(vault) == [shared ? "Shared" : "Latest"])
+    if shared {
+      // Time for the retries to write.
+      try await Task.sleep(for: .seconds(0.5))
+      #expect(try await recovered(vault) == ["Shared"])
+    } else {
+      try await waitUntil { try await recovered(vault) == ["Latest"] }
+    }
   }
 
   @Test(.hangLimit) @MainActor func retriesKnowTheTextOfAnEditorOpenedMeanwhile() async throws {
