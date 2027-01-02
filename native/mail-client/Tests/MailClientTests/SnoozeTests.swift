@@ -198,6 +198,31 @@ extension Gmail: SnoozeStore {
   await phone.window.close()
 }
 
+@Test(arguments: [true, false]) @MainActor
+func replyArchivedElsewhereBeforeARefreshEndsTheSnooze(inOnePart: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  for id in ["2", "3"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: id, thread: "thread" + id)
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  for id in ["2", "3"] { try await mac.store.snooze(mac.row(id), .reply) }
+  await gmail.deliver("4", from: "ana@example.org", subject: "2", thread: "thread2")
+  if inOnePart {
+    await gmail.archiveAlongsideChange("4")
+  } else {
+    await gmail.change(["4"], to: ["UNREAD"], event: "labelsRemoved")
+  }
+  // An own reply loses other labels, and was never in the Inbox.
+  await gmail.deliver(
+    "5", from: "me@example.org", subject: "3", thread: "thread3", labels: ["SENT", "STARRED"])
+  await gmail.change(["5"], to: ["SENT"], event: "labelsRemoved")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["2", "1"])
+  #expect(try await mac.ids(.snoozed) == ["3"])
+  await mac.close()
+}
+
 @Test @MainActor func snoozesReachEveryTrustedDevice() async throws {
   let gmail = Gmail(count: 3)
   let mac = try Device(gmail), phone = try Device(gmail)
@@ -596,14 +621,17 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await mac.close()
 }
 
-@Test @MainActor func dueThreadWithoutAPlaceInTheWindowOutlivesARelaunch() async throws {
+@Test(arguments: [true, false]) @MainActor
+func dueThreadWithoutAPlaceInTheWindowOutlivesARelaunch(pushedOutBefore: Bool) async throws {
   let gmail = Gmail(count: 200)
   let vault = Collections(gmail.scope)
   let mac = try Device(gmail, vault: vault)
   try await mac.worker.refresh(allowBackfill: { false })
   try await mac.store.snooze(mac.row("1"), .until(tonight))
-  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
-  try await mac.worker.refresh(allowBackfill: { false })
+  if pushedOutBefore {
+    await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+    try await mac.worker.refresh(allowBackfill: { false })
+  }
   await gmail.keep(snoozes: vault.open(.snoozes))
   await mac.close()
 

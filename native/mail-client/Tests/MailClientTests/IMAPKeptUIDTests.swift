@@ -305,20 +305,28 @@ private struct NoImages: RemoteImages {
 }
 
 extension MailboxWorker {
+  /// Reads again when a commit overtakes the read, as a window does.
+  private func rows(_ view: MailboxSelection, in inbox: Inbox, pages: Int = 0) async throws
+    -> [MailboxProjection.Row]
+  {
+    while true {
+      do {
+        return try await saved(view, in: inbox, query: nil, pins: [], pages: pages).rows
+      } catch MailboxFailure.conflict { await Task.yield() }
+    }
+  }
+
   fileprivate func row(_ uid: UInt32, _ view: MailboxSelection, in inbox: Inbox) async throws
     -> MailboxProjection.Row
   {
-    try #require(
-      try await saved(view, in: inbox, query: nil, pins: []).rows
-        .first { $0.source.imap?.uid == uid })
+    try await #require(rows(view, in: inbox).first { $0.source.imap?.uid == uid })
   }
 
   /// The UIDs that a view lists after it loaded so many pages of saved history.
   fileprivate func uids(_ view: MailboxSelection, in inbox: Inbox, pages: Int = 1) async throws
     -> [UInt32]
   {
-    try await saved(view, in: inbox, query: nil, pins: [], pages: pages).rows
-      .compactMap(\.source.imap?.uid).sorted()
+    try await rows(view, in: inbox, pages: pages).compactMap(\.source.imap?.uid).sorted()
   }
 }
 
@@ -566,7 +574,8 @@ private func imapSnoozedListsAMessageWhoseUndoWaits(read: Bool) async throws {
   #expect(!listed.contains(1) && listed.contains(2))
 }
 
-@Test @MainActor private func imapDueMailWithoutAPlaceOutlivesARelaunch() async throws {
+@Test(arguments: [true, false]) @MainActor
+private func imapDueMailWithoutAPlaceOutlivesARelaunch(pushedOutBefore: Bool) async throws {
   let server = KeptUIDServer([
     "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
   ])
@@ -576,8 +585,10 @@ private func imapSnoozedListsAMessageWhoseUndoWaits(read: Bool) async throws {
   let vault = Collections(server.scope)
   let store = MailCollections(vault, profile: "personal", workers: [worker])
   try await store.snooze(worker.row(1, .inboxes, in: inbox), .reply)
-  await server.deliver(201...201, answering: 150)
-  try await worker.refresh(allowBackfill: { false })
+  if pushedOutBefore {
+    await server.deliver(201...201, answering: 150)
+    try await worker.refresh(allowBackfill: { false })
+  }
   try await store.snooze(worker.row(1, .snoozed, in: inbox), nil)
 
   // The system refreshes the mail before any window opens.

@@ -56,7 +56,8 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   }
 
   func isAnswered(by arrival: GmailArrival) -> Bool {
-    history.flatMap(UInt64.init).map { $0 < arrival.history } == true
+    arrival.elsewhere != true
+      && history.flatMap(UInt64.init).map { $0 < arrival.history } == true
       && arrival.message != message && beside?.contains(arrival.message) != true
   }
 
@@ -74,19 +75,30 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 struct GmailArrival: Codable, Equatable, Sendable {
   let message, thread: String
   let history: UInt64
+  /// The Inbox did not have it when it was read. Until history says that it left the Inbox, nothing
+  /// tells that it was ever there, as an own reply was not.
+  var elsewhere: Bool?
 }
 
 extension InboxState {
   /// Keeps the latest arrival of each Thread. The message can leave the Inbox before a Snooze that
   /// it ends comes from another device, and its date alone does not tell that it was new.
-  mutating func note(_ added: [GmailArrival]) {
-    guard !added.isEmpty else { return }
-    var latest = [String: GmailArrival]()
-    for arrival in (gmailArrivals ?? []) + added
-    where latest[arrival.thread].map({ $0.history <= arrival.history }) != false {
-      latest[arrival.thread] = arrival
+  /// `left` are the messages that left it in the same part of history, and `more` is whether
+  /// another part follows, which can have that of a message added in this one.
+  mutating func note(_ added: [GmailArrival], left: Set<String>, more: Bool) {
+    let noted = (gmailArrivals ?? []) + added
+    guard !noted.isEmpty else { return }
+    var latest = [String: GmailArrival](), elsewhere = [GmailArrival]()
+    for var arrival in noted {
+      if left.contains(arrival.message) { arrival.elsewhere = nil }
+      if arrival.elsewhere == true {
+        if more { elsewhere.append(arrival) }
+      } else if latest[arrival.thread].map({ $0.history <= arrival.history }) != false {
+        latest[arrival.thread] = arrival
+      }
     }
-    gmailArrivals = latest.values.sorted { $0.history < $1.history }.suffix(1000)
+    gmailArrivals =
+      latest.values.sorted { $0.history < $1.history }.suffix(1000) + elsewhere.suffix(1000)
   }
 }
 
@@ -261,14 +273,15 @@ extension MailboxWorker {
     return snoozed.isEmpty ? inbox : inbox.filter { snoozed[$0.conversation] == nil }
   }
 
-  /// Of the mail that left the newest Inbox mail, keeps what is snoozed until older mail was read,
-  /// also once its Snooze ends.
+  /// Of the mail that left the newest Inbox mail, keeps what was snoozed until older mail was read.
+  /// A Snooze can end while the app is closed, before newer mail takes the place of its Thread.
   func keepSnoozed(in state: inout InboxState, over base: MailboxDocument) throws {
     // Snoozes that were not read yet could be about any of it.
     guard snoozes.revision >= 0,
       state.imap?.snoozedMail?.isEmpty == false || state.snoozedMail?.isEmpty == false
     else { return }
-    let snoozed = snoozed(in: state)
+    let mail = SnoozeMail(state.presentInbox, state)
+    let snoozed = Set(snoozes.value.map(mail.thread))
     // The saved document has it also before this process published any.
     let saved =
       imap != nil
@@ -278,7 +291,7 @@ extension MailboxWorker {
     let kept = Set(saved ?? [])
     if let imap = state.imap {
       let rows = (imap.snoozedMail ?? []).filter {
-        (kept.contains($0.id) || snoozed[$0.row.conversation] != nil) && !imap.hasRead($0)
+        (kept.contains($0.id) || snoozed.contains($0.row.conversation)) && !imap.hasRead($0)
       }
       state.imap?.snoozedMail = rows.isEmpty ? nil : rows
       return
@@ -289,7 +302,7 @@ extension MailboxWorker {
     let listed = Set(state.messages.map(\.id))
     let rows = (state.snoozedMail ?? []).filter {
       complete != true && !listed.contains($0.id)
-        && (kept.contains($0.id) || snoozed[$0.conversation] != nil)
+        && (kept.contains($0.id) || snoozed.contains($0.conversation))
     }
     state.snoozedMail = rows.isEmpty ? nil : rows
   }

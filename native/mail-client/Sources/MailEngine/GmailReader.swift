@@ -56,8 +56,10 @@ struct GmailReader: Sendable {
     let id: String
     let ids: Set<String>
     let rows, arrivals: [InboxMessage]
-    /// The messages Gmail added to the Inbox since `observed`, in the order it did.
+    /// The messages Gmail added since `observed`, in the order it did.
     let added: [GmailArrival]
+    /// The messages that left the Inbox.
+    let left: Set<String>
     let more: Bool
   }
 
@@ -69,7 +71,10 @@ struct GmailReader: Sendable {
 
   private struct History: Decodable {
     struct Record: Decodable {
-      struct Entry: Decodable { let message: ID }
+      struct Entry: Decodable {
+        let message: ID
+        let labelIds: [String]?
+      }
       let id: String
       let messagesAdded, messagesDeleted, labelsAdded, labelsRemoved: [Entry]?
     }
@@ -404,6 +409,7 @@ struct GmailReader: Sendable {
       end >= last, !more || !records.isEmpty
     else { throw MailboxFailure.unavailable }
     var deleted = Set<String>(), changed = Set<String>(), added = [String: UInt64]()
+    var left = Set<String>()
     for record in records {
       guard let id = UInt64(record.id), id > last, id <= end else {
         throw MailboxFailure.unavailable
@@ -415,6 +421,9 @@ struct GmailReader: Sendable {
       changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
       changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
       for message in arrivals { added[message] = id }
+      left.formUnion(
+        (record.labelsRemoved ?? []).filter { $0.labelIds?.contains("INBOX") == true }
+          .map(\.message.id))
     }
     let rows = try await fetch(changed.subtracting(deleted))
     return Delta(
@@ -423,12 +432,12 @@ struct GmailReader: Sendable {
         added[$0.id].map { $0 > boundary } == true && $0.unread && $0.inView("INBOX")
       },
       added: rows.compactMap { row in
-        guard let history = added[row.id], history > boundary, row.inView("INBOX") else {
-          return nil
-        }
-        return GmailArrival(message: row.id, thread: row.conversation, history: history)
+        guard let history = added[row.id], history > boundary else { return nil }
+        return GmailArrival(
+          message: row.id, thread: row.conversation, history: history,
+          elsewhere: row.inView("INBOX") ? nil : true)
       }
-      .sorted { $0.history < $1.history }, more: more)
+      .sorted { $0.history < $1.history }, left: left, more: more)
   }
 
   func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]?
@@ -544,7 +553,7 @@ extension GmailReader {
     }
     state.checkpoint = .init(historyId: delta.id)
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
-    state.note(delta.added)
+    state.note(delta.added, left: delta.left, more: delta.more)
     if !delta.more { state.history?.ahead = nil }
     state.apply(delta.ids, rows: delta.rows)
     let refill =

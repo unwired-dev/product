@@ -866,31 +866,34 @@ also after its last Inbox message was archived, and its search and folders keep 
 Drafts, Spam or Trash folder does not stand for the Thread there, nor does its copy in a server's
 `\All` folder. Until older mail is read, the mailbox's own document keeps the snoozed mail that
 newer mail pushes out of the 200 newest messages of the Inbox, for every provider, and what Gmail
-and Microsoft say of it later. Every view and search reads it as saved mail, and the Inbox lists and
-counts it once its Snooze ends. Snoozed lists IMAP mail that waits to move to another folder, but
-offers no change of it until it moved, nor of its copy in the `\All` folder. It then lists the
-message under the UID that the server gave it, also before the new folder is read. Where the server
-gave none, opening the message finds it by its Message-ID until then. An IMAP Thread that only a UID
-names stays snoozed under the UID that this device's move gave it. A change is listed at once,
-before it is saved. It belongs to the mail that was saved at that moment, later changes wait for it,
-and one that cannot be saved is taken back alone, in the badge too. The mailbox saves nothing else
-until then, so that a reply cannot come and leave the Inbox without being seen. When the Snooze
-document cannot be read, the last one stays in force, the mailbox reports the failure, and the next
-refresh reads it again. Until it was read once, the mailbox has no badge count. The worker publishes
-again, and counts the badge again, at the next due instant. A newer message in the Inbox, or another
-one of the same moment while the snoozed one is there, ends the Snooze at once, and so does mail
-that Gmail adds later with an earlier date. The commit that saves such a message also notes the end
-in the mailbox's own document, even when only history keeps the message. The note stays until the
-Snooze document has the end, and the next sync sends it. A Snooze can also reach a device after its
-answer. The worker therefore compares each new Snooze once with all saved Inbox mail, and repeats
-that when it could not read some. It saves an end found this way in the Snooze document also while
-the mailbox waits for a new sign-in and cannot be written. The Gmail document keeps the history ID
-of the last message that Gmail added to each Thread in the Inbox, for at most 1,000 Threads, and not
-for messages that the first listing or the recovery of an expired history found, because that
-message can leave the Inbox before the Snooze arrives, or have an earlier date. Other providers give
-no such order, so there, and for a Gmail Thread beyond those 1,000, a Snooze that arrives after its
-reply has left the Inbox stays. Older mail that returns to the Inbox does not end a Snooze. The mail
-provider never learns of a Snooze, and nothing notifies the person when one is due yet
+and Microsoft say of it later. That includes mail whose Snooze ended before newer mail took its
+place, such as while the app was closed. Every view and search reads it as saved mail, and the Inbox
+lists and counts it once its Snooze ends. Snoozed lists IMAP mail that waits to move to another
+folder, but offers no change of it until it moved, nor of its copy in the `\All` folder. It then
+lists the message under the UID that the server gave it, also before the new folder is read. Where
+the server gave none, opening the message finds it by its Message-ID until then. An IMAP Thread that
+only a UID names stays snoozed under the UID that this device's move gave it. A change is listed at
+once, before it is saved. It belongs to the mail that was saved at that moment, later changes wait
+for it, and one that cannot be saved is taken back alone, in the badge too. The mailbox saves
+nothing else until then, so that a reply cannot come and leave the Inbox without being seen. When
+the Snooze document cannot be read, the last one stays in force, the mailbox reports the failure,
+and the next refresh reads it again. Until it was read once, the mailbox has no badge count. The
+worker publishes again, and counts the badge again, at the next due instant. A newer message in the
+Inbox, or another one of the same moment while the snoozed one is there, ends the Snooze at once,
+and so does mail that Gmail adds later with an earlier date. The commit that saves such a message
+also notes the end in the mailbox's own document, even when only history keeps the message. The note
+stays until the Snooze document has the end, and the next sync sends it. A Snooze can also reach a
+device after its answer. The worker therefore compares each new Snooze once with all saved Inbox
+mail, and repeats that when it could not read some. It saves an end found this way in the Snooze
+document also while the mailbox waits for a new sign-in and cannot be written. The Gmail document
+keeps the history ID of the last message that Gmail added to each Thread in the Inbox, for at most
+1,000 Threads, and not for messages that the first listing or the recovery of an expired history
+found, because that message can leave the Inbox before the Snooze arrives, or have an earlier date.
+A message that another client archived before this device read it counts when Gmail's history says
+that it left the Inbox, which an own reply never does. Other providers give no such order, so there,
+and for a Gmail Thread beyond those 1,000, a Snooze that arrives after its reply has left the Inbox
+stays. Older mail that returns to the Inbox does not end a Snooze. The mail provider never learns of
+a Snooze, and nothing notifies the person when one is due yet
 ([#851](https://github.com/unwired-dev/product/issues/851)).
 
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once

@@ -433,8 +433,21 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func state(_ id: String) -> [String] { labels[id] ?? [] }
   func change(_ ids: [String], to value: [String]?, event: String) {
     head += 1
+    let before = labels
     for id in ids { labels[id] = value }
-    history[head] = ["id": String(head), event: ids.map { ["message": ["id": $0]] }]
+    history[head] = [
+      "id": String(head),
+      event: ids.map { id in
+        let removed = (before[id] ?? []).filter { value?.contains($0) != true }
+        return event == "labelsRemoved"
+          ? ["message": ["id": id], "labelIds": removed] : ["message": ["id": id]]
+      },
+    ]
+  }
+
+  func archiveAlongsideChange(_ id: String) {
+    labels[id]?.removeAll { $0 == "INBOX" }
+    history[head]?["labelsRemoved"] = [["message": ["id": id], "labelIds": ["INBOX"]]]
   }
 
   func deleteAlongsideChange(_ id: String) {
