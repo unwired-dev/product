@@ -92,7 +92,7 @@
         let deliverAfterDelta = false
         let purged = false
         let draft = false
-        let unsent, arrival, returned = 0, modified = '2026-09-01T00:05:00Z'
+        let unsent, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
         let senders = []
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
@@ -129,6 +129,8 @@
             if (command === 'huge') graph.deliver({subject:'Huge',
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); arrival = graph.deliver({subject:'Arrival'})}
+            if (command === 'crowd') for (let i = 0; i < 200; i++) crowd = graph.deliver({subject:'Crowd'})
+            if (command === 'thin') graph.remove(crowd)
             const notes = [{name:'notes.pdf',contentType:'application/pdf',bytes:[1]}]
             const invitation = [{name:'invite.ics',contentType:'text/calendar',bytes:Buffer.from(
               'BEGIN:VCALENDAR\\r\\nMETHOD:REQUEST\\r\\nEND:VCALENDAR')}]

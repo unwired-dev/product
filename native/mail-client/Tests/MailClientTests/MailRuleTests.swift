@@ -698,10 +698,10 @@ func imapRuleLeavesMailThatThePersonMarkedAsUnread(lost: Bool) async throws {
   #expect(settled.messages.first?.unread == true)
 }
 
-// Another device read the message, or it became a Draft, before the rule's first change was sent. None of
-// the rule is left, also if that is undone before the next refresh.
-@Test(arguments: ["\\Seen", "\\Draft"])
-func imapRuleStopsAtMailThatChangedFirst(flag: String) async throws {
+// Another device read or moved the message, or it became a Draft, before the rule's first change was
+// sent. None of the rule is left, also if that is undone before the next refresh.
+@Test(arguments: ["\\Seen", "\\Draft", nil])
+func imapRuleStopsAtMailThatChangedFirst(flag: String?) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
   let worker = Rules([]).worker(store)
@@ -720,14 +720,49 @@ func imapRuleStopsAtMailThatChangedFirst(flag: String) async throws {
     let first = checks.withLock {
       $0 += 1; return $0 == 1
     }
-    await store.setFlags(first ? [flag] : [], in: "INBOX", uid: 3)
+    if let flag { return await store.setFlags(first ? [flag] : [], in: "INBOX", uid: 3) }
+    // Some servers keep the UID of a message that returns.
+    if first { await store.expunge(3, in: "INBOX") } else { await store.putBack(3, in: "INBOX") }
   }
   try await worker.reconnect()
   #expect(await store.changes.isEmpty)
   let settled = try #require(try await worker.read().1.imap)
   #expect(settled.pending?.isEmpty != false)
-  let row = try #require(settled.cache("INBOX")?.messages.first)
-  #expect(row.unread == (flag == "\\Draft") && (row.draft == true) == (flag == "\\Draft"))
+  let row = settled.cache("INBOX")?.messages.first
+  #expect(row?.unread == flag.map { $0 == "\\Draft" })
+  #expect((row?.draft == true) == (flag == "\\Draft"))
+}
+
+// The message waits for the rules. On this Mac the person marks it as read and then as unread, or
+// archives it and takes that back before it is sent. IMAP does not report either.
+@Test(arguments: [false, true])
+func imapRuleLeavesWaitingMailThatThePersonChanged(moved: Bool) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let rules = Rules(nil)
+  let worker = rules.worker(store, now: Date(timeIntervalSince1970: 2))
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await store.present("<new@example.org>", uid: 4, received: 3_000)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.read().1.imap?.rules?.waiting.count == 1)
+  func row() async throws -> MailboxWorker.Row {
+    try #require(try await snapshot(inbox).rows.first { $0.message.id == "7.4.INBOX" })
+  }
+  if moved {
+    try await worker.undo(try await worker.archive(row(), in: inbox), in: inbox)
+  } else {
+    for action in [GmailAction.read, .unread] {
+      try await worker.organize(action, row(), in: inbox)
+      try await worker.reconnect()
+    }
+  }
+  let changes = await store.changes
+  rules.current.withLock { $0 = [rule("Status", from: "pat@example.org", .archive)] }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await store.changes == changes)
+  #expect(try await row().message.unread)
 }
 
 // The first Mark as Read never reached the server. The second did, so the rule can take it back.
@@ -1668,6 +1703,33 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     let settled = try await snapshot(inbox)
     #expect(settled.pending == 0)
     #expect(settled.rows.contains { $0.message.subject == "Arrival" })
+  }
+
+  // The new list is full without the message, and shows it once newer mail has left. Another device then
+  // does what the rule asks, and the person takes it back.
+  @Test(.hangLimit) func graphRuleLeavesMailThatRefilledANewListing() async throws {
+    let store = try Outlook(messages: 4, pageSize: 250)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .archive)
+    arrival.conditions = [.init(field: .subject, value: "Arrival")]
+    let worker = Rules([arrival]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("expire")
+    try await store.command("crowd")
+    await store.raceRead("$top=200") {
+      await store.raceRead("$top=200") { try await store.command("thin") }
+    }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snapshot(inbox).pending == 1)
+    try await store.command("fileArrival")
+    try await store.command("returnArrival")
+    try await worker.reconnect()
+    try await worker.refresh(allowBackfill: { false })
+    let settled = try await snapshot(inbox)
+    #expect(settled.pending == 0)
+    #expect(settled.rows.contains { $0.message.subject == "Arrival" && $0.message.unread })
   }
 
   // Microsoft forgot what changed. Another device files a message between the two lists that follow.

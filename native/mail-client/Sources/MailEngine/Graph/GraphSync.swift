@@ -70,9 +70,9 @@ extension GraphReader {
         // A newer arrival must wait for its own delta page, even after a restart.
         let kept = Set(merged.map(\.id))
         let top = 200 - merged.filter { $0.receivedAt > edge }.count
-        listed = try await listing(view, roles: roles, until: edge, top: top).rows.filter {
-          !kept.contains($0.id) && $0.receivedAt <= edge
-        }
+        let refill = try await listing(view, roles: roles, until: edge, top: top)
+        listed = refill.rows.filter { !kept.contains($0.id) && $0.receivedAt <= edge }
+        for row in listed { versions[row.id] = refill.versions[row.id] }
         rows = Array((merged + listed).sorted(by: InboxMessage.newer).prefix(200))
       }
       next = .init(kind: "graph-current", link: page.link, lists: checkpoint?.lists)

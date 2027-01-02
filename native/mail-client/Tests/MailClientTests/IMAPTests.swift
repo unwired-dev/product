@@ -166,6 +166,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func refuseInbox() { inboxRefused = true }
   func expungeSource() { absent = true }
   func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
+  func putBack(_ uid: UInt32, in folder: String) { expunged.remove("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
   private var received = 2000
   func present(_ messageID: String, uid: Int, received: Int = 2000) {

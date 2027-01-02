@@ -233,6 +233,21 @@ extension InboxState {
     ruleRun = run
   }
 
+  /// Waiting mail that the person marks as read or unread or moves is theirs, also if they take that
+  /// back before a refresh shows it.
+  mutating func settleChanged() {
+    let changed =
+      (pending ?? []).filter {
+        $0.rule == nil
+          && !Set($0.action.add + $0.action.remove).isDisjoint(with: ["INBOX", "UNREAD"])
+      }.map(\.message.id)
+      + (imap?.pending ?? []).filter {
+        $0.rule == nil
+          && ($0.action.destination != nil || [.read, .unread].contains($0.action.kind))
+      }.map(\.message.id)
+    settleWaiting(left: Set(changed), more: true)
+  }
+
   /// The waiting mail that is unread in the Inbox, as far as this device knows. The queue checks
   /// again before it changes mail that the full window no longer lists.
   func stillNew(_ waiting: [RuleRun.Arrival]) -> [RuleRun.Arrival] {

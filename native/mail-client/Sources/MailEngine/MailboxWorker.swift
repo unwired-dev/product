@@ -923,6 +923,7 @@ public actor MailboxWorker {
       state.settle(
         leaving: before, left: left, recent: since.map(Self.arrivalCutoff) ?? "")
     }
+    state.settleChanged()
     let cached = state.cachedIDs
     let adopted = previews
     let known = unsavedPreviews.merging(state.previews ?? [:]) { $1 }.merging(adopted) { $1 }
@@ -3363,7 +3364,7 @@ extension MailboxWorker {
       if head.rule != nil {
         switch outcome {
         case .refused, .partial: current.abandonRule(after: head)
-        case .left, .draft: current.abandonRule(after: head, reversed: true)
+        case .absent, .left, .draft: current.abandonRule(after: head, reversed: true)
         case .applied where head.action.kind == .read && !claimed:
           current.ruleMarkedRead(head.message.id, .yes)
         case .uncertain where !claimed: current.ruleMarkedRead(head.message.id, .maybe)
