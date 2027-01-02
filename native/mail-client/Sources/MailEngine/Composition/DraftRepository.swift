@@ -220,8 +220,10 @@ struct Recovery: Codable {
     changed.forEach(holders.learn)
     // A record that is written from here on knows these texts.
     for write in holders.orphaning { _ = await write.result }
-    return try await Set(holders.obsolete.keys).union(
-      records().values.filter { record in
+    let records = try await records()
+    settleClaims()
+    return Set(holders.obsolete.keys).union(
+      records.values.filter { record in
         guard record.orphaned == true, let text = record.version.fingerprint else { return false }
         guard let stored = document.drafts.first(where: { $0.id == record.version.id })
         else { return holders.hasText(record.version) }
@@ -313,6 +315,8 @@ struct Recovery: Codable {
       let changed = opened.document.drafts.filter { !document.drafts.contains($0) }
       if document.drafts != opened.document.drafts {
         consumed.formUnion(try await outdatedRecords(changing: changed, in: document))
+        // That can have given another record to this window.
+        consumed.formUnion(consuming())
       }
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
@@ -439,6 +443,7 @@ struct Recovery: Codable {
       var needed = Set<String>()
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
+        defer { draft.session.adopted() }
         let (base, records) = (draft.session.base, draft.session.records)
         let writes = draft.session.unconfirmed
         guard let edit = draft.edit else {
@@ -570,21 +575,43 @@ struct Recovery: Codable {
     return true
   }
 
-  /// Removes the records of closed windows, except those that a relaunch would need for a text that is
-  /// not stored yet.
-  private func releaseRecords() async {
-    let pending = refused + unstored + storing
+  /// Finds out who still needs the records of closed windows. A relaunch needs them for a text that is
+  /// not stored yet. An open window that needs one takes it. The others are obsolete.
+  private func settleClaims() {
+    // A send without an answer can end in a repository that was replaced.
+    let pending = holders.repositories.allObjects.flatMap { $0.refused + $0.unstored + $0.storing }
+    let editors = holders.editors.compactMap(\.value)
+    var settled = false
     for (token, version) in holders.claims
-    where !pending.contains(where: { $0.needs(version, token: token) }) {
+    where !pending.contains(where: { $0.needs(version, token: token) })
+      && !editors.contains(where: { $0.awaitsAdoption(of: version) })
+    {
       holders.claims[token] = nil
-      holders.obsolete[token] = version.id
-      resumeAutosaves()
-    }
-    for (token, id) in holders.obsolete {
-      if previous?[id]?.token == token {
-        previous?[id] = nil
-        unstored.filter { $0.edit.id == id }.forEach(offer)
+      settled = true
+      if let editor = editors.first(where: { !$0.closed && $0.needsRecord(of: version) }) {
+        editor.take(version, token: token)
+        withdraw(token, of: version.id)
+      } else {
+        holders.obsolete[token] = version.id
       }
+    }
+    if settled { resumeAutosaves() }
+  }
+
+  /// Nothing offers this record any more. Its Draft can have other text that storage refused.
+  private func withdraw(_ token: String, of id: Draft.ID) {
+    for repository in holders.repositories.allObjects
+    where repository.previous?[id]?.token == token {
+      repository.previous?[id] = nil
+      repository.unstored.filter { $0.edit.id == id }.forEach(repository.offer)
+    }
+  }
+
+  /// Removes the records of closed windows that nothing needs.
+  private func releaseRecords() async {
+    settleClaims()
+    for (token, id) in holders.obsolete {
+      withdraw(token, of: id)
       do { try await vault.forget(id: id, token: token) } catch { continue }
       holders.obsolete[token] = nil
     }
@@ -909,22 +936,25 @@ struct Recovery: Codable {
     return try await record(edit, base: base)
   }
 
-  /// The token of the recovery record, or an empty one without a record that anyone needs. Nil when a
-  /// window writes it meanwhile. `hides` means that a relaunch would not offer its text, because the
+  /// The recovery record, or an empty token without a record that anyone needs. Nil when a window
+  /// writes it meanwhile. `hides` means that a relaunch would not offer its text, because the
   /// record does not say yet that the Draft is gone.
-  func idleRecord(of id: Draft.ID) async throws -> (token: String, hides: Bool)? {
+  func idleRecord(of id: Draft.ID) async throws
+    -> (token: String, version: Draft?, hides: Bool)?
+  {
     let before = writes[id, default: (0, 0)]
     guard
       let record = try await vault.recoveries().first(where: {
         $0.id == id && holders.obsolete[$0.token] == nil
       })
     else {
-      return isIdle(id, since: before) ? ("", false) : nil
+      return isIdle(id, since: before) ? ("", nil, false) : nil
     }
     let saved = try? decodeDraftValue(Recovery.self, Data(record.document.utf8))
-    if let saved, hasEnded(saved.version) { return isIdle(id, since: before) ? ("", false) : nil }
-    return isIdle(id, since: before)
-      ? (record.token, saved.map { $0.orphaned != true && isOrphaned($0.version) } ?? false) : nil
+    guard isIdle(id, since: before) else { return nil }
+    if let saved, hasEnded(saved.version) { return ("", nil, false) }
+    let hides = saved.map { $0.orphaned != true && isOrphaned($0.version) } ?? false
+    return (record.token, saved?.version, hides)
   }
 
   private func isIdle(_ id: Draft.ID, since before: (started: Int, running: Int)) -> Bool {
@@ -939,9 +969,12 @@ struct Recovery: Codable {
     }
   }
 
-  /// This window writes the text now, so a record with it is no longer the write of another one.
+  /// This window writes the text now, so a record with it is no longer the write of another one. It
+  /// replaces the record of a window with other text, which writes its own again later.
   func claim(_ edit: Draft, for editor: DraftSession) {
-    for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
+    for other in editors.compactMap(\.value) where other !== editor {
+      other.disclaim(edit)
+    }
   }
 
   /// Another open window that needs the record of this version.
@@ -951,12 +984,13 @@ struct Recovery: Codable {
     }
   }
 
-  /// Takes what a closed window could not remove. Nothing offers it, and the next commit or removal of
-  /// a mailbox tries again.
+  /// Takes what a closed window could not remove. Nothing offers it, and the next commit, retry or
+  /// removal of a mailbox tries again.
   func take(_ records: [String: Draft], writes: [Draft]) {
     guard !holders.accountEnded else { return }
-    holders.obsolete.merge(records.mapValues(\.id)) { $1 }
+    holders.claims.merge(records) { $1 }
     holders.unanswered += writes
+    settleClaims()
   }
 
   /// Whether another open window may need the record of this version.
@@ -969,6 +1003,8 @@ struct Recovery: Codable {
   /// Tries again the autosaves and cleanups that storage refused, in every open composer.
   func retryAutosaves() {
     Task {
+      if !holders.unanswered.isEmpty { _ = try? await records() }
+      await releaseRecords()
       for editor in await editorsToRetry() {
         Task { try? await editor.checkpoint(retrying: true) }
       }

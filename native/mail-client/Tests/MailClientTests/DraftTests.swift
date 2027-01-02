@@ -1764,6 +1764,203 @@ func textOfARestoredCopyDoesNotReturnAfterItsEnd(end: CopyEnd) async throws {
   #expect(vault.recovery.isEmpty)
 }
 
+// Storage kept the record of a window of the original, but its reply was lost, and it closed while the
+// records could not be read. The restored copy has the same text and no record of its own.
+@Test @MainActor func anUnrelatedDiscardKeepsTheRecordOfARestoredCopy() async throws {
+  let (vault, repository, restored, draft) = try await restoredCopy()
+  let other = try await repository.open(id: draft.id, profile: "personal")
+  vault.refuseJournal = false
+  var edit = draft
+  edit.subject = "First"
+  try other.edit(edit)
+  vault.loseJournalReply = true
+  await #expect(throws: SessionFailure.locked) { try await other.checkpoint() }
+  vault.refuseJournal = true
+  try other.edit(draft)
+  vault.afterRecoveries = { throw DraftFailure.unavailable }
+  try await other.close()
+  let unrelated = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(unrelated, profile: "personal")
+  try await repository.open(id: unrelated.id, profile: "personal").close(discard: true)
+  _ = await repository.finishAdopting()
+  #expect(
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .map(\.subject) == ["First"])
+  #expect(restored.changed)
+}
+
+// Storage kept the record of a text that its window then undid, but the reply was lost, and the window
+// closed while the records could not be read.
+@Test @MainActor func anUndoneTextWithoutAReplyDoesNotReturnAfterTheNextCommit() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let window = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "Undone"
+  try window.edit(edit)
+  vault.loseJournalReply = true
+  await #expect(throws: SessionFailure.locked) { try await window.checkpoint() }
+  try window.edit(draft)
+  vault.afterRecoveries = { throw DraftFailure.unavailable }
+  try await window.close()
+  #expect(vault.recovery.count == 1)
+  _ = try await repository.create(
+    Draft(connection: "one", from: "a@example.org", updatedAt: 1), profile: "personal")
+  #expect(vault.recovery.isEmpty)
+}
+
+// Both windows recorded the same text, so the record is the second one's. That one has other text by now,
+// which storage refused, when a third window discards the Draft.
+@Test @MainActor func aDiscardLeavesTheTextThatTwoWindowsShare() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "Shared"
+  for window in [first, second] {
+    try window.edit(edit)
+    try await window.checkpoint()
+  }
+  vault.refuseJournal = true
+  edit.subject = "Latest"
+  try second.edit(edit)
+  try? await second.checkpoint()
+  vault.refuseJournal = false
+  try await third.close(discard: true)
+  try await waitUntil {
+    let offered = try await DraftRepository(vault, automaticSync: false)
+      .recovered(profile: "personal").map(\.subject)
+    return offered == ["Shared"] || offered == ["Latest"]
+  }
+  #expect(!first.closed && !second.closed)
+}
+
+// A removal closed a window that had moved, while storage refused its text, so the record of the original
+// stayed. A new window of the original has the same text and takes that record once the copy has one.
+@Test @MainActor func aRecordThatAnOpenWindowTakesIsNotOffered() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let moved = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "First"
+  try moved.edit(edit)
+  try await moved.checkpoint()
+  repository.follow(draft, to: copy)
+  vault.refuseJournal = true
+  let next = DraftRepository(vault, automaticSync: false)
+  next.autosaveDelay = .seconds(600)
+  next.keepAssets(of: repository)
+  next.adopt([try #require(moved.retire())], replacing: repository)
+  #expect(await !next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.id) == [copy.id])
+  let window = try await next.open(id: draft.id, profile: "personal")
+  try window.edit(edit)
+  vault.refuseJournal = false
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.id) == [copy.id])
+  // Nothing in the way of its autosave.
+  try await window.checkpoint()
+}
+
+// A Draft has one record, so the newer text of the second window replaced the one of the first.
+@Test(arguments: [false, true]) @MainActor
+func aWindowRecordsItsTextAgainOnceTheNewerOneIsGone(saved: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  for (window, subject) in [(first, "Older"), (second, "Newer")] {
+    var edit = draft
+    edit.subject = subject
+    try window.edit(edit)
+    try await window.checkpoint()
+  }
+  if saved { _ = try await second.save() } else { try await second.close() }
+  try await waitUntil {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .map(\.subject) == ["Older"]
+  }
+  #expect(!first.closed)
+}
+
+// Storage did not remove the undone text of a window of the original. A window that moved to the
+// conflict copy had the same text, and no longer needs that record either.
+@Test @MainActor func anUndoneTextIsRemovedOnceAMovedWindowStoredIt() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let moved = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "Shared"
+  try moved.edit(edit)
+  repository.follow(draft, to: copy)
+  try await moved.checkpoint()
+  let other = try await repository.open(id: draft.id, profile: "personal")
+  try other.edit(edit)
+  try await other.checkpoint()
+  vault.refuseForget = true
+  try other.edit(draft)
+  try? await other.checkpoint()
+  vault.refuseForget = false
+  #expect(vault.recovery.count == 2)
+  repository.retryAutosaves()
+  try await waitUntil { Array(vault.recovery.keys) == [copy.id] }
+  #expect(moved.changed && !other.closed)
+}
+
+// The moved window stored its text in the copy, but storage did not remove the record of the original.
+// Then another window of the copy recorded the same text.
+@Test @MainActor func aRecordThatAnotherWindowReplacedDoesNotKeepTheOneOfTheOriginal() async throws
+{
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let moved = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "First"
+  try moved.edit(edit)
+  try await moved.checkpoint()
+  edit.subject = "Latest"
+  try moved.edit(edit)
+  repository.follow(draft, to: copy)
+  vault.refuseForget = true
+  try await moved.checkpoint()
+  let other = try await repository.open(id: copy.id, profile: "personal")
+  try other.edit(moved.value)
+  try await other.checkpoint()
+  #expect(vault.recovery.count == 2)
+  vault.refuseForget = false
+  repository.retryAutosaves()
+  try await waitUntil { Array(vault.recovery.keys) == [copy.id] }
+}
+
 // The first window moved to its conflict copy and stored its text there. It left the record of the
 // original, because the second window had the same text, which that one then undid. It may show Bcc
 // instead. A mailbox can be removed before it stores that, and storage can then refuse the copy.

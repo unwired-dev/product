@@ -38,6 +38,14 @@ public struct UnsavedDraft {
   private var retired = false
   var holdsAssets: Bool { !closed || retired }
 
+  /// The next repository has its edit and its records from here on.
+  func adopted() { retired = false }
+
+  /// The next repository still has to find out what this closed window needs.
+  func awaitsAdoption(of version: Draft) -> Bool { retired && ids.contains(version.id) }
+
+  func take(_ version: Draft, token: String) { found.append((version, token)) }
+
   // A restored Draft keeps its ID, so compare the saved version too.
   public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
 
@@ -185,8 +193,8 @@ public struct UnsavedDraft {
       gaveWay = true
       let retry = try await retry(edit)
       guard retry != .waits else { return }
-      gaveWay = false
-      isStored = retry == .isStored
+      gaveWay = retry == .isShared
+      isStored = retry != .writes
     }
     if changed, !isStored {
       repository.claim(edit, for: self)
@@ -208,6 +216,8 @@ public struct UnsavedDraft {
     guard value.id == edit.id else { return }
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying ? edit : nil)
+      // Another window can have left the record of the original to this one.
+      if !isStored, ids.count > 1 { repository.resumeAutosaves() }
     } else {
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
@@ -228,9 +238,16 @@ public struct UnsavedDraft {
   /// Its Draft has a record of this window, so it needs none of the Drafts that it moved from.
   private var isStored: Bool { records.values.contains { $0.id == value.id } }
 
-  /// It has a record that it no longer needs, of a Draft that it moved from. It left that one to
-  /// another window.
-  var hasLeftRecord: Bool { (isStored || !changed) && needed.contains { $0 != value.id } }
+  /// After a move, the record of the copy has this text too.
+  private func hasStored(_ version: Draft) -> Bool {
+    version.id != value.id
+      && records.values.contains { $0.id == value.id && $0.sameText(as: version) }
+  }
+
+  /// It has a record that it no longer needs. Storage did not remove it, or another window needed it.
+  var hasLeftRecord: Bool {
+    !changed && !needed.isEmpty || isStored && needed.contains { $0 != value.id }
+  }
 
   /// The Drafts whose record this window wrote or was given, or can have written.
   private var needed: Set<Draft.ID> {
@@ -257,21 +274,36 @@ public struct UnsavedDraft {
     unconfirmed.removeAll()
   }
 
-  func disclaim(_ edit: Draft) { unconfirmed.removeAll { $0 == edit } }
+  func disclaim(_ edit: Draft) {
+    unconfirmed.removeAll { $0 == edit }
+    // The same text again takes nothing from this window.
+    if let text = unsaved(in: edit.id), !text.sameText(as: edit),
+      records.values.contains(where: { $0.id == edit.id })
+    {
+      gaveWay = true
+    }
+  }
 
-  private enum Retry { case writes, isStored, waits }
+  /// `isShared` means that the record of another window has the same text.
+  private enum Retry { case writes, isStored, isShared, waits }
 
   /// A retry has no new typing, so it leaves the text of another window alone, also of one that is
   /// gone. Nothing may suspend between this and the write.
   private func retry(_ edit: Draft) async throws -> Retry {
-    guard let (token, hides) = try await repository.idleRecord(of: edit.id), stillHas(edit) else {
-      return .waits
-    }
+    guard let (token, version, hides) = try await repository.idleRecord(of: edit.id), stillHas(edit)
+    else { return .waits }
     guard !token.isEmpty else { return .writes }
-    guard let own = (checkpoints + found).first(where: { $0.token == token }) else { return .waits }
+    let isOwn = records[token] != nil
     // The same text again takes nothing from a window that shares it.
-    if own.version.sameContent(as: edit) { return hides ? .writes : .isStored }
-    return repository.mayBeShared(own.version, besides: self) ? .waits : .writes
+    let isSame = (records[token] ?? version)?.sameContent(as: edit) == true
+    if isSame { return hides ? .writes : isOwn ? .isStored : .isShared }
+    // No relaunch would offer this one, so its own window need not keep it for another.
+    if isOwn, hides { return .writes }
+    // Another window can have recorded a text again that this one recorded before.
+    guard let shared = records[token] ?? version,
+      isOwn || hides || records.values.contains(where: { $0.sameContent(as: shared) })
+    else { return .waits }
+    return repository.mayBeShared(shared, besides: self) ? .waits : .writes
   }
 
   /// Takes text that the editor could not report before. That is no new typing, so it gets a retry.
@@ -293,7 +325,7 @@ public struct UnsavedDraft {
   /// record. An undone edit answers only after its cleanup. An editor that cannot report its text,
   /// for example during a Save, may need the record.
   func mayShare(_ version: Draft) -> Bool {
-    guard ids.contains(version.id) else { return false }
+    guard ids.contains(version.id), !hasStored(version) else { return false }
     guard cleanup == nil else { return true }
     askEditor()
     return hidesText || shares(version)
@@ -401,17 +433,6 @@ public struct UnsavedDraft {
     Set(records.filter { repository.otherEditor(needing: $1, besides: self) == nil }.keys)
   }
 
-  /// A closed window does not try again to remove its records.
-  private func leaveRecords() {
-    var left = records
-    for (token, version) in records {
-      guard let peer = repository.otherEditor(needing: version, besides: self) else { continue }
-      peer.found.append((version, token))
-      left[token] = nil
-    }
-    repository.take(left, writes: unconfirmed)
-  }
-
   package enum SavePolicy { case allowAdoption, displayed, send }
 
   public func save() async throws -> DraftRevision { try await save(.allowAdoption) }
@@ -470,7 +491,8 @@ public struct UnsavedDraft {
     }
     if action == .saved { try? await clearCheckpoints() } else { try await clearCheckpoints() }
     closed = true
-    leaveRecords()
+    // A closed window does not try again to remove its records.
+    repository.take(records, writes: unconfirmed)
     repository.resumeAutosaves()
   }
 
