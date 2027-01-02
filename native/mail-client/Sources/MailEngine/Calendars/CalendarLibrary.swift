@@ -142,10 +142,10 @@ public actor CalendarLibrary {
   /// without days. One account's or calendar's failure leaves the others read. Returns the accounts
   /// that could not be read fully.
   public func refresh(profile: String, days: DateInterval?) async throws -> Set<String> {
+    let asked = order(now())
     var failed: Set<String> = []
     for connection in try await connections()
     where connection.profile == profile && !connection.needsSignIn {
-      let asked = order(now())
       do {
         try await list(connection)
         guard let days else { continue }

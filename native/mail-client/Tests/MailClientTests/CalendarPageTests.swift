@@ -429,6 +429,32 @@ extension CalendarConnection {
     #expect(page.notices.count == 1)
   }
 
+  @Test func aMonthThatReachesAnAccountAfterANewerWeekSettlesNothing() async throws {
+    let page = await page(), other = another(page.calendars), google = google
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: false))
+      $0.lists["other"] = [#"{"id":"work","summary":"Work"}"#]
+    }
+    (page.layout, other.layout) = (.week, .month)
+    // The month waits for the first account.
+    let (listed, release) = AsyncStream<Void>.makeStream()
+    google.state.withLock { $0.beforeList = { for await _ in listed {} } }
+    let month = Task { await other.refresh() }
+    try await until { google.state.withLock { $0.beforeList == nil } }
+    clock.withLock { $0 += 1 }
+    await page.refresh()
+    clock.withLock { $0 += 1 }
+    google.state.withLock { $0.failures["other"] = SessionFailure.offline }
+    release.finish()
+    await month.value
+    await page.reload()
+    await other.reload()
+    #expect(page.sources.count == 2 && page.notices.isEmpty && other.notices.count == 1)
+  }
+
   @Test func aMonthThatFailsSettlesOnlyTheWeeksThatItRead() async throws {
     let page = await page(), google = google
     page.layout = .week
