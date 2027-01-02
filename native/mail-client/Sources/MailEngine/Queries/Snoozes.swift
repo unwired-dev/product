@@ -47,10 +47,11 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   func isSame(as other: Self) -> Bool { change == other.change }
 
   /// A provider can date messages to the second, so one of the same moment can be new. Older mail
-  /// that returns to the Inbox is not.
-  func isAnswered(by other: InboxMessage) -> Bool {
+  /// that returns to the Inbox is not, nor is the snoozed message itself, to which IMAP then gives
+  /// another ID. `listed` is whether the Inbox still has it under its own.
+  func isAnswered(by other: InboxMessage, listed: Bool) -> Bool {
     other.receivedAt > receivedAt
-      || other.receivedAt == receivedAt && other.id != message
+      || listed && other.receivedAt == receivedAt && other.id != message
         && beside?.contains(other.id) != true
   }
 
@@ -258,6 +259,18 @@ extension MailboxWorker {
       ? state.projected : state.projected.filter { snoozed[$0.conversation] == nil }
   }
 
+  /// Keeps the snoozed mail that left Gmail's recent Inbox mail before history has it.
+  func keepSnoozed(in state: inout InboxState) {
+    guard let left = state.left else { return }
+    state.left = nil
+    let snoozed = snoozed(in: state), known = Set(state.history?.changes.map(\.id) ?? [])
+    let rows = left.filter { snoozed[$0.conversation] != nil && !known.contains($0.id) }
+    guard !rows.isEmpty else { return }
+    var history = state.history ?? GmailHistory()
+    history.record(Set(rows.map(\.id)), rows: rows)
+    state.history = history
+  }
+
   /// Notes the Snoozes that the mail of this commit ends. The Inbox can list so much newer mail that
   /// only history keeps the answer, and it can leave before the Snooze document says so.
   func answerSnoozes(in state: inout InboxState, files: [String: String]) {
@@ -389,7 +402,8 @@ private struct SnoozeMail {
   func thread(of snooze: ThreadSnooze) -> String { threads[snooze.message] ?? snooze.thread }
   func answers(_ snooze: ThreadSnooze) -> Bool {
     let thread = thread(of: snooze)
-    return listed[thread]?.contains { snooze.isAnswered(by: $0) } == true
+    let known = threads[snooze.message] != nil
+    return listed[thread]?.contains { snooze.isAnswered(by: $0, listed: known) } == true
       || arrivals.contains { $0.thread == thread && snooze.isAnswered(by: $0) }
   }
 }

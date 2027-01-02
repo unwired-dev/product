@@ -81,6 +81,14 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     folders[to]?.insert(uid)
   }
 
+  private var originals = [UInt32: UInt32]()
+  /// A message returns to the Inbox under a new UID.
+  func restore(_ uid: UInt32, as new: UInt32) {
+    folders["INBOX"]?.insert(new)
+    originals[new] = uid
+    next = new + 1
+  }
+
   private var replies = [UInt32: UInt32]()
   /// New mail, the first of which answers `message`.
   func deliver(_ uids: ClosedRange<UInt32>, answering message: UInt32) {
@@ -168,11 +176,12 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     }
     func rows(_ uids: some Sequence<UInt32>) -> [[String: Any]] {
       uids.map {
+        let original = originals[$0] ?? $0
         var row: [String: Any] = [
-          "uid": $0, "flags": [String](), "received": Int($0) * 1000, "sender": "Pat",
-          "address": "pat@example.org", "subject": "\($0)", "recipients": [String](),
+          "uid": $0, "flags": [String](), "received": Int(original) * 1000, "sender": "Pat",
+          "address": "pat@example.org", "subject": "\(original)", "recipients": [String](),
         ]
-        if !nameless.contains($0) { row["messageId"] = "<\($0)@example.org>" }
+        if !nameless.contains($0) { row["messageId"] = "<\(original)@example.org>" }
         if let message = replies[$0] { row["references"] = ["<\(message)@example.org>"] }
         return row
       }
@@ -184,7 +193,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     case .list:
       let roles = [
         "Archive": "\\Archive", "Spam": "\\Junk", "Trash": "\\Trash",
-        "Drafts": "\\Drafts",
+        "Drafts": "\\Drafts", "All": "\\All",
       ]
       return try json([
         "folders": folders.keys.sorted().map {
@@ -340,6 +349,46 @@ private func imapReplyThatComesAndLeavesWhileASnoozeIsSavedEndsIt() async throws
   try await worker.refresh()
   #expect(try await worker.uids(.snoozed, in: inbox) == [4])
   #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+}
+
+@Test(arguments: ["Trash", "Drafts", nil]) @MainActor
+private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) async throws {
+  let server = KeptUIDServer([
+    "INBOX": [1, 4], "All": [1, 4], "Drafts": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 4 }), .reply)
+  // Archived mail is only in All Mail.
+  await server.move(4, from: "INBOX", to: folder ?? "")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  #expect(try await worker.uids(.snoozed, in: inbox) == (folder == nil ? [4] : []))
+}
+
+@Test @MainActor private func imapSnoozeOutlivesANewUIDOfItsMessage() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 2 }), .reply)
+  await server.move(2, from: "INBOX", to: "")
+  try await worker.refresh()
+  await server.restore(2, as: 3)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+  #expect(try await worker.uids(.snoozed, in: inbox) == [3])
+  await server.deliver(4...4, answering: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1, 3, 4])
 }
 
 @Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {

@@ -560,6 +560,38 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await mac.close()
 }
 
+@Test @MainActor func snoozedListsWhatNewerMailPushedOutOfTheWindow() async throws {
+  let gmail = Gmail(count: 200)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("1"), .reply)
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["1"])
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == ["1"])
+  #expect(try await mac.all().count == 200)
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor
+func snoozedListsWhatWasArchivedElsewhereBeforeItWasSnoozed() async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let row = try await mac.row("2"), reply = Gate()
+  await gmail.change(["2"], to: [], event: "labelsRemoved")
+  await gmail.beforeHistory { try? await reply.hold() }
+  let refreshing = Task { try await mac.worker.refresh(allowBackfill: { false }) }
+  await reply.entered()
+  try await mac.store.snooze(row, .reply)
+  reply.open()
+  try await refreshing.value
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await mac.close()
+}
+
 @Test(arguments: [false, true]) @MainActor
 func unreadableSnoozesAreNotAnEmptyList(damaged: Bool) async throws {
   let gmail = Gmail(count: 2)

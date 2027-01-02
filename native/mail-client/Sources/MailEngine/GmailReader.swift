@@ -490,10 +490,9 @@ extension GmailReader {
     return false
   }
 
-  func advance(
-    _ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [],
-    snoozed: some Sequence<String> & Sendable
-  ) async throws -> Step {
+  func advance(_ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [])
+    async throws -> Step
+  {
     let checkpoint = state.checkpoint
     guard let start = checkpoint.historyId else { throw MailboxFailure.invalidated }
     if initial || checkpoint.kind == "backfill" {
@@ -547,7 +546,7 @@ extension GmailReader {
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
     state.note(delta.added)
     if !delta.more { state.history?.ahead = nil }
-    state.apply(delta.ids, rows: delta.rows, snoozed: snoozed)
+    state.apply(delta.ids, rows: delta.rows)
     let refill =
       state.checkpoint.kind == "backfill"
       || state.views?.contains { $0.listing != nil && !failed.contains($0.label) } == true

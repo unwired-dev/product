@@ -944,6 +944,7 @@ public actor MailboxWorker {
     if latest.revision <= base.revision.number { unsavedPreviews = known }
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
+    keepSnoozed(in: &state)
     answerSnoozes(in: &state, files: files ?? [:])
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
@@ -1715,8 +1716,7 @@ public actor MailboxWorker {
           if graph != nil && draft { row.draft = true }
           return row
         }
-        current.apply(
-          [head.message.id], rows: row.map { [$0] } ?? [], snoozed: snoozed(in: current).keys)
+        current.apply([head.message.id], rows: row.map { [$0] } ?? [])
         followed = current.changed.contains(head.message.id)
         return true
       }
@@ -1850,8 +1850,7 @@ public actor MailboxWorker {
           if catalog == nil { catalog = try await gmail.labels() }
           if let catalog { state.adopt(catalog) }
           let step = try await gmail.advance(
-            &state, initial: base.document == nil, skipping: failedFolders,
-            snoozed: snoozed(in: state).keys)
+            &state, initial: base.document == nil, skipping: failedFolders)
           if let failed = step.failed {
             // A single unavailable view leaves its saved rows readable.
             failedFolders.insert(failed)

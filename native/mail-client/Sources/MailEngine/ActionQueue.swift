@@ -154,6 +154,9 @@ struct InboxState: Codable, Sendable {
   var snoozesAnswered: [ThreadSnooze]?
   /// What Gmail last added to each Thread in the Inbox, oldest first.
   var gmailArrivals: [GmailArrival]?
+  /// What left Gmail's recent Inbox mail before older mail was read. A commit keeps what is snoozed
+  /// and never saves the rest.
+  var left: [InboxMessage]?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
@@ -253,8 +256,7 @@ struct InboxState: Codable, Sendable {
     messages = rows
   }
 
-  /// `snoozed` names the Threads that stay in Snoozed when they leave the Inbox.
-  mutating func apply(_ ids: Set<String>, rows: [InboxMessage], snoozed: some Sequence<String>) {
+  mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
     func merge(_ before: [InboxMessage], view: String) -> (rows: [InboxMessage], refill: Bool) {
       let next = before.filter { !ids.contains($0.id) } + rows.filter { $0.inView(view) }
       // An older changed row can mask a gap at the edge of a full window.
@@ -262,15 +264,13 @@ struct InboxState: Codable, Sendable {
       let refill = before.count == 200 && before.contains { !retained.contains($0.id) }
       return (Array(next.sorted(by: InboxMessage.newer).prefix(200)), refill)
     }
-    // Gmail has no older mail here at first, and only that keeps what leaves the Inbox.
-    if !isGraph, history == nil,
-      rows.contains(where: { row in
-        !row.inView("INBOX") && row.inView("ALL_MAIL") && snoozed.contains(row.conversation)
-      })
-    {
-      history = GmailHistory()
-    }
     let inbox = merge(messages, view: "INBOX")
+    if !isGraph, history?.displayed.complete != true {
+      let listed = Set(inbox.rows.map(\.id))
+      left =
+        (left ?? []) + messages.filter { !ids.contains($0.id) && !listed.contains($0.id) }
+        + rows.filter { !listed.contains($0.id) && $0.inView("ALL_MAIL") }
+    }
     if inbox.refill && isGraph { checkpoint.refillUntil = messages.last?.receivedAt }
     replaceInbox(inbox.rows)
     if inbox.refill && checkpoint.kind == "current" {

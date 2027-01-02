@@ -255,6 +255,28 @@ extension MailboxWorker {
     return moving.map { $0 + rows.compactMap(\.imap) }
   }
 
+  /// The rows without those that a server's \All only repeats from Spam, Trash or Drafts, as far as
+  /// those are saved.
+  private func withoutRemovedCopies(
+    _ rows: [String: Row], state: InboxState, coverage: MailboxProjection.Coverage, window: UUID
+  ) async throws -> [String: Row] {
+    func isVirtual(_ row: Row) -> Bool {
+      row.imap.map { coverage.virtualFolders.contains($0.folder) } == true
+    }
+    guard let imap = state.imap, rows.values.contains(where: isVirtual) else { return rows }
+    var outside = coverage
+    outside.folders = coverage.protectedFolders.filter { $0 != "INBOX" }.sorted()
+    outside.revealed = .max
+    let removed =
+      imap.moving(into: outside.folders)
+      + (try await savedRows(
+        state, window: window, allFolders: true, scan: true, previous: nil, coverage: &outside))
+      .values.compactMap(\.imap)
+    return rows.filter { _, row in
+      !isVirtual(row) || !removed.contains { row.imap?.repeats($0) == true }
+    }
+  }
+
   /// All saved mail of some folders, at the revision of `saved`.
   private func savedMail(
     of saved: MailboxProjection, in inbox: Inbox,
@@ -338,9 +360,12 @@ extension MailboxWorker {
     }
     if match == nil, !byConversation {
       if view == .snoozed {
+        candidates = try await withoutRemovedCopies(
+          candidates.filter { snoozed[$0.value.message.conversation] != nil },
+          state: state, coverage: coverage, window: inbox.id)
         let threads = Dictionary(
           grouping: candidates.values.filter {
-            snoozed[$0.message.conversation] != nil && !$0.message.isDraft
+            !$0.message.isDraft
               && !$0.message.inView("SPAM") && !$0.message.inView("TRASH")
           }, by: \.message.conversation)
         // A Thread lists its Inbox mail, or its other mail once all of that was archived. One row

@@ -857,33 +857,34 @@ and an Unpin wins a timestamp tie. No search index or result is synchronized.
 its sync pass. Each Thread has one sealed record with its Profile, its connection and that
 connection's epoch, the Thread, its newest message, Gmail's history ID and the Thread's other Inbox
 messages, which Gmail can still report as added, the due instant, or none when it waits for a reply,
-and the time and the identity of the change. A mailbox that is added
-again, or that moves to another Profile, therefore starts without Snoozes. A connection that adopts
-the published epoch remembers its earlier ones, so that Snoozes saved before then move along. The
-later change wins on every device, the greater identity decides between two of the same moment, and
-ending a Snooze keeps the record as ended. The worker hides an active Snooze's Thread from the Inbox
-and lists it in Snoozed, also after its last Inbox message was archived, and its search and folders
-keep it. Mail in a Drafts, Spam or Trash folder does not stand for the Thread there. A change is
-listed at once, before it is saved. It belongs to the mail that was saved at that moment, later
-changes wait for it, and one that cannot be saved is taken back alone, in the badge too. The mailbox
-saves nothing else until then, so that a reply cannot come and leave the Inbox without being seen. When the
-Snooze document cannot be read, the last one stays in force, the mailbox reports the failure, and
-the next refresh reads it again. Until it was read once, the mailbox has no badge count. The worker
-publishes again, and counts the badge again, at the next due instant. A newer message in the Inbox,
-or another one of the same moment, ends the Snooze at once, and so does mail that Gmail adds later
-with an earlier date. The commit that saves such a message also notes the end in the mailbox's own
-document, even when only history keeps the message. The note stays until the Snooze document has the
-end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker
-therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could
-not read some. It saves an end found this way in the Snooze document also while the mailbox waits
-for a new sign-in and cannot be written. The Gmail document keeps the history ID of the last message
-that Gmail added to each Thread in the Inbox, for at most 1,000 Threads, and not for messages that
-the first listing or the recovery of an expired history found, because that message can leave the
-Inbox before the Snooze arrives, or have an earlier date. Other providers give no such order, so
-there, and for a Gmail Thread beyond those 1,000, a Snooze that arrives after its reply has left the
-Inbox stays. Older mail that returns to the
-Inbox does not end a Snooze. The mail provider never learns of a Snooze, and nothing notifies the
-person when one is due yet ([#851](https://github.com/unwired-dev/product/issues/851)).
+and the time and the identity of the change. A mailbox that is added again, or that moves to another
+Profile, therefore starts without Snoozes. A connection that adopts the published epoch remembers
+its earlier ones, so that Snoozes saved before then move along. The later change wins on every
+device, the greater identity decides between two of the same moment, and ending a Snooze keeps the
+record as ended. The worker hides an active Snooze's Thread from the Inbox and lists it in Snoozed,
+also after its last Inbox message was archived, and its search and folders keep it. Mail in a
+Drafts, Spam or Trash folder does not stand for the Thread there, nor does its copy in a server's
+`\All` folder. Before older Gmail is read, the commit keeps the snoozed mail that leaves the 200
+newest messages of the Inbox. A change is listed at once, before it is saved. It belongs to the mail
+that was saved at that moment, later changes wait for it, and one that cannot be saved is taken back
+alone, in the badge too. The mailbox saves nothing else until then, so that a reply cannot come and
+leave the Inbox without being seen. When the Snooze document cannot be read, the last one stays in
+force, the mailbox reports the failure, and the next refresh reads it again. Until it was read once,
+the mailbox has no badge count. The worker publishes again, and counts the badge again, at the next
+due instant. A newer message in the Inbox, or another one of the same moment while the snoozed one
+is there, ends the Snooze at once, and so does mail that Gmail adds later with an earlier date. The
+commit that saves such a message also notes the end in the mailbox's own document, even when only
+history keeps the message. The note stays until the Snooze document has the end, and the next sync
+sends it. A Snooze can also reach a device after its answer. The worker therefore compares each new
+Snooze once with all saved Inbox mail, and repeats that when it could not read some. It saves an end
+found this way in the Snooze document also while the mailbox waits for a new sign-in and cannot be
+written. The Gmail document keeps the history ID of the last message that Gmail added to each Thread
+in the Inbox, for at most 1,000 Threads, and not for messages that the first listing or the recovery
+of an expired history found, because that message can leave the Inbox before the Snooze arrives, or
+have an earlier date. Other providers give no such order, so there, and for a Gmail Thread beyond
+those 1,000, a Snooze that arrives after its reply has left the Inbox stays. Older mail that returns
+to the Inbox does not end a Snooze. The mail provider never learns of a Snooze, and nothing notifies
+the person when one is due yet ([#851](https://github.com/unwired-dev/product/issues/851)).
 
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
 per connection. Each worker saves its intents together before reporting success.
