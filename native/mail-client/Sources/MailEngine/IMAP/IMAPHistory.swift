@@ -183,6 +183,7 @@ extension IMAPState {
       case .departed:
         row.left = true
         row.recipients = []
+        row.addressees = nil
       case .draft: row.draft = true
       case .action(let action): action.apply(to: &row)
       case .flags(let unread, let flagged, let draft):

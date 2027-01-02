@@ -491,10 +491,11 @@ extension GmailReader {
   /// The addresses in a To or Cc header, with each group's members. A display name can look like one.
   static func addresses(_ header: String) -> [String] {
     guard let text = MIMEHeaders.unfolded(header) else { return [] }
+    let group = #/(?:"(?:\\.|[^"\\])*"|[^"<>@:])*:\s*/#.matchingSemantics(.unicodeScalar)
+    let named = #/(?:"(?:\\.|[^"\\])*"|[^"<>])*<([^<>]*)>/#.matchingSemantics(.unicodeScalar)
     return Draft.Recipient.split(text).compactMap { part in
-      let entry = part.trimmingCharacters(in: .whitespacesAndNewlines)
-      let found = entry.wholeMatch(of: #/.*<([^<>]*)>/#)?.1 ?? entry.split(separator: ":").last
-      let address = found?.trimmingCharacters(in: .whitespaces) ?? ""
+      let entry = part.trimmingCharacters(in: .whitespacesAndNewlines).trimmingPrefix(group)
+      let address = (entry.wholeMatch(of: named)?.1 ?? entry).trimmingCharacters(in: .whitespaces)
       return MailRule.isAddress(address) ? address : nil
     }
   }

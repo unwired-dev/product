@@ -987,8 +987,12 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   #expect(saved.pending?.isEmpty == true)
   if sourceGone {
     let pass = try #require(saved.history?.first { $0.folder == "Filed" })
-    let departed = try #require(try await pass.page(0, from: store).first)
+    var departed = try #require(try await pass.page(0, from: store).first)
     #expect(departed.left == true && departed.recipients == [] && saved.relocations == nil)
+    // An Inbox row also drops its To and Cc.
+    departed.addressees = ["sam@example.org"]
+    IMAPState.Revision.departed.apply(to: &departed)
+    #expect(departed.addressees == nil)
     #expect(await store.changes.isEmpty)
   } else {
     #expect(await store.changes == ["move"])

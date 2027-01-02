@@ -1115,6 +1115,10 @@ decides for what cannot be customized in a provided control:
   The editor's To or Cc choice follows its own frames
   ([Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4240-181560), [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4240-183311) and
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4240-403442), approved 2027-01-02).
+  The system draws that menu when it is open. On iPhone and iPad it covers its button, where the
+  frames open it below, and it is about 250pt and 224pt wide. On the Mac it is as wide as its
+  longest title, about 116pt for the frame's 192pt, and dims its button. The check marks the
+  selection, and only a highlighted row is filled. In Dark the menu's glass is lighter than the frames'.
   Apply Rules to Inbox Now and Test on Recent Mail
   are not built yet ([#852](https://github.com/unwired-dev/product/issues/852)).
 - **Filter in iPad portrait:** the frames of

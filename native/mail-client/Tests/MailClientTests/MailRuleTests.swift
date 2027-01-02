@@ -1808,13 +1808,15 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
 
 @Test(arguments: [
   (["To": "Mara+Receipts@example.org"], true),
-  (["To": "pat@example.org", "Cc": "Pat <pat@example.net>,\r\n <mara+receipts@example.org>"], true),
+  (["To": "pat@example.org", "Cc": "P <pat@example.net>,\r\n <mara+receipts@example.org>"], true),
   (["To": "\"Novak, Mara\" \"M\" <mara+receipts@example.org> (work)"], true),
   (["To": "Team: pat@example.org, mara+receipts@example.org;"], true),
   (["Bcc": "mara+receipts@example.org"], false),
   (["To": "\"mara+receipts@example.org\" <pat@example.org>"], false),
   (["To": "mara+receipts@example.org <pat@example.org>"], false),
   (["To": "pat@example.org (mara+receipts@example.org)"], false),
+  (["To": "\"\u{301},mara+receipts@example.org,M\" <pat@example.org>"], false),
+  (["To": "a:b:mara+receipts@example.org"], false),
   (["To": "undisclosed-recipients:;"], false), ([:], false),
 ])
 func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool) async throws {

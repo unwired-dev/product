@@ -5,9 +5,10 @@ extension Draft.Recipient {
   // Match drafts.ts entry boundaries, including commas in quoted display names.
   static func split(_ text: String) -> [String] {
     var parts = [""]
-    var end: Character?
+    var end: Unicode.Scalar?
     var escaped = false
-    for ch in text {
+    // A combining mark after a quote or comma makes one character with it.
+    for ch in text.unicodeScalars {
       if escaped {
         escaped = false
       } else if end == "\"", ch == "\\" {
@@ -15,11 +16,11 @@ extension Draft.Recipient {
       } else if ch == end {
         end = nil
       } else if end == nil {
-        if ch == "," || ch == ";" || ch.isNewline { parts.append(""); continue }
+        if ch == "," || ch == ";" || Character(ch).isNewline { parts.append(""); continue }
         if ch == "\"" { end = ch }
         if ch == "<" { end = ">" }
       }
-      parts[parts.count - 1].append(ch)
+      parts[parts.count - 1].unicodeScalars.append(ch)
     }
     return parts
   }
