@@ -1190,6 +1190,30 @@ func openWindowListsADueThreadThatItsWindowHasNoPlaceFor() async throws {
   await mac.close()
 }
 
+@Test @MainActor func snoozedListsWhatNewerMailPushedOutOfAllMail() async throws {
+  let gmail = Gmail(count: 200)
+  for id in ["1", "2"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  await gmail.change(["1"], to: [], event: "labelsRemoved")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let inbox = try await mac.worker.open(profile: "personal")
+  _ = try await mac.worker.folder("ALL_MAIL", in: inbox)
+  try await mac.store.snooze(mac.row("2"), .reply)
+  await gmail.change(["2"], to: ["TRASH"], event: "labelsAdded")
+  for id in ["300", "301"] {
+    await gmail.deliver(id, from: "jonas@example.org", subject: "Climbing")
+    try await mac.worker.refresh(allowBackfill: { false })
+  }
+  let all = try await mac.worker.read().1.views?.first { $0.label == "ALL_MAIL" }
+  #expect(all?.messages.count == 200 && all?.messages.contains { $0.id == "1" } == false)
+  #expect(try await mac.ids(.snoozed) == ["1"])
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == ["1"])
+  await mac.close()
+}
+
 @Test @MainActor func snoozedListsWhatARefillPushedOutOfTheWindow() async throws {
   let gmail = Gmail(count: 200)
   let mac = try Device(gmail)

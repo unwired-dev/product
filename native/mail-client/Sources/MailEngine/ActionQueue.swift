@@ -276,7 +276,7 @@ struct InboxState: Codable, Sendable {
     }
     // What a full window has no place for is still in the Inbox.
     if rows.count == 200, let last = rows.last {
-      setAside(messages.filter { !listed.contains($0.id) && InboxMessage.newer(last, $0) })
+      keepAside(messages.filter { !listed.contains($0.id) && InboxMessage.newer(last, $0) })
     }
     messages = rows
   }
@@ -288,6 +288,13 @@ struct InboxState: Codable, Sendable {
     let known = ids.union(rows.map(\.id))
     snoozedMail = (snoozedMail ?? []).filter { !known.contains($0.id) } + rows
     leavingMail?.removeAll { known.contains($0.id) }
+  }
+
+  /// Keeps mail for Snoozed that a saved list has no more place for. What was read since of a message
+  /// that moved is newer than what that list has of it.
+  mutating func keepAside(_ displaced: [InboxMessage]) {
+    let known = asideIDs
+    setAside(displaced.filter { !known.contains($0.id) && $0.inView("ALL_MAIL") })
   }
 
   /// Drops what was kept of folders that are gone.
@@ -315,6 +322,11 @@ struct InboxState: Codable, Sendable {
     for index in views?.indices ?? 0..<0 {
       guard var view = views?[index] else { continue }
       let next = merge(view.messages, view: view.label)
+      // Gmail has yet to say whether it still has what a new listing did not reach.
+      if next.rows.count == 200 && view.listing == nil {
+        let kept = Set(next.rows.map(\.id))
+        keepAside(view.messages.filter { !kept.contains($0.id) && !ids.contains($0.id) })
+      }
       if next.refill && isGraph { view.checkpoint?.refillUntil = view.messages.last?.receivedAt }
       if next.refill && view.listing == nil, let historyId = checkpoint.historyId {
         view.listing = .init(historyId: historyId, seen: [])

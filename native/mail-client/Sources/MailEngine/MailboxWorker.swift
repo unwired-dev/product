@@ -3095,6 +3095,7 @@ extension MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        let files = state.historyNames
         // Adopt discovery once against the revision that preceded its requests.
         // Later pages always carry forward the winning catalog.
         if discover {
@@ -3120,6 +3121,7 @@ extension MailboxWorker {
           if !catalog.limited {
             let known = Set(catalog.labels.map(\.id)).union(discovered.values)
             state.dropAside { known.isDisjoint(with: $0.labels) }
+            state.dropHistory { !known.contains($0) }
           }
           if let history = state.graphHistory {
             let known = Set(history.folders.map(\.folder))
@@ -3150,6 +3152,7 @@ extension MailboxWorker {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
           state.dropAside { $0.inView(view) }
+          state.dropHistory { $0 == view }
           step = .init(done: true, expired: true)
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
@@ -3175,7 +3178,10 @@ extension MailboxWorker {
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: rules != nil && !step.done, in: &state)
         }
-        try await commit(state, over: base, settled: view == "INBOX" ? step.left : [])
+        // The files of a folder that is gone go with it.
+        try await commit(
+          state, over: base, files: state.historyNames == files ? nil : [:],
+          settled: view == "INBOX" ? step.left : [])
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
           followable = latest.revision
@@ -3259,7 +3265,7 @@ extension MailboxWorker {
       if shown.contains(view.label) { return true }
       guard spare > 0 else {
         // Snoozed still lists what the folder has.
-        if state.isGraph { state.setAside(view.messages.filter { $0.inView("ALL_MAIL") }) }
+        if view.listing == nil { state.keepAside(view.messages) }
         return false
       }
       spare -= 1

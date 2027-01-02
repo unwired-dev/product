@@ -113,10 +113,9 @@ extension GraphReader {
     } else if rows.count == 200, let last = rows.last {
       let displaced = before.filter {
         !window.contains($0.id) && !ids.contains($0.id) && InboxMessage.newer(last, $0)
-          && $0.inView("ALL_MAIL")
       }
       // After a new listing, each of them costs a request.
-      state.setAside(
+      state.keepAside(
         relisted
           ? displaced.filter { snoozed?.contains($0.conversation) != false } : displaced)
     }
