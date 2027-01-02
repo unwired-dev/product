@@ -132,10 +132,16 @@ final class PilotLaunchTests: XCTestCase {
   /// layout pass, which froze the launch, sometimes for over 30 seconds.
   @MainActor func testTheIPadSidebarOpensOnABusyCPU() throws {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    // A failure ends the test without running its `defer` blocks.
     continueAfterFailure = false
-    XCUIDevice.shared.orientation = .landscapeLeft
-    defer { XCUIDevice.shared.orientation = .portrait }
     let app = XCUIApplication()
+    let busy = Busy()
+    addTeardownBlock { @MainActor in
+      busy.stop()
+      app.terminate()
+      XCUIDevice.shared.orientation = .portrait
+    }
+    XCUIDevice.shared.orientation = .landscapeLeft
     app.launchArguments = [
       "-AppleLanguages", "(en)", "-interfaceLanguage", "en",
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
@@ -144,14 +150,11 @@ final class PilotLaunchTests: XCTestCase {
     let settings = app.buttons["Settings"].firstMatch
     // The first launch also seeds the mailboxes.
     app.launch()
-    defer { app.terminate() }
     // A narrower window opens without the sidebar.
     try XCTSkipIf(app.windows.firstMatch.frame.width < 1100)
     XCTAssertTrue(settings.waitForExistence(timeout: 60))
 
-    let busy = Busy()
     busy.start()
-    defer { busy.stop() }
     for _ in 0..<5 {
       app.terminate()
       let start = ContinuousClock.now
