@@ -141,7 +141,8 @@ import MailEngine
   /// does not bring back a calendar that is not selected any more.
   var needsSignIn: Bool { isReachable && source?.connection.needsSignIn == true }
 
-  private var takesEvents: Bool { page.writable.contains { $0.id == calendar } }
+  private var takesEvents: Bool { failure != .refused && isWritable }
+  private var isWritable: Bool { page.writable.contains { $0.id == calendar } }
 
   /// Whether an unconfirmed event can still be looked for.
   private var isReachable: Bool {
@@ -251,10 +252,15 @@ import MailEngine
       // The account tells that it needs the permission, unless it was given again meanwhile.
       failure = isUnconfirmed ? .unconfirmed : .unsaved
       await page.reload()
+    } catch CalendarFailure.refused, CalendarFailure.removed {
+      isUnconfirmed = false
+      failure = .refused
+      await page.reload()
+      // The calendar tells it from now on, until a later list says that it takes events again.
+      if !isWritable { failure = nil }
     } catch {
       isUnconfirmed = false
       switch error {
-      case CalendarFailure.refused, CalendarFailure.removed: failure = .refused
       case SessionFailure.offline: failure = .offline
       default: failure = .unsaved
       }

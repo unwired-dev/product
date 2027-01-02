@@ -211,7 +211,7 @@ import Testing
     event.title = "Dentist"
     for (error, failure) in [
       (SessionFailure.offline as any Error, NewEvent.Failure.offline),
-      (SessionFailure.unavailable, .unsaved), (CalendarFailure.refused, .refused),
+      (SessionFailure.unavailable, .unsaved),
     ] {
       google.state.withLock { $0.failures["add"] = error }
       #expect(!(await event.add()))
@@ -308,13 +308,18 @@ import Testing
       $0.failures[refused.connection] = SessionFailure.offline
     }
     #expect(!(await event.add()))
-    await page.refresh()
-    #expect(!event.isValid && event.message == page.catalog.text("calendar.newEvent.refused"))
-    event.calendar = page.writable.first?.id
-    #expect(event.isValid && event.calendars.map(\.name) == ["Family"])
+    for _ in 1...2 {
+      #expect(!event.isValid && event.message == page.catalog.text("calendar.newEvent.refused"))
+      #expect(!(await event.add()))
+      await page.refresh()
+    }
+    #expect(google.state.withLock { $0.tries.count } == 1)
+    let other = NewEvent(page, now: now)
+    #expect(other.isValid && other.calendars.map(\.name) == ["Family"])
     google.state.withLock { $0.failures = [:] }
     await page.refresh()
     #expect(page.writable.map(\.name) == ["Family", "Mara"])
+    #expect(event.isValid && event.message == nil)
   }
 
   /// Another window can disconnect the account while the form asks to sign in to it.
