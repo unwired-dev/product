@@ -91,11 +91,19 @@ struct GoogleRegistrationIdentity {
   let scopes: Set<String>
   let tokenExpiresAt: Double
 
+  var access: GoogleAccess { GoogleAccess(subject: subject, accessToken: accessToken) }
   var productIdentity: ProductSignInIdentity {
     ProductSignInIdentity(
       provider: .google, subject: subject, idToken: idToken,
       credential: credential, contactEmail: nil, tokenExpiresAt: tokenExpiresAt)
   }
+}
+
+// What a Gmail or Calendar request sends. The request can outlive the connection, or the account, so
+// it never holds the archived credential.
+struct GoogleAccess {
+  let subject: String
+  let accessToken: String
 }
 
 struct AppleRegistrationIdentity {
@@ -214,11 +222,11 @@ extension ProductRegistrationReceipt {
   // An interactive sign-in that asks only for reading calendars.
   func signInCalendar(hint: String?) async throws -> GoogleRegistrationIdentity
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity
-  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
-  // One Gmail API request with this identity's access token: a read, or a `method` request with
+  func verifyGmail(_ access: GoogleAccess) async throws -> GmailRegistrationReceipt
+  // One Gmail API request with this access token: a read, or a `method` request with
   // a body of `contentType`. HTTP failures are returned, not thrown.
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String,
     method: String
   ) async throws -> (Int, Data)
 }
@@ -226,16 +234,16 @@ extension ProductRegistrationReceipt {
 extension GoogleRegistrationProvider {
   // A read, or a POST of a body of `contentType`.
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String
   ) async throws -> (Int, Data) {
-    try await gmail(identity, url: url, body: body, contentType: contentType, method: "POST")
+    try await gmail(access, url: url, body: body, contentType: contentType, method: "POST")
   }
 
   // A read, or a JSON POST with a body.
-  func gmail(_ identity: GoogleRegistrationIdentity, url: URL, body: Data?) async throws -> (
+  func gmail(_ access: GoogleAccess, url: URL, body: Data?) async throws -> (
     Int, Data
   ) {
-    try await gmail(identity, url: url, body: body, contentType: "application/json")
+    try await gmail(access, url: url, body: body, contentType: "application/json")
   }
 }
 
@@ -311,6 +319,11 @@ struct SavedRegistration: Codable {
   var pushRouteRemovals: [String]?
 
   var provider: SignInProvider { signInProvider ?? .google }
+
+  /// Whether a removed mailbox still has mail here, or is still listed for the other devices.
+  var mailboxRemovalPending: Bool {
+    !(mailboxRemovals ?? []).isEmpty || !(mailboxCacheRemovals ?? []).isEmpty
+  }
 
   // In the order they were added, which the unified Inbox keeps.
   var connections: [MailboxConnection] {
@@ -482,7 +495,20 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var reportFailure: @MainActor () -> Void = {}
   // The platform host withdraws delivered mail alerts at every native cleanup entry point.
   var withdrawNotifications: @MainActor (String?) -> Void = { _ in }
+  // Runs once a mailbox can have another Profile, before the requests that can follow that save.
+  var profilesChanged: @MainActor () -> Void = {}
+  // What was last saved of all that decides the Profile of a mailbox.
+  private(set) var owners: (profiles: Data?, epochs: [String: String?]) = (nil, [:])
   var wakes = PushWakes.shared
+  /// Serializes this store's operations, which a mailbox's removal can interrupt.
+  var gate: RegistrationOperationGate?
+  /// Ends a mailbox's wait for Gmail to stop watching it, which must not hold up its removal.
+  var unwatchDeadline: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
+  /// The Google accounts with a stop that Gmail has not answered. It could end a newer watch.
+  var stoppingWatches = [UUID: String]()
+  /// The Google accounts with a stop that failed without an answer, and until when Gmail can still carry
+  /// it out. The first watch after it sets that time.
+  var unansweredStops = [String: Double]()
   // Rechecked after asynchronous credentials/trust work, immediately before provider handoff.
   var deliveryAllowed: @MainActor () -> Bool = {
     #if os(iOS)
@@ -565,6 +591,11 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       registeredDevice = device
       if device != removedDevice { removedDevice = nil }
     }
+    let epochs = Dictionary(saved.connections.map { ($0.id, $0.epoch) }) { $1 }
+    if owners != (saved.profiles, epochs) {
+      owners = (saved.profiles, epochs)
+      profilesChanged()
+    }
   }
 
   // Reads no registration, which a locked iPhone refuses. A device replaced since stays forgotten.
@@ -616,8 +647,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
         }
         return entry
       },
-      "mailboxRemovalPending": !(saved.mailboxRemovals ?? []).isEmpty
-        || !(saved.mailboxCacheRemovals ?? []).isEmpty,
+      "mailboxRemovalPending": saved.mailboxRemovalPending,
       "session": session != nil,
     ]
     if let email = saved.contactEmail { result["contactEmail"] = email }
@@ -695,7 +725,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func renewIdentity() async throws -> [String: Any] {
     let saved = try saved()
     guard saved.provider == .google else { throw RegistrationError.unavailable }
-    let google = try await provider.refresh(saved.identityCredential)
+    let google = try await answer { [credential = saved.identityCredential] in
+      try await self.provider.refresh(credential)
+    }
     let renewed = google.productIdentity
     identity = renewed
     return ["matches": opens(saved, renewed)]
@@ -704,7 +736,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Native Sign in with Apple cannot renew an identity token silently; its grant is checked instead.
   func appleCredentialState() async throws -> String {
     let saved = try saved()
-    switch try await appleProvider().credentialState(saved.subject) {
+    let apple = try appleProvider()
+    switch try await answer({ [subject = saved.subject] in await apple.credentialState(subject) }) {
     case .authorized: return "authorized"
     case .revoked: return "revoked"
     case .unavailable: return "unavailable"
@@ -798,6 +831,14 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     for id in Set(accessHandles.map(\.connection)).subtracting(keeping) { loseAccess(to: id) }
   }
 
+  // A provider's answer for an operation that holds the gate.
+  func answer<Value>(_ work: @escaping @MainActor () async throws -> Value) async throws
+    -> Value
+  {
+    guard let gate else { return try await work() }
+    return try await gate.answer(work)
+  }
+
   // What a caller keeps in memory for a mailbox's saved files belongs to this. It changes only when
   // those files are removed, unlike the epoch, which Product Sync can adopt, and the generation,
   // which a new authorization changes.
@@ -829,10 +870,15 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     switch connection.receipt.mailProvider {
     case .gmail:
       grant = .google(
-        try await renewedGoogle(
-          id, credential: connection.credential, subject: connection.receipt.subject))
+        try await answer {
+          [credential = connection.credential, subject = connection.receipt.subject] in
+          try await self.renewedGoogle(id, credential: credential, subject: subject)
+        })
     case .microsoftGraph:
-      grant = .microsoft(try await renewedMicrosoft(id, credential: connection.credential))
+      grant = .microsoft(
+        try await answer { [credential = connection.credential] in
+          try await self.renewedMicrosoft(id, credential: credential)
+        })
     // An IMAP password is no token; it never reaches Google or Microsoft.
     case .imap:
       throw RegistrationError.unavailable
@@ -890,7 +936,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
         $0.lowercased().hasSuffix("mail.read") || $0.lowercased().hasSuffix("mail.readwrite")
       }
       guard readsMail, access.granted(by: identity.scopes) else { throw RegistrationError.declined }
-      guard MailboxConnection.id(try await microsoft.verify(identity)) == id else {
+      guard MailboxConnection.id(try await microsoft.verify(identity.accessToken)) == id else {
         throw RegistrationError.unavailable
       }
       credential = identity.credential
@@ -908,31 +954,51 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     cacheOnlyMailboxes.remove(id)
   }
 
-  // Reads the authorized mailbox's account and address from its provider.
-  func verifyMailbox() async throws -> [String: Any] {
+  // Reads the authorized mailbox's account and address from its provider. `id` names the saved
+  // connection whose own grant this is.
+  func verifyMailbox(_ id: String? = nil) async throws -> [String: Any] {
     guard let grant = mailboxAuthorization?.grant else { throw RegistrationError.unavailable }
-    guard case .microsoft(let identity) = grant else { return try await verifyGmail() }
-    let receipt = try await microsoftProvider().verify(identity)
-    guard receipt.mailProvider == .microsoftGraph, !receipt.subject.isEmpty,
-      !receipt.address.isEmpty
-    else { throw RegistrationError.invalidIdentity }
+    guard case .microsoft(let identity) = grant else { return try await verifyGmail(id) }
+    let microsoft = try microsoftProvider()
+    let receipt = try await verified(id) { [token = identity.accessToken] in
+      let receipt = try await microsoft.verify(token)
+      guard receipt.mailProvider == .microsoftGraph, !receipt.subject.isEmpty,
+        !receipt.address.isEmpty
+      else { throw RegistrationError.invalidIdentity }
+      return receipt
+    }
     mailboxAuthorization = (grant, receipt)
     return ["connection": MailboxConnection.id(receipt), "address": receipt.address]
   }
 
   // Reads the authorized mailbox's address; it names the same Google account.
-  func verifyGmail() async throws -> [String: Any] {
+  func verifyGmail(_ id: String? = nil) async throws -> [String: Any] {
     guard case .google(let gmail)? = mailboxAuthorization?.grant else {
       throw RegistrationError.unavailable
     }
-    let receipt = try await provider.verifyGmail(gmail)
-    guard receipt.subject == gmail.subject, receipt.mailProvider == .gmail,
-      !receipt.address.isEmpty
-    else {
-      throw RegistrationError.invalidIdentity
+    let receipt = try await verified(id) { [access = gmail.access, subject = gmail.subject] in
+      let receipt = try await self.provider.verifyGmail(access)
+      guard receipt.subject == subject, receipt.mailProvider == .gmail, !receipt.address.isEmpty
+      else { throw RegistrationError.invalidIdentity }
+      return receipt
     }
     mailboxAuthorization = (.google(gmail), receipt)
     return ["connection": MailboxConnection.id(receipt), "address": receipt.address]
+  }
+
+  // `asking` inside `answer`, because a refusal that arrives after the time limit still counts.
+  private func verified(
+    _ id: String?, _ work: @escaping @MainActor () async throws -> GmailRegistrationReceipt
+  ) async throws -> GmailRegistrationReceipt {
+    try await answer {
+      guard let id else { return try await work() }
+      return try await self.asking(id) {
+        let receipt = try await work()
+        // Another account's answer is a refusal too.
+        if MailboxConnection.id(receipt) != id { self.loseAccess(to: id) }
+        return receipt
+      }
+    }
   }
 
   // The verified authorization, consumed by the connection that stores it.
@@ -1072,19 +1138,34 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 
   // Removes a connection from this Product Account: its credential and cached mail leave this
   // device, its synchronized descriptor is marked removed, and its Gmail mail is untouched.
-  func removeMailbox(_ id: String) async throws {
-    guard try saved().product?.pending != true else { throw RegistrationError.unavailable }
+  func removeMailbox(_ id: String, pending: Bool = false) async throws {
+    guard try (saved().product?.pending == true) == pending else {
+      throw RegistrationError.unavailable
+    }
     // Stop with its credential, but keep relay deletion behind the synchronized tombstone.
     let routeRemoval = try await unroute(id, deferRemoval: productSync != nil)
     var saved = try saved()
     guard let connection = saved.connection(id) else { throw RegistrationError.unavailable }
     saved.connections = saved.connections.filter { $0.id != id }
+    // Synchronization gives an unpublished connection the epoch that this device had read, so the
+    // other devices can have that one.
+    var epochs = [connection.epoch]
+    if connection.published != true, connection.observed == true,
+      let observed = connection.observedEpoch, observed != connection.epoch
+    {
+      epochs.append(observed.isEmpty ? nil : observed)
+    }
+    // An earlier removal of the same mailbox can still wait to be published. It names another epoch,
+    // which may be the one that the other devices have.
     saved.mailboxRemovals =
-      (saved.mailboxRemovals ?? []).filter { $0.receipt.account != connection.receipt.account } + [
+      (saved.mailboxRemovals ?? []).filter {
+        $0.receipt.account != connection.receipt.account || !epochs.contains($0.epoch)
+      }
+      + epochs.map {
         MailboxRemoval(
-          subject: connection.receipt.subject, address: connection.receipt.address,
-          epoch: connection.epoch, provider: connection.receipt.provider)
-      ]
+          subject: connection.receipt.subject, address: connection.receipt.address, epoch: $0,
+          provider: connection.receipt.provider)
+      }
     saved.mailboxCacheRemovals = Array(Set((saved.mailboxCacheRemovals ?? []) + [id])).sorted()
     if let routeRemoval {
       saved.pushRouteRemovals = Array(Set((saved.pushRouteRemovals ?? []) + [routeRemoval]))
@@ -1131,6 +1212,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A revoked device keeps nothing of the Product Account: keys, requests and credentials go.
   // Every item is attempted; the registration record goes last, so a failed purge is retried.
   func purge(notice: String? = nil) async throws {
+    defer { owners = (nil, [:]) }
     if notice != "signed-out", let device = try? load()?.product?.trustedDeviceId {
       rememberRemoval(of: device)
     }

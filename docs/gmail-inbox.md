@@ -154,6 +154,17 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   Other devices purge that mailbox on their next synchronization. Nothing is sent to
   Gmail. Failed local cleanup and unfinished private-sync removal stay visible as
   mailbox changes waiting to finish, and retry without reopening the removed mailbox.
+  In the Swift clients, **Remove…** in Settings › Email Accounts also discards the
+  mailbox's messages in this device's [Outbox](outbox.md). It says how many wait to
+  send or were not sent, and names those that were or may have been sent.
+  **Review Work** opens the Outbox instead, unless that Outbox lists none of them. iPhone and iPad show no
+  Outbox for a Profile whose mailboxes all wait for sign-in, so there it asks to sign in
+  first. An Outbox that cannot be read removes nothing. Its Drafts stay. Offline, the
+  mailbox leaves this device at once and the other devices after a later
+  synchronization. Until then, and while its saved mail could not be deleted or the
+  server still holds its push registration, the page says that the removal has not finished and
+  offers **Try Again**. It offers that too while this device cannot read whether an earlier removal
+  has finished.
 
 Gmail message IDs are unique only within a mailbox, so the Inbox addresses a
 message by its mailbox and ID. Only one recent-body prefetch lane runs per mailbox;
@@ -2011,7 +2022,13 @@ verification, so a route removed during that verification reads no mail.
 
 Removing a mailbox first drops its waiting wakes. It then asks
 `pushRelay:shouldStopGmailWatch` and stops the watch (`users/me/stop`) unless
-another device's route still needs it. The credential and cache leave locally,
+another device's route still needs it. Removal waits at most five seconds for that.
+A stop without an answer could end a newer watch, so a mailbox added again gets no
+watch until Gmail answers or the request fails, and the host keeps polling until the
+next verification after that. Gmail can carry out a failed stop later, so for an hour
+after the first watch that follows one, each verification renews the watch and the host
+keeps polling. This time is not kept when the app ends: the first verification after a
+relaunch renews the watch and then relies on it. The credential and cache leave locally,
 including offline; the opaque relay removal is saved with the Private Sync removal
 intent. After that removal is acknowledged (or overtaken by a later addition), it
 removes the route (`pushRelay:removeGmailConnection`). Removing the last route unregisters the device

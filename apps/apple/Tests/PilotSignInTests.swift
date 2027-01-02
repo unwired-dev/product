@@ -77,6 +77,100 @@ final class PilotSignInTests: XCTestCase {
     attach("form-smtp")
   }
 
+  /// Removing a mailbox asks first, and offers to review the messages that it would discard.
+  @MainActor func testRemovingAMailboxAsksFirst() {
+    continueAfterFailure = false
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCUIDevice.shared.orientation = .landscapeLeft
+    }
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "removal",
+    ]
+    app.launch()
+    defer { app.terminate() }
+
+    let accounts = app.descendants(matching: .any)["Email Accounts"].firstMatch
+    XCTAssertTrue(accounts.waitForExistence(timeout: 30))
+    accounts.tap()
+    let empty = app.buttons["Remove mara.novak@icloud.com"]
+    XCTAssertTrue(empty.waitForExistence(timeout: 10))
+    attach("remove-row")
+    empty.tap()
+    let alert = app.alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 10))
+    XCTAssertTrue(alert.staticTexts["Remove iCloud Mail?"].exists)
+    XCTAssertTrue(alert.buttons["Remove iCloud Mail"].exists)
+    XCTAssertFalse(alert.buttons["Review Work"].exists)
+    attach("remove-plain")
+    alert.buttons["Cancel"].tap()
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(empty.exists)
+
+    let work = alert.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "“Re: Invoice 2026-114” may have been sent"))
+    // The Outbox sends its messages 10 seconds after launch. An open question keeps what it read.
+    let deadline = Date.now.addingTimeInterval(40)
+    while true {
+      app.buttons["Remove mara.novak@gmail.com"].tap()
+      XCTAssertTrue(alert.waitForExistence(timeout: 10))
+      if work.firstMatch.exists || Date.now > deadline { break }
+      alert.buttons["Cancel"].tap()
+      XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+    }
+    XCTAssertTrue(work.firstMatch.exists)
+    XCTAssertTrue(alert.buttons["Discard and Remove Gmail"].exists)
+    attach("remove-work")
+    alert.buttons["Review Work"].tap()
+    XCTAssertTrue(empty.waitForNonExistence(timeout: 10), "Review Work leaves Settings")
+    // Its rows read their subject, recipients and status.
+    let kept = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Re: Invoice 2026-114. ")
+    ).firstMatch
+    XCTAssertTrue(
+      kept.waitForExistence(timeout: 10), "Review Work shows the message that the question named")
+    XCTAssertTrue(kept.isHittable)
+    attach("remove-review")
+  }
+
+  /// A removal that could not finish offline, or left saved mail, stays visible with its retry.
+  @MainActor func testAnUnfinishedRemovalSaysSo() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "removal-pending",
+    ]
+    app.launch()
+    defer { app.terminate() }
+
+    let accounts = app.descendants(matching: .any)["Email Accounts"].firstMatch
+    XCTAssertTrue(accounts.waitForExistence(timeout: 30))
+    accounts.tap()
+    let notice = app.staticTexts[
+      "A removed mailbox is still being removed from this device or your other devices."]
+    XCTAssertTrue(notice.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Try Again"].isHittable)
+    attach("removal-pending")
+  }
+
+  /// A device that has to enroll again opens no Settings, so its setup page says it.
+  @MainActor func testAnUnfinishedRemovalSaysSoDuringEnrollment() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "pending-removal",
+    ]
+    app.launch()
+    defer { app.terminate() }
+
+    let notice = app.staticTexts[
+      "A removed mailbox is still being removed from this device or your other devices."]
+    XCTAssertTrue(notice.waitForExistence(timeout: 30))
+    let retry = app.buttons["Try Again"]
+    for _ in 1...3 where !retry.isHittable { app.swipeUp() }
+    XCTAssertTrue(retry.isHittable)
+    attach("removal-enrollment")
+  }
+
   /// Mailbox Settings… on a refused invitation opens at that mailbox's password entry (#2463).
   @MainActor func testEmailAccountsScrollsToTheRefusedMailbox() {
     let app = XCUIApplication()

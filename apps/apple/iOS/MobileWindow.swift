@@ -55,6 +55,8 @@
       private(set) var sending: Sending?
       /// Nil when unknown. See `MobileScene.signedOut`.
       private(set) var signedOut: [String: [String]]?
+      /// Each mailbox's Profile, also while it waits for sign-in. Nil when this device cannot read it.
+      private(set) var assignments = [MailboxScope.Connection.ID: String?]()
       /// The account's Profiles besides the Default Profile. Syncing a new name redraws Settings.
       private(set) var profiles = [ProfileDetails]()
       /// Kept while the device is locked, because an export continues after it.
@@ -64,6 +66,10 @@
       private var recents: RecentSearches?
       private(set) var revision = 0
       private var waiting: [String: MailDestination] = [:]
+      /// A mailbox removal that failed while the registration could not be read, which closes
+      /// Settings. The next update that reads it tells whether the mailbox is still connected.
+      var uncheckedRemoval: (failures: MailboxRemoval.Failures, account: MailboxScope.Account)?
+      var removalFailure: String?
 
       func lock() {
         access = .locked
@@ -105,6 +111,17 @@
           }
         }
         if access == .locked { lock(); return }
+        if let (failures, account) = uncheckedRemoval, let state {
+          uncheckedRemoval = nil
+          if case .account(let current) = state, current.account == account,
+            let mailbox = current.mailboxes.first(where: { $0.id == failures.id })
+          {
+            // A later restoration can still finish it, so only a settled failure says that it stays.
+            let unfinished = session.adapter?.unfinishedRemovals.contains { $0.names(mailbox) }
+            removalFailure = failures.text(
+              unfinished == false ? SessionFailure.unavailable : SessionFailure.invalidIdentity)
+          }
+        }
         if case .account(let current) = state {
           firstRecoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
         } else {
@@ -115,6 +132,7 @@
             (try? session.adapter?.profiles(account: current.account.id)) ?? []
           } else { [ProfileDetails]() }
         if !listed.elementsEqual(profiles, by: ==) { profiles = listed }
+        updateAssignments(session)
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
@@ -126,7 +144,11 @@
           runtime = nil
           sending = nil
           switch state {
-          case .signedOut, .interrupted, .removing: scenes.signOut()
+          case .signedOut, .interrupted, .removing:
+            scenes.signOut()
+            removalFailure = nil
+          case .account(let current) where !current.pendingDevice:
+            if let refresh = session.refresh { scenes.save(in: refresh.drafts) }
           default: break
           }
         }
@@ -143,6 +165,19 @@
             }
           }
         }
+        // The next runtime can wait for another mailbox's provider.
+        if session.showsRemovedMailbox { conceal() }
+      }
+
+      func updateAssignments(_ session: ApplicationSession) {
+        var assigned = [MailboxScope.Connection.ID: String?]()
+        if case .account(let current) = state, !current.pendingDevice {
+          for mailbox in current.mailboxes {
+            assigned.updateValue(
+              try? session.adapter?.assignedProfile(mailbox.id), forKey: mailbox.id)
+          }
+        }
+        if assigned != assignments { assignments = assigned }
       }
 
       func pins(for account: MailboxScope.Account, using adapter: AppleSession) throws -> MobilePins
@@ -257,7 +292,7 @@
       private let settings: Bool
       private let catalog = InterfaceCatalog()
       private static let store = ScenarioDrafts()
-      private static let drafts = DraftRepository(store)
+      static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
       private static let recents = RecentSearches(
         mode == "search"
@@ -274,11 +309,14 @@
         UserDefaults.standard.bool(forKey: "MobilePlaces")
         ? try? pilotPlaces(account: store.accountID) : nil
       private static let scenes = MobileScenes()
-      /// Sends for the `outbox`, `unsubscribe` and `response` fixtures. The others cannot send.
+      /// Sends for the `outbox`, `removal`, `unsubscribe` and `response` fixtures. The others cannot
+      /// send.
       private static var runtime: RefreshCoordinator?
 
       init(settings: Bool = false) {
-        self.settings = settings || ["settings", "password", "alias"].contains(Self.mode)
+        self.settings =
+          settings
+          || ["settings", "password", "alias", "removal", "removal-pending"].contains(Self.mode)
       }
 
       static func fixtures(mode: String, directory: URL, identifier: String) async throws
@@ -312,9 +350,20 @@
               try? await worker.reconnect()
             })
         }
-        if ["outbox", "unsubscribe", "response"].contains(mode) {
+        if ["outbox", "removal", "unsubscribe", "response"].contains(mode) {
           store.senders = stores
-          for draft in mode == "outbox" ? try await store.outbox() : [] {
+          let messages: [Draft] =
+            switch mode {
+            case "removal":
+              [UnsentMail.Message].sample.map {
+                .scenario(
+                  $0.subject ?? "", uncertain: $0.outcome == .uncertain,
+                  from: MobileMailbox.gmail.address, of: MobileMailbox.gmail.rawValue)
+              }
+            case "outbox": try await store.outbox()
+            default: []
+            }
+          for draft in messages {
             let saved = try await drafts.create(draft, profile: "personal")
             _ = try await drafts.outbox().admit(saved, profile: "personal")
           }
@@ -340,7 +389,9 @@
               account
             #else
               MobileAccount.fixture(
-                Self.mode.flatMap { ["password", "alias"].contains($0) ? $0 : nil } ?? "settings")
+                Self.mode.flatMap {
+                  ["password", "alias", "removal-pending"].contains($0) ? $0 : nil
+                } ?? "settings")
             #endif
           } render: { rich, fallback in
             IsolatedDocument(rich: rich, fallback: fallback)
@@ -358,7 +409,9 @@
             account
           #else
             if let mode = Self.mode,
-              ["signin", "pending", "connect", "removed", "signout", "deletion"].contains(mode)
+              [
+                "signin", "pending", "pending-removal", "connect", "removed", "signout", "deletion",
+              ].contains(mode)
             {
               MobileAccount.fixture(signedIn ? "pending" : mode) { signedIn = mode == "signin" }
             } else {
@@ -421,6 +474,12 @@
         .alert(catalog.text("registration.linkNeedsMailbox"), isPresented: $repeatLink) {
           Button(catalog.text("common.ok")) {}
         }
+        .alert(
+          installation.removalFailure ?? "",
+          isPresented: Binding(
+            get: { installation.removalFailure != nil && unlocked },
+            set: { if !$0, unlocked { installation.removalFailure = nil } })
+        ) {}
       #endif
     }
 

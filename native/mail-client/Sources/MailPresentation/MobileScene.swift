@@ -1050,7 +1050,7 @@ struct InboxFilter: Equatable {
       switchTo(
         place.view == "PINS" ? .pins : role.map { .unified($0) } ?? .allInboxes,
         in: target.worker.scope)
-      if place.view == "OUTBOX" { showOutbox() }
+      if place.view == "OUTBOX" { outgoing?.showOutbox() }
       showsCalendar = place.view == "CALENDAR" && calendar != nil
       if owner == nil { return }
     } else if let named {
@@ -1062,13 +1062,6 @@ struct InboxFilter: Equatable {
     restored = place.reader
     restoredPages = place.reader == nil ? 0 : place.pages
     reopened = true
-  }
-
-  private func showOutbox() {
-    guard let outgoing else { return }
-    outgoing.folder = .outbox
-    // Its last message may have left since the row was chosen or the place was saved.
-    Task { await outgoing.reload() }
   }
 
   /// What the list reads. A new value starts the read again.
@@ -1326,7 +1319,8 @@ struct InboxFilter: Equatable {
   }
 
   enum Route {
-    case list(MailboxDestination), calendar, profile(String), incoming(MailDestination)
+    case list(MailboxDestination), calendar, profile(String), profileOutbox(String)
+    case incoming(MailDestination)
     case draft(Draft.ID, refused: (any Error)?)
     case inbox, allInboxes, search, outbox, drafts, account
     case sendingIdentities(MailboxScope.Connection.ID? = nil)
@@ -1350,6 +1344,14 @@ struct InboxFilter: Equatable {
     }
   }
 
+  /// A Profile whose mailboxes all wait for sign-in has no Inbox here, and so no Outbox.
+  public func showsOutbox(in profile: String) -> Bool { !connections(in: profile).isEmpty }
+
+  /// Leaves Settings for the Profile's Outbox.
+  public func showOutbox(in profile: String) {
+    navigate(.profileOutbox(profile))
+  }
+
   func finishNavigation() {
     guard let pending else { return }
     self.pending = nil
@@ -1362,6 +1364,11 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
+    if case .profileOutbox(let id) = route {
+      guard showsOutbox(in: id) else { return }
+      if id != activeProfile { show(.profile(id)) }
+      return show(.outbox)
+    }
     defer {
       switch route {
       case .drafts, .draft, .account, .sendingIdentities: break
@@ -1378,7 +1385,7 @@ struct InboxFilter: Equatable {
     // These cover the list or leave it as it is.
     case .drafts, .draft, .account, .sendingIdentities: break
     case .search, .outbox: showsCalendar = false
-    case .list, .calendar, .profile, .incoming, .inbox, .allInboxes:
+    case .list, .calendar, .profile, .profileOutbox, .incoming, .inbox, .allInboxes:
       outgoing?.folder = nil
       showsCalendar = false
     }
@@ -1390,6 +1397,7 @@ struct InboxFilter: Equatable {
       switchTo(.allInboxes, in: owner.worker.scope)
       // Its mailboxes replace the last Profile's where the person chose it.
       showsMailboxes = shown
+    case .profileOutbox: break
     case .allInboxes: list(.allInboxes, returning: returns)
     case .inbox: list(.mailbox(selection, folder: nil), returning: returns)
     case .list(let next): list(next, returning: returns)
@@ -1408,7 +1416,7 @@ struct InboxFilter: Equatable {
     case .outbox:
       leaveList()
       applyFilter(InboxFilter(unread: false))
-      showOutbox()
+      outgoing?.showOutbox()
     case .calendar:
       leaveList()
       showsCalendar = calendar != nil
@@ -1650,7 +1658,7 @@ struct InboxFilter: Equatable {
           let value = try await drafts.create(signed, profile: profile)
           session = try await drafts.open(id: value.draft.id, profile: profile)
         }
-        guard !retired else { return }
+        guard !retired else { drafts.takeBack(session.retire()); return }
         composer = ComposerModel(
           session: session, senders: senders, assistance: connection.assistance,
           compact: compact

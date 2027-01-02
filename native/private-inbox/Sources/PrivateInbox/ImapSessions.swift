@@ -686,16 +686,19 @@ extension RegistrationStore {
   // needs a current device proof.
   func imapAppend(
     connection: String, address: String, generation: String, session: String, folder: String,
-    segments: [Any], permitted: @MainActor () -> Bool = { true }
+    segments: [Any], permitted: @MainActor () -> Bool = { true },
+    gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     guard Self.imapFolderName(folder) else { throw RegistrationError.unavailable }
     let product = try mailboxAccount(connection)
     let message = try await outgoingMessage(segments: segments, owner: product.productAccountId)
     try await requireTrustedDevice(product)
     guard permitted() else { throw RegistrationError.unavailable }
-    _ = try await imapCommand(
-      session, connection: connection, address: address, generation: generation
-    ) { try await $0.append(folder, message: message, flags: [.seen], date: nil) }
+    _ = try await outside(gate) {
+      try await imapCommand(
+        session, connection: connection, address: address, generation: generation
+      ) { try await $0.append(folder, message: message, flags: [.seen], date: nil) }
+    }
     return [:]
   }
 

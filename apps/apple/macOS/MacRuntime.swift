@@ -49,6 +49,14 @@ import Observation
               let saved = try await repository.create(draft, profile: "personal")
               _ = try await repository.outbox().admit(saved, profile: "personal")
             }
+          } else if design == "removal", try await storage.read().document == nil {
+            for message in [UnsentMail.Message].sample {
+              let draft = Draft.scenario(
+                message.subject ?? "", uncertain: message.outcome == .uncertain,
+                from: MacInboxFixture.personal.address, of: "personal")
+              let saved = try await repository.create(draft, profile: "personal")
+              _ = try await repository.outbox().admit(saved, profile: "personal")
+            }
           } else if MacInboxFixture.seedsDrafts(for: scopes),
             try await storage.read().document == nil
           {
@@ -125,6 +133,9 @@ import Observation
     #elseif REGISTRATION
       let session = ApplicationSession.shared
       session.refreshChanged = { [weak self] in self?.update() }
+      session.profilesChanged = {
+        for host in UnwiredMac.shared.windows { host.checkRemovalAlert() }
+      }
       session.activate()
     #endif
   }
@@ -137,6 +148,7 @@ import Observation
     #elseif REGISTRATION
       let session = ApplicationSession.shared
       session.refreshChanged = nil
+      session.profilesChanged = nil
       session.suspend(locked: true)
     #endif
     mail = nil
@@ -146,6 +158,9 @@ import Observation
     private var designAccounts: [MacProfiles.Account] {
       let refused = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "sign-in"
       let imap = refused ? SessionMailbox.Access.authorizationRequired : .verified
+      if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "removal-pending" {
+        return []
+      }
       return [
         .init(
           mailbox: .init(id: "personal", consent: .gmail, access: .verified),
@@ -209,10 +224,14 @@ import Observation
       default: false
       }
     }
+    var accessEnded: Bool {
+      if case .setup(.removing) = registration { true } else { signedOut }
+    }
     // A renewed code, or a confirmed or replaced backup, need not change the account snapshot.
     private(set) var setupRevision = 0
 
     private func update() {
+      defer { for host in UnwiredMac.shared.windows { host.checkRemovalAlert() } }
       let session = ApplicationSession.shared
       startupFailure = session.startupFailure
       canSeparate = startupFailure != nil && AppleSession.canSeparate
@@ -255,6 +274,7 @@ import Observation
           // A grant publishes the new account before activation creates its workers.
           if UnwiredMac.shared.inboxes.first?.registering == true
             || MailboxSignIn.shared.signingIn != nil
+            || UnwiredMac.shared.windows.contains(where: { $0.removing != nil })
           {
             registration = .opening
           }
@@ -266,9 +286,9 @@ import Observation
         let list: [ProfileDetails] =
           [("default", "", nil, nil, false, nil)] + (try adapter.profiles(account: account.id))
         let identities = try? adapter.macWindows(account: account).identities
-        // Accounts that wait for sign-in have no worker. No Profile lists a quarantined one.
-        let accounts = try current.mailboxes.compactMap { mailbox -> MacProfiles.Account? in
-          guard let profile = try adapter.assignedProfile(mailbox.id) else { return nil }
+        // Accounts that wait for sign-in have no worker.
+        let accounts = try current.mailboxes.map { mailbox in
+          let profile = try adapter.assignedProfile(mailbox.id)
           let address =
             identities?.first { $0.id == mailbox.id }?.address
             ?? (try? adapter.mailboxAddress(mailbox.id)) ?? ""
@@ -355,6 +375,33 @@ import Observation
     /// runtime for a while, so it waits here for the account's next repository.
     @ObservationIgnored private var unsaved = [UnsavedDraft]()
     @ObservationIgnored private var drafts: DraftRepository?
+
+    /// Saves that text before the app quits. Waits for a removal's synchronization, whose requests
+    /// have a time limit. False when some of it is still only in memory.
+    func saveUnsaved() async -> Bool {
+      // The synchronization that a save waits for can end the access of its repository.
+      for _ in 1...3 {
+        guard let held = drafts else { return true }
+        let saved = await held.finishAdopting()
+        // The next runtime can have taken the text over meanwhile.
+        guard held === drafts else { continue }
+        if saved, unsaved.isEmpty { return true }
+        guard mail == nil, let adapter = ApplicationSession.shared.adapter,
+          let state = try? adapter.state()
+        else { return false }
+        // The account that the text belongs to ended.
+        guard case .account(let session) = state else { return true }
+        // A pending device keeps the account but cannot save.
+        guard !session.pendingDevice,
+          let next = try? DraftRepository(adapter.drafts(account: session.account))
+        else { return false }
+        next.keepAssets(of: held)
+        next.adopt(unsaved, replacing: held)
+        unsaved = []
+        drafts = next
+      }
+      return false
+    }
 
     private func replaceMail(_ next: MacMail?) {
       unsaved += UnwiredMac.shared.windows.compactMap { $0.composer?.retire() }
@@ -512,7 +559,11 @@ import Observation
       restoring = false
     }
     let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
-    guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }
+    // A sync while the question was open can change the sender that a recovered Draft returns to.
+    guard MacRuntime.shared.mail === self, restoring || editor.value == draft else {
+      refresh.drafts.takeBack(editor.retire())
+      throw DraftFailure.stale
+    }
     let composer = ComposerModel(
       session: editor, senders: senders.offered(in: owner), assistance: assistance, window: window,
       expand: expand

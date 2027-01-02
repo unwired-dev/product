@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MailPresentation
 import Synchronization
 import Testing
 
@@ -60,7 +61,7 @@ extension PrivateInboxTests {
     let (answer, reply) = AsyncStream.makeStream(of: Void.self)
     held.withLock { $0 = answer }
     let earlier = Task { try await access.read() }
-    while queries.withLock({ $0 }) == asked + 1 { await Task.yield() }
+    try await waitUntil { queries.withLock { $0 } > asked + 1 }
     #expect(try await access.exportSnapshot().snapshot.document == list)
     held.withLock { $0 = nil }
     reply.finish()
@@ -1006,7 +1007,8 @@ extension PrivateInboxTests {
 ) throws -> RefreshCoordinator {
   RefreshCoordinator(
     outbox: try session.outbox {
-      try DraftRepository(adapter.drafts(account: mailboxes[0].scope.account))
+      try DraftRepository(
+        adapter.drafts(account: mailboxes[0].scope.account), automaticSync: false)
     },
     workers: mailboxes.map { MailboxWorker(mailbox: $0, profile: "default") }, replacing: previous,
     refusals: session.refusals, hold: { _ in false }, release: {}, route: { _ in nil },
@@ -1163,7 +1165,7 @@ extension PrivateInboxTests {
   #expect(cold.access(try saved()) == .verified)
 
   // A failed restoration drops the runtime while a retried message is being sent. A new password
-  // waits for that send, and reads the Outbox before the refusal is saved. The next one answers it.
+  // is tried meanwhile, and refused before that refusal is saved. The next one answers it.
   let form = try #require(try adapter.imapRepair(id))
   func repairAgain(_ password: String) async throws {
     _ = try await relaunched.repairIMAP(
@@ -1174,7 +1176,7 @@ extension PrivateInboxTests {
   smtp.duringSend = {
     cold.retire()
     early = Task { try await repairAgain("wrong") }
-    try? await waitUntil { !adapter.vault.gate.waiting.isEmpty }
+    _ = await early?.result
   }
   let retried = try #require(try await cold.outbox.list(profile: "default").first)
   let edited = try await cold.outbox.undo(retried, profile: "default")
@@ -1243,6 +1245,1767 @@ extension PrivateInboxTests {
   #expect(outbox == nil)
 }
 
+@Test @MainActor func removingAMailboxLeavesNothingOfItAndKeepsTheOther() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let keychain = InterruptedKeychain()
+  fixture.items = DeviceKeychain.Items(keychain)
+  let failing = Mutex<String?>(nil)
+  let stopsAfterDiscard = Mutex(false)
+  let imap = ControlledImap()
+  imap.sentFolder = true
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true },
+      sync: { url in
+        if url.lastPathComponent == "drafts.enc", stopsAfterDiscard.withLock({ $0 }) {
+          keychain.stopped.withLock { $0 = true }
+        }
+        let interrupted = failing.withLock { target in
+          guard target == url.lastPathComponent else { return false }
+          target = nil
+          return true
+        }
+        if interrupted { throw PrivateInboxError.unavailable }
+      }),
+    imap: imap, smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  // A delivery in the background may be reading the Outbox, which refuses a command.
+  func unrefused(_ command: () async throws -> SessionState) async throws -> SessionState {
+    let limit = ContinuousClock.now + .seconds(30)
+    while ContinuousClock.now < limit {
+      do { return try await command() } catch SessionFailure.busy { await Task.yield() }
+    }
+    Issue.record("The Outbox stayed busy")
+    throw SessionFailure.busy
+  }
+  func connect(_ name: String) async throws {
+    let setup = IMAPSetup(
+      address: name + "@example.invalid", host: "imap.example.invalid", port: 993,
+      username: name, smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false,
+      smtpUsername: "")
+    let login = AppleSession.imapLogin(setup, password: name + "-secret")
+    _ = try await unrefused { try await session.connectIMAP(login, for: account) }
+  }
+  try await connect("alex")
+  try await connect("sam")
+  func mailboxes() throws -> [MailboxScope.Connection.ID] {
+    guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
+    return current.mailboxes.map(\.id)
+  }
+  func saved(_ id: MailboxScope.Connection.ID) -> Bool {
+    FileManager.default.fileExists(atPath: folder.appending(path: "mailboxes/\(id.rawValue)").path)
+  }
+  let removed = try #require(
+    try mailboxes().first { try adapter.mailboxAddress($0) == "alex@example.invalid" })
+  let kept = try #require(try mailboxes().first { $0 != removed })
+  let runtime = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: removed, profile: "default"),
+    adapter.mailbox(account: account, connection: kept, profile: "default"))
+  defer { runtime.retire() }
+  #expect(await runtime.handleWake(.foreground) == .synchronized)
+  #expect(saved(removed) && saved(kept))
+  func send(
+    _ id: MailboxScope.Connection.ID, from address: String, in runtime: RefreshCoordinator
+  ) async throws {
+    var draft = Draft(connection: id, from: address, updatedAt: 1)
+    draft.to = try JSONDecoder().decode(
+      [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+    let revision = try await runtime.drafts.create(draft, profile: "default")
+    _ = try await runtime.outbox.admit(revision, profile: "default")
+  }
+  let earlier = try await session.unsent(removed, for: account)
+  #expect(earlier.messages.isEmpty)
+  try await send(removed, from: "alex@example.invalid", in: runtime)
+  try await send(kept, from: "sam@example.invalid", in: runtime)
+  _ = try await runtime.drafts.create(
+    Draft(connection: removed, from: "alex@example.invalid", updatedAt: 2), profile: "default")
+  let reviewed = try await session.unsent(removed, for: account)
+  #expect(reviewed.messages.map(\.outcome) == [.waiting])
+
+  // Another window sent a message while the question was open, so nothing changes.
+  await #expect(throws: DraftFailure.stale) {
+    try await session.removeMailbox(removed, discarding: earlier, for: account)
+  }
+  #expect(try mailboxes().contains(removed) && saved(removed))
+  #expect(try await session.unsent(removed, for: account) == reviewed)
+
+  // The server accepted a message while the question was open, and that is not saved yet.
+  let waiting = try #require(
+    try await runtime.drafts.read().document.entries.first { $0.draft.connection == removed })
+  let asked = waiting.moving(to: .unknown)
+  _ = try await runtime.drafts.update { try $0.replace(waiting, with: asked) }
+  let unknown = try await session.unsent(removed, for: account)
+  #expect(unknown.messages.map(\.outcome) == [.uncertain])
+  runtime.outbox.live.answers[asked.id] = .init(
+    .accepted, to: asked.fingerprint, in: .unknown, at: 1)
+  #expect(try await session.unsent(removed, for: account).messages.map(\.outcome) == [.unfiled])
+  await #expect(throws: DraftFailure.stale) {
+    try await session.removeMailbox(removed, discarding: unknown, for: account)
+  }
+  #expect(try mailboxes().contains(removed) && saved(removed))
+  runtime.outbox.live.answers = [:]
+  _ = try await runtime.drafts.update { try $0.replace(asked, with: waiting) }
+
+  // Storage refuses the Outbox write, so the mailbox stays with its messages.
+  failing.withLock { $0 = "drafts.enc" }
+  await #expect(throws: (any Error).self) {
+    try await session.removeMailbox(removed, discarding: reviewed, for: account)
+  }
+  #expect(failing.withLock { $0 } == nil)
+  #expect(try mailboxes().contains(removed) && saved(removed))
+  #expect(try await session.unsent(removed, for: account) == reviewed)
+
+  // Offline, the mailbox leaves this device at once. The other devices learn of it later.
+  fixture.backend.offline = true
+  guard
+    case .account(let after) = try await session.removeMailbox(
+      removed, discarding: reviewed, for: account)
+  else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(after.mailboxes.map(\.id) == [kept] && after.mailboxRemovalPending)
+  #expect(!saved(removed) && saved(kept))
+  let registration = try #require(try store.keys.read("registration"))
+  let record = String(decoding: registration, as: UTF8.self)
+  for secret in ["alex-secret", Data("alex-secret".utf8).base64EncodedString()] {
+    #expect(!record.contains(secret))
+  }
+  #expect(record.contains(Data("sam-secret".utf8).base64EncodedString()))
+  #expect(try store.saved().mailboxCacheRemovals == nil)
+  #expect(try store.saved().mailboxRemovals?.count == 1)
+  let document = try await DraftRepository(adapter.drafts(account: account)).read().document
+  #expect(try document.entries.map(\.draft.connection) == [kept])
+  #expect(document.drafts.map(\.connection) == [removed])
+  #expect(try document.removals.isEmpty)
+  // A second window's confirmation arrives late.
+  #expect(
+    try await session.removeMailbox(removed, discarding: reviewed, for: account) == .account(after))
+
+  fixture.backend.offline = false
+  let synchronized = try await unrefused { try await session.synchronize(for: account) }
+  guard case .account(let settled) = synchronized else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!settled.mailboxRemovalPending)
+  #expect(try store.saved().mailboxRemovals == nil)
+  #expect(try mailboxes() == [kept])
+  let next = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: kept, profile: "default"),
+    replacing: runtime)
+  defer { next.retire() }
+  #expect(await next.handleWake(.foreground) == .synchronized)
+  #expect(imap.requests().last?.1 == "sam-secret")
+
+  // Another device's removal arrives while the question is open. Confirming still discards.
+  try await connect("kim")
+  let elsewhere = try #require(try mailboxes().first { $0 != kept })
+  let added = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: elsewhere, profile: "default"),
+    replacing: next)
+  defer { added.retire() }
+  try await send(elsewhere, from: "kim@example.invalid", in: added)
+  let open = try await session.unsent(elsewhere, for: account)
+  try await store.purgeMailbox(elsewhere.rawValue)
+  #expect(try await session.unsent(elsewhere, for: account).messages == open.messages)
+  #expect(open.messages.count == 1)
+  // Confirming twice, or with a review that names more, never discards what was not reviewed.
+  let more = UnsentMail(open.messages + [.init(id: "undone", subject: "", outcome: .waiting)])
+  _ = try await session.removeMailbox(elsewhere, discarding: UnsentMail([]), for: account)
+  #expect(try await session.unsent(elsewhere, for: account).messages == open.messages)
+  _ = try await session.removeMailbox(elsewhere, discarding: more, for: account)
+  #expect(try await session.unsent(elsewhere, for: account).messages.isEmpty)
+
+  // The app ends after it discarded the messages and before it removes the mailbox.
+  try await connect("lee")
+  let interrupted = try #require(try mailboxes().first { $0 != kept })
+  let before = try deliveryRuntime(
+    adapter, session,
+    adapter.mailbox(account: account, connection: interrupted, profile: "default"),
+    replacing: added)
+  defer { before.retire() }
+  try await send(interrupted, from: "lee@example.invalid", in: before)
+  let discarded = try await session.unsent(interrupted, for: account)
+  stopsAfterDiscard.withLock { $0 = true }
+  await #expect(throws: (any Error).self) {
+    try await session.removeMailbox(interrupted, discarding: discarded, for: account)
+  }
+  stopsAfterDiscard.withLock { $0 = false }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes().contains(interrupted) && saved(kept))
+  #expect(try await session.unsent(interrupted, for: account).messages.isEmpty)
+  await #expect(throws: DraftFailure.stale) {
+    try await send(interrupted, from: "lee@example.invalid", in: before)
+  }
+  func removals() async throws -> [ConfirmedRemoval] {
+    try await DraftRepository(adapter.drafts(account: account)).read().document.removals
+  }
+  func current(_ state: SessionState) throws -> AccountSession {
+    guard case .account(let account) = state else { throw SessionFailure.unavailable }
+    return account
+  }
+  // The Keychain refuses the removal again, so Settings says that it has not finished.
+  keychain.refusal.withLock { $0 = {} }
+  let relaunched = SessionCoordinator(adapter)
+  let refused = try current(try await relaunched.restore())
+  #expect(refused.mailboxes.map(\.id).contains(interrupted) && refused.mailboxRemovalPending)
+  #expect(try current(adapter.state()).mailboxRemovalPending)
+  #expect(try await removals().map(\.connection) == [interrupted])
+  // Nor does signing out forget it.
+  await #expect(throws: SessionFailure.unavailable) {
+    try await unrefused { try await relaunched.signOut() }
+  }
+  #expect(try await removals().map(\.connection) == [interrupted])
+  keychain.refusal.withLock { $0 = nil }
+  // Try Again finishes it.
+  let resumed = try current(try await unrefused { try await relaunched.synchronize(for: account) })
+  #expect(resumed.mailboxes.map(\.id) == [kept] && !resumed.mailboxRemovalPending)
+  #expect(!saved(interrupted) && saved(kept))
+  #expect(try await removals().isEmpty)
+
+  // The Keychain refuses the removal, which changes nothing else.
+  try await connect("max")
+  let stays = try #require(try mailboxes().first { $0 != kept })
+  let nothing = try await session.unsent(stays, for: account)
+  keychain.refusal.withLock { $0 = {} }
+  await #expect(throws: SessionFailure.unavailable) {
+    try await session.removeMailbox(stays, discarding: nothing, for: account)
+  }
+  #expect(try await removals().isEmpty)
+  #expect(try !current(adapter.state()).mailboxRemovalPending)
+  // Storage also refuses to take the confirmation back, so nothing may say that the mailbox stays.
+  keychain.refusal.withLock { $0 = { failing.withLock { $0 = "drafts.enc" } } }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(stays, discarding: nothing, for: account)
+  }
+  keychain.refusal.withLock { $0 = nil }
+  #expect(failing.withLock { $0 } == nil)
+  #expect(try await removals().map(\.connection) == [stays])
+  #expect(try current(adapter.state()).mailboxRemovalPending && mailboxes().contains(stays))
+  let retried = try current(try await unrefused { try await session.synchronize(for: account) })
+  #expect(retried.mailboxes.map(\.id) == [kept] && !retried.mailboxRemovalPending)
+  #expect(try await removals().isEmpty)
+
+  // Connected again, it is not the mailbox that the person was asked about.
+  try await connect("max")
+  await #expect(throws: DraftFailure.stale) {
+    try await session.removeMailbox(stays, discarding: nothing, for: account)
+  }
+  #expect(try mailboxes().contains(stays))
+  #expect(try await removals().isEmpty)
+  let again = try await session.unsent(stays, for: account)
+  _ = try await session.removeMailbox(stays, discarding: again, for: account)
+  #expect(try mailboxes() == [kept])
+
+  // The Keychain refuses the removal and then answers nothing. Once it answers again, the mailbox is
+  // still there, but the confirmation is too, so nothing may say that it stays.
+  let unread = try await session.unsent(kept, for: account)
+  keychain.refusal.withLock { $0 = { keychain.stopped.withLock { $0 = true } } }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(kept, discarding: unread, for: account)
+  }
+  keychain.refusal.withLock { $0 = nil }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try current(adapter.state()).mailboxRemovalPending && mailboxes() == [kept])
+  #expect(try await removals().map(\.connection) == [kept])
+
+  // The Keychain fails right after it stored the removal, so nothing may claim a connected mailbox.
+  let last = try await session.unsent(kept, for: account)
+  keychain.stopsAfterRemoval.withLock { $0 = true }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(kept, discarding: last, for: account)
+  }
+  keychain.stopsAfterRemoval.withLock { $0 = false }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes().isEmpty)
+
+  // The same when a removal is tried again. Whose meetings its answers were about goes with it.
+  try await connect("noa")
+  let tried = try #require(try mailboxes().first)
+  let review = try await session.unsent(tried, for: account)
+  keychain.refusal.withLock { $0 = { keychain.stopped.withLock { $0 = true } } }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(tried, discarding: review, for: account)
+  }
+  keychain.refusal.withLock { $0 = nil }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes() == [tried])
+  let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  outbox.live.organizers = [[tried.rawValue, "message"]: "pat@example.org"]
+  keychain.stopsAfterRemoval.withLock { $0 = true }
+  await #expect(throws: (any Error).self) { try await session.finishRemoval(for: account) }
+  #expect(outbox.live.organizers.isEmpty)
+  keychain.stopsAfterRemoval.withLock { $0 = false }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes().isEmpty)
+}
+
+/// Connects a mailbox and ends the app between the confirmation and the removal.
+@MainActor private func interruptedRemoval(
+  in fixture: SyncFixture, cache: PrivateInboxStore, signIn: ProductProvider = .google
+) async throws -> (RegistrationStore, AppleSession, MailboxScope.Account) {
+  let (store, adapter, session) = fixture.device(
+    cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(signIn) else {
+    throw SessionFailure.unavailable
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
+    for: account)
+  guard case .account(let connected) = try adapter.state() else {
+    throw SessionFailure.unavailable
+  }
+  let mailbox = try #require(connected.mailboxes.first)
+  _ = try await DraftRepository(adapter.drafts(account: account)).update {
+    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
+  }
+  return (store, adapter, account)
+}
+
+/// A new launch cannot read the confirmation at first, and a newer version wrote a Draft beside it.
+@Test(arguments: [false, true]) @MainActor
+func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, _, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let opened = try cache.openDraftDocument(owner: account.id)
+  let text = try #require(opened.document)
+  var fields = try #require(
+    JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+  fields["drafts"] = [["newer": true]]
+  _ = try cache.commitDraftDocument(
+    owner: account.id, expectedRevision: opened.revision,
+    document: String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self))
+  let file = folder.appending(path: "drafts.enc")
+  let stored = try Data(contentsOf: file)
+
+  try Data("unreadable".utf8).write(to: file)
+  let (_, adapter, relaunched) = fixture.device(
+    reopening: store, cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let unread) = try await relaunched.restore() else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(unread.mailboxes.count == 1 && !unread.mailboxRemovalPending)
+  #expect(unread.removalNotice == "mailboxes.removal.unread")
+  // Meanwhile an open invitation finds out whose meeting an earlier answer was about.
+  let outbox = try relaunched.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  outbox.live.organizers = [[unread.mailboxes[0].id.rawValue, "message"]: "pat@example.org"]
+
+  try stored.write(to: file)
+  var left: SavedRegistration?
+  fixture.onRequest = { path in
+    if path == "productAccount:unregisterTrustedDevice" { left = try? store.saved() }
+  }
+  if signsOut {
+    #expect(try await relaunched.signOut() == .signedOut(.signOut))
+    let registration = try #require(left)
+    #expect(registration.connections.isEmpty && !registration.mailboxRemovalPending)
+  } else {
+    _ = try await relaunched.finishRemoval(for: account)
+    guard case .account(let finished) = try adapter.state() else {
+      Issue.record("Missing account")
+      return
+    }
+    #expect(finished.mailboxes.isEmpty && finished.removalNotice == nil)
+  }
+  #expect(outbox.live.organizers.isEmpty)
+}
+
+/// Another device removed this one, whose confirmed removals cannot be read.
+@Test @MainActor func signingOutOfARemovedDeviceNeedsNoConfirmedRemovals() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, _) = try await interruptedRemoval(in: fixture, cache: cache)
+  unlocked.withLock { $0 = false }
+  let relaunched = SessionCoordinator(adapter)
+  await #expect(throws: (any Error).self) { try await relaunched.signOut() }
+  #expect(try store.load() != nil)
+
+  fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
+  #expect(try await relaunched.signOut() == .signedOut(.revoked))
+  #expect(try store.load() == nil)
+}
+
+/// Another device removed this one while the person was asked, and the Outbox cannot be written.
+@Test @MainActor func removingAMailboxOnARemovedDeviceEndsItFirst() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let session = SessionCoordinator(adapter)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let reviewed = try await session.unsent(connection, for: account)
+
+  unlocked.withLock { $0 = false }
+  fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
+  #expect(
+    try await session.removeMailbox(connection, discarding: reviewed, for: account)
+      == .signedOut(.revoked))
+  #expect(try store.load() == nil)
+}
+
+/// The device loses its key before it can publish a removal, so it has to enroll again. Offline, it
+/// removed the mailbox, or it only confirmed that before the app ended.
+@Test(arguments: [false, true]) @MainActor
+func aPendingDeviceKeepsARemovalTheOthersDoNotKnowOf(confirmedOnly: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let recovery = try #require(store.publishedVault().recoveryKey.map { try RecoveryKey(bytes: $0) })
+  let session = SessionCoordinator(adapter)
+  if !confirmedOnly {
+    let connection = try #require(adapter.localMailboxes().connections.first).id
+    let reviewed = try await session.unsent(connection, for: account)
+    fixture.backend.offline = true
+    _ = try await session.removeMailbox(connection, discarding: reviewed, for: account)
+    fixture.backend.offline = false
+  }
+  try store.keys.remove(store.deviceKeyAccount(account.id))
+  // A confirmed removal that can be read would finish first.
+  unlocked.withLock { $0 = !confirmedOnly }
+  _ = try? await session.synchronize(for: account)
+  guard case .account(let enrolling) = try adapter.state() else { throw SessionFailure.unavailable }
+  #expect(enrolling.pendingDevice && enrolling.mailboxes.isEmpty)
+  #expect(
+    enrolling.removalNotice == "mailboxes.removal." + (confirmedOnly ? "unread" : "pending"))
+  unlocked.withLock { $0 = true }
+  let pending = try store.saved()
+  #expect(pending.product?.pending == true)
+  #expect(pending.mailboxRemovals?.count ?? 0 == (confirmedOnly ? 0 : 1))
+  #expect(pending.connections.count == (confirmedOnly ? 1 : 0))
+
+  // A new launch knows only what is saved.
+  let (reopened, _, relaunched) = fixture.device(
+    reopening: store, cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  await #expect(throws: SessionFailure.removalUnpublished) { try await relaunched.signOut() }
+  let kept = try reopened.saved()
+  #expect(kept.product?.pending == true)
+  #expect(kept.connections.isEmpty && kept.mailboxRemovals?.count == 1)
+
+  var left: SavedRegistration?
+  fixture.onRequest = { path in
+    if path == "productAccount:unregisterTrustedDevice" { left = try? reopened.saved() }
+  }
+  _ = try await relaunched.synchronize(.recover(recovery.display), for: account)
+  #expect(try await relaunched.signOut() == .signedOut(.signOut))
+  let registration = try #require(left)
+  #expect(registration.connections.isEmpty && !registration.mailboxRemovalPending)
+}
+
+/// Another device admits this one before its next launch, which knows of the confirmed removal only
+/// from what is saved, or cannot read it at first. Nothing signs out.
+@Test(arguments: [false, true]) @MainActor
+func anAdmittedDeviceDoesNotReopenAConfirmedRemoval(locked: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let recovery = try #require(store.publishedVault().recoveryKey.map { try RecoveryKey(bytes: $0) })
+  let (_, _, other) = fixture.device()
+  _ = try await other.signIn(.google)
+  _ = try await other.synchronize(.recover(recovery.display), for: account)
+
+  // A confirmed removal that can be read would finish before the device enrolls again.
+  try store.keys.remove(store.deviceKeyAccount(account.id))
+  unlocked.withLock { $0 = false }
+  _ = try? await SessionCoordinator(adapter).synchronize(for: account)
+  let pending = try store.saved()
+  #expect(pending.product?.pending == true && pending.connections.count == 1)
+  let code = try #require(adapter.backupPrompt(account: account).enrollment)
+  _ = try await other.synchronize(
+    .approve(request: #require(pending.product?.trustedDeviceId), code: code), for: account)
+
+  unlocked.withLock { $0 = !locked }
+  let imap = ControlledImap()
+  let (reopened, _, relaunched) = fixture.device(
+    reopening: store, cache: cache, imap: imap, smtp: ControlledSmtp())
+  guard case .account(var opened) = try await relaunched.restore() else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!opened.pendingDevice)
+  if locked {
+    #expect(opened.mailboxes.count == 1 && opened.removalNotice == "mailboxes.removal.unread")
+    unlocked.withLock { $0 = true }
+    guard case .account(let finished) = try await relaunched.finishRemoval(for: account) else {
+      Issue.record("Missing account")
+      return
+    }
+    opened = finished
+  } else {
+    #expect(imap.requests().isEmpty)
+  }
+  #expect(opened.mailboxes.isEmpty && opened.removalNotice == nil)
+  let saved = try reopened.saved()
+  #expect(saved.connections.isEmpty && !saved.mailboxRemovalPending)
+}
+
+/// One account's two devices, which share its keys. The first one has the mailbox, and the second
+/// one has read that.
+@MainActor private final class PairedDevices {
+  typealias Device = (
+    store: RegistrationStore, adapter: AppleSession, session: SessionCoordinator
+  )
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let services = (1...2).map { _ in "dev.unwired.imap.tests.\(UUID().uuidString)" }
+  let caches: [PrivateInboxStore]
+  let first, second: Device
+  private(set) var account: MailboxScope.Account! = nil
+
+  init() {
+    caches = services.map { [folder] in
+      PrivateInboxStore(
+        directory: folder.appending(path: $0), service: $0, protectedDataAvailable: { true })
+    }
+    first = fixture.device(cache: caches[0], imap: ControlledImap(), smtp: ControlledSmtp())
+    second = fixture.device(cache: caches[1], imap: ControlledImap(), smtp: ControlledSmtp())
+  }
+
+  func pair() async throws {
+    guard case .account(let signedIn) = try await first.session.signIn(.google) else {
+      throw SessionFailure.unavailable
+    }
+    account = signedIn.account
+    let recovery = try #require(first.adapter.backupPrompt(account: account).recovery)
+    _ = try await first.session.synchronize(
+      .confirmBackup(String(recovery.suffix(4))), for: account)
+    try await connect(first)
+    _ = try await second.session.signIn(.google)
+    _ = try await second.session.synchronize(.recover(recovery), for: account)
+  }
+
+  func connect(_ device: Device) async throws {
+    _ = try await device.session.connectIMAP(
+      AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
+      for: account)
+  }
+
+  func remove(_ device: Device) async throws {
+    let id = try #require(
+      device.store.saved().connections.first.flatMap {
+        MailboxScope.Connection.ID(rawValue: $0.id)
+      })
+    let reviewed = try await device.session.unsent(id, for: account)
+    _ = try await device.session.removeMailbox(id, discarding: reviewed, for: account)
+  }
+
+  func cleanup() {
+    fixture.cleanup()
+    for service in services {
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    }
+    try? FileManager.default.removeItem(at: folder)
+  }
+}
+
+/// Offline, a device connects a mailbox that it had read from the other one, and removes it before
+/// the first synchronization. The other device still has it, or connected it anew meanwhile.
+@Test(arguments: [false, true]) @MainActor
+func removingAMailboxBeforeItSynchronizesReachesTheOtherDevice(superseded: Bool) async throws {
+  let devices = PairedDevices()
+  defer { devices.cleanup() }
+  try await devices.pair()
+  let (first, second) = (devices.first, devices.second)
+  devices.fixture.backend.offline = true
+  try await devices.connect(second)
+  try await devices.remove(second)
+  devices.fixture.backend.offline = false
+  if superseded {
+    try await devices.remove(first)
+    try await devices.connect(first)
+  }
+  _ = try await second.session.synchronize(for: devices.account)
+  #expect(try second.store.saved().mailboxRemovals == nil)
+  _ = try await first.session.synchronize(for: devices.account)
+  #expect(try first.store.saved().connections.count == (superseded ? 1 : 0))
+}
+
+/// The app ends between the confirmation and the removal. At the next launch the confirmation
+/// cannot be read, and the mailbox gets the epoch of the other device.
+@Test(arguments: [false, true]) @MainActor
+func aConfirmedRemovalOutlastsANewEpoch(signsOut: Bool) async throws {
+  let devices = PairedDevices()
+  defer { devices.cleanup() }
+  try await devices.pair()
+  let (account, store) = (try #require(devices.account), devices.second.store)
+  devices.fixture.backend.offline = true
+  try await devices.connect(devices.second)
+  guard case .account(let connected) = try devices.second.adapter.state() else {
+    Issue.record("Missing account")
+    return
+  }
+  let mailbox = try #require(connected.mailboxes.first)
+  _ = try await DraftRepository(devices.second.adapter.drafts(account: account)).update {
+    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
+  }
+  devices.fixture.backend.offline = false
+  let file = devices.folder.appending(path: devices.services[1] + "/drafts.enc")
+  let stored = try Data(contentsOf: file)
+  try Data("unreadable".utf8).write(to: file)
+
+  let (_, adapter, relaunched) = devices.fixture.device(
+    reopening: store, cache: devices.caches[1], imap: ControlledImap(), smtp: ControlledSmtp())
+  _ = try await relaunched.restore()
+  let adopted = try #require(try store.saved().connections.first?.epoch)
+  #expect(adopted != mailbox.epoch)
+  #expect(try devices.first.store.saved().connections.first?.epoch == adopted)
+  try stored.write(to: file)
+  if signsOut {
+    #expect(try await relaunched.signOut() == .signedOut(.signOut))
+  } else {
+    _ = try await relaunched.finishRemoval(for: account)
+    guard case .account(let finished) = try adapter.state() else {
+      Issue.record("Missing account")
+      return
+    }
+    #expect(finished.mailboxes.isEmpty && finished.removalNotice == nil)
+  }
+  _ = try await devices.first.session.synchronize(for: account)
+  #expect(try devices.first.store.saved().connections.isEmpty)
+}
+
+/// Two windows edit a Draft of the mailbox that stays. One saved it without its attachment, which
+/// only the unsaved edit of the other still has. The removal ends the access of both, and the app
+/// may close them before it finishes, or quit while the synchronization still waits for an answer.
+@Test(arguments: [(false, false), (true, false), (true, true)]) @MainActor
+func removingAMailboxKeepsTheAttachmentOfAnUnsavedEdit(closesFirst: Bool, quits: Bool) async throws
+{
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  for name in ["alex", "sam"] {
+    _ = try await session.connectIMAP(
+      AppleSession.imapLogin(.iCloud(address: name + "@icloud.com"), password: "synthetic"),
+      for: account)
+  }
+  guard case .account(let connected) = try adapter.state() else {
+    Issue.record("Missing account")
+    return
+  }
+  let removed = try #require(connected.mailboxes.first?.id)
+  let kept = try #require(connected.mailboxes.last?.id)
+  func drafts() throws -> DraftRepository {
+    try session.outbox {
+      try DraftRepository(adapter.drafts(account: account), automaticSync: false)
+    }.repository
+  }
+  let repository = try drafts()
+  let bytes = Data("attached".utf8)
+  var file = DraftAsset(name: "private.bin", type: "application/octet-stream")
+  file.digest = try await repository.vault.store(id: file.id, bytes: bytes)
+  file.size = bytes.count
+  file.state = .complete
+  let digest = try #require(file.digest)
+  var draft = Draft(connection: kept, from: "sam@icloud.com", updatedAt: 1)
+  draft.attachments = [file]
+  _ = try await repository.create(draft, profile: "default")
+  let saving = try await repository.open(id: draft.id, profile: "default")
+  let editing = try await repository.open(id: draft.id, profile: "default")
+  var without = draft
+  without.attachments = []
+  try saving.edit(without)
+  _ = try await saving.save()
+  var edit = draft
+  edit.subject = "Unsaved"
+  try editing.edit(edit)
+
+  let reviewed = try await session.unsent(removed, for: account)
+  var unsaved = [UnsavedDraft]()
+  if closesFirst {
+    fixture.onRequest = { _ in
+      guard let retired = editing.retire(edit) else { return }
+      unsaved.append(retired)
+    }
+  }
+  var quit: DraftRepository?
+  if quits {
+    let close = fixture.onRequest
+    fixture.onRequest = { path in
+      close?(path)
+      guard quit == nil, (try? store.saved().connections.count) == 1 else { return }
+      quit = try? DraftRepository(adapter.drafts(account: account), automaticSync: false)
+      quit?.adopt(unsaved, replacing: repository)
+    }
+  }
+  _ = try await session.removeMailbox(removed, discarding: reviewed, for: account)
+  fixture.onRequest = nil
+  #expect(unsaved.count == (closesFirst ? 1 : 0))
+  if let retired = editing.retire(edit) { unsaved.append(retired) }
+
+  if quits {
+    #expect(try await #require(quit).finishAdopting())
+    let relaunched = try DraftRepository(adapter.drafts(account: account), automaticSync: false)
+    #expect(try await relaunched.recovered(profile: "default") == [edit])
+  }
+  let next = try drafts()
+  #expect(next !== repository)
+  // The app can go on after it saved the edit, as another window can refuse Quit.
+  next.adopt(quits ? [] : unsaved, replacing: quit ?? repository)
+  #expect(try await next.recovered(profile: "default") == [edit])
+  let restored = try await next.open(id: draft.id, profile: "default", restoring: true)
+  #expect(try await next.vault.bytes(id: file.id, digest: digest) == bytes)
+  #expect(restored.value == edit)
+}
+
+/// Offline, a device removes a mailbox, connects it again and removes it again. The other device still
+/// has the first one, or connected it anew meanwhile.
+@Test(arguments: [false, true]) @MainActor
+func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async throws {
+  let devices = PairedDevices()
+  defer { devices.cleanup() }
+  try await devices.pair()
+  let (fixture, account) = (devices.fixture, try #require(devices.account))
+  let (store, adapter, session) = devices.first
+  let (otherStore, _, other) = devices.second
+  try await devices.connect(devices.second)
+  let shared = try #require(store.saved().connections.first?.epoch)
+  #expect(try otherStore.saved().connections.first?.epoch == shared)
+
+  fixture.backend.offline = true
+  try await devices.remove(devices.first)
+  try await devices.connect(devices.first)
+  #expect(try store.saved().connections.first?.epoch != shared)
+  try await devices.remove(devices.first)
+  fixture.backend.offline = false
+  #expect(try store.saved().mailboxRemovals?.count == 2)
+  if superseded {
+    try await devices.remove(devices.second)
+    try await devices.connect(devices.second)
+  }
+
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().mailboxRemovals == nil && store.saved().connections.isEmpty)
+  _ = try await other.synchronize(for: account)
+  #expect(try otherStore.saved().connections.count == (superseded ? 1 : 0))
+
+  // The server has the epoch of the last removal, and its row changes just before that is published.
+  // The earlier removal must not settle the one that is still live.
+  try await devices.connect(devices.first)
+  fixture.backend.offline = true
+  try await devices.remove(devices.first)
+  fixture.backend.offline = false
+  var saved = try store.saved()
+  let last = try #require(saved.mailboxRemovals?.first)
+  saved.mailboxRemovals = [
+    MailboxRemoval(
+      subject: last.subject, address: last.address, epoch: "earlier", provider: last.provider),
+    last,
+  ]
+  try store.save(saved)
+  let record = try #require(adapter.localMailboxes().removals.first).record
+  fixture.onRequest = { path in
+    guard path == "productSync:putEncryptedPayloadIfUnchanged",
+      let row = fixture.backend.records[fixture.account]?[record]
+    else { return }
+    fixture.onRequest = nil
+    fixture.backend.clock += 1
+    fixture.backend.records[fixture.account]?[record] = StoredPayload(
+      payloadIdentifier: record, encryptedPayload: row.encryptedPayload,
+      updatedAt: fixture.backend.clock)
+  }
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().mailboxRemovals?.count == 2)
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().mailboxRemovals == nil)
+}
+
+/// The Keychain is read again in the background after an unlock. Until then a read on the main
+/// actor could block it (#4357).
+@Test @MainActor func restorationAfterAnUnlockReadsNoKeychainItemOnTheMainThread() async throws {
+  let fixture = SyncFixture()
+  let keychain = RecordingKeychain()
+  fixture.items = .init(keychain)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, _) = try await interruptedRemoval(in: fixture, cache: cache)
+  await store.keychain.warm()
+  fixture.items.protectedData(available: false)
+  let reload = DispatchSemaphore(value: 0)
+  DeviceKeychain.Items.queue.async { reload.wait() }
+  fixture.items.protectedData(available: true)
+  let reads = keychain.mainThreadReads
+  let restoring = Task.immediate { try await SessionCoordinator(adapter).restore() }
+  reload.signal()
+  guard case .account(let restored) = try await restoring.value else {
+    throw SessionFailure.unavailable
+  }
+  #expect(restored.mailboxes.isEmpty)
+  #expect(keychain.mainThreadReads == reads)
+}
+
+/// The app ended between the confirmation and the removal, and the person signs out.
+@Test @MainActor func signingOutFinishesAConfirmedRemovalFirst() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let unlocked = Mutex(true)
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { unlocked.withLock { $0 } })
+  let (store, adapter, _) = try await interruptedRemoval(in: fixture, cache: cache)
+
+  var left: SavedRegistration?
+  fixture.onRequest = { path in
+    if path == "productAccount:unregisterTrustedDevice" { left = try? store.saved() }
+  }
+  let relaunched = SessionCoordinator(adapter)
+  // Saved mail that cannot be read may hold a confirmed removal.
+  unlocked.withLock { $0 = false }
+  await #expect(throws: (any Error).self) { try await relaunched.signOut() }
+  unlocked.withLock { $0 = true }
+  #expect(try left == nil && store.saved().connections.count == 1)
+  // A newer version wrote the mailbox's record, so this one cannot tell the other devices.
+  fixture.fractionalSchemas = [try #require(adapter.localMailboxes().connections.first).record]
+  await #expect(throws: SessionFailure.unavailable) { try await relaunched.signOut() }
+  #expect(try left == nil && store.saved().mailboxRemovalPending)
+  fixture.fractionalSchemas = []
+  #expect(try await relaunched.signOut() == .signedOut(.signOut))
+  // The synchronization read the removal back before this device left.
+  let registration = try #require(left)
+  #expect(registration.connections.isEmpty && !registration.mailboxRemovalPending)
+}
+
+/// Apple renews a Product Sign-In only with a prompt, so a relaunch holds none.
+@Test @MainActor func tryAgainRenewsAnAppleSignIn() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, _, account) = try await interruptedRemoval(in: fixture, cache: cache, signIn: .apple)
+
+  let (_, _, relaunched) = fixture.device(
+    reopening: store, cache: cache, imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let restored) = try await relaunched.restore() else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(restored.mailboxes.isEmpty && restored.mailboxRemovalPending)
+  let prompts = fixture.apple.signIns
+  guard case .account(let finished) = try await relaunched.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!finished.mailboxRemovalPending && fixture.apple.signIns == prompts + 1)
+}
+
+/// Apple does not answer the restoration that a confirmed removal waits for.
+@Test(.timeLimit(.minutes(1))) @MainActor func appleCannotHoldUpARemoval() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (_, _, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }))
+  _ = try await session.signIn(.apple)
+  var held: CheckedContinuation<Void, Never>?
+  fixture.apple.duringState = { await withCheckedContinuation { held = $0 } }
+  let restoration = Task { try await session.restore() }
+  try await waitUntil { held != nil }
+  await session.interruptingProviders { _ = await restoration.result }
+  held?.resume()
+  guard case .account = try await restoration.value else {
+    Issue.record("Missing account")
+    return
+  }
+}
+
+/// Another operation holds the registration for its provider, first when the person tries a removal
+/// again and then when the finished removal is to be forgotten.
+@Test(.timeLimit(.minutes(1))) @MainActor func noProviderHoldsUpARemovalTriedAgain() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let gate = try #require(store.gate)
+  var held = [CheckedContinuation<Void, Never>]()
+  func occupy() -> Task<Void, Never> {
+    Task {
+      await gate.perform {
+        try? await store.answer { await withCheckedContinuation { held.append($0) } }
+      }
+    }
+  }
+  var others = [occupy()]
+  try await waitUntil { !held.isEmpty }
+  fixture.onRequest = { _ in if others.count == 1 { others.append(occupy()) } }
+
+  let session = SessionCoordinator(adapter)
+  guard case .account(let finished) = try await session.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(others.count == 2)
+  #expect(finished.mailboxes.isEmpty)
+  #expect(try await DraftRepository(adapter.drafts(account: account)).removals().isEmpty)
+  for answer in held { answer.resume() }
+  for other in others { await other.value }
+}
+
+/// The server tells that this device was removed while the rest of a mailbox's removal runs, and
+/// then does not answer again, so nothing else would tell.
+@Test(arguments: [false, true]) @MainActor
+func aRemovedDeviceEndsWhileItFinishesARemoval(retries: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }))
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  guard case .account(let connected) = try await session.authorize(.gmail) else {
+    Issue.record("Missing account")
+    return
+  }
+  let mailbox = try #require(connected.mailboxes.first)
+  _ = try await DraftRepository(adapter.drafts(account: account)).update {
+    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
+  }
+  fixture.revokesDuring = "pushRelay:shouldStopGmailWatch"
+  let ended =
+    retries
+    ? try await session.finishRemoval(for: account) : try await session.restore()
+  #expect(ended == .signedOut(.revoked))
+  #expect(try store.load() == nil)
+}
+
+/// The mailbox is gone here and for the other devices, but the server still holds its registration.
+@Test @MainActor func aRemovalIsNotFinishedWhileTheServerKeepsTheMailbox() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }))
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.gmail)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  fixture.unanswered = "pushRelay:removeGmailConnection"
+  let reviewed = try await session.unsent(connection, for: account)
+  guard
+    case .account(let removed) = try await session.removeMailbox(
+      connection, discarding: reviewed, for: account)
+  else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(removed.mailboxes.isEmpty && removed.mailboxRemovalPending)
+  #expect(try !store.saved().mailboxRemovalPending)
+
+  fixture.unanswered = nil
+  guard case .account(let finished) = try await session.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!finished.mailboxRemovalPending)
+}
+
+/// Trying a removal again can first need a new Product Sign-In, which the server then refuses for good.
+@Test(arguments: [RegistrationError.revoked, .deleted]) @MainActor
+func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  store.session = nil
+  fixture.refusesSignIn = refusal
+  let ended = try await SessionCoordinator(adapter).finishRemoval(for: account)
+  #expect(ended == .signedOut(refusal == .revoked ? .revoked : .deletion))
+  #expect(try store.load() == nil)
+}
+
+/// Trying a removal again can first need a new Product Sign-In, which Google then does not answer.
+@Test(.timeLimit(.minutes(1))) @MainActor func googleCannotHoldUpARemovalTriedAgain() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  store.session = nil
+  adapter.vault.verificationLimit = .milliseconds(200)
+  var held: CheckedContinuation<Void, Never>?
+  google.beforeRefresh = { await withCheckedContinuation { held = $0 } }
+  let session = SessionCoordinator(adapter)
+  await #expect(throws: SessionFailure.offline) {
+    try await session.finishRemoval(for: account)
+  }
+  #expect(held != nil)
+  google.beforeRefresh = nil
+  _ = try await DraftRepository(adapter.drafts(account: account)).list(profile: "default")
+  guard case .account(let finished) = try await session.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!finished.mailboxRemovalPending)
+  held?.resume()
+}
+
+/// Microsoft keeps a request, even one that was cancelled, past the time a removal waits for it.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func microsoftCannotHoldUpARemoval(preparing: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
+  let (store, adapter, session) = fixture.device(cache: cache, microsoft: microsoft)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.microsoft)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let repository = try DraftRepository(adapter.drafts(account: account))
+  if !preparing {
+    let id = Draft(connection: connection, from: microsoft.address, updatedAt: 1).id
+    _ = try await repository.update {
+      try $0.setCleanup(
+        .init(
+          id: id, connection: connection, address: microsoft.address,
+          messageId: "m1.b1@example.invalid"), for: id)
+    }
+  }
+  var held: CheckedContinuation<Void, Never>?
+  var requests = [String]()
+  microsoft.graphReply = { method, _, _ in
+    requests.append(method)
+    return (200, Data(#"{"value":[{"id":"AAMk-draft="}]}"#.utf8))
+  }
+  microsoft.duringGraph = { await withCheckedContinuation { held = $0 } }
+
+  // A message too large for one request is being saved in Outlook.
+  let delivery = try #require(
+    try adapter.drafts(account: account) as? any DeliveryOperations)
+  let sender = try #require(try delivery.sender(connection))
+  let message = try JSONDecoder().decode(
+    FrozenMessage.self,
+    from: Data(#"{"segments":[{"text":"From: casey@example.invalid\r\n\r\nPlan"}],"size":37}"#.utf8)
+  )
+  let upload =
+    preparing
+    ? Task {
+      await delivery.prepare(
+        message, messageId: "m1.b1@example.invalid", files: [], from: sender)
+    } : nil
+  try await waitUntil { !preparing || held != nil }
+
+  let reviewed = try await session.unsent(connection, for: account)
+  guard
+    case .account(let after) = try await session.removeMailbox(
+      connection, discarding: reviewed, for: account)
+  else {
+    Issue.record("Missing account")
+    return
+  }
+  // Microsoft has still not answered.
+  #expect(held != nil && requests.isEmpty)
+  #expect(after.mailboxes.isEmpty)
+  #expect(try store.saved().connections.isEmpty)
+  let record = String(decoding: try #require(try store.keys.read("registration")), as: UTF8.self)
+  #expect(!record.contains(Data("microsoft#".utf8).base64EncodedString().prefix(12)))
+
+  held?.resume()
+  microsoft.duringGraph = nil
+  _ = await upload?.value
+  try await waitUntil { !requests.isEmpty }
+  // The late answer starts no other request and brings nothing back.
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(requests == ["GET"])
+  #expect(try store.saved().connections.isEmpty)
+}
+
+/// A message can wait for a new access token while the removal that discards it waits for Outlook.
+@Test(.timeLimit(.minutes(1))) @MainActor func aDiscardedMessageIsNotSentAfterItsTokenRenews()
+  async throws
+{
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
+  let (store, adapter, session) = fixture.device(cache: cache, microsoft: microsoft)
+  store.deliveryAllowed = { true }
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.microsoft)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  let repository = outbox.repository
+  var draft = Draft(connection: connection, from: microsoft.address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await repository.create(draft, profile: "default")
+  _ = try await outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+
+  var renewal: CheckedContinuation<Void, Never>?
+  microsoft.beforeRefresh = { await withCheckedContinuation { renewal = $0 } }
+  let pass = Task { await outbox.resume() }
+  try await waitUntil { renewal != nil }
+  #expect(try await repository.read().document.entries.map(\.state) == [.sending])
+
+  // Outlook does not answer about the draft of another message.
+  let other = Draft(connection: connection, from: microsoft.address, updatedAt: 1).id
+  _ = try await repository.update {
+    try $0.setCleanup(
+      .init(
+        id: other, connection: connection, address: microsoft.address,
+        messageId: "m1.renewal@example.invalid"), for: other)
+  }
+  var requests = [String]()
+  microsoft.graphReply = { method, _, _ in
+    requests.append(method)
+    return (200, Data(#"{"value":[]}"#.utf8))
+  }
+  var held: CheckedContinuation<Void, Never>?
+  microsoft.duringGraph = { await withCheckedContinuation { held = $0 } }
+  // A busy test run must not end the wait for Outlook before it starts.
+  outbox.cleanupLimit = .seconds(600)
+  let reviewed = try await session.unsent(connection, for: account)
+  #expect(reviewed.messages.map(\.outcome) == [.uncertain])
+  let removal = Task {
+    try await session.removeMailbox(connection, discarding: reviewed, for: account)
+  }
+  try await waitUntil { held != nil }
+  microsoft.duringGraph = nil
+  // The mailbox is still connected, so only the discard can stop the message.
+  #expect(try adapter.localMailboxes().connections.map(\.id) == [connection])
+  #expect(try await repository.read().document.entries.isEmpty)
+
+  renewal?.resume()
+  await pass.value
+  #expect(requests.isEmpty)
+
+  held?.resume()
+  guard case .account(let after) = try await removal.value else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(after.mailboxes.isEmpty && !requests.contains("POST"))
+}
+
+/// Outlook refuses a message after the removal that discarded it. No Outbox took over, so only the
+/// answer can record the draft that Outlook keeps, and never in the account's next registration.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func aLateRefusalIsSavedOnlyForItsOwnDevice(signsInAgain: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    microsoft: microsoft)
+  store.deliveryAllowed = { true }
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.microsoft)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+
+  // Outlook keeps a message of this size as a draft before it sends it.
+  let outbox = try session.outbox {
+    try DraftRepository(adapter.drafts(account: account), automaticSync: false)
+  }
+  var draft = Draft(connection: connection, from: microsoft.address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  _ = try await outbox.repository.create(draft, profile: "default")
+  let editor = try await outbox.repository.open(id: draft.id, profile: "default")
+  let file = DraftAsset(name: "plan.pdf", type: "application/pdf")
+  draft.attachments = [file]
+  try editor.edit(draft)
+  try await editor.complete(file, bytes: Data(repeating: 42, count: 2_900_000))
+  try await editor.save()
+  let revision = try #require(try await outbox.repository.list(profile: "default").first)
+  let entry = try await outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account), keeping: [file.id])
+  var held: CheckedContinuation<Void, Never>?
+  microsoft.graphReply = { [weak microsoft] method, url, _ in
+    switch (method, url.lastPathComponent) {
+    case ("GET", _): return (200, Data(#"{"value":[]}"#.utf8))
+    case (_, "attachments"):
+      microsoft?.duringGraph = { await withCheckedContinuation { held = $0 } }
+      return (201, Data("{}".utf8))
+    case (_, "send"): return (400, Data())
+    default: return (201, Data(#"{"id":"AAMk-draft="}"#.utf8))
+    }
+  }
+  let sending = Task { await outbox.resume() }
+  try await waitUntil { held != nil }
+  microsoft.duringGraph = nil
+
+  let reviewed = try await session.unsent(connection, for: account)
+  _ = try await session.removeMailbox(connection, discarding: reviewed, for: account)
+  if signsInAgain {
+    #expect(try await session.signOut() == .signedOut(.signOut))
+    _ = try await session.signIn(.google)
+    _ = try await session.synchronize(.recover(recovery), for: account)
+  }
+  held?.resume()
+  await sending.value
+  let kept = try await DraftRepository(adapter.drafts(account: account)).read().document.abandoned
+  #expect(kept.map(\.messageId) == (signsInAgain ? [] : [entry.messageId]))
+}
+
+/// Another device moved the mailbox to a Profile that this device cannot read, or a known move
+/// starts to count as the mailbox `adopts` the connection it was for. A question that names its
+/// messages must go at once, though restoration still waits for the mail server.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func aMovedMailboxIsHiddenBeforeItsServerAnswers(adopts: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  let setup = IMAPSetup(
+    address: "alex@example.invalid", host: "imap.example.invalid", port: 993, username: "alex",
+    smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: "")
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(setup, password: "secret"), for: account)
+  let local = try #require(adapter.localMailboxes().connections.first)
+  let epoch = try #require(local.epoch)
+  if adopts {
+    var saved = try store.saved()
+    saved.update(local.id.rawValue) {
+      $0.epoch = "unpublished"
+      $0.published = nil
+    }
+    try store.save(saved)
+    store.newlyAuthorizedMailboxes.insert(local.id.rawValue)
+    try store.recordProfiles([
+      "profiles": [],
+      "owners": [
+        [
+          "profile": "work", "record": local.record, "epoch": epoch, "version": 1, "updatedAt": 1,
+        ]
+      ],
+    ])
+  } else {
+    let moved = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "mailbox", "record": local.record, "epoch": epoch, "profile": "work", "version": 2,
+      ]))
+    fixture.backend.records[account.id, default: [:]][moved.payloadIdentifier] = moved
+  }
+  #expect(try adapter.assignedProfile(local.id) == "default")
+
+  var held: CheckedContinuation<Void, Never>?
+  imap.duringVerify = { await withCheckedContinuation { held = $0 } }
+  var hidden = false
+  adapter.onProfilesChanged {
+    if (try? adapter.assignedProfile(local.id)) == nil { hidden = true }
+  }
+  let restoration = Task { try await session.restore() }
+  try await waitUntil { held != nil }
+  #expect(hidden)
+  held?.resume()
+  _ = try await restoration.value
+  #expect(try adapter.assignedProfile(local.id) == nil)
+}
+
+/// Another window adds a mailbox whose server does not answer. Without that wait's end, the person
+/// could not even be asked about the removal.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func aMailboxBeingAddedCannotHoldUpARemoval(outgoing: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap(), smtp = ControlledSmtp()
+  let (_, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  let (account, connections) = try await connected(["alex"], adapter, session)
+  var held: CheckedContinuation<Void, Never>?
+  let hold: @MainActor @Sendable () async -> Void = {
+    await withCheckedContinuation { held = $0 }
+  }
+  if outgoing { smtp.duringVerify = hold } else { imap.duringVerify = hold }
+  let adding = Task { try await session.connectIMAP(syntheticLogin("sam"), for: account) }
+  try await waitUntil { held != nil }
+
+  let reviewed = try await session.unsent(connections[0], for: account)
+  await #expect(throws: SessionFailure.offline) { try await adding.value }
+  _ = try await session.removeMailbox(connections[0], discarding: reviewed, for: account)
+  held?.resume()
+  #expect(try adapter.localMailboxes().connections.isEmpty)
+}
+
+/// Another mailbox's server answers neither before the removal nor after it. The app then opens the
+/// mailboxes that stay from their saved access, and the next restoration, which waits for that server
+/// again, keeps none of them from reading its mail for long.
+@Test(.timeLimit(.minutes(1))) @MainActor
+func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  let (_, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: ControlledSmtp())
+  let (account, connections) = try await connected(["alex", "sam", "kim"], adapter, session)
+  adapter.vault.verificationLimit = .milliseconds(200)
+  var held = [CheckedContinuation<Void, Never>]()
+  imap.duringVerify = {
+    guard imap.requests().last?.1 == "sam-secret" else { return }
+    await withCheckedContinuation { held.append($0) }
+  }
+  let launch = Task { try await session.restore() }
+  try await waitUntil { !held.isEmpty }
+  func named(_ name: String) throws -> MailboxScope.Connection.ID {
+    try #require(
+      try connections.first { try adapter.mailboxAddress($0) == name + "@example.invalid" })
+  }
+  let removed = try named("alex"), healthy = try named("kim")
+  let others = Set(connections).subtracting([removed])
+  let reviewed = try await session.unsent(removed, for: account)
+  await session.interruptingProviders { _ = await launch.result }
+  _ = try await session.removeMailbox(removed, discarding: reviewed, for: account)
+
+  func opens() throws -> [MailboxScope.Connection.ID] {
+    guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
+    return try current.mailboxes.filter { $0.access != .unverified }.map {
+      try adapter.mailbox(account: account, connection: $0.id, profile: "default").scope.connection
+        .id
+    }
+  }
+  #expect(try Set(opens()) == others)
+  let asked = held.count
+  let next = Task { try await session.restore(resuming: true) }
+  try await waitUntil { held.count != asked }
+  #expect(try Set(opens()) == others)
+  let mailbox = try adapter.mailbox(account: account, connection: healthy, profile: "default")
+  _ = try await mailbox.read()
+  #expect(held.count == asked + 1)
+  guard case .account(let current) = try await next.value else { throw SessionFailure.unavailable }
+  #expect(current.mailboxes.first { $0.id == healthy }?.access == .verified)
+  #expect(current.mailboxes.first { $0.id != healthy }?.access == .cached)
+
+  // A message that is due asks the silent server again.
+  let silent = try named("sam")
+  let runtime = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: silent, profile: "default"),
+    mailbox)
+  defer { runtime.retire() }
+  var draft = Draft(connection: silent, from: "sam@example.invalid", updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await runtime.drafts.create(draft, profile: "default")
+  _ = try await runtime.outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+  let sending = Task { await runtime.resumeDelivery(foreground: true) }
+  try await waitUntil { held.count != asked + 1 }
+  _ = try await mailbox.read()
+  #expect(held.count == asked + 2)
+  for answer in held { answer.resume() }
+  _ = await sending.value
+}
+
+@MainActor private func syntheticLogin(_ name: String) -> IMAPLogin {
+  AppleSession.imapLogin(
+    IMAPSetup(
+      address: name + "@example.invalid", host: "imap.example.invalid", port: 993, username: name,
+      smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: ""),
+    password: name + "-secret")
+}
+
+/// Signs in and connects an IMAP mailbox of each name.
+@MainActor private func connected(
+  _ names: [String], _ adapter: AppleSession, _ session: SessionCoordinator
+) async throws -> (MailboxScope.Account, [MailboxScope.Connection.ID]) {
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    throw SessionFailure.unavailable
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  for name in names { _ = try await session.connectIMAP(syntheticLogin(name), for: account) }
+  return (account, try adapter.localMailboxes().connections.map(\.id))
+}
+
+/// The Keychain refuses a removal after its messages are discarded, while another mailbox's server
+/// holds the delivery up. The Outbox stays in use, and keeps the other mailbox's message only.
+@Test(.timeLimit(.minutes(1))) @MainActor
+func aRefusedRemovalKeepsNoDiscardedMessageInMemory() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let keychain = InterruptedKeychain()
+  fixture.items = DeviceKeychain.Items(keychain)
+  let imap = ControlledImap(), smtp = ControlledSmtp()
+  imap.sentFolder = true
+  let (_, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  let (account, connections) = try await connected(["alex", "sam"], adapter, session)
+  let runtime = try deliveryRuntime(
+    adapter, session,
+    adapter.mailbox(account: account, connection: connections[0], profile: "default"),
+    adapter.mailbox(account: account, connection: connections[1], profile: "default"))
+  defer { runtime.retire() }
+  for connection in connections {
+    var draft = Draft(
+      connection: connection, from: try #require(try adapter.mailboxAddress(connection)),
+      updatedAt: 1)
+    draft.to = try JSONDecoder().decode(
+      [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+    let revision = try await runtime.drafts.create(draft, profile: "default")
+    _ = try await runtime.outbox.admit(revision, profile: "default")
+  }
+  try await expireUndoDelay(adapter.drafts(account: account))
+  var held: CheckedContinuation<Void, Never>?
+  smtp.beforeSend = { await withCheckedContinuation { held = $0 } }
+  let sending = Task { await runtime.resumeDelivery(foreground: true) }
+  try await waitUntil { held != nil }
+  let removed = try #require(runtime.outbox.upcoming.first).draft.connection
+
+  let reviewed = try await session.unsent(removed, for: account)
+  #expect(reviewed.messages.count == 1)
+  keychain.refusal.withLock { $0 = {} }
+  await #expect(throws: SessionFailure.unavailable) {
+    try await session.removeMailbox(removed, discarding: reviewed, for: account)
+  }
+  keychain.refusal.withLock { $0 = nil }
+  #expect(runtime.outbox.upcoming.isEmpty)
+  smtp.beforeSend = nil
+  held?.resume()
+  _ = await sending.value
+  #expect(smtp.submissions().count == 1)
+}
+
+enum ServerWait: CaseIterable { case verifying, connecting, submitting, filing }
+
+/// A mail server keeps a message, or its copy for Sent, while the person removes the mailbox.
+@Test(.timeLimit(.minutes(1)), arguments: ServerWait.allCases)
+@MainActor func aMailServerCannotHoldUpARemoval(while waiting: ServerWait) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  imap.sentFolder = true
+  let smtp = ControlledSmtp()
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  store.deliveryAllowed = { true }
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  let setup = IMAPSetup(
+    address: "alex@example.invalid", host: "imap.example.invalid", port: 993, username: "alex",
+    smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: "")
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(setup, password: "secret"), for: account)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let outbox = try session.outbox { try DraftRepository(adapter.drafts(account: account)) }
+  var draft = Draft(connection: connection, from: "alex@example.invalid", updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await outbox.repository.create(draft, profile: "default")
+  _ = try await outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+
+  var held: CheckedContinuation<Void, Never>?
+  let hold: @MainActor @Sendable () async -> Void = {
+    await withCheckedContinuation { held = $0 }
+  }
+  switch waiting {
+  case .verifying:
+    imap.duringVerify = hold
+    try adapter.mark(
+      .init(id: connection, consent: nil, access: .verified), offline: true)
+  case .connecting: smtp.beforeSend = hold
+  case .submitting: smtp.duringSend = hold
+  case .filing: imap.duringAppend = hold
+  }
+  let pass = Task { await outbox.resume() }
+  try await waitUntil { held != nil }
+
+  let reviewed = try await session.unsent(connection, for: account)
+  let outcome: UnsentMail.Outcome =
+    switch waiting {
+    case .verifying: .waiting
+    case .connecting, .submitting: .uncertain
+    case .filing: .unfiled
+    }
+  #expect(reviewed.messages.map(\.outcome) == [outcome])
+  guard
+    case .account(let after) = try await session.removeMailbox(
+      connection, discarding: reviewed, for: account)
+  else {
+    Issue.record("Missing account")
+    return
+  }
+  // The server has still not answered.
+  #expect(after.mailboxes.isEmpty)
+  #expect(try store.saved().connections.isEmpty)
+  #expect(smtp.submissions().count == (waiting == .filing ? 1 : 0))
+
+  held?.resume()
+  await pass.value
+  #expect(smtp.submissions().count == (waiting == .submitting || waiting == .filing ? 1 : 0))
+  let saved = try await DraftRepository(adapter.drafts(account: account)).read().document
+  #expect(try saved.entries.isEmpty)
+  #expect(try store.saved().connections.isEmpty)
+}
+
+// Answers nothing about the registration once it stored a mailbox's removal.
+private final class InterruptedKeychain: DeviceKeychain.Store {
+  let stopsAfterRemoval = Mutex(false)
+  // Refuses to store a removal, and then runs.
+  let refusal = Mutex<(@Sendable () -> Void)?>(nil)
+  let stopped = Mutex(false)
+  private let system = DeviceKeychain.SystemKeychain()
+
+  private func check(_ account: String) throws {
+    if account == "registration", stopped.withLock({ $0 }) { throw RegistrationError.unavailable }
+  }
+  func read(service: String, account: String) throws -> Data? {
+    try check(account)
+    return try system.read(service: service, account: account)
+  }
+  func accounts(service: String) throws -> [String] { try system.accounts(service: service) }
+  func insert(_ data: Data, service: String, account: String) throws {
+    try check(account)
+    try system.insert(data, service: service, account: account)
+  }
+  func update(_ data: Data, service: String, account: String) throws -> Bool {
+    try check(account)
+    if account == "registration", let refused = refusal.withLock({ $0 }),
+      String(decoding: data, as: UTF8.self).contains("mailboxCacheRemovals")
+    {
+      refused()
+      throw RegistrationError.unavailable
+    }
+    let updated = try system.update(data, service: service, account: account)
+    if account == "registration", stopsAfterRemoval.withLock({ $0 }),
+      String(decoding: data, as: UTF8.self).contains("mailboxCacheRemovals")
+    {
+      stopped.withLock { $0 = true }
+    }
+    return updated
+  }
+  func remove(service: String, account: String) throws {
+    try system.remove(service: service, account: account)
+  }
+}
+
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -1306,7 +3069,7 @@ extension PrivateInboxTests {
     Issue.record("Missing repaired account")
     return
   }
-  #expect(repaired.mailboxes == [.init(id: connection, consent: nil, access: .verified)])
+  #expect(repaired.mailboxes.map(\.id) == [connection] && repaired.mailboxes[0].access == .verified)
   #expect(smtp.logins().last?.1 == "replacement")
   await #expect(throws: MailboxFailure.invalidated) { try await stale.read() }
   let mailbox = try adapter.mailbox(account: account, connection: connection, profile: "default")
@@ -1380,7 +3143,9 @@ extension PrivateInboxTests {
   #expect(imap.sessions().flatMap(\.commands).filter { $0.hasPrefix("move ") }.count == 1)
 }
 
-@MainActor private func expireUndoDelay(_ access: any DraftOperations) async throws {
+@MainActor private func expireUndoDelay(
+  _ access: any DraftOperations, keeping files: [String] = []
+) async throws {
   let saved = try await access.read()
   let text = try #require(saved.document)
   var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
@@ -1389,7 +3154,7 @@ extension PrivateInboxTests {
   fields["outbox"] = rows
   _ = try await access.commit(
     String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
+    expected: saved.revision, keep: files, consuming: [], closingEmpty: nil)
 }
 
 @Test(arguments: [false, true])

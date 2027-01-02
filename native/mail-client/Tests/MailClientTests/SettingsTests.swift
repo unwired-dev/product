@@ -498,6 +498,9 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
       .init(
         mailbox: .init(id: "icloud", consent: nil, access: .verified),
         address: "mara@icloud.com", profile: "default", provider: "imap.providers.icloud"),
+      .init(
+        mailbox: .init(id: "quarantined", consent: .gmail, access: .verified),
+        address: "mara@example.net", profile: nil, provider: "mailProviders.gmail"),
     ]
     let profiles = MacProfiles(saved.list, accounts: accounts, catalog: catalog) {
       original, edited, settling in
@@ -526,8 +529,10 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
     #expect(profiles.detail("default", unread: 0) == "\(gmail) · \(imap)")
     #expect(profiles.detail("work", unread: 3) == "Needs sign-in · \(microsoft) · 3 unread")
 
-    // Settings lists them in the Profiles' order, also one without a worker.
-    #expect(profiles.mailboxes.map(\.id) == ["gmail", "icloud", "work"])
+    // Settings lists them in the Profiles' order, also one without a worker. A quarantined one can
+    // still be removed there, though no Profile shows it.
+    #expect(profiles.mailboxes.map(\.id) == ["gmail", "icloud", "work", "quarantined"])
+    #expect(profiles.detail(profiles.mailboxes[3]) == gmail)
     #expect(profiles.detail(profiles.mailboxes[1]) == "\(imap) · Primary Profile")
     #expect(profiles.detail(profiles.mailboxes[2]) == "\(microsoft) · Work · Needs sign-in")
     // The running mailbox can learn of a refusal after its access was saved.

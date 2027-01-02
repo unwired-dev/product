@@ -271,6 +271,23 @@ extension PrivateInboxTests {
     #expect(!PrivateInboxStore.lockExclusively(-1))
   }
 
+  /// The first answer arrives as the time ends, which must not leave the next one without a limit.
+  @Test(.timeLimit(.minutes(1))) @MainActor func answersShareOneDeadline() async throws {
+    let gate = RegistrationOperationGate()
+    try await gate.answering(until: .now + .milliseconds(20)) {
+      let renewed = try await gate.answer {
+        let end = ContinuousClock.now + .milliseconds(40)
+        while ContinuousClock.now < end {}
+        return true
+      }
+      #expect(renewed)
+      await #expect(throws: URLError.self) {
+        try await gate.answer { try await Task.sleep(for: .seconds(600)) }
+      }
+    }
+    #expect(try await gate.answer { true })
+  }
+
   // TypeScript names only a connection's own Gmail resources; its cache belongs to that connection,
   // replaces only the revision it read, and leaves with the connection or the account.
   @Test @MainActor func gmailReadsAndMailboxCacheStayWithTheirConnection() async throws {

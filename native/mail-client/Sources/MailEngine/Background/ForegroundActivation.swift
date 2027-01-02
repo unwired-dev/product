@@ -45,12 +45,14 @@
   }
 
   /// Replaces a running activation whose runtime `misses` a change of the mailboxes, because
-  /// `start` does nothing until it ends. Messages being sent get their answers first. A slow
-  /// mailbox is not waited for.
-  public func restart(if misses: @escaping @MainActor () -> Bool) {
+  /// `start` does nothing until it ends. Messages being sent get their answers first, until `limit`,
+  /// after which the next Outbox takes over those still to come. A slow mailbox is not waited for.
+  public func restart(
+    within limit: Duration = .seconds(5), if misses: @escaping @MainActor () -> Bool
+  ) {
     guard let running else { return }
     Task {
-      await finishSending()
+      await wait(atMost: limit, for: finishSending)
       // An activation that started meanwhile already reads the change.
       guard self.running == running || self.running == nil, misses() else { return }
       cancel()
