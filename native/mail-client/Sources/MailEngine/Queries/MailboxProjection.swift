@@ -101,6 +101,8 @@ public struct MailboxProjection: Sendable {
     /// Whether the mailbox and the view's folders have listed their mail once.
     package internal(set) var listed = false
     public internal(set) var failedFolders = Set<String>()
+    /// The snoozed Threads that an Inbox leaves out.
+    var hidden = Set<String>()
     public internal(set) var failure: MailboxFailure?
     /// Whether the view's saved mail could not all be read, so that a missing message may return.
     /// Gmail's history is one pass for every view.

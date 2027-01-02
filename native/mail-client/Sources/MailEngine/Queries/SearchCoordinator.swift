@@ -1301,7 +1301,12 @@ extension SearchCoordinator {
           // Protected storage can become unreadable without a new revision.
           if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }
           // A held message read from this revision is still current.
-          if held.first?.source.searchRevision != snapshot.revision.number { changed = scope }
+          let open = held.first?.source
+          if open?.searchRevision != snapshot.revision.number
+            || open?.snooze != open.flatMap({ snapshot.snoozed[$0.message.conversation] })
+          {
+            changed = scope
+          }
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
           if snapshot.coverage.failure != nil || usesSnapshot {
             parts[scope] = .init(inbox: snapshot, profile: profile)

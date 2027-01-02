@@ -2,4 +2,6 @@
 /// mailbox hides snoozed Threads from the first list on.
 public protocol SnoozeStore: MailboxStore {
   func snoozes() async throws(MailboxFailure) -> StoredPreferences
+  /// Saves over the `expected` revision alone, and returns the new one.
+  func saveSnoozes(_ document: String, expected: Int) async throws(MailboxFailure) -> Int
 }

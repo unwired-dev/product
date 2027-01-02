@@ -24,7 +24,14 @@ public enum SnoozeTime: String, CaseIterable, Sendable {
         calendar.date(bySettingHour: 8, minute: 0, second: 0, of: $0)
       }
     case .weekend: return weekday == 1 || weekday == 7 ? nil : next(9, weekday: 7)
-    case .nextWeek: return weekday == 1 ? nil : next(8, weekday: 2)
+    // On a Monday morning, that is not today.
+    case .nextWeek:
+      return weekday == 1
+        ? nil
+        : next(8, weekday: 2).flatMap {
+          calendar.isDate($0, inSameDayAs: now)
+            ? calendar.date(byAdding: .day, value: 7, to: $0) : $0
+        }
     }
   }
 }

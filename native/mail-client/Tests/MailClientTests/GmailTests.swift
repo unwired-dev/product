@@ -243,11 +243,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     change([id], to: labels, event: "messagesAdded")
   }
 
-  init(count: Int, account: String = "account", profile: String? = nil) {
+  init(
+    count: Int, account: String = "account", connection: MailboxScope.Connection.ID? = nil,
+    epoch: String? = "1", profile: String? = nil
+  ) {
     scope = MailboxScope(
-      account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
-      generation: "1",
-      profile: profile)
+      account: account, connection: connection ?? .init(stringLiteral: UUID().uuidString),
+      epoch: epoch, generation: "1", profile: profile)
     for index in 1...count { labels[String(index)] = ["INBOX", "UNREAD", "Label_2"] }
   }
 

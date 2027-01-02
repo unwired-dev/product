@@ -55,6 +55,7 @@ public actor MailboxWorker {
   public struct Snapshot: Sendable {
     public let revision: MailboxRevision
     public let rows: [Row]
+    let snoozed: [String: ThreadSnooze]
     public let pending: Int
     public let blocked: UUID?
     public let rejected: UUID?
@@ -152,6 +153,8 @@ public actor MailboxWorker {
   // Those that a new message ended, until the document says so, by record.
   var answered = [String: ThreadSnooze]()
   var snoozeDue: Task<Void, Never>?
+  // The account's badge, which counts this Inbox.
+  nonisolated let snoozeObserver = Mutex<(@Sendable () -> Void)?>(nil)
   var categoryFailure: MailboxFailure?
   // New mail whose Category needs a body this device has not saved, and the history pages that
   // hold it, until another body is saved.
@@ -530,6 +533,8 @@ public actor MailboxWorker {
   package func savedCoverage() async -> MailboxProjection.Coverage { await savedInbox().coverage }
 
   func savedInbox() async -> (coverage: MailboxProjection.Coverage, unread: Int?) {
+    // A push can count this mailbox before anything opened it.
+    if snoozes.revision < 0 { await loadSnoozes() }
     do {
       let (base, state): (MailboxDocument, InboxState)
       do { (base, state) = try await read(displayOnly: true) } catch MailboxFailure.conflict {
@@ -715,7 +720,7 @@ public actor MailboxWorker {
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     if isNewer { resumeAwaiting() }
-    let visible = inbox(state)
+    let visible = inbox(state), snoozed = snoozed(in: state)
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
     // Another process can have taken the message out of the cached views.
@@ -748,7 +753,7 @@ public actor MailboxWorker {
           rows: visible.map { row in
             listed(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }), [:])
           },
-          pending: progress.pending,
+          snoozed: snoozed, pending: progress.pending,
           blocked: progress.changes.first?.token,
           rejected: rejected, labels: state.labels ?? [],
           labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),

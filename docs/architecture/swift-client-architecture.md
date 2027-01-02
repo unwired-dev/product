@@ -854,13 +854,16 @@ and on reconnect. A conflicting rename keeps a copy, a stale deletion fails
 and an Unpin wins a timestamp tie. No search index or result is synchronized.
 
 [Snoozes](../../native/mail-client/Sources/MailEngine/Queries/Snoozes.swift) share that
-store and its sync pass. Each Thread has one sealed record with its connection, Thread, newest
-message, due instant, or none when it waits for a reply, and the time of the change. The later
-change wins on every device, and ending a Snooze keeps the record as ended. The worker hides an
-active Snooze's Thread from the Inbox and lists it in Snoozed, and its search and folders keep
-it. It publishes again at the next due instant. A newer message in the Inbox ends the Snooze at
-once, and the next sync records that. The mail provider never learns of a Snooze, and nothing
-notifies the person when one is due yet
+store and its sync pass. Each Thread has one sealed record with its Profile, its connection and
+that connection's epoch, the Thread, its newest message, the due instant, or none when it waits
+for a reply, and the time of the change. A mailbox that is added again, or that moves to another
+Profile, therefore starts without Snoozes. The later change wins on every device, and ending a
+Snooze keeps the record as ended. The worker hides an active Snooze's Thread from the Inbox and
+lists it in Snoozed, and its search and folders keep it. It publishes again, and counts the badge
+again, at the next due instant. A newer message in the Inbox, or another one of the same moment,
+ends the Snooze at once. The worker saves that end before the message can leave, and the next sync
+sends it. Older mail that returns to the Inbox does not end a Snooze. The mail provider never
+learns of a Snooze, and nothing notifies the person when one is due yet
 ([#851](https://github.com/unwired-dev/product/issues/851)).
 
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
@@ -2472,7 +2475,8 @@ Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the sa
 Move picker, as V does on iPad. Where the list shows beside the reader, the open
 message's row menu offers it too, while the button is enabled. The button is disabled while a Draft is open, or when
 the message has no folder or Archive and its mailbox cannot give it to another
-connection. Snooze offers the same times in the iPad toolbar's menu and the iPhone's sheet.
+connection. Snooze offers its times in the iPad toolbar's menu and the iPhone's sheet,
+which leaves Tonight to its calendar.
 The pilot has no delivery service or access to personal files.
 
 Scene storage holds digests for the mailbox, its folder and the selected message. All

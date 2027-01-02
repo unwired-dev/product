@@ -6,23 +6,44 @@ import MailDomain
 /// brings one back.
 struct ThreadSnooze: Codable, Equatable, Sendable {
   let connection: MailboxScope.Connection.ID
-  let thread: String
+  /// The connection's incarnation, so that a mailbox that is added again starts without Snoozes.
+  /// Nil until the connection is published.
+  var epoch: String?
+  let profile, thread: String
   /// The Thread's newest Inbox message when it was snoozed. A later one ends the Snooze.
   let message, receivedAt: String
+  /// The Thread's other Inbox messages of that same moment, which are not new either.
+  var beside: [String]?
   /// Milliseconds since 1970. Nil waits for a new message alone.
   let until: Double?
   let changedAt: Double
   var ended: Bool?
 
-  var record: String { connection.rawValue + "\n" + thread }
+  var record: String {
+    [connection.rawValue, epoch ?? "", profile, thread].joined(separator: "\n")
+  }
 
   var valid: Bool {
-    !thread.isEmpty && !message.isEmpty && changedAt.isFinite && until?.isFinite != false
+    epoch?.isEmpty == false && !profile.isEmpty && !thread.isEmpty && !message.isEmpty
+      && changedAt.isFinite && until?.isFinite != false
       && ended != false
   }
 
   func isActive(at time: Double) -> Bool {
     ended != true && until.map { $0 > time } != false
+  }
+
+  func belongs(to worker: MailboxWorker) -> Bool {
+    connection == worker.scope.connection.id && profile == worker.owner.profile
+      && (epoch == nil || epoch == worker.scope.connection.epoch)
+  }
+
+  /// A provider can date messages to the second, so one of the same moment can be new. Older mail
+  /// that returns to the Inbox is not.
+  func isAnswered(by other: InboxMessage) -> Bool {
+    other.receivedAt > receivedAt
+      || other.receivedAt == receivedAt && other.id != message
+        && beside?.contains(other.id) != true
   }
 
   /// The later change wins. A new message ends a Snooze without a time of its own, so that it ends
@@ -47,7 +68,23 @@ struct Snoozes: Codable, Equatable {
     }
     if snooze.replaces(snoozes[index]) { snoozes[index] = snooze }
   }
+
+  /// Names the incarnation of a connection that was published after its Threads were snoozed.
+  mutating func adopt(_ workers: [MailboxWorker]) {
+    guard snoozes.contains(where: { $0.epoch == nil }) else { return }
+    let saved = snoozes
+    snoozes = []
+    for var snooze in saved {
+      if snooze.epoch == nil {
+        snooze.epoch = workers.first(where: snooze.belongs)?.scope.connection.epoch
+      }
+      merge(snooze)
+    }
+  }
 }
+
+/// The chosen time passed before it was chosen, as in a menu that stayed open.
+public struct SnoozeTimePassed: Error {}
 
 /// How long a listed message's Thread stays out of the Inbox.
 public enum Snooze: Sendable, Hashable {
@@ -80,13 +117,17 @@ extension MailboxWorker {
     guard stored.revision > snoozes.revision,
       let document = try? stored.document.map({ try decode(Snoozes.self, $0) }) ?? Snoozes()
     else { return }
-    let own = document.snoozes.filter { $0.connection == scope.connection.id }
-    let changed = own != snoozes.value
+    let own = document.snoozes.filter { $0.belongs(to: self) }
+    let first = snoozes.revision < 0, changed = own != snoozes.value
     snoozes = (stored.revision, own)
     guard changed else { return }
     republish()
+    if !first { snoozesChanged() }
     awaitDue()
   }
+
+  /// The badge counts the Inbox, which no refresh changed.
+  private func snoozesChanged() { snoozeObserver.withLock { $0 }?() }
 
   /// Lists a Thread again when its Snooze is due.
   private func awaitDue() {
@@ -98,6 +139,7 @@ extension MailboxWorker {
         try? await Task.sleep(for: .milliseconds(due - time))
         guard !Task.isCancelled, let self else { return }
         await republish()
+        await snoozesChanged()
         await awaitDue()
       }
     }
@@ -110,22 +152,43 @@ extension MailboxWorker {
     let time = Double(now())
     let active = snoozes.value.filter { $0.isActive(at: time) && answered[$0.record] != $0 }
     guard !active.isEmpty else { return [:] }
-    var newest = [String: InboxMessage](), threads = [String: String]()
-    // Newest first.
+    var listed = [String: [InboxMessage]](), threads = [String: String]()
     for message in state.projected {
       threads[message.id] = message.conversation
-      if newest[message.conversation] == nil { newest[message.conversation] = message }
+      listed[message.conversation, default: []].append(message)
     }
     var result = [String: ThreadSnooze]()
     for snooze in active {
       let thread = threads[snooze.message] ?? snooze.thread
-      if let last = newest[thread], last.id != snooze.message, last.receivedAt > snooze.receivedAt {
+      if listed[thread]?.contains(where: snooze.isAnswered) == true {
         answered[snooze.record] = snooze
+        Task { await saveEnds() }
       } else if result[thread].map(snooze.replaces) != false {
         result[thread] = snooze
       }
     }
     return result
+  }
+
+  /// Saves what a new message ended, because that message can leave the Inbox before the next
+  /// launch. Private Sync sends it later.
+  private func saveEnds() async {
+    guard let store = mailbox as? any SnoozeStore else { return }
+    for _ in 0...2 {
+      guard let stored = try? await store.snoozes(), let text = stored.document,
+        var document = try? decode(Snoozes.self, text)
+      else { return }
+      var ends = false
+      for (index, snooze) in document.snoozes.enumerated() where answered[snooze.record] == snooze {
+        document.snoozes[index].ended = true
+        ends = true
+      }
+      guard ends, let text = try? encoded(document) else { return adopt(snoozes: stored) }
+      // Another change can be saved meanwhile.
+      if let revision = try? await store.saveSnoozes(text, expected: stored.revision) {
+        return adopt(snoozes: (revision, text))
+      }
+    }
   }
 
   /// The Inbox without the Threads that are snoozed.
@@ -145,9 +208,12 @@ extension MailboxWorker {
     }
   }
 
-  /// The newest Inbox message of a listed message's Thread.
-  func newest(beside message: InboxMessage) -> InboxMessage {
-    published?.projected.first { $0.conversation == message.conversation } ?? message
+  /// The newest Inbox message of a listed message's Thread, and the others of the same moment.
+  func anchor(of message: InboxMessage) -> (message: InboxMessage, beside: [String]?) {
+    let thread = published?.projected.filter { $0.conversation == message.conversation } ?? []
+    guard let newest = thread.first else { return (message, nil) }
+    let beside = thread.dropFirst().filter { $0.receivedAt == newest.receivedAt }.map(\.id)
+    return (newest, beside.isEmpty ? nil : beside)
   }
 }
 
@@ -157,34 +223,27 @@ extension MailCollections {
     guard let worker = workers.first(where: { $0.scope == row.id.thread.scope }) else {
       throw SyncFailure.rejected
     }
-    switch snooze {
-    case .until(let date):
-      try await change(row, to: worker.newest(beside: row.message), until: date)
-    case .reply: try await change(row, to: worker.newest(beside: row.message), until: nil)
-    case nil: try await change(row, to: row.message, until: nil, ended: true)
-    }
-  }
-
-  private func change(
-    _ row: MailboxProjection.Row, to message: InboxMessage, until: Date?, ended: Bool = false
-  ) async throws {
     let thread = row.id.thread
-    guard workers.contains(where: { $0.scope == thread.scope }), thread.profile == profile else {
-      throw SyncFailure.rejected
+    guard thread.profile == profile else { throw SyncFailure.rejected }
+    var until: Double?
+    if case .until(let date) = snooze {
+      until = (date.timeIntervalSince1970 * 1000).rounded(.down)
+      guard date.timeIntervalSince1970 * 1000 > Double(worker.now()) else {
+        throw SnoozeTimePassed()
+      }
     }
+    let anchor = snooze == nil ? (row.message, nil) : await worker.anchor(of: row.message)
     // A Thread whose parts were joined is still snoozed under its earlier identity.
     let record = row.source.snooze?.thread ?? thread.thread
     try await edit { snoozes in
-      let prior = snoozes.snoozes.first {
-        $0.connection == thread.scope.connection.id && $0.thread == record
-      }
+      let prior = snoozes.snoozes.first { $0.belongs(to: worker) && $0.thread == record }
       let time = (Date().timeIntervalSince1970 * 1000).rounded(.down)
       snoozes.merge(
         ThreadSnooze(
-          connection: thread.scope.connection.id, thread: record, message: message.id,
-          receivedAt: message.receivedAt,
-          until: until.map { ($0.timeIntervalSince1970 * 1000).rounded(.down) },
-          changedAt: max(time, (prior?.changedAt ?? 0) + 1), ended: ended ? true : nil))
+          connection: thread.scope.connection.id, epoch: thread.scope.connection.epoch,
+          profile: profile, thread: record, message: anchor.0.id,
+          receivedAt: anchor.0.receivedAt, beside: anchor.1, until: until,
+          changedAt: max(time, (prior?.changedAt ?? 0) + 1), ended: snooze == nil ? true : nil))
     }
   }
 
@@ -193,41 +252,52 @@ extension MailCollections {
   private func edit(_ change: (inout Snoozes) -> Void) async throws -> Snoozes {
     await writes.acquire()
     defer { writes.release() }
-    try Task.checkCancellation()
-    var stored = try await vault.open(.snoozes)
-    let saved = try stored.document.map { try decode(Snoozes.self, $0) } ?? Snoozes()
-    var next = saved
-    change(&next)
-    if next != saved {
-      let document = try encoded(next)
-      stored = (
-        try await vault.save(.snoozes, document: document, expected: stored.revision), document
-      )
+    while true {
+      try Task.checkCancellation()
+      var stored = try await vault.open(.snoozes)
+      let saved = try stored.document.map { try decode(Snoozes.self, $0) } ?? Snoozes()
+      var next = saved
+      next.adopt(workers)
+      change(&next)
+      if next != saved {
+        let document = try encoded(next)
+        do {
+          let revision = try await vault.save(
+            .snoozes, document: document, expected: stored.revision)
+          stored = (revision, document)
+        } catch {
+          // A mailbox or another Profile saved first.
+          guard try await vault.open(.snoozes).revision != stored.revision else { throw error }
+          continue
+        }
+      }
+      for worker in workers { await worker.adopt(snoozes: stored) }
+      return next
     }
-    for worker in workers { await worker.adopt(snoozes: stored) }
-    return next
   }
 
   /// Each Thread has its own record, so changes to different Threads never conflict.
   package func synchronizeSnoozes() async throws {
     var answered = [ThreadSnooze]()
     for worker in workers { answered += await worker.answeredSnoozes() }
-    let known = Set(workers.map(\.scope.connection.id))
+    // Other devices know a connection once it is published.
+    let published = workers.filter { $0.scope.connection.epoch != nil }
+    func isShared(_ snooze: ThreadSnooze) -> Bool { published.contains(where: snooze.belongs) }
     let local = try await edit { for snooze in answered { $0.merge(snooze) } }
     let pull = try await vault.pull(
-      .snoozes, known: local.snoozes.filter { known.contains($0.connection) }.map(\.record))
+      .snoozes, known: local.snoozes.filter(isShared).map(\.record))
     var remote = [String: (row: CollectionRecord, snooze: ThreadSnooze)]()
     var skipped = Set(pull.unreadable)
     for row in pull.records {
       guard row.version > 0, row.version < Int.max, let text = row.content,
         let snooze = try? decode(ThreadSnooze.self, text), snooze.valid, snooze.record == row.id
       else { skipped.insert(row.id); continue }
-      if known.contains(snooze.connection) { remote[row.id] = (row, snooze) }
+      if isShared(snooze) { remote[row.id] = (row, snooze) }
     }
     let merged = try await edit { for (_, snooze) in remote.values { $0.merge(snooze) } }
     var conflict = false
     for snooze in merged.snoozes
-    where known.contains(snooze.connection) && !skipped.contains(snooze.record) {
+    where isShared(snooze) && !skipped.contains(snooze.record) {
       let stored = remote[snooze.record]
       if stored?.snooze == snooze { continue }
       let saved = try await vault.push(

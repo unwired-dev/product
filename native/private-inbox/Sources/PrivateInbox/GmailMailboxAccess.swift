@@ -225,6 +225,14 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  public func saveSnoozes(_ document: String, expected: Int) async throws -> Int {
+    try await perform(preflight: false) {
+      try await store.draftWork {
+        try $0.commitSnoozeDocument(owner: $1, expectedRevision: expected, document: document)
+      }.1
+    }
+  }
+
   public func categories() async throws -> (revision: Int, document: String?) {
     try await perform(preflight: false) {
       try await store.readCategories(

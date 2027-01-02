@@ -240,6 +240,12 @@ extension AppleMailbox: SnoozeStore {
   public func snoozes() async throws(MailboxFailure) -> StoredPreferences {
     do { return try await access.snoozes() } catch { throw failure(error) }
   }
+
+  public func saveSnoozes(_ document: String, expected: Int) async throws(MailboxFailure) -> Int {
+    do { return try await access.saveSnoozes(document, expected: expected) } catch {
+      throw failure(error)
+    }
+  }
 }
 
 extension AppleMailbox: CategorySync {

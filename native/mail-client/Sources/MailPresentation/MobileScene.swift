@@ -227,6 +227,8 @@ struct InboxFilter: Equatable {
       do {
         try await pins.snooze(row, snooze)
         catalog.announceSnooze(snooze)
+      } catch is SnoozeTimePassed {
+        pinError = catalog.text("snooze.timePassed")
       } catch { pinError = catalog.text(snooze == nil ? "snooze.endFailed" : "snooze.failed") }
     }
   }

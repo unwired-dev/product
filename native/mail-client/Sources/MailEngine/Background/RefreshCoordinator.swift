@@ -102,6 +102,11 @@ import Synchronization
     self.reconcile = reconcile
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
+    for worker in self.workers {
+      worker.snoozeObserver.withLock {
+        $0 = { [weak self] in Task { @MainActor in self?.notifications() } }
+      }
+    }
     previous?.retire(keeping: workers)
     // A push can ask a new worker's mailbox before `takeOver` does, so its work starts here.
     let new = all.filter { worker in previous?.all.contains { $0 === worker } != true }

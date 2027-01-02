@@ -299,6 +299,10 @@ extension MailboxWorker {
     let scan = !first && (query != nil || view.isProductOwned || pages == .max)
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : first ? 0 : min(coverage.pages, pages)
+    let snoozed = snoozed(in: state)
+    if query == nil, match == nil, !byConversation, coverage.folders == ["INBOX"] {
+      coverage.hidden = Set(snoozed.keys)
+    }
     var departed: String?
     var result = MailboxProjection()
     let earlier =
@@ -331,7 +335,6 @@ extension MailboxWorker {
         match.id, thread: match.thread, in: candidates, imap: state.imap,
         departed: departed, coverage: coverage)
     }
-    let snoozed = snoozed(in: state)
     if match == nil, !byConversation {
       if view == .snoozed {
         candidates = candidates.filter { snoozed[$0.value.message.conversation] != nil }
@@ -342,8 +345,10 @@ extension MailboxWorker {
               .compactMap { $0.min { InboxMessage.newer($0.message, $1.message) } }
               .map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
-      } else if query == nil, coverage.folders == ["INBOX"], !snoozed.isEmpty {
-        candidates = candidates.filter { snoozed[$0.value.message.conversation] == nil }
+      } else if !coverage.hidden.isEmpty {
+        candidates = candidates.filter {
+          !coverage.hidden.contains($0.value.message.conversation)
+        }
       }
     }
     var matched = [Row](), others = [Row](), inBodies = [Row]()
@@ -708,7 +713,7 @@ extension MailboxWorker {
     if !scan, let previous, let prior = previous.coverage.first,
       prior.revision == coverage.revision,
       prior.revealed > 0, prior.cacheOnly == coverage.cacheOnly, prior.folders == folders,
-      prior.failedFolders.isEmpty
+      prior.failedFolders.isEmpty, prior.hidden.isSubset(of: coverage.hidden)
     {
       start = min(prior.revealed, coverage.revealed)
       for row in previous.rows { candidates[row.message.id] = row.source }

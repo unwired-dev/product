@@ -20,15 +20,39 @@ private let start: Int64 = 1_797_242_410_000
     let time = Mutex(start)
   }
 
-  init(_ gmail: Gmail, vault: Collections? = nil) throws {
+  private var watch: Task<Void, any Error>?
+  private let shown = AsyncStream.makeStream(of: MailboxProjection.self)
+
+  init(_ gmail: Gmail, vault: Collections? = nil, profile: String = "personal") throws {
     let clock = Clock()
     self.clock = clock
     worker = MailboxWorker(
-      mailbox: gmail, profile: "personal", now: { clock.time.withLock { $0 } })
+      mailbox: gmail, profile: profile, now: { clock.time.withLock { $0 } })
     self.vault = vault ?? Collections(gmail.scope)
-    store = MailCollections(self.vault, profile: "personal", workers: [worker])
+    store = MailCollections(self.vault, profile: profile, workers: [worker])
     window = try SearchCoordinator(
-      account: gmail.scope.account, profile: "personal", workers: [worker])
+      account: gmail.scope.account, profile: profile, workers: [worker])
+  }
+
+  /// Keeps the Inbox open, for `next`.
+  func open(pages: Int = 0) {
+    watch = Task { [window, shown] in
+      try await window.observe(
+        .inboxes, pins: { [] }, initialPages: pages, openResult: { nil }
+      ) { projection, _ in shown.continuation.yield(projection) }
+    }
+  }
+
+  @discardableResult
+  func next(_ matches: (MailboxProjection) -> Bool) async -> MailboxProjection? {
+    for await projection in shown.stream where matches(projection) { return projection }
+    return nil
+  }
+
+  func close() async {
+    watch?.cancel()
+    try? await watch?.value
+    await window.close()
   }
 
   func wait(until date: Date) {
@@ -82,6 +106,11 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
 extension Gmail: SnoozeStore {
   func keep(snoozes: StoredPreferences) { savedSnoozes = snoozes }
   func snoozes() async throws(MailboxFailure) -> StoredPreferences { savedSnoozes }
+  func saveSnoozes(_ document: String, expected: Int) async throws(MailboxFailure) -> Int {
+    guard savedSnoozes.revision == expected else { throw .conflict }
+    savedSnoozes = (expected + 1, document)
+    return expected + 1
+  }
 }
 
 @Test @MainActor func relaunchNeverListsASnoozedThread() async throws {
@@ -227,14 +256,9 @@ extension Gmail: SnoozeStore {
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
   let row = try await mac.row("2")
-  let (lists, shown) = AsyncStream.makeStream(of: [String].self)
-  let watch = Task {
-    try await mac.window.observe(.inboxes, pins: { [] }, openResult: { nil }) { projection, _ in
-      shown.yield(projection.rows.map(\.message.id))
-    }
-  }
+  mac.open()
   func next(_ expected: [String]) async {
-    for await ids in lists where ids == expected { return }
+    await mac.next { $0.rows.map(\.message.id) == expected }
   }
   await next(["2", "1"])
   // The clock of this device stands still, so only the real time that passes wakes it.
@@ -242,19 +266,162 @@ extension Gmail: SnoozeStore {
   await next(["1"])
   mac.wait(until: tonight)
   await next(["2", "1"])
-  watch.cancel()
-  try? await watch.value
-  await mac.window.close()
+  await mac.close()
+}
+
+private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
+
+@Test(.hangLimit) @MainActor func olderPagesListAThreadAgainWhenItsSnoozeEnds() async throws {
+  let gmail = Gmail(count: 450)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  mac.open(pages: 20)
+  // Only the history still holds this message.
+  let listed = try #require(
+    await mac.next { $0.rows.contains { $0.message.id == "20" } && $0.rows.count == 450 })
+  let row = try #require(listed.rows.first { $0.message.id == "20" })
+  try await mac.store.snooze(row, .until(soon))
+  await mac.next { $0.rows.count == 449 && !$0.rows.contains { $0.message.id == "20" } }
+  mac.wait(until: tonight)
+  await mac.next { $0.rows.contains { $0.message.id == "20" } }
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func openMessageShowsItsNewTime() async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .until(tonight))
+  mac.open()
+  await mac.next { $0.rows.map(\.message.id) == ["1"] }
+  let id = try #require(await mac.window.hold("2", thread: false, in: gmail.scope))
+  let open = try #require(await mac.next { $0.row(id)?.snooze == .until(tonight) }?.row(id))
+  let later = tonight.addingTimeInterval(3600)
+  try await mac.store.snooze(open, .until(later))
+  await mac.next { $0.row(id)?.snooze == .until(later) }
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func badgeLeavesSnoozedMailOut() async throws {
+  let gmail = Gmail(count: 3)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .until(soon))
+  await gmail.keep(snoozes: mac.vault.open(.snoozes))
+  await mac.close()
+
+  // A push launches the app. Nothing has opened or refreshed this mailbox.
+  let woken = try Device(gmail, vault: mac.vault)
+  let (counts, counted) = AsyncStream.makeStream(of: Int?.self)
+  let runtime = RefreshCoordinator(
+    outbox: DeliveryFixture().reopen(), workers: [woken.worker], hold: { _ in false },
+    release: {}, route: { _ in nil }, reconcile: { counted.yield($0.first?.1) })
+  func next(_ expected: Int) async {
+    for await count in counts where count == expected { return }
+  }
+  await runtime.updateNotifications()
+  var first = counts.makeAsyncIterator()
+  #expect(await first.next() == 2)
+  // No refresh follows the due time or a change made here.
+  woken.wait(until: tonight)
+  await next(3)
+  try await woken.store.snooze(woken.row("1"), .reply)
+  await next(2)
+  runtime.retire()
+  await woken.close()
+}
+
+@Test @MainActor func endOfASnoozeOutlivesTheMessageThatEndedIt() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.deliver("3", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("3"), .reply)
+  let saved = mac.vault.open(.snoozes)
+  await gmail.keep(snoozes: saved)
+  await gmail.deliver("4", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await waitUntil { await gmail.savedSnoozes.revision > saved.revision }
+  await mac.close()
+
+  // The app quits without Private Sync, and the reply is deleted elsewhere.
+  await gmail.change(["4"], to: nil, event: "messagesDeleted")
+  let relaunched = try Device(gmail)
+  try await relaunched.worker.refresh(allowBackfill: { false })
+  #expect(try await relaunched.ids(.inboxes) == ["3", "2", "1"])
+  await relaunched.close()
+}
+
+@Test @MainActor func replyOfTheSameSecondEndsTheSnooze() async throws {
+  let gmail = Gmail(count: 1)
+  for id in ["2", "3", "4"] { await gmail.received(id, at: 3) }
+  for id in ["2", "3"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await gmail.deliver("4", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await Set(mac.ids(.inboxes)) == ["1", "2", "3", "4"])
+  await mac.close()
+}
+
+@Test @MainActor func snoozeStaysWithItsProfileAndConnection() async throws {
+  // Snoozed before this device published the connection.
+  let gmail = Gmail(count: 2, epoch: nil)
+  let id = gmail.scope.connection.id
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  try await mac.store.synchronizeSnoozes()
+  #expect(mac.vault.records[.snoozes] == nil)
+  await mac.close()
+
+  func inbox(_ epoch: String, _ profile: String, _ vault: Collections) async throws -> [String] {
+    let gmail = Gmail(count: 2, connection: id, epoch: epoch)
+    let device = try Device(gmail, vault: vault, profile: profile)
+    try await device.worker.refresh(allowBackfill: { false })
+    try await device.store.synchronizeSnoozes()
+    let ids = try await device.ids(.inboxes)
+    await device.close()
+    return ids
+  }
+  #expect(try await inbox("1", "personal", mac.vault) == ["1"])
+  #expect(mac.vault.records[.snoozes]?.count == 1)
+  // The saved document and the synchronized record agree.
+  let phone = Collections(gmail.scope)
+  phone.records = mac.vault.records
+  for vault in [mac.vault, phone] {
+    #expect(try await inbox("2", "personal", vault) == ["2", "1"])
+    #expect(try await inbox("1", "work", vault) == ["2", "1"])
+    #expect(try await inbox("1", "personal", vault) == ["1"])
+  }
+}
+
+@Test @MainActor func passedTimeKeepsTheSnoozeItWouldReplace() async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .until(tonight))
+  let row = try await mac.row("2", in: .snoozed)
+  let now = Date(timeIntervalSince1970: Double(start) / 1000)
+  await #expect(throws: SnoozeTimePassed.self) { try await mac.store.snooze(row, .until(now)) }
+  #expect(try await mac.row("2", in: .snoozed).snooze == .until(tonight))
+  await mac.close()
 }
 
 @Test func snoozeDocumentKeepsItsFormat() throws {
   let text = #"""
-    {"snoozes":[{"changedAt":1,"connection":"one","message":"m","receivedAt":"2026-10-12T08:12:00Z",
-    "thread":"t","until":2},{"changedAt":3,"connection":"one","ended":true,"message":"n",
+    {"snoozes":[{"beside":["k"],"changedAt":1,"connection":"one","epoch":"1","message":"m",
+    "profile":"personal","receivedAt":"2026-10-12T08:12:00Z","thread":"t","until":2},
+    {"changedAt":3,"connection":"one","ended":true,"message":"n","profile":"personal",
     "receivedAt":"2026-10-12T08:12:00Z","thread":"u"}]}
     """#
   let saved = try decode(Snoozes.self, text).snoozes
-  #expect(saved.map(\.record) == ["one\nt", "one\nu"])
+  #expect(saved.map(\.record) == ["one\n1\npersonal\nt", "one\n\npersonal\nu"])
   #expect(saved.map { $0.isActive(at: 1) } == [true, false])
   #expect(saved.map { $0.isActive(at: 2) } == [false, false])
 }
@@ -278,6 +445,7 @@ extension Gmail: SnoozeStore {
       "laterToday 12 18:0", "tonight 12 21:0", "tomorrow 13 8:0", "weekend 17 9:0",
       "nextWeek 19 8:0",
     ])
+  #expect(try times(12, 7).last == "nextWeek 19 8:0")
   #expect(try times(12, 19).first == "tonight 12 21:0")
   #expect(try times(12, 22).first == "tomorrow 13 8:0")
   // On Friday, tomorrow is not yet the weekend's hour, and Saturday offers no weekend.
