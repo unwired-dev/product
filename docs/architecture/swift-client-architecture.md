@@ -2325,8 +2325,14 @@ while the autosave reads what storage kept. It asks again every two seconds unti
 report its text. If the Draft ends meanwhile, the text of the record that storage has is stored again
 as text without its Draft, also when another window wrote that record. Against newer or older text
 of another window, the newest record of such an editor counts as its text, also one that storage kept
-without a reply, input that starts while the retry of the other window reads, or a removal that closes
-both. A text that the person undoes before such input, while its own write still reads, is not stored,
+without a reply or input that starts while the retry of the other window reads. When a removal closes
+such a window, the last text that it gave to storage is stored and ranked like the text of any other
+closed window, with the time at which this window typed it, also if storage refused it or did not
+reply. Older text that the window replaced is then not offered, also after a move to a conflict copy
+or when another window saved the last text. A Discard that fails during the removal offers the text
+that the window still has, and none if the person had undone it. Text that a window gives back only
+after the removal does not replace newer text that is already stored, and waits while storage cannot
+be read to compare them. A text that the person undoes before such input, while its own write still reads, is not stored,
 also when the person goes back to an older unsaved text. After a move to a conflict copy, the next
 retry stores the recorded text with the copy, because the original can end. An edit is never dated before the last one of its Draft, also when the clock was set back, so
 the newest text is the one typed last. If storage cannot be read

@@ -53,14 +53,8 @@ public struct UnsavedDraft {
 
   /// Another window can have left an older record to this one later. Text that the Draft has or had
   /// gives way to text that it never had. After a move, the text belongs to the conflict copy.
-  private var newestRecord: Draft? { newest(of: [shared]) }
-
-  /// What stands for the text of an editor that could not report it before its window closed. Nobody
-  /// has to find out what storage did with the last write, because the next repository stores it again.
-  var newestText: Draft? { newest(of: [lastWrite]) }
-
-  private func newest(of others: [Draft?]) -> Draft? {
-    let versions = (checkpoints + found).map(\.version) + others.compactMap(\.self)
+  private var newestRecord: Draft? {
+    let versions = (checkpoints + found).map(\.version) + [shared].compactMap(\.self)
     let current = versions.filter { $0.id == value.id }
     var newest = (current.isEmpty ? versions : current).max {
       let (isNew, isNextNew) = (repository.isNew($0), repository.isNew($1))
@@ -69,6 +63,15 @@ public struct UnsavedDraft {
     newest?.id = value.id
     newest?.conflict = value.conflict
     return newest
+  }
+
+  /// What stands for the text of an editor that could not report it before its window closed. What
+  /// storage did with it does not matter, because the next repository stores it again.
+  var newestText: Draft? {
+    var text = lastWrite
+    text?.id = value.id
+    text?.conflict = value.conflict
+    return text
   }
 
   /// The text that a retry of this window stores while storage has that record. Another window can have
@@ -86,7 +89,10 @@ public struct UnsavedDraft {
   /// The next repository still has to find out what this closed window needs.
   func awaitsAdoption(of version: Draft) -> Bool { retired && ids.contains(version.id) }
 
-  func take(_ version: Draft, token: String) { found.append((version, token)) }
+  func take(_ version: Draft, token: String) {
+    found.append((version, token))
+    learnText(of: version)
+  }
 
   /// A commit removed these records, so this window can no longer leave one to another.
   func drop(_ tokens: Set<String>) {
@@ -125,7 +131,8 @@ public struct UnsavedDraft {
   /// The text of this window that the record of another window had. That window can replace or remove
   /// its record without this one.
   private var shared: Draft?
-  /// The newest text that this window gave to storage, also if storage refused it or did not reply.
+  /// The newest text that this window gave to storage or shares with a record that it was given, with
+  /// the time of this window. Also if storage refused it or did not reply.
   private var lastWrite: Draft?
   /// Its edit has no record, because the only one is another window's or storage refused the write.
   private(set) var gaveWay = false
@@ -145,7 +152,9 @@ public struct UnsavedDraft {
     retainedAssets = Set((base.assets + value.assets).map(\.id))
     if let checkpoint { checkpoints.append(checkpoint) }
     self.found = found
-    if changed { repository.learnDate(of: value) }
+    guard changed else { return }
+    repository.learnDate(of: value)
+    if !records.isEmpty { lastWrite = value }
   }
 
   public func edit(_ draft: Draft) throws {
@@ -276,7 +285,9 @@ public struct UnsavedDraft {
     }
     await confirmWrites()
     var edit = edit
-    if retrying, hidesText, !hasNewText {
+    // A retry can store an older text again, also with the time of another window.
+    let isOwn = !(retrying && hidesText && !hasNewText)
+    if !isOwn {
       // Storage may have kept newer text than the last record that this window knows.
       gaveWay = changed
       guard unconfirmed.isEmpty, let record = try await repository.idleRecord(of: edit.id)
@@ -307,14 +318,14 @@ public struct UnsavedDraft {
       if retry == .isShared, let text = edit.recordedText {
         failed.insert(text)
         shared = edit
-        learnWrite(of: edit)
+        if isOwn { learnWrite(of: edit) }
       }
     }
     if changed, !isStored {
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
       if let text = edit.recordedText { failed.insert(text) }
-      learnWrite(of: edit)
+      if isOwn { learnWrite(of: edit) }
       let token: String
       do {
         token = try await repository.journal(edit, base: base, profile: profile)
@@ -352,9 +363,13 @@ public struct UnsavedDraft {
     }
   }
 
-  /// A retry can store an older text again.
   private func learnWrite(of edit: Draft) {
     if lastWrite.map({ $0.updatedAt <= edit.updatedAt }) != false { lastWrite = edit }
+  }
+
+  /// The record of another window that this one got has its text.
+  private func learnText(of version: Draft) {
+    if hasNewText, value.sameMessage(as: version) { learnWrite(of: value) }
   }
 
   /// The unsaved text for which this window needs the record of that Draft. After a move, it needs the
@@ -533,13 +548,6 @@ public struct UnsavedDraft {
     return texts.union(texts.map { RecordedText(id: value.id, digest: $0.digest) })
   }
 
-  /// The texts that this window recorded before a move and replaced with `later` since.
-  func textsReplaced(by later: Draft) -> [RecordedText] {
-    (records.values + [lastWrite].compactMap(\.self) + unconfirmed).filter {
-      $0.id != value.id && $0.updatedAt < later.updatedAt && !$0.sameMessage(as: later)
-    }.compactMap(\.recordedText)
-  }
-
   /// A relaunch needs the record of this version for the text of this window. After a move, only
   /// until the conflict copy has a record. Its editor can have text that it did not report yet.
   func needsRecord(of version: Draft) -> Bool {
@@ -563,6 +571,7 @@ public struct UnsavedDraft {
       if let peer = repository.otherEditor(needing: checkpoint.version, besides: self) {
         // Only a peer with this unsaved correction needs the record. Keep its own write last.
         peer.checkpoints.insert(checkpoint, at: 0)
+        peer.learnText(of: checkpoint.version)
       } else {
         try await repository.vault.forget(id: checkpoint.version.id, token: checkpoint.token)
       }
@@ -571,7 +580,7 @@ public struct UnsavedDraft {
     // A failure here must not fail a Save or Close. The next change tries again.
     for record in found where isDue(record.version) {
       if let peer = repository.otherEditor(needing: record.version, besides: self) {
-        peer.found.append(record)
+        peer.take(record.version, token: record.token)
       } else {
         do {
           try await repository.vault.forget(id: record.version.id, token: record.token)

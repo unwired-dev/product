@@ -75,9 +75,6 @@ struct Recovery: Codable {
     let base: Draft
     /// The stored Draft had the same text. Discarding that Draft discards this too.
     var wasSaved = false
-    /// Its window recorded this text, and can have another one that it could not report. A record in
-    /// storage that is as new goes first.
-    var wasRecorded = false
     /// The Draft ended while this was being stored, so what was read before is outdated.
     var outdated = false
     /// The tokens of the records that its window wrote or was given. Until this text is stored, they
@@ -135,12 +132,6 @@ struct Recovery: Codable {
     var unanswered = [Draft]()
     /// Nothing offers these records, also while storage refuses to remove them.
     var obsolete = [String: Draft.ID]()
-    /// The recorded texts of closed editors that could not report their text. Their records may still
-    /// have to say that the Draft is gone.
-    var unreported = Set<RecordedText>()
-    /// Recorded texts that closed editors took along to a conflict copy. Their records are still those
-    /// of the original.
-    var moved = [RecordedText: Move]()
     /// The recovery records being written that offer their text without its Draft.
     var orphaning = [Task<String, Error>]()
 
@@ -159,15 +150,6 @@ struct Recovery: Codable {
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
   var requested = false
-
-  private struct Move {
-    let copy: Draft.ID
-    /// The text with which the same window replaced this one later, as `recordedText` and `fingerprint`.
-    var later: Data?
-    var saved: Data?
-    /// When it typed that text. The copy can have newer text of another window since.
-    var since = Double.infinity
-  }
 
   private struct WeakEditor { weak var value: DraftSession? }
   private struct WeakUnsaved { weak var value: Unsaved? }
@@ -213,13 +195,11 @@ struct Recovery: Codable {
     holders.unanswered = []
     holders.obsolete = [:]
     holders.unconfirmed = [:]
-    holders.moved = [:]
     holders.known = nil
     for repository in holders.repositories.allObjects { repository.forgetText() }
   }
 
   private func forgetText() {
-    holders.unreported = []
     refused = []
     unstored = []
     storing = []
@@ -522,152 +502,70 @@ struct Recovery: Codable {
       }
       var claims = [String: Draft]()
       var unanswered = [Draft]()
-      var needed = Set<RecordedText>()
-      var (moved, unmoved) = ([RecordedText: Move](), Set<RecordedText>())
-      // Another window can still have a text that this one replaced.
-      let keepNeeded = { (first: Move, second: Move) in first.later == nil ? first : second }
-      @MainActor func need(_ session: DraftSession) {
-        let (id, texts) = (session.base.id, session.recordedTexts)
-        needed.formUnion(texts)
-        unmoved.formUnion(texts.filter { $0.id == id })
-        var moves = [RecordedText: Move]()
-        for text in texts where text.id != id { moves[text] = Move(copy: id) }
-        if let later = session.newestText {
-          let move = Move(
-            copy: id, later: later.recordedText?.digest, saved: later.fingerprint,
-            since: later.updatedAt)
-          for text in session.textsReplaced(by: later) { moves[text] = move }
-        }
-        moved.merge(moves, uniquingKeysWith: keepNeeded)
-      }
-      @MainActor func add(_ text: Unsaved) {
-        holders.unsaved.removeAll { $0.value == nil }
-        holders.unsaved.append(WeakUnsaved(value: text))
-        storing.append(text)
-      }
       let unsaved = unsaved.filter { $0.session.repository.vault.accountID == vault.accountID }
       // A Save or Discard can still give its record to another one of these windows.
       for draft in unsaved { await draft.session.settle() }
       for draft in unsaved {
         defer { draft.session.adopted() }
-        let (base, records) = (draft.session.base, draft.session.records)
-        let (writes, texts) = (draft.session.unconfirmed, draft.session.recordedTexts)
-        // Saved as a conflict copy or discarded, so the text of this window ended.
-        if draft.session.discarded
-          || draft.edit.map({ $0.id != base.id && !draft.hidesText }) == true
-        {
-          claims.merge(records) { $1 }
-          unanswered += writes
-          continue
+        let (session, base) = (draft.session, draft.session.base)
+        let texts = lastTexts(of: draft)
+        claims.merge(session.records) { $1 }
+        unanswered += session.unconfirmed.filter { write in
+          !texts.contains { write.sameContent(as: $0) }
         }
-        guard let edit = draft.edit else {
-          need(draft.session)
-          if let text = draft.session.value.recordedText { needed.insert(text) }
-          await offerCheckpoint(of: base.id)
-          continue
+        for edit in texts {
+          // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
+          let isStored =
+            session.records.values.contains { $0.id == edit.id }
+            && !session.repository.isOrphaned(edit)
+          let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : session.ids)
+          text.wasSaved = session.repository.holders.hasText(edit)
+          text.records = Set(session.records.filter { text.ids.contains($1.id) }.keys)
+          text.recorded = session.recordedTexts.filter { text.ids.contains($0.id) }
+          holders.unsaved.removeAll { $0.value == nil }
+          holders.unsaved.append(WeakUnsaved(value: text))
+          storing.append(text)
         }
-        let holders = draft.session.repository.holders
-        let isUndone = draft.isUndone || base.sameContent(as: edit)
-        let wasSaved = holders.hasText(edit)
-        // A completed Save moved the base to this edit or to its conflict copy.
-        let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
-        if !isStorable || draft.hidesText && (isUndone || wasSaved) {
-          // Its last write can have text that this edit does not.
-          need(draft.session)
-          // Storage can have refused it, and another window can have replaced or removed its record.
-          if let text = draft.session.newestText, text.id == base.id, !holders.hasText(text) {
-            let recorded = Unsaved(text, base: base)
-            recorded.wasRecorded = true
-            add(recorded)
-          }
-        } else {
-          claims.merge(records) { $1 }
-          unanswered += writes.filter { !$0.sameContent(as: edit) }
-        }
-        guard isStorable, !isUndone else {
-          if draft.hidesText { await offerCheckpoint(of: base.id) }
-          continue
-        }
-        // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
-        let isStored =
-          records.values.contains { $0.id == edit.id }
-          && !draft.session.repository.isOrphaned(edit)
-        let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
-        text.wasSaved = wasSaved
-        text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
-        text.recorded = texts.filter { text.ids.contains($0.id) }
-        add(text)
+        if texts.isEmpty { await offerCheckpoint(of: base.id) }
       }
       // Only now, because each record can be the only copy of a text in any of these windows.
       holders.claims.merge(claims) { $1 }
       holders.unanswered += unanswered
-      // The record of another window can have the same text.
-      let isNeeded = { (version: Draft) in
-        version.recordedText.map(needed.contains) == true
-      }
-      holders.claims = holders.claims.filter { !isNeeded($1) }
-      holders.unanswered.removeAll(where: isNeeded)
       // A Discard meanwhile can have left the text of an older record to store.
       storing += unstored
       unstored = []
-      // Another window can have the same text in the original.
-      unmoved.formUnion(storing.compactMap(\.edit.recordedText))
-      holders.moved.merge(moved.filter { !unmoved.contains($0.key) }, uniquingKeysWith: keepNeeded)
       if !holders.unanswered.isEmpty { _ = try? await records() }
-      holders.unreported.formUnion(needed)
-      await storeUnreported()
-      // Storage could not be read, and a record there can be newer. The next try decides.
-      let waits = { (text: Unsaved) in self.holders.unreported.contains { $0.id == text.edit.id } }
-      unstored += storing.filter(waits)
-      storing.removeAll(where: waits)
       // Text that its Draft never had goes first, because other text leaves the record that it needs.
       while let id = (storing.first { !isKnown($0) } ?? storing.first)?.edit.id {
         let texts = storing.filter { $0.edit.id == id }
         if await !store(texts) { refused += texts }
         storing.removeAll { $0.edit.id == id }
       }
-      // Loading the recoveries tries again.
-      if !holders.moved.isEmpty, (try? await readRecovery()) != nil { settleMoves() }
       await releaseRecords()
       // The account can end during this adoption, which then still shared what the windows had.
       if holders.accountEnded { accountEnded() }
     }
   }
 
-  /// A record with the last text of an editor that could not report it stays as it is, unless its Draft
-  /// is gone or a text of another window competes with it.
-  private func storeUnreported() async {
-    guard !holders.unreported.isEmpty, let records = try? await records() else { return }
-    let all = storing
-    storing.removeAll { text in
-      guard text.wasRecorded, let record = records[text.edit.id], let token = record.token,
-        holders.claims[token] == nil, isNew(record.version)
-      else { return false }
-      // The record of another window can have the same text from an earlier time. That only matters
-      // against other text.
-      return record.version.updatedAt >= text.edit.updatedAt
-        || record.version.sameMessage(as: text.edit)
-          && !all.contains {
-            $0.edit.id == text.edit.id && !isKnown($0) && !$0.edit.sameMessage(as: text.edit)
-          }
+  /// What a closed window leaves to store. The last text that it gave to storage stands for an editor
+  /// that could not report its text, and for an edit that cannot be stored.
+  private func lastTexts(of draft: UnsavedDraft) -> [Draft] {
+    let (session, base) = (draft.session, draft.session.base)
+    let holders = session.repository.holders
+    if session.discarded { return [] }
+    // A Discard that failed leaves the text.
+    let edit = draft.edit ?? session.value
+    // A completed Save moved the base to this edit or to its conflict copy.
+    guard edit.id == base.id || draft.hidesText else { return [] }
+    let isUndone = draft.isUndone || base.sameContent(as: edit)
+    let isStorable = edit.id == base.id && (isUndone || (try? edit.validate()) != nil)
+    var texts = isStorable && !isUndone ? [edit] : []
+    if !isStorable || draft.hidesText && (isUndone || holders.hasText(edit)),
+      let text = session.newestText, text.id == base.id, !holders.hasText(text)
+    {
+      texts.append(text)
     }
-    let competes = { (record: Recovery) in
-      self.storing.contains { $0.edit.id == record.version.id && !self.isKnown($0) }
-    }
-    let needed = records.values.filter {
-      ($0.orphaned != true || competes($0))
-        && $0.version.recordedText.map(holders.unreported.contains) == true
-    }
-    if !needed.isEmpty {
-      guard let document = try? await read().document else { return }
-      for record in needed
-      where isNew(record.version)
-        && (competes(record) || !document.drafts.contains { $0.id == record.version.id })
-      {
-        storing.append(Unsaved(record.version, base: record.base ?? record.version))
-      }
-    }
-    holders.unreported = []
+    return texts
   }
 
   /// Offers the text of an editor again that opened too late for its window. The repository that
@@ -680,15 +578,15 @@ struct Recovery: Codable {
   public func finishAdopting() async -> Bool {
     await discarding?.value
     await latestAdoption()
-    if !unstored.isEmpty || hasUnreported, !isReplaced {
+    if hasUnstored, !isReplaced {
       adopt([])
       await latestAdoption()
     }
-    return refused.isEmpty && unstored.isEmpty && !hasUnreported
+    return !hasUnstored
   }
 
-  /// Storage could not be read, so a record may still have to say that its Draft is gone.
-  private var hasUnreported: Bool { !isReplaced && !holders.unreported.isEmpty }
+  /// Storage did not take a text yet.
+  private var hasUnstored: Bool { !refused.isEmpty || !unstored.isEmpty }
 
   // Another mailbox change can adopt more edits while this waits.
   private func latestAdoption() async {
@@ -720,10 +618,7 @@ struct Recovery: Codable {
         return true
       }
       // An earlier adoption can have stored newer text of another window.
-      if !isKnown(unsaved), let record = try await records()[edit.id], let token = record.token,
-        holders.claims[token] == nil, isNew(record.version),
-        record.version.updatedAt > edit.updatedAt
-      {
+      if let record = try await records()[edit.id], isNewer(record, than: unsaved) {
         return await store(texts + [Unsaved(record.version, base: record.base ?? record.version)])
       }
       // The Draft can be gone. Text that it never had is offered anyway.
@@ -743,9 +638,20 @@ struct Recovery: Codable {
         orphans.insert(edit.id)
       }
       try await readRecovery()
+      let recovery = recovery(edit, base: base)
+      // A closed window can have stored it already.
+      if let record = try await records()[edit.id], let token = record.token,
+        record.version == edit,
+        record.orphaned == recovery.orphaned
+      {
+        if isOutdated() { return await store(texts) }
+        holders.claims[token] = nil
+        previous?[edit.id] = record
+        return true
+      }
       let token = try await record(edit, base: base)
       if isOutdated() { return await store(texts) }
-      previous?[edit.id] = recovery(edit, base: base, token: token)
+      previous?[edit.id] = self.recovery(edit, base: base, token: token)
     } catch {
       if isOutdated() { return await store(texts) }
       // The device can unlock before a write that failed while it was locked returns.
@@ -760,38 +666,6 @@ struct Recovery: Codable {
       offer(unsaved)
     }
     return true
-  }
-
-  /// A text that a conflict copy has, or that is offered for it, is not offered for the original too. Nor
-  /// is one that its window replaced with later text of the copy. Its record there is only needed until
-  /// the copy has one.
-  private func settleMoves() {
-    guard refused.isEmpty, storing.isEmpty, holders.unreported.isEmpty else { return }
-    // The original can have to store its text again first.
-    let waits = { (text: RecordedText) in
-      self.unstored.contains { $0.edit.recordedText == text }
-    }
-    for (text, move) in holders.moved where !waits(text) {
-      guard let record = recovery(of: text.id), let token = record.token, record.stored == nil,
-        record.version.recordedText == text
-      else { continue }
-      var moved = record.version
-      (moved.id, moved.conflict) = (move.copy, true)
-      let offered = recovery(of: move.copy)?.version
-      let digest = offered?.recordedText?.digest
-      let isOffered =
-        digest == text.digest
-        || offered.map { digest == move.later || $0.updatedAt >= move.since } == true
-      // The copy can have been saved with the later text, or discarded with it.
-      let isReplaced = move.saved.map { holders.texts[move.copy]?.contains($0) == true } == true
-      guard isOffered || isReplaced || holders.hasText(moved) else { continue }
-      holders.claims[token] = record.version
-      for unsaved in unstored where unsaved.edit.id == move.copy {
-        let other = unsaved.edit.recordedText?.digest
-        if other == text.digest || isOffered && other == digest { unsaved.records.insert(token) }
-      }
-    }
-    holders.moved = holders.moved.filter { waits($0.key) }
   }
 
   /// Finds out who still needs the records of closed windows. A relaunch needs them for a text that is
@@ -844,6 +718,12 @@ struct Recovery: Codable {
       && (holders.claims[token] == nil || backsNewText(record.version, token: token))
   }
 
+  /// Another window stored newer text, and both are text that the Draft never had.
+  private func isNewer(_ record: Recovery, than unsaved: Unsaved) -> Bool {
+    record.token.map { holders.claims[$0] == nil } == true && !isKnown(unsaved)
+      && isNew(record.version) && record.version.updatedAt > unsaved.edit.updatedAt
+  }
+
   /// Its Draft has or had this text.
   private func isKnown(_ unsaved: Unsaved) -> Bool {
     unsaved.wasSaved || holders.hasText(unsaved.edit)
@@ -877,7 +757,7 @@ struct Recovery: Codable {
   private func offer(_ unsaved: Unsaved) {
     let id = unsaved.edit.id
     let older = previous?[id]
-    if givesWay(unsaved, to: older) { return }
+    if givesWay(unsaved, to: older) || older.map({ isNewer($0, than: unsaved) }) == true { return }
     var offered = recovery(
       unsaved.edit, base: unsaved.base, token: older?.token ?? UUID().uuidString)
     offered.stored = older?.stored ?? older?.version
@@ -922,14 +802,13 @@ struct Recovery: Codable {
       await latestAdoption()
       // Unlocking the device keeps this repository. Journal the edits before anyone answers for
       // their older checkpoints.
-      if !refused.isEmpty || hasUnreported {
-        guard !retried, !isReplaced else { throw DraftFailure.stale }
+      if hasUnstored, !retried, !isReplaced {
         retried = true
         adopt([])
         continue
       }
+      guard refused.isEmpty else { throw DraftFailure.stale }
       try await readRecovery()
-      settleMoves()
     } while adopting != nil
   }
 
@@ -1296,7 +1175,7 @@ struct Recovery: Codable {
 
   /// Tries again the autosaves and cleanups that storage refused, in every open composer.
   func retryAutosaves() {
-    if !holders.unreported.isEmpty { latest.repository?.adopt([]) }
+    if let repository = latest.repository, repository.hasUnstored { repository.adopt([]) }
     Task {
       if !holders.unanswered.isEmpty { _ = try? await records() }
       await releaseRecords()
