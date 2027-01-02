@@ -676,10 +676,11 @@ public typealias CalendarSignIn =
 
   /// The same for a day of the month, where nothing else speaks its events.
   func summary(of day: CalendarDate, with events: [CalendarEvent]) -> String {
+    guard !events.isEmpty else { return summary(of: day) }
     let titles = events.map(title).formatted(
       .list(type: .and, width: .narrow).locale(catalog.locale))
-    return [titles, events.isEmpty || isIncomplete(on: day) ? summary(of: day) : ""]
-      .filter { !$0.isEmpty }.joined(separator: ". ")
+    return isIncomplete(on: day)
+      ? catalog.text("calendar.partlyLoaded", values: ["events": titles]) : titles
   }
 
   /// The days on screen that are not fully read, as runs of neighbors.

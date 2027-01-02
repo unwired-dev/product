@@ -970,6 +970,22 @@ extension CalendarConnection {
     #expect(page.missing(on: read)?.contains(expected) == true)
   }
 
+  @Test func aDaySaysThatAnotherAccountsEventsAreMissing() async {
+    let page = await page(catalog: english)
+    #expect(page.summary(of: today, with: page.events(on: today)) == "Standup")
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: false))
+      $0.failures["work"] = SessionFailure.offline
+    }
+    await page.refresh()
+    #expect(
+      page.summary(of: today, with: page.events(on: today))
+        == "Some events haven’t loaded yet. Shown: Standup")
+  }
+
   @Test func aMonthNamesBothEndsThatStillLoad() async throws {
     let page = await page(catalog: english)
     page.isList = true
@@ -984,7 +1000,7 @@ extension CalendarConnection {
     let names = page.gaps.map { run in
       let ends = [run.first!, run.last!].map { page.format($0) { $0.month(.wide).day() } }
       return run.count == 1 ? ends[0] : "\(ends[0]) to \(ends[1])"
-    }.joined(separator: " and ")
+    }.formatted(.list(type: .and).locale(page.catalog.locale))
     // No other account is there to be shown.
     #expect(
       page.loading(on: page.shownDays) == "mara@example.invalid is still loading for \(names).")

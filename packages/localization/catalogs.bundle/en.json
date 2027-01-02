@@ -1113,6 +1113,7 @@
     "showingDays": "Showing its events from {{time}}. {{days}} haven’t loaded yet.",
     "dayRange": "{{first}} to {{last}}",
     "notLoaded": "Its events haven’t loaded yet.",
+    "partlyLoaded": "Some events haven’t loaded yet. Shown: {{events}}",
     "loading": "{{address}} is still loading. Other calendars are shown.",
     "loadingDays": "{{address}} is still loading for {{days}}.",
     "missingDays": "{{address}} hasn’t loaded for {{days}}.",
