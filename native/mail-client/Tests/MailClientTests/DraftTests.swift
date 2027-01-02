@@ -4410,7 +4410,7 @@ func textGivenBackDuringARemovalWaitsForTheOtherWindow(undone: Bool) async throw
   var (reads, waits) = (false, true)
   vault.afterRecoveries = {
     reads = true
-    while waits { await Task.yield() }
+    try await waitUntil { !waits }
   }
   let other = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   let slow = Task { try await repository.create(other, profile: "personal") }
