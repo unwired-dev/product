@@ -351,8 +351,10 @@ extension MailboxWorker {
     examiningSnoozes = true
     defer { examiningSnoozes = false }
     while snoozesUnexamined, let state = published {
-      let revision = snoozes.revision, read = latest.revision
+      let read = latest.revision
       let active = active(in: state)
+      // A request during the read asks for another one.
+      snoozesUnexamined = false
       do {
         if let since = active.map(\.receivedAt).min() {
           let rows = try await inboxMail(of: state, since: since)
@@ -360,6 +362,7 @@ extension MailboxWorker {
           snoozesEnded += active.filter(mail.answers).filter(isOpen)
         }
       } catch {
+        snoozesUnexamined = true
         // A commit can have replaced the history that this read.
         if latest.revision > read { continue }
         return
@@ -372,7 +375,6 @@ extension MailboxWorker {
         // The mailbox keeps what the document could not.
         if !snoozesEnded.isEmpty { try? await update { _ in } }
       }
-      if snoozes.revision == revision { snoozesUnexamined = false }
     }
   }
 

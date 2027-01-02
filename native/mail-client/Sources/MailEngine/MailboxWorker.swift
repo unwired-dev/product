@@ -1064,6 +1064,14 @@ public actor MailboxWorker {
     for item in state.pending ?? [] { try state.validate(item.message) }
     try keepSnoozed(in: &state, over: base)
     answerSnoozes(in: &state, files: files ?? [:])
+    let compared = snoozes.revision
+    defer {
+      // One that came during the save was compared only with the mail before it.
+      if snoozes.revision != compared {
+        snoozesUnexamined = true
+        Task { await examineSnoozes() }
+      }
+    }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers

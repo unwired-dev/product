@@ -899,18 +899,19 @@ it returns: it cannot be told from a reply, which must not stay hidden. The comm
 message also notes the end in the mailbox's own document, even when only history keeps the message.
 The note stays until the Snooze document has the end, and the next sync sends it. A Snooze can also
 reach a device after its answer. The worker therefore compares each new Snooze once with all saved
-Inbox mail, and repeats that when it could not read some. It saves an end found this way in the
-Snooze document also while the mailbox waits for a new sign-in and cannot be written. The Gmail
-document keeps the history ID of the last message that Gmail added to each Thread in the Inbox, for
-at most 1,000 Threads, and not for messages that the first listing or the recovery of an expired
-history found, because that message can leave the Inbox before the Snooze arrives, or have an
-earlier date. A message that another client archived before this device read it counts when Gmail's
-history says that it left the Inbox. A message that Gmail lists as sent never ends a Snooze, also
-when the person addressed it to themselves. The Inbox copy that other providers keep of such a
-message does. Other providers give no such order, so there, and for a Gmail Thread beyond those
-1,000, a Snooze that arrives after its reply has left the Inbox stays. Older mail that returns to
-the Inbox does not end a Snooze. The mail provider never learns of a Snooze, and nothing notifies
-the person when one is due yet ([#851](https://github.com/unwired-dev/product/issues/851)).
+Inbox mail, and repeats that when it could not read some, or when mail was being saved as the Snooze
+came. It saves an end found this way in the Snooze document also while the mailbox waits for a new
+sign-in and cannot be written. The Gmail document keeps the history ID of the last message that
+Gmail added to each Thread in the Inbox, for at most 1,000 Threads, and not for messages that the
+first listing or the recovery of an expired history found, because that message can leave the Inbox
+before the Snooze arrives, or have an earlier date. A message that another client archived before
+this device read it counts when Gmail's history says that it left the Inbox. A message that Gmail
+lists as sent never ends a Snooze, also when the person addressed it to themselves. The Inbox copy
+that other providers keep of such a message does. Other providers give no such order, so there, and
+for a Gmail Thread beyond those 1,000, a Snooze that arrives after its reply has left the Inbox
+stays. Older mail that returns to the Inbox does not end a Snooze. The mail provider never learns of
+a Snooze, and nothing notifies the person when one is due yet
+([#851](https://github.com/unwired-dev/product/issues/851)).
 
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
 per connection. Each worker saves its intents together before reporting success.

@@ -173,10 +173,17 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
     return file
   }
 
+  private var heldSave: (id: String, gate: Gate)?
+  /// Holds the save of the history that has this message.
+  func hold(_ gate: Gate, saving id: String) { heldSave = (id, gate) }
+
   func commit(
     document: String, expectedRevision: MailboxRevision, segments: [String: String],
     keep: Set<String>
-  ) throws(MailboxFailure) -> MailboxRevision {
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    if let heldSave, segments.values.contains(where: { $0.contains(heldSave.id) }) {
+      do { try await heldSave.gate.hold() } catch { throw .cancelled }
+    }
     let revision = try commit(document: document, expectedRevision: expectedRevision)
     files = files.merging(segments) { $1 }.filter { keep.contains($0.key) }
     return revision
@@ -773,6 +780,32 @@ private func imapReplyWithoutAMessageIDEndsTheSnoozeOfAnotherBelowMuchNewerMail(
   await server.deliver(10...208, answering: 10)
   try await worker.refresh()
   try await waitUntil { try await worker.uids(.snoozed, in: window).isEmpty }
+}
+
+@Test(.hangLimit) @MainActor
+private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
+  let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
+  let (device, mac, inbox, _) = try await keptUIDs(mail)
+  let vault = Collections(device.scope)
+  try await MailCollections(vault, profile: "personal", workers: [mac])
+    .snooze(mac.row(2, .inboxes, in: inbox), .reply)
+
+  // Only history has the reply on the phone, below much newer mail.
+  let server = KeptUIDServer(mail), phone = MailboxWorker(mailbox: server, profile: "personal")
+  await server.deliver(3...3, answering: 2)
+  await server.deliver(10...300, answering: 10)
+  let gate = Gate()
+  defer { gate.open() }
+  await server.hold(gate, saving: "7.3.INBOX")
+  try await phone.refresh(allowBackfill: { false })
+  let window = try await phone.open(profile: "personal")
+  let backfill = Task { while try await phone.backfillStep() {} }
+  await gate.entered()
+  await phone.adopt(snoozes: vault.open(.snoozes))
+  try await waitUntil { await !phone.snoozesUnexamined }
+  gate.open()
+  try await backfill.value
+  try await waitUntil { try await phone.uids(.snoozed, in: window).isEmpty }
 }
 
 @Test @MainActor private func imapSnoozeOutlivesANewUIDOfItsMessage() async throws {
