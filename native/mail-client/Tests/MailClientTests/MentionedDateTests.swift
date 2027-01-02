@@ -53,6 +53,7 @@ import Testing
 
   @Test(arguments: [
     ("Are you free on 11/12 for the keys?", "11/12: 2026-11-12 or 2026-12-11"),
+    ("See you at 17:00 on 11/12.", "17:00 on 11/12: 2026-11-12 or 2026-12-11"),
     ("Paid 03/04/2026", "03/04/2026: 2026-3-4 or 2026-4-3"),
     ("Let's meet Monday.", "Monday: 2026-11-9 or 2026-11-16"),
     ("next Thursday", "next Thursday: 2026-11-12 or 2026-11-19"),

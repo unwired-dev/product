@@ -359,7 +359,7 @@ private struct Mention {
         let cue = #"\b(?:on|by|before|after|until|till|from|since|due|le|el|em|dia|del)\s+$"#
         guard text("mark") == "/", (day, month) != (24, 7),
           text("weekday") != nil || text("afterHour") != nil
-            || follows(cue, at: match.range.location)
+            || follows(cue, at: match.range(withName: "day").location)
         else { return [] }
       }
       return [(day, month), (month, day)]

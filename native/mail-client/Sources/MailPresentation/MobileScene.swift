@@ -592,7 +592,7 @@ struct InboxFilter: Equatable {
     }
   }
   var newMessageSender: Draft.Sender? {
-    if compact, let readerMailbox {
+    if compact, !showsCalendar, let readerMailbox {
       if readerMailbox.canSend { return readerMailbox.sender }
     } else if destination.scope != nil, !showsCalendar, !(compact && showsMailboxes) {
       // The calendar and iPhone's Mailboxes page show no mailbox of their own.
@@ -955,7 +955,8 @@ struct InboxFilter: Equatable {
       view: showsCalendar
         ? "CALENDAR"
         : outbox ? (outgoing?.emptied == true ? nil : "OUTBOX") : view ?? restoredFolder,
-      reader: open.map { owner.bookmark($0.message) } ?? restored,
+      // The calendar reopens without the message behind it, as on Mac.
+      reader: showsCalendar ? nil : open.map { owner.bookmark($0.message) } ?? restored,
       pages: inbox.selection == nil ? pagesBehindSearch : listedPages)
   }
 

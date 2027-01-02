@@ -194,6 +194,8 @@
       try await continueToThursday(from: message, with: #require(mobile.dates))
       #expect(mobile.showsCalendar && mobile.inbox.readerCovered)
       #expect(mobile.calendar?.day == thursday && mobile.calendar?.layout == .day)
+      // The next launch opens the calendar alone.
+      #expect(mobile.place?.view == "CALENDAR" && mobile.place?.reader == nil)
       mobile.navigate(list)
       #expect(!mobile.showsCalendar && !mobile.inbox.readerCovered)
       #expect(mobile.inbox.open === message)
