@@ -229,6 +229,21 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// An app from before Mail Rules did not save what the Inbox held, so a message in the folder proves
+// nothing. Without one there, no copy was made.
+@Test func anOlderMarkNeverClaimsAMessageInTheFolder() async throws {
+  let (_, _, icloud, target) = try await connections()
+  let id = "trip@example.org"
+  var mark = try await target.copyMark("Saved", messageID: id)
+  mark.inbox = nil
+  #expect(try await target.findCopy("Saved", messageID: id, mark: mark) == nil)
+  await icloud.holdCopy(of: id, uid: 30)
+  await icloud.fileCopies(in: "Saved")
+  await #expect(throws: (any Error).self) {
+    try await target.findCopy("Saved", messageID: id, mark: mark)
+  }
+}
+
 // The reply to the APPEND is lost, and a Mail Rule of another device archives the copy. Nothing
 // proves which message it is now, so the person decides and no second copy is made. The server can
 // also leave the folder out of its list.
@@ -1507,6 +1522,11 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     #expect(try await graph.copies("trip@example.org", in: "archive") == [held])
     #expect(
       try await target.findCopy("archive", messageID: "trip@example.org", mark: mark) == nil)
+    // An older app's mark does not tell that the Inbox held it.
+    let older = try JSONDecoder().decode(Transfer.Mark.self, from: Data(#"{"held":[]}"#.utf8))
+    await #expect(throws: (any Error).self) {
+      try await target.findCopy("archive", messageID: "trip@example.org", mark: older)
+    }
     let copy = try #require(try await graph.importCopy(message, into: "archive"))
     #expect(
       try await target.findCopy("archive", messageID: "trip@example.org", mark: mark)

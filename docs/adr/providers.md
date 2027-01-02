@@ -92,7 +92,11 @@ transaction.
   into the destination. So for a move to another folder the action records which
   ones the Inbox holds, and a new one in the folder stops the move unless the
   Inbox still holds them all. A search names only the newest two, so more than
-  two also stop it.
+  two also stop it. So does a move that an app from before Mail Rules began, if
+  the folder has a new one, in IMAP and in Microsoft. One that reaches the Inbox
+  only after the action recorded this, and that a rule files in the destination
+  before an interrupted move tries again, is taken for the copy: the message is
+  in the destination, and Undo moves it to Trash.
   The other destinations follow the same rule
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
   - **Gmail** imports the bytes with `messages.import`, which the existing

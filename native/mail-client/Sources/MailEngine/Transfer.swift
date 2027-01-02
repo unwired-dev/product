@@ -18,15 +18,16 @@ struct Transfer: Codable, Equatable, Sendable {
   // or above `uidNext` is ours, in Gmail only a message added after `history`, and in a Microsoft
   // folder only a message `held` does not name. `held` names the copies in every Microsoft folder,
   // because a Mail Rule can move one between the Inbox and the destination. An older app's mark names
-  // only those in the destination. For an IMAP Inbox, `folders` names those that a Mail Rule could then
-  // move the copy to, and `others` the rest. For another IMAP folder, `inbox` names the copies in the
-  // Inbox, which a Mail Rule could move there.
+  // only those in the destination and lacks `everywhere`. For an IMAP Inbox, `folders` names those that
+  // a Mail Rule could then move the copy to, and `others` the rest. For another IMAP folder, `inbox`
+  // names the copies in the Inbox, which a Mail Rule could move there.
   struct Mark: Codable, Equatable, Sendable {
     var uidValidity, uidNext: UInt32?
     var history: String?
     var held: [String]?
     var folders, others: [String]?
     var inbox: IMAPReader.Matches?
+    var everywhere: Bool?
 
     var valid: Bool {
       switch (uidValidity, uidNext, history, held) {
@@ -166,7 +167,7 @@ extension MailboxWorker {
       guard try await graph.copies(messageID, in: folder) != nil,
         let held = try await graph.copies(messageID, in: nil)
       else { throw TransferFailure.refused }
-      return .init(held: held)
+      return .init(held: held, everywhere: true)
     }
     guard let imap else {
       // Gmail may merge an import with a message it already holds under the same Message-ID, and
@@ -223,6 +224,8 @@ extension MailboxWorker {
       let ours = found.filter { !held.contains($0) }
       guard ours.count <= 1 else { throw TransferFailure.renumbered }
       guard let copy = ours.first else { return nil }
+      // Else the Inbox can have held this one, and a rule moved it here.
+      guard inbox || mark.everywhere == true else { throw TransferFailure.renumbered }
       // A Mail Rule of another device can move the copy out of the Inbox. Nothing links it to the
       // import there, so the person decides, instead of a second copy or the loss of the source.
       if inbox, try await graph.copies(messageID, in: folder)?.contains(copy) != true {
@@ -271,9 +274,10 @@ extension MailboxWorker {
       // Another move can have brought the one in the Inbox, after a rule took this move's copy out.
       // Even a confirmed APPEND proves no more when the server does not name its UID.
       if try await mayHoldElsewhere(messageID, mark, imap) { throw TransferFailure.renumbered }
-    } else if !ours.isEmpty, let held = mark.inbox, held.total > 0 {
+    } else if !ours.isEmpty, mark.inbox?.total != 0 {
       // A rule can have moved one that the Inbox held here, unless the Inbox still has them all. A
-      // search names only the newest two.
+      // search names only the newest two, and a mark from before Mail Rules none.
+      guard let held = mark.inbox else { throw TransferFailure.renumbered }
       let left: IMAPReader.Matches
       do {
         left = try await imap.session { try await $0.read(.sent("INBOX", messageID: messageID)) }
