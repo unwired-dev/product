@@ -495,7 +495,7 @@ extension GmailReader {
     guard let text = MIMEHeaders.unfolded(header) else { return [] }
     // A comment beside the @ leaves a space there.
     let address =
-      #/((?:"(?:\\.|[^"\\])*+"|[^\s"<>,;:@()\[\]\\]++))\s*+@\s*+(\[[^\[\]\\]*+\]|[^\s"<>,;:@()\[\]\\]++)/#
+      #/((?:"(?:\\.|[^"\\])*+"|[^\s"<>,;:@()\[\]\\]++))\s*+@\s*+(\[[^\[\]\\]*+\]|[^\s"<>,;:@()\[\]\\.]++(?:\.[^\s"<>,;:@()\[\]\\.]++)*+)/#
     let named = Regex {
       #/(?:"(?:\\.|[^"\\])*+"|[^"<>:;,])*+<\s*+/#
       address
@@ -515,7 +515,7 @@ extension GmailReader {
     var found = [String]()
     var grouped = false
     while true {
-      if take(#/(?:"(?:\\.|[^"\\])*+"|[^"<>@:;,])*+:/#) != nil {
+      if take(#/\s*+(?:"(?:\\.|[^"\\])*+"|[^"<>@:;,])++:/#) != nil {
         guard !grouped else { return [] }
         grouped = true
       }

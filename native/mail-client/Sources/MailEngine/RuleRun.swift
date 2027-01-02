@@ -127,6 +127,18 @@ extension InboxState {
     set { if imap == nil { rules = newValue } else { imap?.rules = newValue } }
   }
 
+  /// Only the Inbox and mail that waits for the rules keep their To and Cc. Every other copy can
+  /// outlive the message's time in the Inbox.
+  mutating func leaveOutAddressees() {
+    views = views?.map { view in
+      var view = view
+      view.messages = view.messages.map(\.withoutAddressees)
+      return view
+    }
+    for index in (pending ?? []).indices { pending?[index].message.addressees = nil }
+    for index in (transfers ?? []).indices { transfers?[index].message.addressees = nil }
+  }
+
   /// IMAP's `messages` leave out mail that a queued change moves away.
   var savedInbox: [InboxMessage] { imap?.cache("INBOX")?.messages.map(\.row) ?? messages }
 
@@ -317,7 +329,10 @@ extension InboxState {
       }
       guard row.unread, row.inView("INBOX") else { return nil }
       var arrival = arrival
+      let addressees = arrival.message.addressees
       arrival.message = row
+      // A queued change can put back a row without them.
+      arrival.message.addressees = row.addressees ?? addressees
       return arrival
     }
   }

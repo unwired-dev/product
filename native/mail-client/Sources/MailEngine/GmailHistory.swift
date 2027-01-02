@@ -26,10 +26,7 @@ struct GmailHistory: Codable, Sendable {
     let id: String
     let message: InboxMessage?
 
-    init(id: String, message: InboxMessage?) {
-      self.id = id
-      self.message = message?.withoutAddressees
-    }
+    var withoutAddressees: Self { .init(id: id, message: message?.withoutAddressees) }
   }
 
   struct Fold: Codable {
@@ -123,7 +120,11 @@ struct GmailHistory: Codable, Sendable {
     }
     let found = Dictionary(
       uniqueKeysWithValues: rows.filter { $0.inView("ALL_MAIL") }.map { ($0.id, $0) })
-    changes = retained.map(\.element) + ids.sorted().map { Change(id: $0, message: found[$0]) }
+    changes =
+      retained.map(\.element)
+      + ids.sorted().map {
+        Change(id: $0, message: found[$0]).withoutAddressees
+      }
     bodies?.removeAll { ids.contains($0) && found[$0] == nil }
     reconciling?.removeAll { ids.contains($0) && found[$0] == nil }
   }

@@ -1823,6 +1823,9 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
   (["To": "Not an address; mara+receipts@example.org"], false),
   (["To": "Not an address, mara+receipts@example.org"], false),
   (["To": "pat@example.org\nmara+receipts@example.org"], false),
+  (["To": "pat@example..org, mara+receipts@example.org"], false),
+  (["To": "pat@example.org., mara+receipts@example.org"], false),
+  (["To": " :mara+receipts@example.org;"], false),
   (["To": "alerts@[IPv6:2001:db8::1], , mara+receipts@example.org,"], true),
   (["To": "\"ops team\"@example.org, mara+receipts@example.org"], true),
   (["To": "\"\u{301},mara+receipts@example.org,M\" <pat@example.org>"], false),
@@ -1882,6 +1885,15 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   while try await worker.backfillStep() {}
   let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "10" })
   try await worker.organize(.star, row, in: inbox)
+  // A label's list can show the message after the Inbox window drops it.
+  let base = try await gmail.read()
+  var listed = try await worker.read().1
+  listed.views = [.init(label: "Label_2", messages: listed.messages)]
+  _ = try await gmail.commit(
+    document: listed.encoded(over: base.document), expectedRevision: base.revision)
+  try await worker.refresh(allowBackfill: { false })
+  let shown = try #require(try await worker.read().1.views?.first?.messages)
+  #expect(!shown.isEmpty && shown.allSatisfy { $0.addressees == nil })
   let held = try #require(try await gmail.read().document)
   #expect(held.contains("mara@example.org"))
   await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
@@ -1911,6 +1923,63 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   let left = await store.read().document
   #expect(try IMAPState.decode(left).pending?.count == 1)
   #expect(left?.contains("addressees") == false)
+}
+
+// The person's own change can find first that mail which waits for the rules has gone.
+@Test func aQueuedChangeDropsWaitingMailThatIsGone() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules(nil).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", addressed: ["To": "mara@example.org"])
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "10" })
+  try await worker.organize(.star, row, in: inbox)
+  #expect(try await worker.read().1.rules?.waiting.count == 1)
+  await gmail.change(["10"], to: nil, event: "messagesDeleted")
+  try await worker.reconnect()
+  #expect(try await worker.read().1.rules?.waiting.isEmpty == true)
+  #expect(try await gmail.read().document?.contains("mara@example.org") == false)
+}
+
+@Test func aQueuedIMAPChangeDropsWaitingMailThatIsGone() async throws {
+  let store = IMAPFixture()
+  let worker = Rules(nil).worker(store, now: Date(timeIntervalSince1970: 2))
+  await store.allowMoves()
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await store.present("<new@example.org>", uid: 90, received: 3_000)
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await snapshot(inbox).rows.first)
+  try await worker.organize(.star, row, in: inbox)
+  #expect(try await worker.read().1.imap?.rules?.waiting.count == 1)
+  await store.expungeSource()
+  try await worker.reconnect()
+  #expect(try await worker.read().1.imap?.rules?.waiting.isEmpty == true)
+  // Those of the other message, which is still in the Inbox.
+  #expect(await store.read().document?.ranges(of: "addressees").count == 1)
+}
+
+// Gmail refuses the person's star while the message waits for the rules.
+@Test func aRefusedChangeKeepsTheRecipientsOfWaitingMail() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", addressed: ["To": "mara+receipts@example.org"])
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "10" })
+  try await worker.organize(.star, row, in: inbox)
+  await gmail.failWrite(.init(status: 400, body: ""))
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  rules.current.withLock { $0 = [addressed("mara+receipts@")] }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["UNREAD"])
 }
 
 // The history can find first that mail left the Inbox, also when the full window does not show it.

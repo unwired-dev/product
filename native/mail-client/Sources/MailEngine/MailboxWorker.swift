@@ -1055,6 +1055,7 @@ public actor MailboxWorker {
     if latest.revision <= base.revision.number { unsavedPreviews = known }
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
+    state.leaveOutAddressees()
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
@@ -2070,7 +2071,8 @@ public actor MailboxWorker {
           return state.history?.changes.last { $0.id == id }
         }
         let latest = target(in: current)
-        let changed = latest != target(in: observed)
+        // History leaves out the To and Cc that a row has.
+        let changed = latest?.withoutAddressees != target(in: observed)?.withoutAddressees
         // Eviction and a deletion already folded into history both leave no
         // target. Recheck membership before applying a potentially stale reply.
         if latest == nil && (changed || current.checkpoint != observed.checkpoint) { return false }
@@ -2121,6 +2123,9 @@ public actor MailboxWorker {
           current.settle([head.message.id], recent: "~")
         }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
+        if labels?.contains("INBOX") != true {
+          current.rules?.settle(left: [head.message.id])
+        }
         // Only our requested memberships can supersede an independent refresh.
         // Never revive a row that a newer history page has deleted.
         if changed && (discarding || cached == nil || head.refused == true || leaveInPlace) {

@@ -272,11 +272,8 @@ struct IMAPState: Codable, Sendable {
   }
 
   func encoded(over text: String?) throws -> String {
-    var saved = self
-    for index in (pending ?? []).indices { saved.pending?[index].message.addressees = nil }
-    for index in (transfers ?? []).indices { saved.transfers?[index].message.addressees = nil }
     var values =
-      try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any] ?? [:]
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any] ?? [:]
     if let text, let old = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
     {
       for (key, value) in old

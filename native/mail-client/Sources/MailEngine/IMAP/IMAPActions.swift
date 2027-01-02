@@ -50,7 +50,7 @@ extension IMAPState {
   struct Intent: Codable, Equatable {
     let id: String
     let action: Action
-    var message: Message
+    let message: Message
     var attempts: Int
     var quiet, undoing: Bool?
     // As for Gmail's queued changes.
@@ -109,7 +109,7 @@ extension IMAPState {
     }
     var item = Intent(
       id: id.uuidString, action: .init(kind: kind, destination: destination),
-      message: message, attempts: 0, quiet: quiet ? true : nil,
+      message: message.withoutAddressees, attempts: 0, quiet: quiet ? true : nil,
       spamUndo: protectingDraft ? true : nil, folderRole: folderRole,
       owner: owner, rule: rule)
     guard item.valid,
@@ -171,7 +171,10 @@ extension IMAPState {
     let item = settlement.item
     let id = item.message.id
     if settlement.departed { partialCopies?.removeAll { $0.from.utf8.elementsEqual(id.utf8) } }
-    if settlement.departed { arrivals?.removeAll { $0.id == id } }
+    if settlement.departed {
+      arrivals?.removeAll { $0.id == id }
+      rules?.settle(left: [id])
+    }
     if settlement.departed, !settlement.absent, let folder = item.action.destination {
       let target = settlement.moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
       relocations = (relocations ?? []) + [.init(from: id, to: target)]

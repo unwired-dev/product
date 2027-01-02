@@ -865,7 +865,9 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   #expect(final.rows.count == 61 && final.rows[1].message.unread == false)
   #expect(arrivals.withLock { $0 } == ["62"])
   #expect(try #require(try await gmail.read().document).contains(#""historyId":"6""#))
-  #expect(try await worker.historyPage(0, in: inbox).map(\.message) == final.rows.map(\.message))
+  #expect(
+    try await worker.historyPage(0, in: inbox).map(\.message)
+      == final.rows.map(\.message.withoutAddressees))
 }
 
 @Test func interruptedBackfillReopensAtCommittedPageAndFoldsChanges() async throws {

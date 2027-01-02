@@ -235,10 +235,7 @@ struct InboxState: Codable, Sendable {
         as? [String: Any]
     else { throw MailboxFailure.unavailable }
     if isGraph { document["labelsLimited"] = nil }
-    var saved = self
-    for index in (pending ?? []).indices { saved.pending?[index].message.addressees = nil }
-    for index in (transfers ?? []).indices { saved.transfers?[index].message.addressees = nil }
-    document.merge(try saved.fields()) { _, next in next }
+    document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }
 
