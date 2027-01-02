@@ -302,19 +302,38 @@ extension CalendarSnapshot {
     #expect(snapshot.events.map(\.title) == ["moved"])
   }
 
-  @Test func aFailureFromBeforeACalendarWasChosenAgainIsNotItsOwn() async throws {
-    let library = library()
+  @Test(arguments: [false, true])
+  func aFailureFromBeforeACalendarWasChosenAgainIsNotItsOwn(elsewhere: Bool) async throws {
+    let library = library(), other = elsewhere ? self.library() : library
     let id = try await connect(library)
     google.state.withLock {
-      $0.beforeEvents = { [google] in
-        try? await library.select([], connection: id)
-        try? await library.select(["mara@example.invalid"], connection: id)
+      $0.beforeEvents = { [google, days] in
+        try? await other.select([], connection: id)
+        _ = try? await library.cached(profile: "default", days: days)
+        try? await other.select(["mara@example.invalid"], connection: id)
         google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
       }
     }
     #expect(try await library.refresh(profile: "default", days: days) == [id])
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.missing.count == 1 && !snapshot.hasFailed)
+  }
+
+  @Test func aReadSettlesAFailureThoughAnotherCalendarWasUnselectedMeanwhile() async throws {
+    let library = library()
+    let id = try await connect(library)
+    try await library.select(["mara@example.invalid", "team"], connection: id)
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
+    #expect(try await library.cached(profile: "default", days: days).hasFailed)
+    google.state.withLock {
+      $0.failures = [:]
+      $0.beforeEvents = {
+        try? await library.select(["mara@example.invalid"], connection: id)
+      }
+    }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    #expect(try await !library.cached(profile: "default", days: days).hasFailed)
   }
 
   @Test func aCancelledEventStaysGoneWhereTwoBlocksOverlap() async throws {

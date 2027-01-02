@@ -86,8 +86,8 @@ public actor CalendarLibrary {
   private var requests = 0
   /// The newest request of this process for each block, and how it ended.
   private var outcomes: [PersonalCalendar.ID: [Int: (request: Int, failed: Bool)]] = [:]
-  /// The request after which each connection's choice of calendars last changed.
-  private var changes: [String: Int] = [:]
+  /// A number for each time a selected calendar was chosen. A request settles only for its own.
+  private var choices: [PersonalCalendar.ID: Int] = [:]
   /// The newest request that answered with each connection's list of calendars.
   private var listed: [String: Int] = [:]
   /// How the newest request for each connection's list ended.
@@ -147,14 +147,16 @@ public actor CalendarLibrary {
     requests += 1
     let request = requests
     var failed: Set<String> = []
-    for connection in try await connections()
+    let connections = try await connections(), choices = choices
+    for connection in connections
     where connection.profile == profile && !connection.needsSignIn {
       do {
         try await list(connection)
         guard let days else { continue }
         for calendar in connection.selected.sorted() {
+          let calendar = PersonalCalendar.ID(connection: connection.id, calendar: calendar)
           do {
-            try await read(.init(connection: connection.id, calendar: calendar), days)
+            try await read(calendar, days, choice: choices[calendar])
           } catch CalendarFailure.removed { continue } catch let error as CalendarFailure {
             throw error
           } catch { failed.insert(connection.id) }
@@ -167,9 +169,9 @@ public actor CalendarLibrary {
       guard let days, failed.contains(connection.id) else { continue }
       // The blocks that it asked for have later requests.
       for calendar in connection.selected {
+        let calendar = PersonalCalendar.ID(connection: connection.id, calendar: calendar)
         for block in Self.blocks(days) {
-          let calendar = PersonalCalendar.ID(connection: connection.id, calendar: calendar)
-          settle(calendar, block, request, failed: true)
+          settle(calendar, block, request, choice: choices[calendar], failed: true)
         }
       }
     }
@@ -178,8 +180,10 @@ public actor CalendarLibrary {
     return failed
   }
 
-  private func settle(_ calendar: PersonalCalendar.ID, _ block: Int, _ request: Int, failed: Bool) {
-    guard request > changes[calendar.connection] ?? 0,
+  private func settle(
+    _ calendar: PersonalCalendar.ID, _ block: Int, _ request: Int, choice: Int?, failed: Bool
+  ) {
+    guard let choice, choice == choices[calendar],
       request > outcomes[calendar]?[block]?.request ?? 0
     else { return }
     outcomes[calendar, default: [:]][block] = (request, failed)
@@ -217,7 +221,6 @@ public actor CalendarLibrary {
   // Needs no other lookup, so that a calendar that is chosen again starts empty. What cannot be saved
   // now is saved with the next change.
   private func drop(from connection: String, except selected: Set<String>?) async {
-    changes[connection] = requests
     try? await open()
     keep(selected, of: connection)
     await save()
@@ -229,9 +232,14 @@ public actor CalendarLibrary {
       event.calendar.connection != connection
         || selected?.contains(event.calendar.calendar) == true
     }
-    outcomes = outcomes.filter { calendar, _ in
-      calendar.connection != connection || selected?.contains(calendar.calendar) == true
+    let chosen = Set(
+      (selected ?? []).map { PersonalCalendar.ID(connection: connection, calendar: $0) })
+    choices = choices.filter { $0.key.connection != connection || chosen.contains($0.key) }
+    for calendar in chosen where choices[calendar] == nil {
+      requests += 1
+      choices[calendar] = requests
     }
+    outcomes = outcomes.filter { choices[$0.key] != nil }
     guard let account = document?.accounts[connection] else { return }
     guard let selected else {
       document?.accounts[connection] = nil
@@ -253,7 +261,8 @@ public actor CalendarLibrary {
     try await open()
     let connections = try await operations.connections()
     let known = Dictionary(uniqueKeysWithValues: connections.map { ($0.id, $0.selected) })
-    for id in document?.accounts.keys.map(\.self) ?? [] { keep(known[id], of: id) }
+    let kept = choices.keys.map(\.connection) + (document?.accounts.keys.map(\.self) ?? [])
+    for id in Set(kept).union(known.keys) { keep(known[id], of: id) }
     return connections
   }
 
@@ -330,7 +339,9 @@ public actor CalendarLibrary {
     }
   }
 
-  private func read(_ calendar: PersonalCalendar.ID, _ days: DateInterval) async throws {
+  private func read(_ calendar: PersonalCalendar.ID, _ days: DateInterval, choice: Int?)
+    async throws
+  {
     for block in Self.blocks(days) {
       let started = now(), instant = instant()
       latest = max(started, latest + 0.001)
@@ -348,10 +359,10 @@ public actor CalendarLibrary {
       } catch CalendarFailure.removed {
         throw CalendarFailure.removed
       } catch {
-        if !Task.isCancelled { settle(calendar, block, request, failed: true) }
+        if !Task.isCancelled { settle(calendar, block, request, choice: choice, failed: true) }
         throw error
       }
-      settle(calendar, block, request, failed: false)
+      settle(calendar, block, request, choice: choice, failed: false)
       for event in events { seen[event.id] = max(order, seen[event.id] ?? order) }
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
       // Another week's read shares the block, and its later request can be answered first.
