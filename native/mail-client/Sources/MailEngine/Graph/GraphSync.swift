@@ -29,11 +29,12 @@ extension GraphReader {
       ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
     var next = InboxState.Checkpoint(kind: "graph-listing")
     var rows = before, arrivals = [InboxMessage]()
-    var listed = [InboxMessage]()
+    var listed = [InboxMessage](), updated = [InboxMessage]()
     var done = false, ids = Set<String>()
     if let page, checkpoint?.kind == "graph-current" {
       let changed = try await changed(page.ids, view: view, roles: roles)
       ids = page.ids
+      updated = changed
       let known = Set(before.map(\.id))
       let merged = before.filter { !page.ids.contains($0.id) } + changed
       rows = Array(merged.sorted(by: InboxMessage.newer).prefix(200))
@@ -75,6 +76,11 @@ extension GraphReader {
     }
     if view == "INBOX" {
       state.replaceInbox(rows)
+      // Microsoft does not say where a message went that left the Inbox.
+      let inbox = Set(rows.map(\.id))
+      let aside = (state.snoozedMail ?? []).filter { $0.inView("INBOX") }.map(\.id)
+      state.setAside(
+        updated.filter { !inbox.contains($0.id) }, replacing: ids.intersection(aside))
       state.checkpoint = next
     } else {
       guard let index else { throw MailboxFailure.invalidated }

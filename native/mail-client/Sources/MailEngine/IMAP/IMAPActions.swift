@@ -168,6 +168,13 @@ extension IMAPState {
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
       arrive(item.message, in: folder, as: target)
     }
+    if settlement.departed { snoozedMail?.removeAll { $0.id == id } }
+    snoozedMail = snoozedMail?.map { message in
+      guard message.id == id else { return message }
+      var message = message
+      if settlement.draft { message.draft = true } else { item.action.apply(to: &message) }
+      return message
+    }
     for i in mailboxes.indices {
       if settlement.absent && mailboxes[i].name == "INBOX" {
         mailboxes[i].cache.remember([item.message])

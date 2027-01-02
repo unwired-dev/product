@@ -259,16 +259,26 @@ extension MailboxWorker {
       ? state.projected : state.projected.filter { snoozed[$0.conversation] == nil }
   }
 
-  /// Keeps the snoozed mail that left Gmail's recent Inbox mail before history has it.
+  /// Of the mail that left the newest Inbox mail, keeps what is snoozed until older mail was read.
   func keepSnoozed(in state: inout InboxState) {
-    guard let left = state.left else { return }
-    state.left = nil
-    let snoozed = snoozed(in: state), known = Set(state.history?.changes.map(\.id) ?? [])
-    let rows = left.filter { snoozed[$0.conversation] != nil && !known.contains($0.id) }
-    guard !rows.isEmpty else { return }
-    var history = state.history ?? GmailHistory()
-    history.record(Set(rows.map(\.id)), rows: rows)
-    state.history = history
+    // Snoozes that were not read yet could be about any of it.
+    guard snoozes.revision >= 0 else { return }
+    let snoozed = snoozed(in: state)
+    if let imap = state.imap {
+      let rows = (imap.snoozedMail ?? []).filter {
+        snoozed[$0.row.conversation] != nil && !imap.hasRead($0)
+      }
+      state.imap?.snoozedMail = rows.isEmpty ? nil : rows
+      return
+    }
+    let complete =
+      state.graphHistory?.progress(limited: state.labelsLimited == true).complete
+      ?? state.history?.displayed.complete
+    let listed = Set(state.messages.map(\.id))
+    let rows = (state.snoozedMail ?? []).filter {
+      complete != true && snoozed[$0.conversation] != nil && !listed.contains($0.id)
+    }
+    state.snoozedMail = rows.isEmpty ? nil : rows
   }
 
   /// Notes the Snoozes that the mail of this commit ends. The Inbox can list so much newer mail that
@@ -408,7 +418,48 @@ private struct SnoozeMail {
   }
 }
 
+extension IMAPState {
+  /// Whether the Inbox's window lists this message, or its history has read this far.
+  fileprivate func hasRead(_ message: Message) -> Bool {
+    guard let cache = cache("INBOX"), cache.uidValidity == message.uidValidity else { return true }
+    if cache.messages.contains(where: { $0.uid == message.uid }) { return true }
+    guard let pass = pass("INBOX") else { return false }
+    return message.uid < pass.top && (pass.complete == true || message.uid >= pass.below)
+  }
+
+  /// The mail that waits to move to these folders, or moved there since they were read, as its new
+  /// folder is to list it.
+  fileprivate func movingRows(into folders: [String]) -> [(Message, InboxMessage, String)] {
+    let moves =
+      (pending ?? []).compactMap { item in item.action.destination.map { (item.message, $0) } }
+      + (arrivals ?? []).map { ($0.message, $0.folder) }
+    return moves.filter { folders.contains($0.1) }.map { message, folder in
+      let row = message.row
+      return (message, row.withLabels(["imap:" + folder] + row.labels.dropFirst()), folder)
+    }
+  }
+}
+
 extension InboxState {
+  /// The mail that stands for a snoozed Thread while no saved folder lists any of it.
+  func unlistedRows(window: UUID, coverage: MailboxProjection.Coverage) -> [MailboxWorker.Row] {
+    func row(_ message: InboxMessage, _ imap: IMAPState.Message?, _ folder: String?)
+      -> MailboxWorker.Row
+    {
+      .init(
+        window: window, message: message, imap: imap, folder: folder,
+        searchRevision: coverage.revision)
+    }
+    if let imap {
+      return (imap.snoozedMail ?? []).compactMap { saved in
+        imap.visible([saved]).first.map { row($0, saved, saved.folder) }
+      } + imap.movingRows(into: coverage.folders).map { row($0.1, $0.0, $0.2) }
+    }
+    let removed = removedIDs
+    return (snoozedMail ?? []).filter { !removed.contains($0.id) && !moving($0.id) }
+      .map { row(project($0), nil, nil) }
+  }
+
   /// Microsoft's folders are read one after another, so a message that moves to Junk or Trash
   /// meanwhile is listed there and still in the Inbox.
   var removedIDs: Set<String> {

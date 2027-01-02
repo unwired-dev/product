@@ -289,6 +289,11 @@ struct IMAPReader: Sendable {
         cache.departures = previous.departures
         cache.remember(departures)
         cache.departures?.removeAll { merged[$0.uid] != nil }
+        let listed = Set(messages.map(\.uid))
+        state.snoozedMail =
+          (state.snoozedMail ?? [])
+          + previous.messages.compactMap { merged[$0.uid] ?? observed[$0.uid] }
+          .filter { !listed.contains($0.uid) }
       }
       // History still has to read one that is below what it read before.
       let top = state.pass(folder)?.top ?? 0

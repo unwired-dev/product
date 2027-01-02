@@ -351,6 +351,45 @@ private func imapReplyThatComesAndLeavesWhileASnoozeIsSavedEndsIt() async throws
   #expect(try await worker.uids(.inboxes, in: inbox) == [1])
 }
 
+@Test @MainActor private func imapSnoozedListsAMessageWhoseArchiveWaits() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": []])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 4 }), .reply)
+  let listed = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+  // No connection answers, so the archive waits.
+  try await worker.organize(.archive, #require(listed.first).source, in: inbox)
+  let waiting = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+  #expect(waiting.map(\.source.imap?.uid) == [4])
+  // Its Snooze still ends from there.
+  try await store.snooze(#require(waiting.first), nil)
+  #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+}
+
+@Test @MainActor private func imapSnoozedListsWhatNewerMailPushedOutOfTheWindow() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 1 }), .reply)
+  await server.deliver(201...201, answering: 150)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+  while try await worker.backfillStep() {}
+  #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+}
+
 @Test(arguments: ["Trash", "Drafts", nil]) @MainActor
 private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) async throws {
   let server = KeptUIDServer([

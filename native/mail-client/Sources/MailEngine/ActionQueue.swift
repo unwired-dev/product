@@ -154,9 +154,9 @@ struct InboxState: Codable, Sendable {
   var snoozesAnswered: [ThreadSnooze]?
   /// What Gmail last added to each Thread in the Inbox, oldest first.
   var gmailArrivals: [GmailArrival]?
-  /// What left Gmail's recent Inbox mail before older mail was read. A commit keeps what is snoozed
-  /// and never saves the rest.
-  var left: [InboxMessage]?
+  /// The snoozed mail that left the newest Inbox mail before older mail was read. A commit drops the
+  /// rest. An IMAP connection keeps its own.
+  var snoozedMail: [InboxMessage]?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
@@ -194,7 +194,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews", "snoozesAnswered",
+            "transfers", "previews", "snoozesAnswered", "snoozedMail",
             "gmailArrivals",
           ].contains($0.key)
         })
@@ -232,6 +232,7 @@ struct InboxState: Codable, Sendable {
     else { throw MailboxFailure.unavailable }
     if isGraph { document["labelsLimited"] = nil }
     document["snoozesAnswered"] = nil
+    document["snoozedMail"] = nil
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }
@@ -253,7 +254,17 @@ struct InboxState: Codable, Sendable {
         pending?[undo].message = row
       }
     }
+    // What a full window has no place for is still in the Inbox.
+    if rows.count == 200, let last = rows.last {
+      setAside(messages.filter { !listed.contains($0.id) && InboxMessage.newer(last, $0) })
+    }
     messages = rows
+  }
+
+  /// Keeps mail for Snoozed, in place of what it has of these messages.
+  mutating func setAside(_ rows: [InboxMessage], replacing ids: Set<String> = []) {
+    let known = ids.union(rows.map(\.id))
+    snoozedMail = (snoozedMail ?? []).filter { !known.contains($0.id) } + rows
   }
 
   mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
@@ -265,14 +276,10 @@ struct InboxState: Codable, Sendable {
       return (Array(next.sorted(by: InboxMessage.newer).prefix(200)), refill)
     }
     let inbox = merge(messages, view: "INBOX")
-    if !isGraph, history?.displayed.complete != true {
-      let listed = Set(inbox.rows.map(\.id))
-      left =
-        (left ?? []) + messages.filter { !ids.contains($0.id) && !listed.contains($0.id) }
-        + rows.filter { !listed.contains($0.id) && $0.inView("ALL_MAIL") }
-    }
     if inbox.refill && isGraph { checkpoint.refillUntil = messages.last?.receivedAt }
     replaceInbox(inbox.rows)
+    let listed = Set(inbox.rows.map(\.id))
+    setAside(rows.filter { !listed.contains($0.id) && $0.inView("ALL_MAIL") }, replacing: ids)
     if inbox.refill && checkpoint.kind == "current" {
       checkpoint = Checkpoint(kind: "backfill", historyId: checkpoint.historyId, seen: [])
     }

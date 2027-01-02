@@ -1314,6 +1314,29 @@
     #expect(try await listed(.snoozed).isEmpty)
   }
 
+  @Test(.hangLimit, arguments: ["reply", "expire"]) @MainActor
+  func graphSnoozedListsWhatNewerMailPushedOutOfTheWindow(arrival: String) async throws {
+    let store = try Outlook(messages: 200, pageSize: 50)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+    #expect(rows.count == 200)
+    let oldest = try #require(rows.min { $0.message.receivedAt < $1.message.receivedAt })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(oldest, .reply)
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.id)
+    }
+    try await store.command(arrival)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == [oldest.message.id])
+    while try await worker.backfillStep() {}
+    #expect(try await snoozed() == [oldest.message.id])
+  }
+
   @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }

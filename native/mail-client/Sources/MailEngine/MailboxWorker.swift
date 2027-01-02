@@ -15,6 +15,8 @@ public actor MailboxWorker {
     var assignment = CategoryAssignments.Assignment()
     var snooze: ThreadSnooze?
     var categories: Set<SystemCategory> { assignment.categories }
+    /// Whether Snoozed lists IMAP mail in the folder that it still has to move to.
+    var moving: Bool { imap.map { folder != nil && folder != $0.folder } == true }
     // The message itself keeps the provider's preview, also in the changes queued for it.
     var readerPreview: String?
     public var preview: String { readerPreview ?? message.preview }
@@ -23,7 +25,13 @@ public actor MailboxWorker {
       // A message moving to another connection has left every view of this one.
       if state.moving(message.id) { return nil }
       if let imap {
-        guard let state = state.imap, !state.visible([imap]).isEmpty else { return nil }
+        guard let state = state.imap else { return nil }
+        if moving {
+          return state.pending?.contains {
+            $0.message.id == message.id && $0.action.destination == folder
+          } == true ? message : nil
+        }
+        guard !state.visible([imap]).isEmpty else { return nil }
         if searchRevision != nil { return message }
         return state.cache(imap.folder)?.messages.first(where: { $0.id == message.id })?.row
       }

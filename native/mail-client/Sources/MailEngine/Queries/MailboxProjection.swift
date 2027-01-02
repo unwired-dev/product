@@ -333,7 +333,8 @@ extension MailboxProjection {
 
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, !row.found, !row.message.isDraft,
+      !status.cacheOnly, status.failure == nil, !row.found, !row.source.moving,
+      !row.message.isDraft,
       !mayBeDraft(row), !row.message.inView("TRASH"), !row.message.inView("SPAM")
     else { return nil }
     if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }

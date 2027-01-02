@@ -198,6 +198,8 @@ struct IMAPState: Codable, Sendable {
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
   var snoozesAnswered: [ThreadSnooze]?
+  // The snoozed mail that left the newest Inbox mail before history had it.
+  var snoozedMail: [Message]?
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }
@@ -233,7 +235,7 @@ struct IMAPState: Codable, Sendable {
       where values[key] == nil
         && ![
           "pending", "partialCopies", "history", "relocations", "arrivals", "transfers",
-          "snoozesAnswered",
+          "snoozesAnswered", "snoozedMail",
         ].contains(key)
       {
         values[key] = value

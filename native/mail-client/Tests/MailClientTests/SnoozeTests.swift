@@ -574,6 +574,25 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await mac.close()
 }
 
+@Test @MainActor func snoozedListsWhatARefillPushedOutOfTheWindow() async throws {
+  let gmail = Gmail(count: 200)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let inbox = try await mac.worker.open(profile: "personal")
+  try await mac.store.snooze(mac.row("1"), .reply)
+  let rows = try await mac.worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  let archived = try #require(rows.first { $0.message.id == "100" })
+  _ = try await mac.worker.archive(archived.source, in: inbox)
+  try await mac.worker.reconnect()
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  await gmail.deliver("301", from: "jonas@example.org", subject: "Ropes")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["1"])
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == ["1"])
+  await mac.close()
+}
+
 @Test(.hangLimit) @MainActor
 func snoozedListsWhatWasArchivedElsewhereBeforeItWasSnoozed() async throws {
   let gmail = Gmail(count: 2)
