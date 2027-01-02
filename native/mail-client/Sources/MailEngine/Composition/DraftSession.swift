@@ -50,6 +50,12 @@ public struct UnsavedDraft {
 
   func take(_ version: Draft, token: String) { found.append((version, token)) }
 
+  /// A commit removed these records, so this window can no longer leave one to another.
+  func drop(_ tokens: Set<String>) {
+    checkpoints.removeAll { tokens.contains($0.token) }
+    found.removeAll { tokens.contains($0.token) }
+  }
+
   // A restored Draft keeps its ID, so compare the saved version too.
   public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
 
@@ -77,7 +83,7 @@ public struct UnsavedDraft {
   private(set) var unconfirmed = [Draft]()
   /// The texts of all writes that failed since the last one that storage took. Another window can have
   /// recorded one of them, which is then what a relaunch has of this window.
-  private(set) var failed = [Draft]()
+  private(set) var failed = Set<RecordedText>()
   /// Its edit has no record, because the only one is another window's or storage refused the write.
   private(set) var gaveWay = false
   private var staged = [String: DraftAsset]()
@@ -206,7 +212,7 @@ public struct UnsavedDraft {
     if changed, !isStored {
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
-      if !failed.contains(edit) { failed.append(edit) }
+      if let text = edit.recordedText { failed.insert(text) }
       let token: String
       do {
         token = try await repository.journal(edit, base: base, profile: profile)
@@ -323,7 +329,7 @@ public struct UnsavedDraft {
     // Another window can have recorded a text again that this one recorded before.
     guard let shared = records[token] ?? version,
       isOwn || records.values.contains(where: { $0.sameContent(as: shared) })
-        || repository.isHeld(token) && failed.contains(where: { $0.sameContent(as: shared) })
+        || repository.isHeld(token) && hasFailed(shared)
     else { return .waits }
     return repository.mayBeShared(shared, besides: self, replacing: edit) ? .waits : .writes
   }
@@ -375,7 +381,11 @@ public struct UnsavedDraft {
     changed && ids.contains(version.id)
       && (value.sameText(as: version) || version.sameText(as: checkpoints.last?.version)
         || version.sameText(as: found.last?.version)
-        || failed.contains { $0.id == version.id && $0.sameText(as: version) })
+        || hasFailed(version))
+  }
+
+  private func hasFailed(_ version: Draft) -> Bool {
+    !failed.isEmpty && version.recordedText.map(failed.contains) == true
   }
 
   /// A relaunch needs the record of this version for the text of this window. After a move, only

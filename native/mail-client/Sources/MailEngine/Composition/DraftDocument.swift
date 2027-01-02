@@ -14,6 +14,11 @@ func decodeDraftValue<T: Codable>(_ type: T.Type, _ data: Data) throws -> T {
   } catch { throw DraftFailure.invalid }
 }
 
+struct RecordedText: Hashable {
+  let id: Draft.ID
+  let digest: Data
+}
+
 extension Draft {
   func sameContent(as other: Draft?) -> Bool {
     guard var other else { return false }
@@ -39,9 +44,23 @@ extension Draft {
     same.from = ""
     if signatureEdit == .unedited { same.signature = nil }
     (same.copies, same.signatureEdit, same.signaturePending) = (nil, nil, nil)
+    return same.digest
+  }
+
+  /// Tells the same text of this Draft without keeping it.
+  var recordedText: RecordedText? {
+    var same = self
+    same.updatedAt = 0
+    same.conflict = nil
+    // The same after a move to a conflict copy.
+    same.id = .init(rawValue: "any") ?? id
+    return same.digest.map { RecordedText(id: id, digest: $0) }
+  }
+
+  private var digest: Data? {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    guard let encoded = try? encoder.encode(same) else { return nil }
+    guard let encoded = try? encoder.encode(self) else { return nil }
     let text = String(decoding: encoded, as: UTF8.self).precomposedStringWithCanonicalMapping
     return Data(SHA256.hash(data: Data(text.utf8)))
   }

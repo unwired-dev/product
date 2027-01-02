@@ -81,7 +81,7 @@ struct Recovery: Codable {
     var records = Set<String>()
     /// The texts of these records and of the writes that failed. Storage can have kept one of those,
     /// and the record of another window can have the same text.
-    var recorded = [Draft]()
+    var recorded = Set<RecordedText>()
     /// Its Draft and, until that has a record, the ones that its window moved from. The same text in
     /// another Draft is unrelated.
     let ids: Set<Draft.ID>
@@ -92,7 +92,8 @@ struct Recovery: Codable {
     func needs(_ version: Draft, token: String) -> Bool {
       records.contains(token)
         || ids.contains(version.id)
-          && ([edit] + recorded).contains { $0.sameText(as: version) }
+          && (edit.sameText(as: version)
+            || recorded.contains { $0.digest == version.recordedText?.digest })
     }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
@@ -347,6 +348,7 @@ struct Recovery: Codable {
           consuming: consumed ?? [], closingEmpty: closingEmpty?())
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
+        if let consumed { holders.editors.forEach { $0.value?.drop(consumed) } }
         for draft in document.drafts where !opened.document.drafts.contains(draft) {
           holders.learn(draft)
         }
@@ -449,7 +451,7 @@ struct Recovery: Codable {
       }
       var claims = [String: Draft]()
       var unanswered = [Draft]()
-      var needed = [Draft]()
+      var needed = Set<RecordedText>()
       let unsaved = unsaved.filter { $0.session.repository.vault.accountID == vault.accountID }
       // A Save or Discard can still give its record to another one of these windows.
       for draft in unsaved { await draft.session.settle() }
@@ -466,7 +468,8 @@ struct Recovery: Codable {
           continue
         }
         guard let edit = draft.edit else {
-          needed += records.values + failed + [draft.session.value]
+          needed.formUnion(failed)
+          needed.formUnion((records.values + [draft.session.value]).compactMap(\.recordedText))
           await offerCheckpoint(of: base.id)
           continue
         }
@@ -477,7 +480,8 @@ struct Recovery: Codable {
         let isStorable = base.id == edit.id && (isUndone || (try? edit.validate()) != nil)
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
           // Its last record can have text that this edit does not.
-          needed += records.values + failed
+          needed.formUnion(failed)
+          needed.formUnion(records.values.compactMap(\.recordedText))
         } else {
           claims.merge(records) { $1 }
           unanswered += writes.filter { !$0.sameContent(as: edit) }
@@ -487,7 +491,8 @@ struct Recovery: Codable {
         let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
         text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
-        text.recorded = (records.values + failed).filter { text.ids.contains($0.id) }
+        text.recorded = failed.union(records.values.compactMap(\.recordedText))
+          .filter { text.ids.contains($0.id) }
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: text))
         storing.append(text)
@@ -497,7 +502,7 @@ struct Recovery: Codable {
       holders.unanswered += unanswered
       // The record of another window can have the same text.
       let isNeeded = { (version: Draft) in
-        needed.contains { $0.id == version.id && $0.sameText(as: version) }
+        version.recordedText.map(needed.contains) == true
       }
       holders.claims = holders.claims.filter { !isNeeded($1) }
       holders.unanswered.removeAll(where: isNeeded)

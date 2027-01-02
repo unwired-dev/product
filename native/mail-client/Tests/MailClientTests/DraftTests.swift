@@ -2177,6 +2177,21 @@ func aCommitLeavesARecordThatAnotherWindowNeedsMeanwhile(discards: Bool) async t
   #expect(second.records.count == 1)
 }
 
+// The second window types the recorded text while the commit that removes the record is written.
+@Test(arguments: [false, true]) @MainActor
+func aCommitLeavesNoRemovedRecordToAnotherWindow(discards: Bool) async throws {
+  let vault = DraftFixture()
+  let (_, _, first, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Second", at: 3, in: first)
+  vault.beforeCommit = { try type("First", at: 4, in: second) }
+  if discards { try await first.close(discard: true) } else { _ = try await first.save() }
+  #expect(vault.recovery.isEmpty && second.records.isEmpty)
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["First"])
+}
+
 // The second window has the one record. Storage takes records again before that window ends.
 @Test(arguments: [DraftSession.Close.keep, .discard, .empty], [false, true]) @MainActor
 func aRefusedTextIsRecordedOnceTheOtherWindowEnds(_ end: DraftSession.Close, recorded: Bool)
@@ -2258,14 +2273,16 @@ func aDiscardDuringARemovalEndsItsText(replaces: Bool) async throws {
 @Test @MainActor func aRemovalKeepsTextThatIsTypedAfterAnUnfinishedDiscard() async throws {
   let vault = DraftFixture()
   let (repository, _, first, second) = try await twoWindows(vault)
-  try await second.close()
+  try type("First", at: 2, in: second)
   try type("First", at: 2, in: first)
   try await first.checkpoint()
+  // The commit leaves the record to the second window, which then no longer needs it.
+  vault.beforeCommit = { try type("Else", at: 3, in: second) }
   vault.refuseForget = true
   await #expect(throws: DraftFailure.unavailable) { try await first.close(discard: true) }
   vault.refuseForget = false
-  try type("Second", at: 3, in: first)
-  remove([first], of: repository, adoptedBy: repository)
+  try type("Second", at: 4, in: first)
+  remove([first, second], of: repository, adoptedBy: repository)
   #expect(await repository.finishAdopting())
   #expect(try await relaunched(vault) == ["Second"])
 }
