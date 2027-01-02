@@ -53,7 +53,7 @@ public struct UnsavedDraft {
 
   /// Another window can have left an older record to this one later. Text that the Draft has or had
   /// gives way to text that it never had. After a move, the text belongs to the conflict copy.
-  private var newestRecord: Draft? {
+  var newestRecord: Draft? {
     let versions = (checkpoints + found).map(\.version) + [shared].compactMap(\.self)
     let current = versions.filter { $0.id == value.id }
     var newest = (current.isEmpty ? versions : current).max {
@@ -646,7 +646,7 @@ public struct UnsavedDraft {
     base = saved.draft
     value = saved.draft
     ids = [saved.draft.id]
-    failed = []
+    (failed, shared) = ([], nil)
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.

@@ -75,6 +75,9 @@ struct Recovery: Codable {
     let base: Draft
     /// The stored Draft had the same text. Discarding that Draft discards this too.
     var wasSaved = false
+    /// Its window recorded this text, and can have another one that it could not report. A record in
+    /// storage that is as new goes first.
+    var wasRecorded = false
     /// The Draft ended while this was being stored, so what was read before is outdated.
     var outdated = false
     /// The tokens of the records that its window wrote or was given. Until this text is stored, they
@@ -518,6 +521,11 @@ struct Recovery: Codable {
           if text.id == id { unmoved.insert(text) } else { moved[text] = id }
         }
       }
+      @MainActor func add(_ text: Unsaved) {
+        holders.unsaved.removeAll { $0.value == nil }
+        holders.unsaved.append(WeakUnsaved(value: text))
+        storing.append(text)
+      }
       let unsaved = unsaved.filter { $0.session.repository.vault.accountID == vault.accountID }
       // A Save or Discard can still give its record to another one of these windows.
       for draft in unsaved { await draft.session.settle() }
@@ -547,6 +555,12 @@ struct Recovery: Codable {
         if !isStorable || draft.hidesText && (isUndone || wasSaved) {
           // Its last record can have text that this edit does not.
           need(texts, for: base.id)
+          // Another window can have replaced or removed that record since.
+          if let text = draft.session.newestRecord, text.id == base.id, !holders.hasText(text) {
+            let recorded = Unsaved(text, base: base)
+            recorded.wasRecorded = true
+            add(recorded)
+          }
         } else {
           claims.merge(records) { $1 }
           unanswered += writes.filter { !$0.sameContent(as: edit) }
@@ -555,14 +569,15 @@ struct Recovery: Codable {
           if draft.hidesText { await offerCheckpoint(of: base.id) }
           continue
         }
-        let isStored = records.values.contains { $0.id == edit.id }
+        // A record does not say yet that its Draft is gone. A relaunch needs the older one until then.
+        let isStored =
+          records.values.contains { $0.id == edit.id }
+          && !draft.session.repository.isOrphaned(edit)
         let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
         text.records = Set(records.filter { text.ids.contains($1.id) }.keys)
         text.recorded = texts.filter { text.ids.contains($0.id) }
-        holders.unsaved.removeAll { $0.value == nil }
-        holders.unsaved.append(WeakUnsaved(value: text))
-        storing.append(text)
+        add(text)
       }
       // Only now, because each record can be the only copy of a text in any of these windows.
       holders.claims.merge(claims) { $1 }
@@ -604,6 +619,13 @@ struct Recovery: Codable {
   /// is gone or a text of another window competes with it.
   private func storeUnreported() async {
     guard !holders.unreported.isEmpty, let records = try? await records() else { return }
+    storing.removeAll { text in
+      guard text.wasRecorded, let record = records[text.edit.id], let token = record.token,
+        holders.claims[token] == nil, isNew(record.version)
+      else { return false }
+      return record.version.sameMessage(as: text.edit)
+        || record.version.updatedAt >= text.edit.updatedAt
+    }
     let competes = { (record: Recovery) in
       self.storing.contains { $0.edit.id == record.version.id && !self.isKnown($0) }
     }
@@ -708,14 +730,17 @@ struct Recovery: Codable {
     return true
   }
 
-  /// A text that is offered for a conflict copy is not offered for the original too. Its record there
-  /// is only needed until the copy has one.
+  /// A text that a conflict copy has, or that is offered for it, is not offered for the original too. Its
+  /// record there is only needed until the copy has one.
   private func settleMoves() {
     guard refused.isEmpty, storing.isEmpty else { return }
     for (text, copy) in holders.moved {
       guard let record = recovery(of: text.id), let token = record.token, record.stored == nil,
-        record.version.recordedText == text,
-        recovery(of: copy)?.version.recordedText?.digest == text.digest
+        record.version.recordedText == text
+      else { continue }
+      var moved = record.version
+      (moved.id, moved.conflict) = (copy, true)
+      guard holders.hasText(moved) || recovery(of: copy)?.version.sameMessage(as: moved) == true
       else { continue }
       holders.claims[token] = record.version
       for unsaved in unstored

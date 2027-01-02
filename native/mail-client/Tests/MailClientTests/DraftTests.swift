@@ -2974,6 +2974,123 @@ func aRemovalOffersAMovedTextOnce(hidesBoth: Bool, refused: Bool) async throws {
   #expect(try await relaunched(vault).isEmpty)
 }
 
+/// How the other window gave up the record that had the text of the first one too.
+enum SharedRecordEnd: CaseIterable { case undone, replaced, discarding }
+
+// The first window has more input in its editor, so it waits for its next autosave to record the text
+// again. The removal comes before that.
+@Test(arguments: SharedRecordEnd.allCases, [false, true]) @MainActor
+func aRemovalKeepsARecordedTextWithoutItsRecord(_ end: SharedRecordEnd, moved: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, third) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  let home = moved ? copy : draft
+  if moved { first.follow(draft, to: copy) }
+  let second = moved ? try await repository.open(id: copy.id, profile: "personal") : third
+  if end != .replaced {
+    try type("Kept", at: 3, in: second)
+    try await second.checkpoint()
+  }
+  first.collectText = { false }
+  try first.edit(home)
+  try await first.checkpoint()
+  try type("Other", at: 4, in: second)
+  try await second.checkpoint()
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  let replace = {
+    next.adopt(
+      [first.retire(home, hidesText: true), second.retire()].compactMap(\.self),
+      replacing: repository)
+  }
+  if end == .discarding {
+    vault.beforeCommit = { replace() }
+    try await second.close(discard: true)
+  } else {
+    try second.edit(home)
+    try await second.checkpoint()
+    replace()
+  }
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Kept"])
+  #expect(try await relaunched(vault) == ["Kept"])
+}
+
+// The other window saved the text with the copy, which can be sent or discarded since. So the record of
+// the original, which the first window wrote before it moved, is not offered.
+@Test(arguments: [false, true]) @MainActor
+func aRemovalOffersNoMovedTextThatTheCopyHad(ended: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  first.follow(draft, to: copy)
+  try first.edit(copy)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Kept", at: 3, in: second)
+  _ = try await second.save()
+  if ended { try await second.close(discard: true) }
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([first.retire(copy, hidesText: true)].compactMap(\.self), replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
+}
+
+// The other window discarded the copy, and storage is full. The record of the copy cannot say yet that
+// its Draft is gone, so until then a relaunch has only the one of the original.
+@Test @MainActor func aRemovalKeepsTheOlderRecordOfADiscardedCopy() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  first.follow(draft, to: copy)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Kept", at: 3, in: second)
+  try await second.checkpoint()
+  vault.refuseJournal = true
+  try await second.close(discard: true)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([first.retire()].compactMap(\.self), replacing: repository)
+  #expect(await !next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.id) == [copy.id])
+  #expect(try await relaunched(vault) == ["Kept"])
+  vault.refuseJournal = false
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").map(\.id) == [copy.id])
+  #expect(try await relaunched(vault) == ["Kept"])
+}
+
+// A Send saves the Draft first and can then be refused, so the composer stays open.
+@Test @MainActor func aSavedWindowForgetsTheTextItShared() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  for (window, time) in [(first, 2.0), (second, 3)] {
+    try type("Old", at: time, in: window)
+    try await window.checkpoint()
+  }
+  repository.retryAutosaves()
+  try await waitUntil { first.gaveWay }
+  try type("New", at: 4, in: first)
+  try second.edit(draft)
+  try await second.checkpoint()
+  let saved = try await first.save(.send).draft
+  try type("Newer", at: 5, in: first)
+  try first.edit(saved)
+  first.collectText = { false }
+  try await first.checkpoint()
+  #expect(try await relaunched(vault).isEmpty)
+}
+
 // A third window still has the original open with the same text, which needs the record there.
 @Test @MainActor func aRemovalKeepsAMovedTextThatTheOriginalStillHas() async throws {
   let vault = DraftFixture()
