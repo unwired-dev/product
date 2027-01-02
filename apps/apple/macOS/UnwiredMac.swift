@@ -45,6 +45,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     #endif
     NSWindow.allowsAutomaticWindowTabbing = false
     installMenus()
+    watchEscape()
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {

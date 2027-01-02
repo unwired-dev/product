@@ -1628,6 +1628,11 @@ decides for what cannot be customized in a provided control:
   Mailboxes page and the failure alerts have no frame. The owner approved all
   three on 2026-12-19
   ([#4376](https://github.com/unwired-dev/product/issues/4376)).
+- **Responses in the Mac Outbox while selecting:** the approved Outbox selection
+  frames (3480:4492 to 3480:15181) show only messages. An invitation response or
+  unsubscribe request cannot be picked, so its row has no circle, but it moves
+  right by the same 24pt as the messages around it
+  ([#4436](https://github.com/unwired-dev/product/issues/4436)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:

@@ -158,8 +158,9 @@ import SwiftUI
         ]
       }
       if let design = environment["UNWIRED_MAC_DESIGN"] ?? (previewing ? "1" : nil),
-        ["1", "sign-in", "thread", "empty", "no-mail", "delivery", "original-offline"].contains(
-          design)
+        ["1", "sign-in", "thread", "empty", "no-mail", "delivery", "selection", "original-offline"]
+          .contains(
+            design)
           || MacRecoveryFixture(rawValue: design) != nil
       {
         return try await designConnections(trace: trace, identifier: identifier, design: design)

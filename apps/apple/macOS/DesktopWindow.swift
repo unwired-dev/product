@@ -185,17 +185,31 @@ import SwiftUI
         do { try await self.openDraft(.existing(draft)) } catch { self.showFailure() }
       }
     }
-    outgoing.openRefused = { [weak self, weak mail] draft, reason in
+    outgoing.openRefused = { [weak outgoing] draft, reason in
+      Task { await outgoing?.openNextRefused? { (draft, reason) } }
+    }
+    outgoing.openNextRefused = { [weak self, weak mail, weak outgoing] next in
       guard let self, self.mail === mail, profile == id else { return }
       Task {
-        guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
+        // Another window can open the Draft while this one asks about its own.
+        guard await self.finishDraft(), let (draft, reason) = await next(), self.profile == id,
+          self.mail === mail
+        else { return }
         do {
           try await self.openDraft(.existing(draft))
           self.composer?.explainRefusedSend(reason)
+          outgoing?.explained(draft.id)
         } catch { self.showFailure() }
       }
     }
     outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
+    outgoing.announceSelected = { [weak self, weak mail] in
+      // Signing out leaves the Profile as it was. The sheet of a question can still be key.
+      guard let self, let mail, self.mail === mail, mail === MacRuntime.shared.mail, !closed,
+        profile == id, window.isMainWindow
+      else { return }
+      announce($0)
+    }
     outgoing.isCurrent = { [weak self, weak outgoing] in self?.inbox?.outgoing === outgoing }
     outgoing.openNotificationSettings = {
       let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id="
@@ -224,6 +238,7 @@ import SwiftUI
     #endif
     next.collections = mail.collections[id]
     next.pinsChanged = { [weak mail] in mail?.pinsChanged() }
+    next.announce = outgoing.announceSelected
     next.respond = { [weak self] in self?.respond($0) }
     next.moveTo = { [weak self] in self?.openMovePicker() }
     next.compose = { [weak self] in self?.newMessage() }

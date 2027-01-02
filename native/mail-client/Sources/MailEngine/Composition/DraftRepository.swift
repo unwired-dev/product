@@ -27,6 +27,9 @@ struct Recovery: Codable {
   var committed: ((Int, DraftDocument, Bool) -> Void)?
   /// A commit failed, but storage may have it. The next read tells every window what it holds.
   var unacknowledged = false
+  /// The newest storage that a read or write saw since the last write whose reply was lost.
+  private var known: (revision: Int, document: DraftDocument)?
+  private var lost = 0
   var syncWarningsChanged: (() -> Void)?
   var syncWarnings = Set<Draft.ID>() {
     didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
@@ -82,13 +85,26 @@ struct Recovery: Codable {
   }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
+    let lost = lost
     let opened = try await vault.read()
     let document = try DraftDocument(opened.document)
+    remember(opened.revision, document, since: lost)
     if unacknowledged {
       unacknowledged = false
       committed?(opened.revision, document, true)
     }
     return (opened.revision, document)
+  }
+
+  /// What started before a lost write says nothing about it.
+  private func remember(_ revision: Int, _ document: DraftDocument, since lost: Int) {
+    if lost == self.lost, revision >= known?.revision ?? revision { known = (revision, document) }
+  }
+
+  /// Storage now, or what a list has read since the last lost write if storage cannot be read.
+  func settled() async -> DraftDocument? {
+    if let document = try? await read().document { return document }
+    return known?.document
   }
 
   // The closure may be replayed once, so it only changes the supplied document. Each attempt asks
@@ -123,18 +139,22 @@ struct Recovery: Codable {
         readers[draft.id]?.assets.formUnion(assets)
       }
       for pending in readers.values { held.formUnion(pending.assets) }
+      let lost = lost
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
           consuming: consumed, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
+        remember(revision, document, since: lost)
         committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 {
         continue
       } catch {
         unacknowledged = true
+        known = nil
+        self.lost += 1
         throw error
       }
     }
@@ -419,6 +439,48 @@ struct Recovery: Codable {
     scheduleSync()
   }
 
+  /// Deletes the Drafts that are still as the person saw them, and returns their IDs. One that
+  /// changed, or that a composer has open or left unsaved text of, stays.
+  package func discard(_ drafts: [Draft], profile: String) async throws -> Set<Draft.ID> {
+    try await loadRecovery()
+    return try await delete { document in
+      let open = Set(editors.compactMap(\.value).filter { !$0.closed }.map(\.value.id))
+      let unchanged = drafts.filter { draft in
+        (try? vault.profile(draft.connection)) == profile && readers[draft.id] == nil
+          && !open.contains(draft.id)
+          && recovery(of: draft.id)?.version.sameContent(as: draft) != false
+          && document.drafts.contains { $0.id == draft.id && $0.sameContent(as: draft) }
+      }
+      let deleted = Set(unchanged.map(\.id))
+      document.drafts.removeAll { deleted.contains($0.id) }
+      return deleted
+    }
+  }
+
+  /// Saves the deletion that `change` makes and returns the IDs it deleted. If the reply is lost,
+  /// saved storage tells whether the deletion went through.
+  @discardableResult
+  func delete(_ change: (inout DraftDocument) throws -> Set<Draft.ID>) async throws
+    -> Set<Draft.ID>
+  {
+    var deleted = Set<Draft.ID>(), before: DraftDocument?
+    do {
+      _ = try await update { document in
+        deleted = []
+        before = document
+        deleted = try change(&document)
+      }
+    } catch {
+      guard !deleted.isEmpty, let messages = try before?.messages else { throw error }
+      let save = UnconfirmedSave(
+        deleted: messages.filter { deleted.contains($0.id) }, known: Set(messages.map(\.id)))
+      guard let document = try? await read().document else { throw save }
+      guard try save.isSaved(in: document) else { throw error }
+    }
+    scheduleSync()
+    return deleted
+  }
+
   func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
     writes[edit.id, default: (0, 0)].started += 1
     writes[edit.id]?.running += 1
@@ -454,6 +516,12 @@ struct Recovery: Codable {
   /// This window writes the text now, so a record with it is no longer the write of another one.
   func claim(_ edit: Draft, for editor: DraftSession) {
     for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
+  }
+
+  /// Whether a window has the Draft open, or opens it now.
+  func isOpen(_ id: Draft.ID) -> Bool {
+    readers[id] != nil
+      || editors.lazy.compactMap(\.value).contains { !$0.closed && $0.value.id == id }
   }
 
   /// Another open window with the unsaved text of this version, also after a move.
@@ -508,9 +576,7 @@ struct Recovery: Codable {
       // everything. Remove that Draft with the record unless another window still has it.
       if let base = record.base, base.isBlank {
         _ = try await update(consuming: { token }, closingEmpty: (id, [token])) { document in
-          guard readers[id] == nil,
-            !editors.lazy.compactMap(\.value).contains(where: { !$0.closed && $0.value.id == id })
-          else { return }
+          guard !isOpen(id) else { return }
           document.drafts.removeAll { $0.sameContent(as: base) }
         }
         scheduleSync()
