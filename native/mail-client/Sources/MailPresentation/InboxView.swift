@@ -186,7 +186,11 @@ extension InterfaceCatalog {
 /// closes with VoiceOver's focus, the star, which nothing on screen shows, and a move of mail that
 /// has left the Inbox.
 @MainActor func announceChange(_ change: String, _ catalog: InterfaceCatalog) {
-  var text = AttributedString(catalog.text("inbox.changed." + change))
+  announce(catalog.text("inbox.changed." + change))
+}
+
+@MainActor public func announce(_ message: String) {
+  var text = AttributedString(message)
   text.accessibilitySpeechAnnouncementPriority = .high
   AccessibilityNotification.Announcement(text).post()
 }
@@ -235,9 +239,38 @@ struct StarRefusal: ViewModifier {
 /// What the toast says the last change did.
 struct ChangeLabel: View {
   let change: SearchCoordinator.Action
+  var selection: (count: Int, unread: Bool)?
   let catalog: InterfaceCatalog
 
+  /// What a change of several messages did.
+  static func text(
+    _ change: SearchCoordinator.Action, _ selection: (count: Int, unread: Bool),
+    _ catalog: InterfaceCatalog
+  ) -> String {
+    let done =
+      switch change {
+      case .archive: "archive"
+      case .trash: "trash"
+      default: selection.unread ? "read" : "unread"
+      }
+    return catalog.text("selection.changed_" + done, count: selection.count)
+  }
+
   var body: some View {
+    if let selection {
+      let symbol =
+        switch change {
+        case .archive: "archivebox"
+        case .trash: "trash"
+        default: "envelope"
+        }
+      Label(Self.text(change, selection, catalog), systemImage: symbol)
+    } else {
+      one
+    }
+  }
+
+  @ViewBuilder private var one: some View {
     switch change {
     case .archive: Label(catalog.text("inbox.changed.archive"), systemImage: "archivebox")
     case .trash: Label(catalog.text("inbox.changed.trash"), systemImage: "trash")
@@ -653,13 +686,16 @@ struct MailWindow<Document: View, Settings: View>: View {
         Group {
           if let desktop, desktop.showsCalendar, let page = desktop.calendar {
             MacCalendarColumn(page: page)
-          } else if let outgoing = desktop?.outgoing, outgoing.folder != nil {
-            outgoing.list(colors: colors)
+          } else if let desktop, let outgoing = desktop.outgoing, outgoing.folder != nil {
+            outgoing.list(in: desktop, colors: colors)
           } else if let desktop, desktop.noMailboxes {
             desktop.emptyInbox(colors: colors)
           } else {
             // Another mailbox's list and reader start afresh. The sidebar keeps its place and focus.
-            list().id(ObjectIdentifier(model)).navigationSplitViewColumnWidth(340)
+            Group {
+              if let desktop { list().macSelectButton(desktop, colors: colors) } else { list() }
+            }
+            .id(ObjectIdentifier(model)).navigationSplitViewColumnWidth(340)
           }
         }
         .toolbar { if !sidebarShown { sidebarToggle } }
@@ -679,8 +715,8 @@ struct MailWindow<Document: View, Settings: View>: View {
         Group {
           if let desktop, desktop.showsCalendar, let page = desktop.calendar {
             MacCalendarDay(page: page).calendarPage(page)
-          } else if let outgoing = desktop?.outgoing, outgoing.folder != nil {
-            outgoing.detail(colors: colors)
+          } else if let desktop, let outgoing = desktop.outgoing, outgoing.folder != nil {
+            outgoing.detail(in: desktop, colors: colors)
               .frame(maxWidth: .infinity, maxHeight: .infinity)
               .background(colors.content.ignoresSafeArea())
           } else {
@@ -790,7 +826,11 @@ struct MailWindow<Document: View, Settings: View>: View {
       #endif
     } else {
       #if os(macOS)
-        MacNoThread(colors: colors, catalog: catalog)
+        if let desktop, model.selecting != nil {
+          MacSelectedMessages(inbox: desktop, model: model, colors: colors)
+        } else {
+          MacNoThread(colors: colors, catalog: catalog)
+        }
       #else
         Text(catalog.text("message.empty")).font(emptyFont).foregroundStyle(colors.secondary)
           .onGeometryChange(for: CGFloat.self) {
@@ -1035,9 +1075,15 @@ struct MailWindow<Document: View, Settings: View>: View {
               Text(title).font(text.title3Emphasized).frame(minHeight: 23).padding(.top, 7)
             #endif
             #if os(macOS)
-              Text(subtitle)
-                .font(!notices.isEmpty && type > .large ? .body : text.subheadline)
-                .foregroundStyle(colors.secondary)
+              Group {
+                if let desktop, let picked = desktop.picked {
+                  MacSelectionStatus(inbox: desktop, picked: picked)
+                } else {
+                  Text(subtitle)
+                }
+              }
+              .font(!notices.isEmpty && type > .large ? .body : text.subheadline)
+              .foregroundStyle(colors.secondary)
             #else
               // A wide iPhone has this heading too, and its frames give no time.
               let updated =
@@ -1157,6 +1203,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                     #if os(macOS)
                       // The frames leave 4pt more above each later day than above the first.
                       .padding(.top, index == 0 ? 0 : MailSpacing.xs)
+                      .padding(.leading, model.selecting == nil ? 0 : MailSpacing.xxl)
                     #else
                       .padding(.top, compact ? 0 : 5 * scale)
                     #endif
@@ -1229,7 +1276,15 @@ struct MailWindow<Document: View, Settings: View>: View {
             .onChange(of: notices, initial: true) {
               if active == .key { desktop?.announceRecoveryChanges() }
             }
+            .onChange(of: model.failure) { last, failure in
+              if failure.isNew(since: last), active == .key {
+                announce(catalog.text("inbox.updateFailed"))
+              }
+            }
             .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
+            .onChange(of: model.selecting?.last) { _, last in
+              if let last { proxy.scrollTo(last) }
+            }
             .overlay {
               if let desktop, let catalog = desktop.outgoing?.catalog, desktop.query.isEmpty,
                 snapshot.rows.isEmpty, notices.isEmpty, !model.actionFailed,
@@ -1296,7 +1351,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
             Text(listTitle)
-              .font(text.title3Emphasized).lineLimit(1)
+              .font(text.title3Emphasized).macListTitle(desktop)
               .padding(.leading, 9).padding(.top, 10)
           }
           .sharedBackgroundVisibility(.hidden)
@@ -1418,6 +1473,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     let message = row.message
     var strongSender = model.loadedQuery == "" && (message.unread || compact)
     let selected = !compact && model.selection == row.id
+    let chosen = model.selecting.map { $0.chosen.contains(row.id) }
     let dot: CGFloat = compact ? 9 : 8 * scale
     #if os(iOS)
       let dense = listSettings?.choice == .density(.compact)
@@ -1477,6 +1533,12 @@ struct MailWindow<Document: View, Settings: View>: View {
         label, adding: catalog.text(saved ? "search.saved" : "search.download"))
     }
     return Button {
+      #if os(macOS)
+        if chosen != nil {
+          return model.toggle(
+            row.id, extending: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+        }
+      #endif
       model.select(row.id)
     } label: {
       HStack(alignment: .top, spacing: compact ? 7 : 6) {
@@ -1545,17 +1607,24 @@ struct MailWindow<Document: View, Settings: View>: View {
       )
       .frame(minHeight: compact ? compactHeight : rowHeight * scale)
       .background(
-        selected ? colors.accent : .clear,
+        selected ? colors.accent : chosen == true ? colors.selection : .clear,
         in: RoundedRectangle(cornerRadius: MailRadius.row * scale)
       )
-      .overlay(alignment: .bottom) {
-        if separator && !selected { colors.rule.frame(height: 1).padding(.bottom, separatorInset) }
+      .overlay {
+        if separator && !selected {
+          (chosen == true ? colors.separator : colors.rule).frame(height: 1)
+            .padding(.bottom, separatorInset).frame(maxHeight: .infinity, alignment: .bottom)
+            .clipShape(.rect(cornerRadius: chosen == true ? MailRadius.row * scale : 0))
+        }
       }
+      #if os(macOS)
+        .pickMark(chosen, colors: colors)
+      #endif
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityLabel(label)
-    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityAddTraits(selected || chosen == true ? .isSelected : [])
     #if os(iOS)
       .contextMenu {
         Button(catalog.text("attachment.open"), systemImage: "envelope.open") {

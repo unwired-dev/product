@@ -1326,13 +1326,13 @@ decides for what cannot be customized in a provided control:
   frame for the reader's notice, so it takes the layout of its Follow-Up Nudge (132:93803), above the
   message, with the clock and the Snooze text and buttons. The iPad frames draw that text at 1.15
   times the size.
-- **Swift Snooze calendar:** Choose Date & Time… has no frame, so it is #2831's Send Reminder picker, R4, with Snooze's wording
-  (2550:164056, 2550:166773, 2550:172015) with the system's calendar: AppKit's keeps its 139 × 148pt
-  and marks the chosen day in the Mac's accent color, and SwiftUI's sets its own day size and draws
-  the chosen day black, or white in Dark, whatever the tint. SwiftUI's calendar is also taller, so
-  iPad's popover is 102pt higher than the frame, and the system draws the time in a capsule. The
-  Mac's popover hangs from the toolbar without an arrow, as Message Zoom does. The systems place
-  both popovers and draw their material, corners and shadow.
+- **Swift Snooze calendar:** Choose Date & Time… has no frame, so it is #2831's Send Reminder picker
+  (R4: 2550:164056, 2550:166773, 2550:172015) with Snooze's wording and the system's calendar.
+  AppKit's keeps its 139 × 148pt and marks the chosen day in the Mac's accent color. SwiftUI's sets
+  its own day size and draws the chosen day black, or white in Dark, whatever the tint. It is also
+  taller, so iPad's popover is 102pt higher than the frame, and the system draws the time in a
+  capsule. The Mac's popover hangs from the toolbar without an arrow, as Message Zoom does. The
+  systems place both popovers and draw their material, corners and shadow.
 - **Swift Snooze sheet:** the system draws the iPhone sheet's grabber and dims the page behind it as
   Swift Calendar says, and scales the sheet to 386/402 of its size. The frame (95:5604) starts
   Choose Date & Time… 4pt after the other labels, because its symbol is wider. The app lines them up.
@@ -1410,8 +1410,22 @@ decides for what cannot be customized in a provided control:
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-75786) and
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2286-40051)): the frames count
   "4 responses" and draw the View Toggle, Select and iPhone's More. The app keeps the Outbox's own
-  header, "2 waiting · 2 need attention", because responses share the list with messages. The card
-  has no calendar section until [#1280](https://github.com/unwired-dev/product/issues/1280).
+  header, "2 waiting · 2 need attention", because responses share the list with messages.
+- **Swift Add to Calendar** ([#1280](https://github.com/unwired-dev/product/issues/1280)): on the
+  Mac the system places the popover
+  ([715:208546](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=715-208546)) and its
+  arrow, centered above the button, so it can reach past the window's trailing edge, where the frame
+  ends it with the button and draws no arrow. The system also draws its rim and shadow, which are
+  fainter, and places the open menu with the chosen calendar over the pop-up, whose closed button
+  keeps the system's padding and is 81pt wide for 55pt, with the system's fill. The system draws the
+  open menus: on the Mac with a lighter glass in Light (`#F9F9F9` for `#E0E0E0`) and the chosen row
+  highlighted, and on iPhone and iPad also with its own place, headings, widths, leading checkmark
+  and a line between the accounts, rows 42pt (iPhone) and 38pt (iPad) apart for 40pt, iPad's names
+  at 15pt for 17pt, and a lighter glass in Dark (`#313131` and `#454545` for `#1A1A1A`). iPad's
+  popover has the system's glass, shadow and rim, under the frame's 60% black in Dark. iPhone's
+  sheet has the system's height, scale, dimming and grabber, as the Swift Calendar sheets below.
+  Where a second line would hold a single word, such as "affected." in C2 (716:250821), the system
+  moves one more word to it.
 - **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
@@ -1639,6 +1653,11 @@ decides for what cannot be customized in a provided control:
   Mailboxes page and the failure alerts have no frame. The owner approved all
   three on 2026-12-19
   ([#4376](https://github.com/unwired-dev/product/issues/4376)).
+- **Responses in the Mac Outbox while selecting:** the approved Outbox selection
+  frames (3480:4492 to 3480:15181) show only messages. An invitation response or
+  unsubscribe request cannot be picked, so its row has no circle, but it moves
+  right by the same 24pt as the messages around it
+  ([#4436](https://github.com/unwired-dev/product/issues/4436)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:

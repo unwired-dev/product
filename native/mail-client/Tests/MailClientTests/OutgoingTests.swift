@@ -34,6 +34,11 @@
         self.refused.append($0)
         self.reasons.append($1)
       }
+      outgoing.openNextRefused = { next in
+        guard let (draft, reason) = await next() else { return }
+        self.refused.append(draft)
+        self.reasons.append(reason)
+      }
       outgoing.confirm = {
         self.questions.append($0)
         return self.confirms

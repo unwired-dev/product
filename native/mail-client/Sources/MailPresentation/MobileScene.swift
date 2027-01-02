@@ -206,7 +206,7 @@ struct InboxFilter: Equatable {
 @Observable public final class MobileScene {
   let pins: MobilePins
   private let recents: RecentSearches
-  private let calendars: Calendars?
+  let calendars: Calendars?
   private let calendarSignIn: CalendarSignIn?
   /// The active Profile's calendar. Nil where the account has no calendar access to offer.
   private(set) var calendar: CalendarPage?

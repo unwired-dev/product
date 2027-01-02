@@ -213,6 +213,8 @@ struct IMAPState: Codable, Sendable {
   var snoozesAnswered: [ThreadSnooze]?
   // The snoozed mail that left the newest Inbox mail before history had it.
   var snoozedMail: [Message]?
+  // As for Gmail.
+  var endings: [UUID]?
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }

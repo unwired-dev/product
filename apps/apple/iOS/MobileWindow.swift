@@ -268,7 +268,7 @@
               "Mum birthday dinner", "car insurance renewal", "subject:receipt",
             ]
           ] : [:])
-      static let calendars = Calendars(ScenarioCalendars(profile: "personal"))
+      static let calendars = sampleCalendars()
       private static let scenes = MobileScenes()
       /// Sends for the `outbox`, `unsubscribe` and `response` fixtures. The others cannot send.
       private static var runtime: RefreshCoordinator?

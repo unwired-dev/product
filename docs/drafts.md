@@ -815,7 +815,9 @@ reminder, **Notifications are off** offers **Open Settings**.
 One click, or the arrow keys, shows a Draft in the reader with its last edit. A
 double-click, Return or a click on its text opens the composer (owner decision of
 19 December 2026, [#4382](https://github.com/unwired-dev/product/issues/4382)). The
-message commands in the toolbar stay dimmed.
+message commands in the toolbar stay dimmed. **Select** in the header picks several Drafts
+to delete at once, as the [architecture guide](architecture/swift-client-architecture.md)
+describes.
 
 A Draft from a verified alias sends like any other. Once the alias is no longer verified,
 the Draft needs attention and its composer blocks **Send** until the person chooses another

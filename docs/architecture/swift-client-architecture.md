@@ -630,6 +630,14 @@ destination UID permits Undo.
 With UIDPLUS the worker saves COPYUID before checking the destination and
 deleting just the source UID. It verifies the source is gone after UID
 EXPUNGE before recording a move. Reopening this step cannot repeat COPY.
+If the source is gone and the saved UID is live in its folder, the worker records the move, also when
+that folder has lost its role since, so Undo can return the message. Without that proof it records no
+move. A folder that the server no longer lists gives no proof, because its name can open a folder of
+another namespace. A folder that the worker cannot open or read gives none either. The queue
+waits for it only while the worker may still delete the source. A move, such as an Undo, also never
+takes a message from a folder that the server does not list, even if the list only skipped it. It is
+refused, and the user can move the message later. A message whose copy is uncertain is reported, also
+when Delete covers several.
 If the destination disappears and the source still has `\Deleted`, the
 worker keeps the receipt pending. It cannot safely clear another client's
 flag or expunge the source without proof of a surviving copy.
@@ -927,7 +935,8 @@ A change has two waits, and only the first holds back the next command:
    failure. Nothing has reached the provider.
 2. **Sending it.** Once the window shows the saved list, Undo and the other
    commands return. `SearchCoordinator.send` then reconnects the mailboxes
-   that saved the change, and reports their failures. A later change or Undo queues
+   that saved the change, and reports their failures once all have answered. A stopped change
+   that the person retried or discarded meanwhile has nothing left to report. A later change or Undo queues
    behind it. Undo takes an IMAP move, or a Gmail or Microsoft Spam or Move to Inbox, that
    was never attempted out of the queue, and the rest is still sent. The reply can replace the list a command was given on: the mailbox
    refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
@@ -1485,6 +1494,9 @@ On an 11-inch iPad only, `-MobileFixture invitation` checks in both orientations
 time and the response address wrap to a second line under a short message. On iPhone and iPad,
 `-MobileFixture response` answers the invitation from an iCloud mailbox through the app's own Outbox.
 Its in-memory mail server takes Accept, never confirms Maybe and refuses Decline.
+With `-DeviceCalendarFixture device` another test allows access in the system's alert, adds the
+invitation to the simulator's own calendar and opens it in Calendar.
+A third refuses access and checks that the card says so and still takes a response.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.
@@ -1851,9 +1863,10 @@ then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it o
 unless a later change already sets the read state. The queued read saves that choice as
 `claimed` in place of `quiet`, so it also survives a restart. That keeps the Undo of a
 later change, and a second refusal is reported unless the app restarted meanwhile. Both
-count towards the read's five attempts. A read
+count towards the read's five attempts. Several windows can choose it: `claims` has the ID of each
+choice that was saved, and only those windows hear of the refusal. A read
 refused on its fifth attempt is reported at once and not sent again. The
-TypeScript client drops `claimed`, so there the read is an ordinary Mark as Read, whose
+TypeScript client drops `claimed` and `claims`, so there the read is an ordinary Mark as Read, whose
 first refusal is announced.
 After 2 seconds counts only time with the app active, and returning starts it again.
 While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
@@ -1872,9 +1885,13 @@ the original UID and decodes calendar addresses once for matching and delivery.
 The mobile reader shows the meeting and response above the message body.
 A different organizer zone adds a second time. Responses use the open
 mailbox only, including in All Inboxes. Changing the selection invalidates
-the old card’s actions. The [J1 decision](https://github.com/unwired-dev/product/issues/4290#issuecomment-7822761053)
-leaves Add to Calendar to #1280 and automatic organizer changes to #1281.
-Reading an invitation or responding requires no Calendar access.
+the old card’s actions. Reading an invitation or responding requires no Calendar access.
+[InvitationCalendar](../../native/mail-client/Sources/MailEngine/Calendars/InvitationCalendar.swift)
+[adds an invitation](../invitation-responses.md#add-to-calendar) when the person asks. One per
+account serves all its windows and adds one event at a time, so that two windows cannot add a
+meeting twice. Only
+[AppleDeviceCalendars](../../native/mail-client/Sources/AppleAdapters/AppleDeviceCalendars.swift)
+uses EventKit. Automatic organizer changes are #1281.
 As in the maintained reader, a cancellation without a meeting start falls back
 to the unreadable invitation state and offers no reply. A newer IMAP answer
 supersedes unsent older revisions of the same occurrence. Gmail and Graph
@@ -2078,10 +2095,57 @@ A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
 supported commands. [#4369](https://github.com/unwired-dev/product/issues/4369),
-[#4370](https://github.com/unwired-dev/product/issues/4370),
-[#4380](https://github.com/unwired-dev/product/issues/4380) and
-[#4436](https://github.com/unwired-dev/product/issues/4436) track what the approved
-frames show beyond them in the composer, Settings, message commands and Drafts.
+[#4370](https://github.com/unwired-dev/product/issues/4370) and
+[#4380](https://github.com/unwired-dev/product/issues/4380) track what the approved
+frames show beyond them in the composer, Settings and message commands.
+
+**Select** in the header of the Inbox, Drafts and Outbox lists picks several rows for one change
+([#4436](https://github.com/unwired-dev/product/issues/4436)). The keys are those of the [Mac
+client](../macos-client.md), and Extend Selection works in Drafts and the Outbox too.
+[ListSelection](../../native/mail-client/Sources/MailPresentation/ListSelection.swift) holds the
+picked rows, and drops one that leaves its list. The pane in the reader's place, the toolbar, the
+menus and the Command Palette all ask `MacInbox.allows`, which offers a change only when every
+picked message takes it. A search also picks the mail servers' matches, which take only Pin.
+`SearchCoordinator` asks each mailbox once for its own messages and offers one Undo for all that
+changed. A mailbox that refuses leaves the others' changes and their Undo. If storage
+refuses all of them, the change before keeps its Undo. If one mailbox's storage does not say
+whether it saved its part, nothing can be undone, not even the parts that others saved: Undo would return
+only some of the messages. A save that never reached storage, such as one in a mailbox that can only be
+read, counts as refused. If a search closes the
+list before a mailbox has saved its part, the change goes on over all saved mail of the same view.
+A picked message that only leaves the list still changes: `is:unread` loses one once it is read, and new
+mail can push one off the first page. A
+provider that permanently refuses one of the messages later ends the toast and reports its mailbox,
+except for a message that Delete finds already gone. Edit ▸ Undo then still returns the others, also if
+another device found that out, even while Undo itself is being saved. A
+stopped change that the person discards ends the toast in the same way, and so does an Undo that one
+of the mailboxes refuses. When the reply to a save is
+lost, the mailbox reads its document again and goes on if it finds its own save. A save that ends a
+change with a refusal or a discard also adds its own ID to the document's `endings`, which keeps the
+latest 100. A newer document then shows whether it was saved, also when others have followed it.
+Mark as Read skips messages that were already read
+and, like Pin, has no Undo; its toast says how many messages it changed. If the automatic read of a
+picked message is still being sent, Mark as Read takes it over, as it does for one message. If that
+same read was refused while the list still showed the message as read, Mark as Read sends it again.
+VoiceOver hears the count and what the picked messages take whenever either changes, and then what
+the change did or that it failed. A window that shows another Profile by then, or is no longer the main
+window, stays silent, because that text can name a message.
+
+Deleting several Drafts asks once and removes only those still as they were when the person picked
+them, even if the list has shown a later edit since. The Outbox
+offers what every picked message allows: Move to Drafts, Try Again when all of them failed, and
+Delete. A message whose delivery is unknown can be sent again only by itself, because each needs
+its own check. One question covers the whole selection. If storage refuses some messages, those
+stay picked, and the pane says why. A deletion, Move to Drafts or Send whose reply is lost counts
+once saved storage shows it, at the latest when the list is read again after the action. If Send
+refuses several, the first that no other window has opened or edited since opens in the composer
+with the reason, and each of the others gives its own once it opens from Drafts, also one whose Send
+storage could not confirm at first. Such a Send counts only once the Outbox shows that attempt. One
+undone while the others are still being checked does not count, also if its Draft is then sent from
+the composer. Try Again first returns the message to Drafts. If storage cannot confirm that step, the
+message is not sent, and its Draft says so once storage shows it. A message that another window
+returned to Drafts meanwhile, also under a new ID, does not count as deleted. A selection made while
+an action asks or runs stays as it is.
 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
 the system save panel opens as a sheet, then the offscreen WebKit view writes a
@@ -2228,7 +2292,9 @@ launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
 Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
 whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
 Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
-leave Work without a mailbox and check Manage Profiles. With `UNWIRED_MAC_DESIGN=sign-in`
+leave Work without a mailbox and check Manage Profiles. `UNWIRED_MAC_DESIGN=invitation` opens the
+iPad invitation frames' Gmail mailbox, and `-DeviceCalendarFixture` picks the
+[device calendar's state](../invitation-responses.md#add-to-calendar). With `UNWIRED_MAC_DESIGN=sign-in`
 the iCloud mailbox's server refuses the password, and Email Accounts also lists a refused IMAP and a
 refused Microsoft mailbox. The password form refuses every password. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send
