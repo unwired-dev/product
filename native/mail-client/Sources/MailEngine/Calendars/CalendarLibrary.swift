@@ -99,7 +99,7 @@ public actor CalendarLibrary {
   /// The order of the newest read of events.
   private var latest = Date.distantPast
   /// The order of the newest read that had each event, wherever the event was then, or of the answer
-  /// that it was deleted.
+  /// to adding it.
   private var seen: [CalendarEvent.ID: Date] = [:]
   private var requests = 0
   /// The newest request of this process for each block, and how it ended.
@@ -230,38 +230,35 @@ public actor CalendarLibrary {
       throw CalendarFailure.unconfirmed
     }
     guard let added = found else {
-      await forget(event.id)
+      await replace(event.id, with: nil)
       throw CalendarFailure.deleted
     }
     // It was added, whatever happens here: the next read shows it.
     try? await open()
     guard (try? await requireCurrent(calendar.connection, selecting: calendar.calendar)) != nil
     else { return added }
-    let read = now()
-    latest = max(read, latest + 0.001)
-    var account = document?.accounts[calendar.connection] ?? Account(calendars: [])
-    account.added =
-      (account.added ?? []).filter { $0.events.allSatisfy { $0.id != added.id } }
-      + [Block(read: read, order: latest, events: [added], instant: instant())]
-    document?.accounts[calendar.connection] = account
-    unsaved = true
-    await save()
+    await replace(event.id, with: added)
     return added
   }
 
-  /// Drops what was kept of an event that was deleted, also from reads that are still under way. A
-  /// later read brings it back when it was restored.
-  private func forget(_ event: CalendarEvent.ID) async {
+  /// Keeps an event only as the provider has it now, or not at all once it was deleted. Copies from
+  /// earlier reads go, also from ones that are still under way. A later read has the last word.
+  private func replace(_ id: CalendarEvent.ID, with event: CalendarEvent?) async {
     try? await open()
-    latest = max(now(), latest + 0.001)
-    seen[event] = latest
-    let calendar = event.calendar
-    if var account = document?.accounts[calendar.connection] {
-      account.events[calendar.calendar] = account.events[calendar.calendar].map(reconciled)
-      account.added?.removeAll { $0.events.contains { $0.id == event } }
-      document?.accounts[calendar.connection] = account
-      unsaved = true
+    let read = now(), calendar = id.calendar
+    latest = max(read, latest + 0.001)
+    seen[id] = latest
+    var account = document?.accounts[calendar.connection] ?? Account(calendars: [])
+    account.events[calendar.calendar] = account.events[calendar.calendar].map(reconciled)
+    account.added?.removeAll { $0.events.contains { $0.id == id } }
+    if let event {
+      account.added =
+        (account.added ?? []) + [
+          Block(read: read, order: latest, events: [event], instant: instant())
+        ]
     }
+    document?.accounts[calendar.connection] = account
+    unsaved = true
     await save()
   }
 
