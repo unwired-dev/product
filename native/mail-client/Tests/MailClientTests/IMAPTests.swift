@@ -90,6 +90,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var loseAppendReply = false
   func holdCopy(of messageID: String, uid: UInt32) { copies[messageID, default: []].append(uid) }
   func loseAppend() { loseAppendReply = true }
+  private var namesAppend = true
+  func confirmAppendWithoutUID() { namesAppend = false }
   // Another device's Mail Rule moved every copy into this folder. `leaving` is the UID of a later one
   // in the Inbox.
   private var copiesIn: String?, copyLeft: UInt32?
@@ -118,6 +120,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var filedAttribute: String?
   func markFiledAsDrafts() { filedAttribute = "\\Drafts" }
   func markFiled(as attribute: String) { filedAttribute = attribute }
+  private var savedAttributes = ["\\Archive"]
+  func markSaved(as attributes: [String]) { savedAttributes = attributes }
   private var inboxAttributes = [String]()
   func markInbox(as attribute: String) { inboxAttributes = [attribute] }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) {
@@ -249,7 +253,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .list:
       var folders: [[String: Any]] = [
         ["name": "inbox", "attributes": inboxAttributes],
-        ["name": "Saved", "attributes": ["\\Archive"]],
+        ["name": "Saved", "attributes": savedAttributes],
         ["name": "Filed", "attributes": ["\\Sent"]], ["name": "Bin", "attributes": ["\\Trash"]],
         ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
       ]
@@ -350,6 +354,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         loseAppendReply = false
         throw MailboxFailure.unavailable
       }
+      guard namesAppend else { return try json([:]) }
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uid": assigned,
       ])

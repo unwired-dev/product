@@ -226,14 +226,23 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
-// As above, and then another move brings the same message into the Inbox. That copy is not this move's.
-@Test func anotherMovesCopyIsNotTakenForOneThatARuleMoved() async throws {
+// As above, and then another move brings the same message into the Inbox. That copy is not this move's,
+// also when the server confirmed the APPEND but did not name its UID.
+@Test(arguments: [true, false])
+func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throws {
   let (gmail, source, icloud, target) = try await connections()
-  await icloud.loseAppend()
   let (inbox, row) = try await firstRow(source)
   _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
-  try await source.reconnect()
-  await icloud.fileCopies(in: "Saved", leaving: 50)
+  if confirmed {
+    await icloud.confirmAppendWithoutUID()
+    await icloud.beforeRequest {
+      if case .sent("INBOX", _) = $0 { await icloud.fileCopies(in: "Saved", leaving: 50) }
+    }
+  } else {
+    await icloud.loseAppend()
+    try await source.reconnect()
+    await icloud.fileCopies(in: "Saved", leaving: 50)
+  }
   try await source.reconnect()
   #expect(try await source.read().1.transfers?.first?.isBlocked == true)
   #expect(await icloud.appended.count == 1)
@@ -898,6 +907,30 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   try await target.refresh(allowBackfill: { false })
   try await target.reconnect()
   #expect(await gmail.state("901").contains("INBOX"))
+}
+
+// A copy on its way into a label never reaches the Inbox, so new mail that looks the same is new.
+@Test func aMoveIntoALabelLeavesTheInboxToTheRules() async throws {
+  let account = UUID().uuidString
+  let (_, _, source) = try await icloudSource(account: account)
+  let gmail = Gmail(count: 1, account: account)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Label_1")
+  await gmail.loseImport()
+  try await source.reconnect()
+  #expect(await gmail.imported.count == 1)
+  await gmail.deliver("901", from: row.message.address, subject: row.message.subject)
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await !gmail.state("901").contains("INBOX"))
 }
 
 // The person gives up a move that never reached Gmail. Mail that looks the same is new once a

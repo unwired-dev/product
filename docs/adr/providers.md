@@ -72,7 +72,7 @@ transaction.
   counts as this move's only when it has that `UIDVALIDITY`, the same
   `Message-ID` and a UID at or above the recorded `UIDNEXT`, or when the
   server's `APPENDUID` names it. A Mail Rule on another device can take a copy
-  out of the Inbox before its lost reply is reconciled, and another move can then
+  out of the Inbox before the move has found it, when the reply was lost or named no UID, and another move can then
   bring the same message there. So if another folder, other than Sent, Drafts and
   All Mail, holds the `Message-ID`, the server did not list and search every
   folder, or the destination has more than one such copy, the move stops as

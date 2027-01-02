@@ -481,7 +481,9 @@ public actor MailboxWorker {
     }
     result.categoryFailure = categoryFailure
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
-    result.rulesArchive = result.canArchive && state.movesAtOnce
+    result.rulesArchive =
+      result.canArchive && state.movesAtOnce
+      && state.imap?.folders.resolving(choices).unique("archive").map(state.takes) != false
     if let folders = state.imap?.folders.resolving(choices) {
       // Some servers give the Inbox itself one of these roles.
       for folder in folders where folder.name != "INBOX" && !folder.roles.contains("drafts") {
@@ -1492,6 +1494,11 @@ public actor MailboxWorker {
         if waits[scope].unfinished.contains(.queue) { waits.settle(scope, .queue) }
         return
       }
+      // Before the message is read, so that a change made elsewhere during the wait counts.
+      if (1..<5).contains(head.count), head.refused != true, recovery == nil {
+        let delay = Int.random(in: 80...120) << (head.count - 1)
+        try await Task.sleep(for: .milliseconds(delay))
+      }
       var observed = state
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
       let fromTrash = head.action.kind == .restore && head.action.remove == ["TRASH"]
@@ -1577,10 +1584,6 @@ public actor MailboxWorker {
           catalog = try await queueRequest { try await $0.labels() }
         }
         if graph != nil || head.action.custom.isSubset(of: (catalog ?? []).map(\.id)) {
-          if head.count > 0 && recovery == nil {
-            let delay = Int.random(in: 80...120) << (head.count - 1)
-            try await Task.sleep(for: .milliseconds(delay))
-          }
           recovery = nil
           let attempt = Pending.Attempt(id: UUID(), at: now())
           try await update { current in
@@ -1593,9 +1596,11 @@ public actor MailboxWorker {
           guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
           try requireHead(head, prepared)
           // Another save since this pass began can hold another client's move, or show that the
-          // message became a Draft. If it is now to be left alone, the next pass settles the change
+          // message became a Draft. So can the time that the labels took. If it is now to be left alone, the next pass settles the change
           // without sending it.
-          if protectsDraft, saved.revision.number != base.revision.number + 1 {
+          if protectsDraft,
+            catalog != nil || saved.revision.number != base.revision.number + 1
+          {
             let found: (labels: [String], draft: Bool)?
             do { found = try await membership(head) } catch {
               try await removeUnsentAttempt(of: head)
@@ -1855,8 +1860,10 @@ public actor MailboxWorker {
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
           let arrivals = try await runRules(
-            on: step.arrivals, since: since, started: started, relists: step.restart,
-            done: step.done, in: &state)
+            on: step.arrivals,
+            // History names mail that came after a first listing that was cut short.
+            since: since ?? (step.arrivals.isEmpty ? nil : state.ruleRun?.began),
+            started: started, relists: step.restart, done: step.done, in: &state)
           try await commit(state, over: base)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
@@ -1880,6 +1887,9 @@ public actor MailboxWorker {
     // A provider lists mail that was moved in like new mail.
     guard let since else {
       state.settle([], recent: Self.arrivalCutoff(started))
+      var run = state.ruleRun ?? RuleRun()
+      run.began = run.began ?? started
+      state.ruleRun = run
       return arrivals
     }
     let cutoff = Self.arrivalCutoff(since)

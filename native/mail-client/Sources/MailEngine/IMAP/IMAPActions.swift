@@ -291,7 +291,7 @@ extension IMAPReader {
         let resolved = listing.folders.resolving(transport.imapChoices)
         destinationValid =
           listing.folders.contains {
-            (item.rule == nil || item.action.role != nil ? $0.selectable : $0.takesRules)
+            (item.rule == nil ? $0.selectable : $0.takesRules)
               && $0.name.utf8.elementsEqual(destination.utf8)
           }
           && !(protectDrafts

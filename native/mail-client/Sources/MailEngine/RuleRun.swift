@@ -43,6 +43,8 @@ struct RuleRun: Codable, Equatable {
   /// The provider no longer knew what changed, so the Inbox is being listed again for this Profile.
   /// Arrivals are then found in that list.
   var relisting: String?
+  /// When the first listing of the Inbox began. Until one finishes, mail from before it is not new.
+  var began: String?
   var profile: String?
 
   static let limit = 500
@@ -207,7 +209,7 @@ extension InboxState {
         let offered =
           isGraph
           ? roles.contains("ARCHIVE")
-          : imap.map { $0.folders.resolving(choices).unique("archive") != nil } ?? true
+          : imap.map { $0.folders.resolving(choices).unique("archive").map(takes) == true } ?? true
         guard moves, offered else { return nil }
         actions.append(.archive)
       case .move(let name):

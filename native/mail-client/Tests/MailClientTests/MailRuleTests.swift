@@ -67,6 +67,24 @@ private final class Rules: Sendable {
   #expect(!rules.announced.withLock { $0 }.contains("Receipt"))
 }
 
+// The Mac quits after the first listing of the Inbox is saved. Mail that comes before the next launch
+// is new, and mail that the listing found is not.
+@Test func aRuleTakesMailThatCameAfterAnInterruptedFirstListing() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  let rules = Rules([rule("Receipts", .archive)])
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  let worker = rules.worker(gmail, now: Date(timeIntervalSince1970: 1_797_328_800))
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
 @Test func rulesRunInOrderAndTheFirstMoveWins() async throws {
   let gmail = Gmail(count: 1)
   var off = rule("Off", .read)
@@ -271,7 +289,9 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
 }
 
 // A move that searches for its copy leaves Sent out, so no rule may file mail there.
-@Test func imapRuleLeavesMailWhenItsFolderBecomesSent() async throws {
+// The server can also give the archive folder a second role.
+@Test(arguments: [MailRule.Action.move(to: "Filed"), .archive])
+func imapRuleLeavesMailWhenItsFolderBecomesSent(action: MailRule.Action) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
   await store.markFiled(as: "\\HasNoChildren")
@@ -280,33 +300,74 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
   let (base, saved) = try await worker.read()
   var state = saved
   let message = try #require(state.messages.first)
-  let left = state.run(
-    [rule("Status", from: "pat@example.org", .move(to: "Filed"))], on: [message],
-    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
-  #expect(left.isEmpty)
+  let rules = [rule("Status", from: "pat@example.org", action)]
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  #expect(state.run(rules, on: [message], owner: owner, roles: [], choices: [:]).isEmpty)
   _ = try await store.commit(
     document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
-  await store.markFiled(as: "\\Sent")
+  await store.markFiled(as: action == .archive ? "\\HasNoChildren" : "\\Sent")
+  await store.markSaved(as: ["\\Archive", "\\Sent"])
   try await worker.reconnect()
   #expect(await store.moved.isEmpty)
+  // Once that is known, the rule does not run and the editor does not offer it.
+  try await worker.refresh(allowBackfill: { false })
+  var known = try await worker.read().1
+  known.ruleRun = nil
+  #expect(state.ruleRun != nil)
+  #expect(known.run(rules, on: [message], owner: owner, roles: [], choices: [:]).count == 1)
+  #expect(await !worker.coverage(known, cacheOnly: false).rulesArchive)
 }
 
 // The person's own move into the Inbox is queued while the provider already lists the message there.
-@Test func aRuleLeavesMailThatIsBeingMovedIntoTheInbox() async throws {
+@Test(arguments: [true, false])
+func aRuleLeavesMailThatIsBeingMovedIntoTheInbox(moving: Bool) async throws {
   let gmail = Gmail(count: 1)
-  let worker = Rules([]).worker(gmail)
+  // A worker without rules handles nothing.
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
   try await worker.refresh(allowBackfill: { false })
   var state = try await worker.read().1
-  let message = try #require(state.messages.first)
+  let message = try #require(state.messages.first { $0.id == "10" })
   let owner = MailboxOwner(gmail.scope, profile: "personal")
   let restore = Pending(
     id: UUID(), owner: owner, message: message,
     action: .init(kind: .restore, add: ["INBOX"], remove: ["SPAM"]))
-  state.pending = [restore]
+  state.pending = moving ? [restore] : nil
   let new = state.run(
-    [rule("All", from: "@", .archive)], on: [message], owner: owner, roles: [], choices: [:])
-  #expect(new.map(\.id) == [message.id])
-  #expect(state.pending?.map(\.id) == [restore.id])
+    [rule("Receipts", .archive)], on: [message], owner: owner, roles: [], choices: [:])
+  #expect(new.map(\.id) == (moving ? [message.id] : []))
+  #expect(state.pending?.contains { $0.rule != nil } == !moving)
+}
+
+// The rule's move failed, and the person files the message on another device while it waits to try
+// again, or while the labels are read.
+@Test(arguments: [true, false]) func aRetriedRuleLeavesMailThatWasFiled(waiting: Bool)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .move(to: "Work"))]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let file: @Sendable () async -> Void = {
+    await gmail.change(["10"], to: ["UNREAD", "Label_1"], event: "labelsRemoved")
+  }
+  if waiting {
+    // The fifth attempt waits for at least 640 ms.
+    try await worker.update { state in
+      state.pending?[0].attempts = (0..<4).map { _ in .init(id: UUID(), at: 0) }
+    }
+    async let retry: Void = worker.reconnect()
+    try await Task.sleep(for: .milliseconds(100))
+    await file()
+    try await retry
+  } else {
+    await gmail.beforeLabels(file)
+    try await worker.reconnect()
+  }
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("10") == ["UNREAD", "Label_1"])
 }
 
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.

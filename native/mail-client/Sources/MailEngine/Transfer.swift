@@ -192,11 +192,10 @@ extension MailboxWorker {
   }
 
   // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
-  // Gmail history proves nothing. `landed` when the server has just confirmed an APPEND without
-  // naming its UID.
-  func findCopy(
-    _ folder: String, messageID: String, mark: Transfer.Mark, landed: Bool = false
-  ) async throws -> Transfer.Copy? {
+  // Gmail history proves nothing.
+  func findCopy(_ folder: String, messageID: String, mark: Transfer.Mark) async throws
+    -> Transfer.Copy?
+  {
     if let graph {
       guard let held = mark.held else { throw TransferFailure.renumbered }
       let inbox = folder == "INBOX"
@@ -237,7 +236,8 @@ extension MailboxWorker {
     let ours = matches.uids.filter { $0 >= uidNext }
     guard ours.count <= 1 else { throw TransferFailure.renumbered }
     // Another move can have brought the one in the Inbox, after a rule took this move's copy out.
-    if folder == "INBOX", ours.isEmpty || !landed, try await mayHoldElsewhere(messageID, imap) {
+    // Even a confirmed APPEND proves no more when the server does not name its UID.
+    if folder == "INBOX", try await mayHoldElsewhere(messageID, imap) {
       throw TransferFailure.renumbered
     }
     return ours.first.map(Transfer.Copy.uid)
@@ -249,7 +249,7 @@ extension MailboxWorker {
     try await imap.session { session in
       let listing = try await session.listing()
       for folder in listing.folders
-      where folder.name != "INBOX" && (folder.takesRules || folder.roles.contains("archive")) {
+      where folder.name != "INBOX" && folder.takesRules {
         do {
           let found: IMAPReader.Matches = try await session.read(
             .sent(folder.name, messageID: messageID))
@@ -649,12 +649,11 @@ extension MailboxWorker {
       }
       guard let mark = item.mark else { throw MailboxFailure.invalidated }
       if copy == nil {
-        try await target.expectImport(item.id, of: item.message)
+        if folder == "INBOX" { try await target.expectImport(item.id, of: item.message) }
         copy = try await target.appendCopy(
           bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
         if copy == nil {
-          copy = try await target.findCopy(
-            folder, messageID: messageID, mark: mark, landed: true)
+          copy = try await target.findCopy(folder, messageID: messageID, mark: mark)
         }
       }
     } catch TransferFailure.renumbered {
