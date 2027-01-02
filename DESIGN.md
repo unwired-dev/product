@@ -1323,6 +1323,10 @@ decides for what cannot be customized in a provided control:
   item, because as three they are wider than the pane and the system would hide the last two.
 - **Swift Snooze notice:** SwiftUI does not leave a last word alone on its line, so “the” moves
   down beside “server.” ([#851](https://github.com/unwired-dev/product/issues/851)).
+- **Swift Snooze calendar:** Choose Date & Time… has no frame, so it follows #2831's R4 frames
+  (2550:164056, 2550:166773, 2550:172015) with the system's calendar: AppKit's keeps its 139 × 148pt,
+  and SwiftUI's sets its own day size and draws the chosen day black, or white in Dark, whatever the
+  tint. The Mac's popover hangs from the toolbar without an arrow, as Message Zoom does.
 - **Swift account pages:** the first mailbox is a sheet over an empty, inactive Inbox on
   iPad, which draws only the controls the Swift Inbox has: no Edit or List/Chat
   View Toggle, 44pt sidebar rows, and Hide Sidebar where the Inbox frames
