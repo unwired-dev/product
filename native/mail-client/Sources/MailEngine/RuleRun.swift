@@ -143,7 +143,9 @@ extension InboxState {
       guard !keys.contains(where: run.handled.contains) else { continue }
       run.handle([key])
       let actions = rules.filter {
-        $0.accepts(message, in: mailbox, oneSender: arrival.original?.severalSenders != true)
+        $0.accepts(
+          message, in: mailbox,
+          oneSender: arrival.original?.severalSenders != true && message.severalSenders != true)
       }.compactMap { self.actions(of: $0, roles: roles, choices: choices) }
       if queue(Self.merged(actions), on: arrival, owner: owner, choices: choices) {
         taken.insert(message.id)
@@ -152,12 +154,10 @@ extension InboxState {
     return arrivals.filter { !taken.contains($0.id) }
   }
 
-  /// Gmail says which mail was put into the Inbox after it came. Only mail that could still be taken
-  /// for an arrival is remembered, which is all mail in the Inbox while that is listed again.
+  /// Gmail says which mail was put into the Inbox after it came. Only mail that can be taken for an
+  /// arrival is remembered, now or when the Inbox is listed again.
   mutating func settle(moved: Set<String>, among arrivals: [InboxMessage]) {
-    let new =
-      (arrivals + (ruleRun?.waiting ?? []).map(\.message)
-      + (ruleRun?.relisting == nil ? [] : messages)).map(\.id)
+    let new = (arrivals + (ruleRun?.waiting ?? []).map(\.message) + messages).map(\.id)
     let ids = moved.intersection(new)
     guard !ids.isEmpty else { return }
     var run = ruleRun ?? RuleRun()

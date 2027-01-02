@@ -117,7 +117,7 @@ struct GmailReader: Sendable {
 
     // As `sender` in gmail-reader.ts. A header with several mailboxes has no one sender to name or
     // block, so it is kept whole. Match scalars, so a combining mark cannot hide a delimiter.
-    private static func sender(_ header: String) -> (name: String, address: String) {
+    fileprivate static func sender(_ header: String) -> (name: String, address: String) {
       let from = header.trimmingCharacters(in: .whitespacesAndNewlines)
       let uncommented = MIMEHeaders.unfolded(from)?.trimmingCharacters(in: .whitespacesAndNewlines)
       let whole = uncommented.flatMap { $0.isEmpty ? nil : $0 } ?? from
@@ -463,6 +463,11 @@ struct GmailReader: Sendable {
 }
 
 extension GmailReader {
+  /// Whether a From header names anything but one sender.
+  static func namesSeveral(_ from: String) -> Bool {
+    !MailRule.isAddress(Metadata.sender(from).address)
+  }
+
   struct Step {
     var done = false
     var restart = false

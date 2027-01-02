@@ -26,7 +26,7 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
       let found =
         switch field {
         case .from:
-          oneSender && message.address.wholeMatch(of: #/[^\s,;:<>"@]+@[^\s,;:<>"@]+/#) != nil
+          oneSender && MailRule.isAddress(message.address)
             ? message.address : ""
         case .subject: message.subject
         case .list: message.list ?? ""
@@ -77,6 +77,10 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
     !name.allSatisfy(\.isWhitespace) && !conditions.isEmpty && !actions.isEmpty
       && conditions.allSatisfy { !$0.text.isEmpty }
       && actions.allSatisfy { $0 != .move(to: "") && $0 != .label("") }
+  }
+
+  static func isAddress(_ text: String) -> Bool {
+    text.wholeMatch(of: #/[^\s,;:<>"@]+@[^\s,;:<>"@]+/#) != nil
   }
 
   /// `oneSender` is false for mail whose reader kept only the first of several senders.

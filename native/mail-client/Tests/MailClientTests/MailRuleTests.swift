@@ -761,6 +761,21 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     #expect(saved.pending == 1)
   }
 
+  // Microsoft names only the first sender. The From header names them all.
+  @Test(.hangLimit, arguments: [false, true])
+  func graphMailOfSeveralSendersMatchesNoSender(several: Bool) async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    let worker = Rules([rule("Pat", from: "pat@example.org", .archive)]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    if several { try await store.command("several") }
+    try await store.command("refill")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snapshot(inbox).pending == (several ? 0 : 1))
+  }
+
   // The app quits after that new list is saved. Another device then does what the rule asks, and the
   // person takes it back.
   @Test(.hangLimit) func graphRulesLeaveMailThatThePersonTookBackDuringANewListing() async throws {
@@ -1107,9 +1122,13 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
 }
 
 // A device can be away for longer than Gmail keeps its history.
-@Test func rulesCatchUpAfterTheHistoryExpires() async throws {
+// Gmail can also forget the history again before the rule's changes are sent.
+@Test(arguments: [[.archive], [.read, .archive]] as [[MailRule.Action]], [false, true])
+func rulesCatchUpAfterTheHistoryExpires(actions: [MailRule.Action], again: Bool) async throws {
   let gmail = Gmail(count: 2)
-  let rules = Rules([rule("All", from: "@", .archive)])
+  var all = rule("All", from: "@")
+  all.actions = actions
+  let rules = Rules([all])
   try await rules.worker(gmail).refresh(allowBackfill: { false })
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
   await gmail.expire()
@@ -1121,9 +1140,27 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   #expect(await gmail.effects == 0)
   let worker = rules.worker(gmail)
   try await worker.refresh(allowBackfill: { false })
+  if again { await gmail.expire() }
   try await worker.reconnect()
-  #expect(await gmail.state("10") == ["UNREAD"])
-  #expect(await gmail.effects == 1)
+  #expect(await gmail.state("10") == (actions.contains(.read) ? [] : ["UNREAD"]))
+  #expect(await gmail.effects == actions.count)
+}
+
+// The Mac saw the person move the message out of Spam, and then Gmail forgot its history.
+@Test func rulesLeaveMailMovedOutOfSpamBeforeTheHistoryExpires() async throws {
+  let gmail = Gmail(count: 2)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt", labels: ["SPAM", "UNREAD"])
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
 }
 
 // The app quits after that list is saved. Another device then archives the message and the person moves it

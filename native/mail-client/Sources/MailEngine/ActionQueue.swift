@@ -96,6 +96,8 @@ struct Pending: Codable, Equatable, Sendable {
     let at: Int64
     // The provider's version of the message just before a Mail Rule's attempt.
     var version: String?
+    // Gmail's history before that, if a rule does more to the message after this.
+    var history: String?
   }
 
   let id: UUID

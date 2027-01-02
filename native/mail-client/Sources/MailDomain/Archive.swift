@@ -48,6 +48,8 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   public let list: String?
   public package(set) var sentAt: String?
   public var left: Bool?
+  /// Microsoft names only the first of several senders.
+  package var severalSenders: Bool?
 
   package init(
     id: String, thread: ProviderThread.ID?, sender: String, address: String, subject: String,

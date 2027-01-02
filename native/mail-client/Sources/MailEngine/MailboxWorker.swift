@@ -1525,8 +1525,14 @@ public actor MailboxWorker {
       var labels: [String]?
       var draft = false
       var version: String?
+      var history: String?
       do {
         if let graph, roles.isEmpty { roles = try await graph.discover() }
+        // Before the message is read, so that its later history names every later change. Gmail can
+        // have forgotten the history since the message itself changed.
+        if graph == nil, !discarding, precedesRule(head, in: state) {
+          history = try await queueRequest { try await $0.profile().historyId }
+        }
         let found = try await membership(head)
         labels = found?.labels
         draft = found?.draft == true
@@ -1601,7 +1607,7 @@ public actor MailboxWorker {
         if graph != nil || head.action.custom.isSubset(of: (catalog ?? []).map(\.id)) {
           recovery = nil
           let attempt = Pending.Attempt(
-            id: UUID(), at: now(), version: head.rule == nil ? nil : version)
+            id: UUID(), at: now(), version: head.rule == nil ? nil : version, history: history)
           try await update { current in
             try requireHead(head, current)
             try checkGmailLimit(automatic: true)
@@ -1644,9 +1650,7 @@ public actor MailboxWorker {
       // may have come back to the Inbox meanwhile, it finds the older version and is left alone.
       if !discarding, head.refused != true, let labels,
         let old = confirmed ? seen : head.attempts.last?.version, version != old,
-        observed.pending?.contains(where: {
-          $0.rule != nil && $0.id != head.id && $0.message.id == head.message.id
-        }) == true
+        precedesRule(head, in: observed)
       {
         // Gmail's reply to a change does not name it.
         if version == nil, let found = try await membership(head),
@@ -1654,7 +1658,7 @@ public actor MailboxWorker {
         {
           version = found.version
         }
-        if try await mayHaveReturned(head, since: old, confirmed: confirmed) { version = old }
+        if try await mayHaveReturned(head, confirmed: confirmed) { version = old }
       }
       if !discarding && labels == nil && head.refused != true {
         try await update { current in
@@ -1764,17 +1768,25 @@ public actor MailboxWorker {
     }
   }
 
-  /// Whether someone may have put the message back in the Inbox since the version `old`, around this
-  /// device's own change. Gmail's history tells. Microsoft names the version that a change made, but
-  /// after a lost reply only the time of the last change, which is this device's own if it is close to
-  /// the attempt.
-  private func mayHaveReturned(_ head: Pending, since old: String, confirmed: Bool) async throws
-    -> Bool
-  {
+  /// Whether a rule still does something to the message after `head`.
+  private func precedesRule(_ head: Pending, in state: InboxState) -> Bool {
+    state.pending?.contains {
+      $0.rule != nil && $0.id != head.id && $0.message.id == head.message.id
+    } == true
+  }
+
+  /// Whether someone may have put the message back in the Inbox around this device's last attempt.
+  /// Gmail's history tells. Microsoft names the version that a change made, but after a lost reply only
+  /// the time of the last change, which is this device's own if it is close to the attempt.
+  private func mayHaveReturned(_ head: Pending, confirmed: Bool) async throws -> Bool {
+    guard let attempt = head.attempts.last else { return false }
     guard let graph else {
-      return try await queueRequest { try await $0.mayHaveReturned(head.message.id, after: old) }
+      guard let history = attempt.history else { return true }
+      return try await queueRequest {
+        try await $0.mayHaveReturned(head.message.id, after: history)
+      }
     }
-    guard !confirmed, let attempt = head.attempts.last else { return false }
+    guard !confirmed else { return false }
     let sent = Date(timeIntervalSince1970: Double(attempt.at) / 1000)
       .ISO8601Format(.init(includingFractionalSeconds: true))
     return Self.arrivalCutoff(try await graph.modified(head.message.id)) > sent

@@ -179,7 +179,7 @@ struct GraphReader: Sendable {
         $0.first { $0.name.lowercased() == "list-id" }?.value.firstMatch(of: #/<([^<>\s]+)>/#)?.1
           .lowercased() ?? ""
       }
-      return try InboxMessage(
+      var message = try InboxMessage(
         id: id, thread: conversationId.flatMap(ProviderThread.ID.init) ?? .init(rawValue: id),
         sender: name.isEmpty ? address : name, address: address, subject: subject ?? "",
         preview: bodyPreview ?? "",
@@ -188,6 +188,11 @@ struct GraphReader: Sendable {
         attachment: hasAttachments == true ? true : nil, list: list,
         draft: isDraft == true ? true : nil,
         sentAt: view == "SENT" ? date(sentDateTime ?? receivedDateTime) : nil)
+      let from = (internetMessageHeaders ?? []).filter { $0.name.lowercased() == "from" }
+      if from.count > 1 || from.contains(where: { GmailReader.namesSeveral($0.value) }) {
+        message.severalSenders = true
+      }
+      return message
     }
   }
 
