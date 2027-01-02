@@ -55,10 +55,13 @@ import MailEngine
       failure = nil
       refusal = nil
       chosen = calendars.first { $0.id == calendar }
+      chosenTitle = chosen.map(title)
     }
   }
   /// The calendar as it was chosen: its account can be disconnected while the form is open.
   private var chosen: PersonalCalendar?
+  /// What told it apart from its account's other calendars then.
+  private var chosenTitle: String?
   private(set) var isSaving = false
   private(set) var failure: Failure?
   /// Why the last sign-in did not give the permission.
@@ -83,6 +86,7 @@ import MailEngine
     let calendars = page.writable
     chosen = calendars.first { $0.id.calendar == $0.account } ?? calendars.first
     calendar = chosen?.id
+    chosenTitle = chosen.map(title)
   }
 
   /// The calendars to choose from. The chosen one stays when it takes no more events.
@@ -97,6 +101,11 @@ import MailEngine
   /// A calendar's name, with its ID where another one of the account has the same name. For a
   /// calendar that somebody shares, that is often their address.
   func title(of calendar: PersonalCalendar) -> String {
+    if let chosenTitle, calendar.id == chosen?.id,
+      !page.sources.contains(where: { $0.id == calendar.id.connection })
+    {
+      return chosenTitle
+    }
     let isNamesake = page.sources.flatMap(\.calendars).contains {
       $0.name == calendar.name && $0.id != calendar.id && $0.id.connection == calendar.id.connection
     }
@@ -105,6 +114,19 @@ import MailEngine
         "calendar.eventCalendar",
         values: ["calendar": calendar.name, "address": calendar.id.calendar])
       : calendar.name
+  }
+
+  /// A calendar's title with its account, unless that account is the only connected one. No two
+  /// calendars have the same.
+  func label(of calendar: PersonalCalendar) -> String {
+    let title = title(of: calendar), isNamesake = title != calendar.name
+    let isOnlyAccount = page.sources.map(\.id) == [calendar.id.connection]
+    // The ID of an account's own calendar is its address already.
+    if isNamesake, isOnlyAccount || calendar.id.calendar == calendar.account { return title }
+    return isOnlyAccount
+      ? page.catalog.text("calendar.newEvent.calendarName", values: ["calendar": title])
+      : page.catalog.text(
+        "calendar.eventCalendar", values: ["calendar": title, "address": calendar.account])
   }
 
   var isLocked: Bool { isSaving || isUnconfirmed }
@@ -166,14 +188,11 @@ import MailEngine
     // Here no heading names their account, as in the menu.
     let readOnly = page.readOnly.map { calendar in
       let title = title(of: calendar)
-      let isNamesake = page.sources.flatMap(\.calendars).contains {
+      let isNamesake = (page.sources.flatMap(\.calendars) + [chosen].compactMap(\.self)).contains {
         $0.id.connection != calendar.id.connection
-          && [$0.name, self.title(of: $0)].contains(title)
+          && [$0.name, self.title(of: $0), label(of: $0)].contains(title)
       }
-      return isNamesake
-        ? catalog.text(
-          "calendar.eventCalendar", values: ["calendar": title, "address": calendar.account])
-        : title
+      return isNamesake ? label(of: calendar) : title
     }
     let note =
       allDay

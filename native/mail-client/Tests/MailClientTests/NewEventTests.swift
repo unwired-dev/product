@@ -457,6 +457,36 @@ import Testing
         "Home · mara@example.invalid, Home · holidays, and Home · petra@example.invalid are read"))
   }
 
+  /// Two accounts can have a shared calendar of the same name and of the other one's address.
+  @Test func everyCalendarHasItsOwnLabel() async throws {
+    let page = try await page(catalog: english)
+    let mara = try #require(google.state.withLock { $0.lists.keys.first })
+    let petra = try await page.calendars.connect(
+      profile: "default", suggesting: "petra@example.invalid")
+    try await google.select([own, "petra@example.invalid"], connection: mara)
+    google.state.withLock {
+      $0.lists[mara] = [
+        #"{"id":"mara@example.invalid","summary":"Home","accessRole":"owner"}"#,
+        #"{"id":"petra@example.invalid","summary":"Home","accessRole":"reader"}"#,
+      ]
+      $0.lists[petra] = [#"{"id":"petra@example.invalid","summary":"Home","accessRole":"owner"}"#]
+    }
+    await page.refresh()
+    let event = NewEvent(page, now: now)
+    let labels = page.sources.flatMap(\.calendars).map(event.label)
+    #expect(labels.count == 3 && Set(labels).count == 3)
+    #expect(event.note.contains("Home · petra@example.invalid · mara@example.invalid is read"))
+    // A locked event still says where to look.
+    let chosen = try #require(event.calendars.first { $0.id == event.calendar })
+    let label = event.label(of: chosen)
+    google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
+    #expect(!(await event.add()))
+    try await page.calendars.disconnect(
+      try #require(page.sources.first { $0.id == chosen.id.connection }).connection)
+    await page.refresh()
+    #expect(event.label(of: chosen) == label)
+  }
+
   @Test func aSecondPressSendsNothing() async throws {
     let page = try await page()
     let event = NewEvent(page, now: now)

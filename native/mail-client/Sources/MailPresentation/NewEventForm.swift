@@ -273,7 +273,7 @@ struct NewEventForm: View {
   // MARK: Calendar
 
   @ViewBuilder private var choice: some View {
-    let chosen = event.calendars.first { $0.id == event.calendar }.map(name) ?? ""
+    let chosen = event.calendars.first { $0.id == event.calendar }.map(event.label) ?? ""
     let label = HStack(spacing: MailSpacing.m * scale) {
       Text(chosen).fontWeight(phone ? .regular : .medium)
         .lineLimit(type.isAccessibilitySize ? nil : 1).truncationMode(.middle)
@@ -317,20 +317,6 @@ struct NewEventForm: View {
       .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
       .accessibilityLabel(text("calendar")).accessibilityValue(chosen)
     }
-  }
-
-  /// Calendars of two accounts are told apart by their addresses, also once one is disconnected.
-  private func name(_ calendar: PersonalCalendar) -> String {
-    let title = event.title(of: calendar)
-    let isOnlyAccount = page.sources.map(\.id) == [calendar.id.connection]
-    // The ID of an account's own calendar is its address already.
-    if title != calendar.name, isOnlyAccount || calendar.id.calendar == calendar.account {
-      return title
-    }
-    return isOnlyAccount
-      ? text("calendarName", ["calendar": title])
-      : catalog.text(
-        "calendar.eventCalendar", values: ["calendar": title, "address": calendar.account])
   }
 
   // MARK: Notes
