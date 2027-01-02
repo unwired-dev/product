@@ -734,7 +734,10 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
 }
 
 /// The React Native client saves mail before it knows the Message-ID.
-@Test @MainActor private func imapSnoozeOutlivesANewUIDOfAMessageWithoutASavedName() async throws {
+/// INBOX 1 and 2 as an app saved them that did not ask for their Message-IDs.
+@MainActor private func unidentifiedUIDs() async throws
+  -> (KeptUIDServer, MailboxWorker, MailboxWorker.Inbox, MailCollections)
+{
   let (first, _, _, _) = try await keptUIDs([
     "INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": [],
   ])
@@ -751,9 +754,14 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
   try await server.open(encoded(saved), files: files, nameless: [])
   let worker = MailboxWorker(mailbox: server, profile: "personal")
-  let window = try await worker.open(profile: "personal")
-  let store = MailCollections(
-    Collections(server.scope), profile: "personal", workers: [worker])
+  return (
+    server, worker, try await worker.open(profile: "personal"),
+    MailCollections(Collections(server.scope), profile: "personal", workers: [worker])
+  )
+}
+
+@Test @MainActor private func imapSnoozeOutlivesANewUIDOfAMessageWithoutASavedName() async throws {
+  let (server, worker, window, store) = try await unidentifiedUIDs()
   try await store.snooze(worker.row(2, .inboxes, in: window), .reply)
   await server.move(2, from: "INBOX", to: "")
   try await worker.refresh()
@@ -761,6 +769,52 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   try await worker.refresh()
   #expect(try await worker.uids(.inboxes, in: window) == [1])
   #expect(try await worker.uids(.snoozed, in: window) == [3])
+}
+
+@Test @MainActor private func imapSnoozeOfAReplyForgetsTheUnidentifiedMessageBeforeIt()
+  async throws
+{
+  let (server, worker, window, store) = try await unidentifiedUIDs()
+  try await store.snooze(worker.row(2, .inboxes, in: window), .reply)
+  await server.move(2, from: "INBOX", to: "Archive")
+  await server.deliver(3...3, answering: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: window) == [1, 3])
+  try await store.snooze(worker.row(3, .inboxes, in: window), .reply)
+  #expect(try await worker.uids(.inboxes, in: window) == [1])
+  // A reply of the moment of the one before it.
+  await server.deliver(4...4, answering: 2)
+  await server.receive(4, with: 3)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: window) == [1, 3, 4])
+}
+
+@Test @MainActor private func imapSnoozeOutlivesANewUIDOfAnotherMessageWithoutAMessageID()
+  async throws
+{
+  let server = KeptUIDServer(["INBOX": [1, 2, 3], "Archive": [], "Spam": [], "Trash": []])
+  // Both answer the first message, in the same moment.
+  for uid: UInt32 in [2, 3] { await server.deliver(uid...uid, answering: 1) }
+  await server.receive(3, with: 2)
+  await server.omitMessageID(of: 2)
+  await server.omitMessageID(of: 4)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let window = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  try await store.snooze(worker.row(3, .inboxes, in: window), .reply)
+  #expect(try await worker.uids(.inboxes, in: window).isEmpty)
+  await server.move(2, from: "INBOX", to: "")
+  try await worker.refresh()
+  await server.restore(2, as: 4)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: window).isEmpty)
+  // A reply with a Message-ID is not that one.
+  await server.deliver(5...5, answering: 1)
+  await server.receive(5, with: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: window) == [1, 3, 4, 5])
 }
 
 @Test @MainActor private func imapSnoozeOutlivesANewUIDOfItsMessage() async throws {

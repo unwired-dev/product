@@ -813,7 +813,8 @@ public actor MailboxWorker {
   ) async throws -> (MailboxDocument, InboxState, MailboxProjection.Coverage) {
     let (base, state) = try await read(displayOnly: true, locally: locally)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
-    if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
+    // Another process can have saved newer mail, which no window lists before the server's check.
+    if !locally, latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
     }
     let coverage = coverage(state, cacheOnly: base.cacheOnly, view: view)

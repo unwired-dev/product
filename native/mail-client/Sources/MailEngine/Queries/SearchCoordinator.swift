@@ -337,7 +337,7 @@ public actor SearchCoordinator {
     _ view: MailboxSelection, source: Source, filter: SavedQuery?,
     pins: Set<MailboxProjection.PinID>,
     token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
-    bodies: MailboxWorker.BodySearch = .all, locally: Bool = false,
+    bodies: MailboxWorker.BodySearch = .all, locally: Bool = false, whole: Bool = false,
     openResult: @MainActor @Sendable () async -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
@@ -353,7 +353,8 @@ public actor SearchCoordinator {
         }
         let result = try await source.worker.saved(
           view, in: source.inbox, query: query, pins: threads,
-          pages: pages, previous: previous, bodies: bodies, locally: locally)
+          pages: pages, previous: previous, bodies: bodies, locally: locally,
+          whole: whole)
         // Mail that was saved since then is listed only after the server's check.
         if locally, result.coverage.first?.revision != previous?.coverage.first?.revision {
           return try await localMail(
@@ -1042,7 +1043,7 @@ public actor SearchCoordinator {
         do {
           saved = try await localMail(
             view, source: source, filter: nil, pins: Set(rows.map(\.pin)), token: request,
-            pages: .max)
+            pages: .max, whole: true)
         } catch MailboxFailure.deviceRevoked {
           throw await revoke()
         } catch {

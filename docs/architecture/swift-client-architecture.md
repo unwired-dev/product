@@ -893,8 +893,8 @@ this device's files alone, and a list that only a Snooze changed is read from th
 Snooze nor a due instant waits for the server check of a refresh. A newer message in the Inbox, or
 another one of the same moment, ends the Snooze at once, and so does mail that Gmail adds later with
 an earlier date. An IMAP message that returns to the Inbox gets another UID, so the record keeps the
-Message-IDs of that moment's messages, and one with such an ID is not new. Where a Message-ID is not
-known, a message of the same moment ends the Snooze only while the message it could be is still in
+Message-IDs of that moment's messages, and one with such an ID is not new. Where a Message-ID is
+missing or not known, a message of the same moment ends the Snooze only while the message it could be is still in
 the Inbox. The commit that saves such a message also notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has
 the end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker

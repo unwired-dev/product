@@ -307,10 +307,12 @@ extension MailboxWorker {
     _ view: MailboxSelection, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
     pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false,
     bodies: BodySearch = .all, only match: (id: String, thread: Bool)? = nil,
-    locally: Bool = false
+    locally: Bool = false, whole: Bool = false
   ) async throws
     -> MailboxProjection
   {
+    // A search, and the change of mail picked in one, take all mail of each Thread, also snoozed.
+    let whole = whole || query != nil
     // The first list of a search waits for no server.
     let locally = locally || (query != nil && bodies == .none)
     let (base, state, initial) = try await savedState(view, in: inbox, locally: locally)
@@ -327,7 +329,7 @@ extension MailboxWorker {
     coverage.revealed = scan ? coverage.pages : first ? 0 : min(coverage.pages, pages)
     let snoozed = snoozed(in: state)
     // All Mail can have no other folder than the Inbox, and it lists snoozed mail.
-    if query == nil, match == nil, !byConversation, view.listsInbox, coverage.folders == ["INBOX"] {
+    if !whole, match == nil, !byConversation, view.listsInbox, coverage.folders == ["INBOX"] {
       coverage.hidden = Set(snoozed.keys)
     }
     var departed: String?
@@ -403,7 +405,7 @@ extension MailboxWorker {
           threads.values.flatMap { rows in
             let inbox = rows.filter { $0.message.inView("INBOX") }
             let listed = inbox.isEmpty ? rows : inbox
-            guard query == nil else { return listed }
+            guard !whole else { return listed }
             return listed.min { InboxMessage.newer($0.message, $1.message) }.map { [$0] } ?? []
           }.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
       } else if !coverage.hidden.isEmpty {

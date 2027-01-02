@@ -140,6 +140,8 @@ struct SnoozeNotice<Change: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: compact ? MailSpacing.xs : 5) {
           symbol.font(.footnote).foregroundStyle(colors.secondary)
             .frame(width: compact ? 14.5 : nil)
+            // The frame's iPad clock stands above the baseline of its title.
+            .offset(y: compact ? 0 : -2.5)
           Text(catalog.snoozedUntil(snooze)).fontWeight(.semibold)
         }
         // The frame's first line takes only its letters' height.

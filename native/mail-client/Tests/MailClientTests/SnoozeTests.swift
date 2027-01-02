@@ -484,6 +484,61 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await mac.close()
 }
 
+@Test(.hangLimit) @MainActor func mailOfAnotherProcessIsListedAfterTheServersCheck() async throws {
+  let gmail = Gmail(count: 3)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let row = try await mac.row("3")
+  try await mac.store.snooze(mac.row("2"), .reply)
+  mac.open()
+  await mac.next { $0.rows.count == 2 }
+  // Another window shows Snoozed, which reads the saved mail itself.
+  let other = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [mac.worker])
+  let snoozed = AsyncStream.makeStream(of: [String].self)
+  let watch = Task {
+    try await other.observe(.snoozed, pins: { [] }, query: "", openResult: { nil }) { shown, _ in
+      snoozed.continuation.yield(shown.rows.map(\.message.id))
+    }
+  }
+  for await ids in snoozed.stream where ids == ["2"] { break }
+  await gmail.deliver("4", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let process = MailboxWorker(mailbox: gmail, profile: "personal")
+  try await process.refresh(allowBackfill: { false })
+  let server = Gate()
+  defer { server.open() }
+  await gmail.beforeDeviceCheck { try? await server.hold() }
+  try await mac.store.snooze(row, .reply)
+  await mac.next { !$0.rows.contains { $0.message.id == "3" } }
+  await server.entered()
+  for _ in 0..<100 { await Task.yield() }
+  #expect(mac.latest?.rows.map(\.message.id) == ["1"])
+  server.open()
+  await mac.next { $0.rows.contains { $0.message.id == "4" } }
+  watch.cancel()
+  try? await watch.value
+  await other.close()
+  await mac.close()
+}
+
+@Test(arguments: [MailboxSelection.snoozed, .inboxes]) @MainActor
+func changeOfMailPickedInASearchReachesAllOfASnoozedThread(view: MailboxSelection) async throws {
+  let gmail = Gmail(count: 1)
+  for id in ["2", "3"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  let picked = try await mac.window.project(view, query: "Lisbon").rows
+  try #require(picked.count == 2)
+  // The person edits the search before the change is made.
+  _ = try await mac.window.project(view, query: "Porto")
+  let outcome = try await mac.window.apply(.archive, to: picked) { _ in }
+  #expect(outcome.changed == 2 && outcome.failures.isEmpty)
+  await mac.close()
+}
+
 @Test(.hangLimit) @MainActor func threadReturnsWhenItsTimeComesDuringAnotherChange() async throws {
   let gmail = Gmail(count: 3)
   let mac = try Device(gmail)

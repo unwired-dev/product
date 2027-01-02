@@ -18,6 +18,8 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   var beside: [String]?
   /// Those of IMAP whose Message-ID was not known yet, as the React Native client can save them.
   var unidentified: [String]?
+  /// Those of IMAP that have no usable Message-ID.
+  var nameless: [String]?
   /// Gmail's history ID then. What Gmail added after it is new, whenever it was dated.
   var history: String?
   /// Milliseconds since 1970. Nil waits for a new message alone.
@@ -78,8 +80,13 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
     (message, receivedAt) = (newer.message, newer.receivedAt)
     let others = Set(known).subtracting([message]).sorted()
     beside = others.isEmpty ? nil : others
-    let unnamed = Set((unidentified ?? []) + (prior.unidentified ?? [])).sorted()
-    unidentified = unnamed.isEmpty ? nil : unnamed
+    // Mail of another second cannot be taken for a reply of this one.
+    func both(_ ids: KeyPath<Self, [String]?>) -> [String]? {
+      let older = older.receivedAt == newer.receivedAt ? older[keyPath: ids] : nil
+      let all = Set((newer[keyPath: ids] ?? []) + (older ?? [])).sorted()
+      return all.isEmpty ? nil : all
+    }
+    (unidentified, nameless) = (both(\.unidentified), both(\.nameless))
   }
 
   /// The later change wins. A new message ends a Snooze without a time of its own, so that it ends
@@ -430,7 +437,10 @@ extension MailboxWorker {
   /// What a new Snooze of a listed message's Thread says of the mail that is not new to it. That is
   /// the mail of the moment it was chosen, so a reply that comes before it is saved still ends it.
   func anchor(of message: InboxMessage, for snooze: ThreadSnooze) async throws
-    -> (message: InboxMessage, beside: [String]?, unidentified: [String]?, history: String?)
+    -> (
+      message: InboxMessage, beside: [String]?, unidentified: [String]?, nameless: [String]?,
+      history: String?
+    )
   {
     let state: InboxState
     if let shown = snoozeChanges.first(where: { $0.snooze.isSame(as: snooze) })?.state {
@@ -443,17 +453,20 @@ extension MailboxWorker {
       of: state, since: state.history?.ahead == true ? nil : message.receivedAt)
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
     let thread = mail.filter { $0.message.conversation == message.conversation }
-    guard let newest = thread.first?.message else { return (message, nil, nil, history) }
+    guard let newest = thread.first?.message else { return (message, nil, nil, nil, history) }
     let beside =
       [thread.first?.imap?.messageID].compactMap(\.self)
       + thread.dropFirst()
       .filter { history != nil || $0.message.receivedAt == newest.receivedAt }
       .flatMap { [$0.message.id, $0.imap?.messageID].compactMap(\.self) }
-    let unidentified = thread.compactMap(\.imap).filter {
-      $0.unidentified && $0.row.receivedAt == newest.receivedAt
-    }.map(\.id)
+    let unnamed = thread.compactMap(\.imap).filter {
+      $0.messageID == nil && $0.row.receivedAt == newest.receivedAt
+    }
+    let unidentified = unnamed.filter(\.unidentified).map(\.id)
+    let nameless = unnamed.filter { $0.nameless == true }.map(\.id)
     return (
-      newest, beside.isEmpty ? nil : beside, unidentified.isEmpty ? nil : unidentified, history
+      newest, beside.isEmpty ? nil : beside, unidentified.isEmpty ? nil : unidentified,
+      nameless.isEmpty ? nil : nameless, history
     )
   }
 }
@@ -491,13 +504,14 @@ private struct SnoozeMail {
   private func returned(_ message: InboxMessage, to snooze: ThreadSnooze) -> Bool {
     guard let imap else { return false }
     let saved = (imap.cache("INBOX")?.messages ?? []) + (imap.snoozedMail ?? []) + history
+    func isGone(_ id: String) -> Bool { threads[id] == nil }
+    // It can be one whose Message-ID was not known, unless that is still there.
+    if snooze.unidentified?.contains(where: isGone) == true { return true }
     if let name = saved.first(where: { $0.id == message.id })?.messageID {
-      // It can also be one whose Message-ID was not known, unless that is still there.
       return snooze.beside?.contains(name) == true
-        || snooze.unidentified?.contains { threads[$0] == nil } == true
     }
-    // Without a Message-ID it can be the snoozed one, unless that is still there.
-    return threads[snooze.message] == nil
+    // Without a Message-ID it can also be the snoozed one, or another that has none.
+    return isGone(snooze.message) || snooze.nameless?.contains(where: isGone) == true
   }
 }
 
@@ -633,6 +647,7 @@ extension MailCollections {
       let anchor = try await worker.anchor(of: message, for: change)
       (change.message, change.receivedAt) = (anchor.message.id, anchor.message.receivedAt)
       (change.beside, change.unidentified) = (anchor.beside, anchor.unidentified)
+      change.nameless = anchor.nameless
       change.history = anchor.history
     }
     try await edit { snoozes in
