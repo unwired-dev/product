@@ -43,12 +43,23 @@ public struct UnsavedDraft {
   private(set) var discarded = false
   /// Open, or closed by `retire` with text that the next repository still has to store.
   var holdsText: Bool { !closed || retired && !discarded && (changed || hidesText) }
-  /// The text that this window still needs. Of an editor that cannot report its text, only the last
-  /// record tells, unless the window has text that the Draft never had.
+  /// The text that this window still needs. Of an editor that cannot report its text, only its
+  /// records tell, unless the window has text that the Draft never had.
   private var text: Draft? {
     guard holdsText else { return nil }
-    if hidesText, !hasNewText, let record = found.last ?? checkpoints.last { return record.version }
+    if hidesText, !hasNewText, let newestRecord { return newestRecord }
     return changed ? value : nil
+  }
+
+  /// Another window can have left an older record to this one later. Text that the Draft has or had
+  /// gives way to text that it never had.
+  private var newestRecord: Draft? {
+    let versions = (checkpoints + found).map(\.version)
+    let current = versions.filter { $0.id == value.id }
+    return (current.isEmpty ? versions : current).max {
+      let (isNew, isNextNew) = (repository.isNew($0), repository.isNew($1))
+      return isNew == isNextNew ? $0.updatedAt < $1.updatedAt : isNextNew
+    }
   }
 
   private var hasNewText: Bool { changed && repository.isNew(value) }
@@ -382,13 +393,16 @@ public struct UnsavedDraft {
   /// gone. Nothing may suspend between this and the write.
   private func retry(_ edit: Draft) async throws -> Retry {
     // An editor that cannot report its text can still need the record. The write takes nothing from it
-    // when the record has the same text, or when a relaunch would offer no record.
-    guard let (token, version, isHidden) = try await repository.idleRecord(of: edit.id),
-      stillHas(edit)
-        || hidesText && (isHidden || token.isEmpty || version?.sameContent(as: edit) == true)
+    // when the record has the same text or gives way, or when a relaunch would offer no record.
+    guard let (token, version, isHidden) = try await repository.idleRecord(of: edit.id)
     else { return .waits }
-    // No relaunch would offer what is there, so nobody needs to keep it. The newest text goes first.
+    // No relaunch would offer what is there, or it gives way, so nobody needs to keep it. The newest
+    // text goes first.
     let hides = isHidden || version.map { repository.gives($0, wayTo: edit) } == true
+    guard
+      stillHas(edit)
+        || hidesText && (hides || token.isEmpty || version?.sameContent(as: edit) == true)
+    else { return .waits }
     let free = repository.hasNewerRetry(than: edit, besides: self) ? Retry.waits : .writes
     guard !token.isEmpty else { return free }
     let isOwn = records[token] != nil
@@ -438,9 +452,9 @@ public struct UnsavedDraft {
       || repository.hasEnded(value) || repository.givesWay(value, of: self)
   }
 
-  /// A retry of this window stores newer text of the same Draft.
+  /// A retry of this window stores newer text of the same Draft, also while its editor has more.
   func retriesNewer(than edit: Draft) -> Bool {
-    !closed && !busy && changed && timer == nil && !hidesText && value.id == edit.id
+    !closed && !busy && changed && timer == nil && (!hidesText || hasNewText) && value.id == edit.id
       && value.updatedAt > edit.updatedAt && !repository.hasEnded(value)
       && !repository.givesWay(value, of: self)
   }
@@ -452,6 +466,7 @@ public struct UnsavedDraft {
     holdsText && (changed || hidesText) && ids.contains(version.id)
       && (value.sameMessage(as: version) || version.sameMessage(as: checkpoints.last?.version)
         || version.sameMessage(as: found.last?.version)
+        || hidesText && version.sameMessage(as: newestRecord)
         || hasFailed(version))
   }
 
@@ -490,10 +505,8 @@ public struct UnsavedDraft {
     }
     while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {
       if let peer = repository.otherEditor(needing: checkpoint.version, besides: self) {
-        // Only a peer with this unsaved correction needs the record. Its own write of the same text
-        // stays last. One of another text is older.
-        let isSame = checkpoint.version.sameMessage(as: peer.checkpoints.last?.version)
-        peer.checkpoints.insert(checkpoint, at: isSame ? 0 : peer.checkpoints.count)
+        // Only a peer with this unsaved correction needs the record. Keep its own write last.
+        peer.checkpoints.insert(checkpoint, at: 0)
       } else {
         try await repository.vault.forget(id: checkpoint.version.id, token: checkpoint.token)
       }

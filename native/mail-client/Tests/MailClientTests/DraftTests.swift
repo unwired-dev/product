@@ -2640,12 +2640,17 @@ func aDiscardLeavesTheNewestRecordOfUnreportedText(undone: Bool, failing: Bool) 
 }
 
 // The second window recorded another text before the first one left it the record of the same text.
-@Test(arguments: [false, true]) @MainActor
-func aDiscardLeavesTheNewestRecordThatAnotherWindowLeft(undone: Bool) async throws {
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aDiscardLeavesTheNewestRecordThatAnotherWindowLeft(undone: Bool, lost: Bool) async throws {
   let vault = DraftFixture()
   let (_, draft, first, second) = try await twoWindows(vault)
   try type("Older", at: 2, in: second)
-  try await second.checkpoint()
+  if lost {
+    vault.loseJournalReply = true
+    await #expect(throws: SessionFailure.locked) { try await second.checkpoint() }
+  } else {
+    try await second.checkpoint()
+  }
   try type("Shared", at: 3, in: first)
   try await first.checkpoint()
   try first.edit(draft)
@@ -2686,6 +2691,82 @@ func aDiscardLeavesTheRecordOfARefusedText(undone: Bool) async throws {
   try await third.close(discard: true)
   try await second.checkpoint()
   #expect(try await relaunched(vault) == ["Shared"])
+}
+
+// The first window leaves the second one a record that is older than the second one's own.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func anOlderRecordThatAnotherWindowLeftIsNotTheNewest(lost: Bool, removed: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  var sender = draft
+  (sender.from, sender.updatedAt) = ("b@example.org", 2)
+  try first.edit(sender)
+  if lost {
+    vault.loseJournalReply = true
+    await #expect(throws: SessionFailure.locked) { try await first.checkpoint() }
+  } else {
+    try await first.checkpoint()
+  }
+  try type("Newest", at: 3, in: second)
+  try await second.checkpoint()
+  try first.edit(draft)
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 4)
+  try second.edit(shown)
+  try await first.checkpoint()
+  second.collectText = { false }
+  shown.updatedAt = 5
+  try first.edit(shown)
+  try await first.checkpoint()
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Newest"])
+  guard removed else { return }
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt(
+    [first.retire(), second.retire(second.value, hidesText: true)].compactMap(\.self),
+    replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
+// The editor of the newest text holds more input that it cannot report yet.
+@Test @MainActor func aDiscardLeavesTheNewestTextOfAnEditorWithMoreInput() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  try type("Older", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Newer", at: 3, in: second)
+  try await second.checkpoint()
+  vault.beforeCommit = { second.collectText = { false } }
+  try await third.close(discard: true)
+  var offered = [String]()
+  try await waitUntil {
+    offered = try await relaunched(vault)
+    return !offered.isEmpty
+  }
+  #expect(offered == ["Newer"])
+}
+
+// The older text waits for the newest one, whose editor holds more input that it cannot report yet.
+@Test @MainActor func moreInputDoesNotHoldUpTheRecordOfNewText() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 2)
+  try third.edit(shown)
+  try await third.checkpoint()
+  vault.refuseJournal = true
+  try type("Older", at: 3, in: first)
+  await #expect(throws: DraftFailure.stale) { try await first.checkpoint() }
+  try type("Newer", at: 4, in: second)
+  await #expect(throws: DraftFailure.stale) { try await second.checkpoint() }
+  second.collectText = { false }
+  vault.refuseJournal = false
+  repository.retryAutosaves()
+  try await waitUntil { try await relaunched(vault) == ["Newer"] }
 }
 
 /// What can go on with an adoption that could not read the Drafts.
