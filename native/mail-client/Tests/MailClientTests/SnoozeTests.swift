@@ -254,6 +254,20 @@ func replyArchivedElsewhereBeforeARefreshEndsTheSnooze(inOnePart: Bool) async th
   await mac.close()
 }
 
+@Test @MainActor func newDraftInTheInboxDoesNotEndTheSnooze() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("2", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  await gmail.deliver(
+    "3", from: "me@example.org", subject: "Lisbon", thread: "trip", labels: ["INBOX", "DRAFT"])
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await mac.close()
+}
+
 @Test @MainActor func ownReplyInTheInboxDoesNotEndTheSnooze() async throws {
   let gmail = Gmail(count: 1)
   await gmail.deliver("2", from: "ana@example.org", subject: "Lisbon", thread: "trip")

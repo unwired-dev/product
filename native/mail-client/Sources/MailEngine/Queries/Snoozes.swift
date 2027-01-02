@@ -395,20 +395,24 @@ extension MailboxWorker {
   /// reads exactly the mail that the commit replaces.
   func compareSnoozes(with base: MailboxDocument) async {
     guard !snoozes.value.isEmpty,
-      snoozesUnexamined || base.revision.number != snoozesCompared, base.document != nil,
+      snoozesCompared != (base.revision.number, snoozes.revision), base.document != nil,
       let state = try? imap != nil
         ? IMAPState.decode(base.document).snapshot()
         : InboxState.decode(base.document, owner: owner, graph: graph != nil)
     else { return }
     // What the provider has answered is saved also when nobody waits for it any more.
-    let whole = await Task { await noteEnds(in: claimingSnoozed(state)).whole }.value
-    if whole { snoozesCompared = base.revision.number }
+    await Task { _ = await noteEnds(in: claimingSnoozed(state), at: base.revision.number) }.value
   }
 
   /// Notes the Snoozes that this saved mail ends, and says whether all of it could be read.
-  private func noteEnds(in state: InboxState) async -> (found: Bool, whole: Bool) {
-    let active = active(in: state)
-    guard let since = active.map(\.receivedAt).min() else { return (false, true) }
+  private func noteEnds(in state: InboxState, at revision: Int) async
+    -> (found: Bool, whole: Bool)
+  {
+    let active = active(in: state), compared = (revision, snoozes.revision)
+    guard let since = active.map(\.receivedAt).min() else {
+      snoozesCompared = compared
+      return (false, true)
+    }
     guard let (rows, whole) = try? await inboxMail(of: state, since: since) else {
       return (false, false)
     }
@@ -417,6 +421,7 @@ extension MailboxWorker {
       isOpen(snooze) && !snoozesEnded.contains(where: snooze.isSame)
     }
     snoozesEnded += ends
+    if whole { snoozesCompared = compared }
     return (!ends.isEmpty, whole)
   }
 
@@ -430,8 +435,8 @@ extension MailboxWorker {
         (read, saved) = (document.revision.number, state)
       }
       guard let state = saved.map(claimingSnoozed) else { return snoozesUnexamined = true }
-      let (found, whole) = await noteEnds(in: state)
-      if whole { snoozesCompared = read } else { snoozesUnexamined = true }
+      let (found, whole) = await noteEnds(in: state, at: read)
+      if !whole { snoozesUnexamined = true }
       // A commit can have replaced the history that this could not read.
       let again = whole || latest.revision > read
       if found {

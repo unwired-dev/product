@@ -432,7 +432,9 @@ struct GmailReader: Sendable {
         added[$0.id].map { $0 > boundary } == true && $0.unread && $0.inView("INBOX")
       },
       added: rows.compactMap { row in
-        guard let history = added[row.id], history > boundary, !row.labels.contains("SENT") else {
+        guard let history = added[row.id], history > boundary, !row.labels.contains("SENT"),
+          !row.isDraft
+        else {
           return nil
         }
         return GmailArrival(

@@ -164,7 +164,16 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
     }
     return try stored()
   }
-  func readLocally() throws(MailboxFailure) -> MailboxDocument { try stored() }
+  private var localLookup: Gate?
+  /// Holds the next read of this device's own files.
+  func holdLocalLookup(_ gate: Gate) { localLookup = gate }
+  func readLocally() async throws(MailboxFailure) -> MailboxDocument {
+    if let gate = localLookup {
+      localLookup = nil
+      do { try await gate.hold() } catch { throw .cancelled }
+    }
+    return try stored()
+  }
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     if locked { throw .locked }
@@ -935,11 +944,14 @@ private func imapSnoozedShowsThatAMovedMessageWasRead() async throws {
   #expect(try await !worker.row(1, .snoozed, in: inbox).message.unread)
 }
 
-@Test(.hangLimit, arguments: [true, false]) @MainActor
-private func imapSnoozedShowsThatAMessageWasReadWhileItWasInTheInbox(listed: Bool) async throws {
+@Test(.hangLimit, arguments: [true, false], [true, false]) @MainActor
+private func imapSnoozedShowsThatAMessageWasReadWhileItWasInTheInbox(
+  listed: Bool, cached: Bool
+) async throws {
   let (server, worker, inbox, store) = try await keptUIDs([
-    "INBOX": [300], "Archive": Set(1...201), "Spam": [], "Trash": [],
+    "INBOX": [300], "Archive": Set(1...(cached ? 200 : 201)), "Spam": [], "Trash": [],
   ])
+  if cached { _ = try await worker.folder("Archive", in: inbox) }
   // The history of Archive still has it unread.
   await server.move(1, from: "Archive", to: "INBOX")
   await server.see(1)
@@ -1327,6 +1339,38 @@ private func imapSnoozeEndsAtAReplyThatAnotherProcessSavesAsASyncBegins() async 
   gate.open()
   try await refresh.value
   #expect(try await worker.uids(.inboxes, in: window) == [1, 2])
+}
+
+@Test(.hangLimit) @MainActor
+private func imapSnoozeEndsAtASavedReplyThatLeavesWhileItIsCompared() async throws {
+  let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
+  let (device, mac, inbox, _) = try await keptUIDs(mail)
+  let vault = Collections(device.scope)
+  let snoozes = MailCollections(vault, profile: "personal", workers: [mac])
+  try await snoozes.snooze(mac.row(1, .inboxes, in: inbox), .reply)
+
+  // Only history has the reply on the phone, below much newer mail.
+  let server = KeptUIDServer(mail), phone = MailboxWorker(mailbox: server, profile: "personal")
+  await server.deliver(3...3, answering: 2)
+  await server.deliver(10...300, answering: 10)
+  try await phone.refresh()
+  while try await phone.backfillStep() {}
+  let window = try await phone.open(profile: "personal")
+  await phone.adopt(snoozes: vault.open(.snoozes))
+  try await waitUntil { await !phone.snoozesUnexamined }
+
+  try await snoozes.snooze(mac.row(2, .inboxes, in: inbox), .reply)
+  let gate = Gate()
+  defer { gate.open() }
+  await server.holdLocalLookup(gate)
+  await phone.adopt(snoozes: vault.open(.snoozes))
+  await gate.entered()
+  await server.move(3, from: "INBOX", to: "Archive")
+  try await phone.refresh()
+  while try await phone.backfillStep() {}
+  gate.open()
+  await phone.examineSnoozes()
+  #expect(try await phone.uids(.snoozed, in: window) == [1])
 }
 
 @Test(.hangLimit) @MainActor

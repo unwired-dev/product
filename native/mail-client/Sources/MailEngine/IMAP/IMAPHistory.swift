@@ -489,6 +489,14 @@ extension IMAPReader {
         for row in rows where listed.contains(row.uid) && moved.contains(row.id) {
           history.missed?.removeAll { $0.uid == row.uid }
           history.missed = (history.missed ?? []) + [.init(uid: row.uid, revision: .flags(of: row))]
+          // The window can be from before it left, too.
+          guard
+            let box = state.mailboxes.firstIndex(where: {
+              $0.name.utf8.elementsEqual(folder.utf8)
+            }),
+            let index = state.mailboxes[box].cache.messages.firstIndex(where: { $0.id == row.id })
+          else { continue }
+          IMAPState.Revision.flags(of: row).apply(to: &state.mailboxes[box].cache.messages[index])
         }
         rows.removeAll { listed.contains($0.uid) }
       }

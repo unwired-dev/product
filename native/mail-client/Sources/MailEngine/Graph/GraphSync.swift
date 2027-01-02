@@ -75,19 +75,21 @@ extension GraphReader {
       let restored = listed.filter { removed.contains($0.id) || !cached.contains($0.id) }
       state.graphHistory?.record(view, ids: Set(restored.map(\.id)), rows: restored)
     }
+    if view == "INBOX" { state.replaceInbox(rows) }
+    // Microsoft does not say where a message went that left the folder.
+    let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
+      .filter { $0.inView(view) }.map(\.id)
+    // A new listing does not say whether the folder still has what it has no place for.
+    let checked = relisted ? Set(aside) : ids.intersection(aside)
+    if relisted { updated = try await changed(checked, view: view, roles: roles) }
     if view == "INBOX" {
-      state.replaceInbox(rows)
-      // Microsoft does not say where a message went that left the Inbox.
       let inbox = Set(rows.map(\.id))
-      let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
-        .filter { $0.inView("INBOX") }.map(\.id)
-      // A new listing does not say whether the Inbox still has what it has no place for.
-      let checked = relisted ? Set(aside) : ids.intersection(aside)
-      if relisted { updated = try await changed(checked, view: view, roles: roles) }
       state.setAside(updated.filter { !inbox.contains($0.id) }, replacing: checked)
       state.checkpoint = next
     } else {
       guard let index else { throw MailboxFailure.invalidated }
+      // Another folder can give up its place among the cached views.
+      state.setAside(updated.filter { checked.contains($0.id) }, replacing: checked)
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
     return (done, page == nil && checkpoint?.kind == "graph-current", arrivals, ids)

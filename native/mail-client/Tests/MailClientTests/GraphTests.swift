@@ -1387,6 +1387,32 @@
     #expect(try await snoozed() == 0)
   }
 
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLosesWhatWasDeletedFromArchive(expired: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await worker.organize(.archive, row.source, in: inbox)
+    try await worker.reconnect()
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    #expect(try await snoozed() == 1)
+    try await store.command("delete")
+    if expired { try await store.command("expire") }
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    #expect(try await snoozed() == 0)
+  }
+
   @Test(.hangLimit) @MainActor
   func graphSnoozeEndsAtAReplyThatAnotherProcessSavesDuringASync() async throws {
     let store = try Outlook()

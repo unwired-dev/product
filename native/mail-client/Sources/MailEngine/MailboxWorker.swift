@@ -195,8 +195,8 @@ public actor MailboxWorker {
   var snoozeDue: Task<Void, Never>?
   /// Saved mail that is older than these Snoozes can have ended them.
   var snoozesUnexamined = false
-  // The saved mailbox whose mail the Snoozes were last compared with.
-  var snoozesCompared = -1
+  // The saved mailbox whose mail was last compared with the Snoozes, and the document of those.
+  var snoozesCompared = (mail: -1, snoozes: -1)
   var snoozeExamination: Task<Void, Never>?
   /// The Snoozes that they ended, until the Snooze document says so.
   var snoozesEnded = [ThreadSnooze]()
@@ -1191,7 +1191,7 @@ public actor MailboxWorker {
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
     // This compared what it changed of that mailbox.
-    if snoozesCompared == base.revision.number { snoozesCompared = revision.number }
+    if snoozesCompared.mail == base.revision.number { snoozesCompared.mail = revision.number }
     forgetBodies(left)
     previews = previews.filter { adopted[$0.key] != $0.value }
     if unanswered.removeValue(forKey: save) != nil { end(ending) }
