@@ -113,6 +113,7 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
   func file(_ uid: UInt32, in folder: String, answering message: UInt32) {
     folders[folder]?.insert(uid)
     replies[uid] = message
+    next = max(next, uid + 1)
   }
 
   // The folders that were opened to read their newest messages.
@@ -841,8 +842,8 @@ private func imapSnoozedKeepsMailThatCameBelowWhatHistoryHadRead() async throws 
   #expect(await server.bodies.keys.elementsEqual(["7.1.INBOX"]))
 }
 
-@Test(.hangLimit) @MainActor
-private func imapSnoozedKeepsMailThatIsBackBeforeHistoryKnows() async throws {
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+private func imapSnoozedKeepsMailThatIsBackBeforeHistoryKnows(stays: Bool) async throws {
   let (server, worker, inbox, store) = try await keptUIDs([
     "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
   ])
@@ -854,15 +855,35 @@ private func imapSnoozedKeepsMailThatIsBackBeforeHistoryKnows() async throws {
   await server.deliver(201...201, answering: 201)
   try await worker.refresh(allowBackfill: { false })
   #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+  if !stays { await server.move(1, from: "INBOX", to: "") }
   while try await worker.backfillStep() {
-    #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+    if stays { #expect(try await worker.uids(.snoozed, in: inbox) == [1]) }
   }
+  #expect(try await worker.uids(.snoozed, in: inbox) == (stays ? [1] : []))
 }
 
 @Test(.hangLimit) @MainActor
-private func imapSnoozedKeepsAMovedMessageBelowTheWindowOfItsFolder() async throws {
+private func imapSnoozedFindsAMovedMessageThatTheServerDidNotName() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs(
+    ["INBOX": [1], "Archive": Set(2...202), "Spam": [], "Trash": []], names: false)
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let row = try await worker.row(1, .inboxes, in: inbox)
+  try await store.snooze(row, .reply)
+  // The folder holds as much as before, and the message is below its window.
+  await server.move(2, from: "Archive", to: "")
+  try await worker.organize(.archive, row.source, in: inbox)
+  try await worker.reconnect()
+  try await worker.refresh()
+  #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+  while try await worker.backfillStep() {}
+  #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+}
+
+@Test(.hangLimit, arguments: [200, 201]) @MainActor
+private func imapSnoozedKeepsAMovedMessageBelowTheWindowOfItsFolder(newest: UInt32) async throws {
   let server = KeptUIDServer([
-    "INBOX": [1], "Archive": Set(2...201), "Spam": [], "Trash": [],
+    "INBOX": [1], "Archive": Set(2...newest), "Spam": [], "Trash": [],
   ])
   let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
@@ -880,7 +901,11 @@ private func imapSnoozedKeepsAMovedMessageBelowTheWindowOfItsFolder() async thro
   _ = try await worker.presentation(moved.source, in: inbox) { NoImages() }
   await server.hold(nil)
   gate.open()
-  try await worker.refresh(allowBackfill: { false })
+  _ = try await worker.folder("Archive", in: inbox)
+  #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+  // Newer mail can take its place in the window before history has read it.
+  await server.file(newest + 1, in: "Archive", answering: newest + 1)
+  _ = try await worker.folder("Archive", in: inbox)
   #expect(try await worker.uids(.snoozed, in: inbox) == [1])
   #expect(await server.bodies.keys.elementsEqual(["7.1.Archive"]))
   while try await worker.backfillStep() {
@@ -1089,8 +1114,8 @@ private func imapSnoozeThatArrivesAfterItsReplyLostItsPlaceEnds() async throws {
   #expect(try await phone.uids(.snoozed, in: window).isEmpty)
 }
 
-@Test(.hangLimit) @MainActor
-private func imapSnoozeEndsAtASavedReplyThatTheFirstSyncTakesAway() async throws {
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+private func imapSnoozeEndsAtASavedReplyThatTheFirstSyncTakesAway(readable: Bool) async throws {
   let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
   let (device, mac, inbox, _) = try await keptUIDs(mail)
   let vault = Collections(device.scope)
@@ -1105,7 +1130,9 @@ private func imapSnoozeEndsAtASavedReplyThatTheFirstSyncTakesAway() async throws
   let relaunched = MailboxWorker(mailbox: server, profile: "personal")
   await relaunched.adopt(snoozes: vault.open(.snoozes))
   await server.move(3, from: "INBOX", to: "Archive")
-  try await relaunched.refresh()
+  await server.setReadable(readable)
+  try await relaunched.refresh(allowBackfill: { readable })
+  await server.setReadable(true)
   let window = try await relaunched.open(profile: "personal")
   #expect(try await relaunched.uids(.inboxes, in: window) == [1, 2])
 }

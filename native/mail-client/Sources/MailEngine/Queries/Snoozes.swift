@@ -389,18 +389,18 @@ extension MailboxWorker {
       let active = active(in: state)
       // A request during the read asks for another one.
       snoozesUnexamined = false
+      var failed = false
       do {
         if let since = active.map(\.receivedAt).min() {
-          let rows = try await inboxMail(of: state, since: since)
+          let (rows, whole) = try await inboxMail(of: state, since: since)
           let mail = SnoozeMail(rows.map(\.message), state, imap: rows.compactMap(\.imap))
           snoozesEnded += active.filter(mail.answers).filter(isOpen)
+          failed = !whole
         }
-      } catch {
-        snoozesUnexamined = true
-        // A commit can have replaced the history that this read.
-        if latest.revision > read { continue }
-        return
-      }
+      } catch { failed = true }
+      if failed { snoozesUnexamined = true }
+      // A commit can have replaced the history that this could not read.
+      let again = !failed || latest.revision > read
       if !snoozesEnded.isEmpty {
         // The mailbox can be waiting for a new sign-in, which keeps it from being saved.
         republish()
@@ -409,6 +409,7 @@ extension MailboxWorker {
         // The mailbox keeps what the document could not.
         if !snoozesEnded.isEmpty { try? await update { _ in } }
       }
+      if !again { return }
     }
   }
 
@@ -444,8 +445,10 @@ extension MailboxWorker {
     }
   }
 
-  /// Saved Inbox mail with at least all that is as new as `since`. Throws when some cannot be read.
-  private func inboxMail(of state: InboxState, since: String?) async throws -> [Row] {
+  /// Saved Inbox mail with at least all that is as new as `since`, and whether all of it was read.
+  private func inboxMail(of state: InboxState, since: String?) async throws
+    -> (rows: [Row], whole: Bool)
+  {
     // History can have a reply before the window does.
     var coverage = MailboxProjection.Coverage(scope: scope)
     coverage.folders = ["INBOX"]
@@ -453,10 +456,10 @@ extension MailboxWorker {
     let rows = try await savedRows(
       state, window: UUID(), allFolders: false, scan: true, since: since, previous: nil,
       coverage: &coverage)
-    guard coverage.failedFolders.isEmpty else { throw MailboxFailure.unavailable }
     let removed = state.removedIDs
-    return rows.values.filter { !removed.contains($0.message.id) }
+    let mail = rows.values.filter { !removed.contains($0.message.id) }
       .sorted { InboxMessage.newer($0.message, $1.message) }
+    return (mail, coverage.failedFolders.isEmpty)
   }
 
   /// What a new Snooze of a listed message's Thread says of the mail that is not new to it. That is
@@ -473,9 +476,10 @@ extension MailboxWorker {
     }
     // Later mail cannot tell what was new then, so this fails once that mail is gone. A draft is no
     // part of it, so the mail can be older than that.
-    let mail = try await inboxMail(
+    let (mail, whole) = try await inboxMail(
       of: state,
       since: state.historyAhead == true || message.isDraft ? nil : message.receivedAt)
+    guard whole else { throw MailboxFailure.unavailable }
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
     let thread = mail.filter {
       $0.message.conversation == message.conversation && !$0.message.isDraft

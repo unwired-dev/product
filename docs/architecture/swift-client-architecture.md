@@ -595,7 +595,8 @@ the Inbox and eight recent folder windows of up to 200 envelopes each.
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
 Some servers, such as Seznam, count UIDs once for the whole account, so a moved
 message keeps its UID and arrives below the UIDNEXT its new folder last reported.
-History therefore reads the UID that COPYUID names, and reads the folder again,
+History therefore reads the UID that COPYUID names, or that reading the folder finds by
+Message-ID where the server gave none. It also reads the folder again,
 newest UID first, when the server counts more messages than were saved. It
 remembers a count that the server never lists, unless the folder changed during
 the reread. The
@@ -903,7 +904,7 @@ notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has
 the end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker
 therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could
-not read some, or when mail was being saved as the Snooze came. A sync without an open window does
+read only some of it, or when mail was being saved as the Snooze came. A sync without an open window does
 so before it asks the provider, whose answer can take the reply out of the Inbox. It saves an end found this way in
 the Snooze document also while the mailbox waits for a new sign-in and cannot be written. The Gmail
 document keeps the history ID of the last message that Gmail added to each Thread in the Inbox, for

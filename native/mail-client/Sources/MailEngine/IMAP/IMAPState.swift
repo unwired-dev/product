@@ -205,7 +205,7 @@ struct IMAPState: Codable, Sendable {
   var pending: [Intent]?
   var partialCopies: [PartialCopy]?
   var relocations: [Relocation]?
-  // Those of a folder leave once its window or its whole history has been read again.
+  // Each leaves once history has read it, or its folder no longer has it.
   var arrivals: [Arrival]?
   var history: [History]?
   // The parts of earlier histories that could not be read when the folders' histories left them.
