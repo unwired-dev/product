@@ -261,6 +261,10 @@ const MailboxDocumentSchema = Schema.Struct({
   synchronizedAt: Schema.optionalKey(SynchronizationTime),
   // Invitation Responses, most recent first.
   responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
+  // What the Swift apps know of replies that ended a Snooze. Those can be gone from the mail, so the
+  // fields stay as they are for when a Swift app opens this document again.
+  snoozesAnswered: Schema.optionalKey(Schema.Unknown),
+  gmailArrivals: Schema.optionalKey(Schema.Unknown),
   checkpoint: Schema.Union([
     // Listing the Inbox from the history ID read before the first page; `seen` survives an
     // interruption so a replacement listing can drop messages that left the Inbox.

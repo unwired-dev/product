@@ -42,9 +42,9 @@ extension GraphReader {
     _ state: inout InboxState, view: String, roles: Roles, snoozed: Set<String>?, new: Set<String>
   ) async throws -> Step {
     try await locate(state.aside.filter { new.contains($0.conversation) }, in: &state, roles: roles)
+    // One that cannot be read does not keep the others from being placed.
     for row in view == "INBOX" ? state.unplacedMail ?? [] : [] {
-      // New mail does not wait for one that cannot be read. The next sync asks for it again.
-      do { try await locate([row], in: &state, roles: roles) } catch MailboxFailure.unavailable {}
+      try await locate([row], in: &state, roles: roles)
     }
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
@@ -143,14 +143,17 @@ extension GraphReader {
       state.setAside(updated.filter { $0.inView("ALL_MAIL") }, replacing: found)
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
+    // Another folder can have failed to say that this mail left it.
+    let located = (relisted ? rows : listed) + updated
+    state.dropCopies(of: Set(located.map(\.id)), keeping: located)
     // Microsoft names it in the delta of its new folder, which this device may not have opened.
     let here = window.union(state.aside.filter { $0.inView(view) }.map(\.id))
     let gone = (before + aside).filter { !here.contains($0.id) }
-    let cached = state.cachedIDs
+    let asked = gone.filter { snoozed?.contains($0.conversation) == true }
+    let known = state.cachedIDs.union(asked.map(\.id))
     // It can be snoozed until this is saved, and the next step then asks about it.
-    state.keepAside(gone.filter { !cached.contains($0.id) })
-    try await locate(
-      gone.filter { snoozed?.contains($0.conversation) == true }, in: &state, roles: roles)
+    state.keepAside(gone.filter { !known.contains($0.id) })
+    try await locate(asked, in: &state, roles: roles)
     return Step(
       done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,
       changed: ids, left: left, removed: page?.removed ?? [], versions: versions)
@@ -158,7 +161,8 @@ extension GraphReader {
 
   /// Asks Microsoft where this mail is now, and keeps what is in a folder that this device knows.
   /// Another client can have made its folder since the list of folders was read, and the next sync
-  /// asks again about mail in a folder that is not listed.
+  /// asks again about mail in a folder that is not listed. It also asks again when Microsoft does
+  /// not answer, because new mail does not wait for that.
   /// The downloaded mail can have it where it was, and a delta that expired does not say that it
   /// left.
   private func locate(_ rows: [InboxMessage], in state: inout InboxState, roles: Roles)
@@ -170,13 +174,19 @@ extension GraphReader {
     let folders = Set(
       ["INBOX", "ARCHIVE", "SENT"] + (state.labels ?? []).map(\.id) + downloaded
         + rows.flatMap(\.labels))
-    let placed = try await placed(ids, roles: roles).map(\.row)
+    let others = (state.unplacedMail ?? []).filter { !ids.contains($0.id) }
+    var unplaced = ids
+    let placed: [InboxMessage]
+    do {
+      placed = try await self.placed(ids, roles: roles).map(\.row)
+    } catch MailboxFailure.unavailable {
+      state.unplacedMail = others + rows.filter { unplaced.remove($0.id) != nil }
+      return
+    }
     let found = placed.filter { folders.contains($0.labels[0]) }
     let listed = folders.union(roles.values)
-    var unplaced = Set(placed.filter { !listed.contains($0.labels[0]) }.map(\.id))
-    state.unplacedMail =
-      (state.unplacedMail ?? []).filter { !ids.contains($0.id) }
-      + rows.filter { unplaced.remove($0.id) != nil }
+    unplaced = Set(placed.filter { !listed.contains($0.labels[0]) }.map(\.id))
+    state.unplacedMail = others + rows.filter { unplaced.remove($0.id) != nil }
     state.dropCopies(of: ids, keeping: placed)
     let cached = state.cachedIDs
     state.setAside(

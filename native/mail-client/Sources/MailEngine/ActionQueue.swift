@@ -172,7 +172,7 @@ struct InboxState: Codable, Sendable {
   /// snoozed while that commit is saved.
   var leavingMail: [InboxMessage]?
   /// Snoozed mail as it was before it moved to a folder that Microsoft's list of folders does not
-  /// have. No view or search lists it.
+  /// have, or to one that Microsoft did not tell. Each sync asks again. No view or search reads this.
   var unplacedMail: [InboxMessage]?
   var rules: RuleRun?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
@@ -309,8 +309,8 @@ struct InboxState: Codable, Sendable {
     leavingMail?.removeAll(where: gone)
   }
 
-  /// Drops this mail from each opened folder that it is not in, as `placed` says. That folder can
-  /// have failed to say that the mail left.
+  /// Drops this mail from each opened folder that it is not in, as `placed` says, and from what was
+  /// downloaded of that folder. It can have failed to say that the mail left.
   mutating func dropCopies(of ids: Set<String>, keeping placed: [InboxMessage]) {
     for index in views?.indices ?? 0..<0 {
       guard var view = views?[index] else { continue }
@@ -320,6 +320,8 @@ struct InboxState: Codable, Sendable {
       if view.messages.count == 200 {
         view.checkpoint?.refillUntil = view.messages.last?.receivedAt
       }
+      let left = Set(view.messages.map(\.id)).subtracting(rows.map(\.id))
+      graphHistory?.record(view.label, ids: left, rows: [])
       view.messages = rows
       views?[index] = view
     }

@@ -898,10 +898,13 @@ mail is downloaded again, as in All Mail. The sync also asks Microsoft where a s
 that left an opened folder, and keeps it when that is another folder except Junk or Trash, opened or not.
 When Microsoft's list of folders does not have that folder, such as one that another client made
 during the sync, the message is missing from Snoozed, and each later sync asks for it again until its
-folder is listed, it moved on or its Snooze ended. The list has at most 250 folders. What the sync
-learns this way also corrects an opened folder that cannot be read. The React Native app keeps none of
-this mail in the mailbox's document, so after a rollback to it, Snoozed can miss such mail until older
-mail is downloaded again. It also keeps snoozed mail that another client moves to an
+folder is listed, it moved on or its Snooze ended. The list has at most 250 folders. The same goes
+for a message about which Microsoft does not answer, and new mail does not wait for that answer. What
+the sync reads of a message also takes it out of an opened folder that cannot be read and still lists
+it. The React Native app keeps none of this mail in the mailbox's document, so after a rollback to it,
+Snoozed can miss such mail until older mail is downloaded again. It does keep the ended Snoozes and
+Gmail's latest arrivals described below, which no download brings back, but adds none: a reply that
+both comes and goes while that app runs does not end a Snooze. The sync also keeps snoozed mail that another client moves to an
 opened Microsoft folder and that its 200 newest messages leave out, then or later, or whose folder
 gives up its place among the eight cached ones. Junk and Trash keep none, and a deleted folder's mail
 goes with it, also what was downloaded as older mail. What was read of a message in its new folder

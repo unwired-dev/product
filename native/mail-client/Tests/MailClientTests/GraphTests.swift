@@ -86,7 +86,7 @@
           attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]},
             {name:'ordinary.png', contentType:'image/png', contentId:'ordinary', bytes:[4,5]}]})
         let failingArchive = false
-        let failingTravel = false
+        let failingTravel = false, failingRemoved = false
         let refuseFiles = false
         let replaceFile = false, omitDraft = false, attachItem = false
         let deliverAfterDelta = false
@@ -168,7 +168,9 @@
             }
             if (command === 'trip') graph.deliver({subject:'Trip', folder:travel})
             if (command === 'failTravel') failingTravel = true
+            if (command === 'failRemoved') failingRemoved = true
             if (failingArchive && url?.includes('archive') && url.includes('/messages')
+              || failingRemoved && /junkemail|deleteditems/.test(url) && url.includes('/messages')
               || failingTravel && url?.includes(travel.slice(0, -1)) && url.includes('/messages')) {
               console.log(JSON.stringify({status:503,body:''}))
               continue
@@ -181,7 +183,8 @@
             }
             if (command === 'list') unlisted = null
             if (command === 'failItem') unreadable = true
-            if (unreadable && url?.includes(`/messages/${item}?`)) {
+            if (command === 'resumeItem') unreadable = false
+            if (unreadable && url?.includes(`/me/messages/${item}?`)) {
               console.log(JSON.stringify({status:503,body:''}))
               continue
             }
@@ -1696,6 +1699,68 @@
     for command in ["failItem", "reply"] { try await store.command(command) }
     try await worker.refresh(allowBackfill: { false })
     #expect(try await listed().contains { $0.subject == "Re: Itinerary" })
+  }
+
+  // The first request for where it went fails, or the one for mail that was just snoozed.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedAsksAgainForMailThatCouldNotBePlaced(snoozedLater: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func subjects(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    if snoozedLater {
+      try await store.command("crowd")
+      try await worker.refresh(allowBackfill: { false })
+    }
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    if !snoozedLater { try await store.command("moveToUnlisted") }
+    for command in ["failItem", "picture"] { try await store.command(command) }
+    for _ in 0..<2 {
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await subjects(.inboxes).contains("Picture"))
+      #expect(try await subjects(.snoozed) == (snoozedLater ? ["Itinerary"] : []))
+      #expect(await store.read().document?.contains("unplacedMail") == true)
+    }
+    for command in ["resumeItem", "list"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await subjects(.snoozed) == ["Itinerary"])
+    #expect(await store.read().document?.contains("unplacedMail") == false)
+  }
+
+  // Another client restores it while this device cannot read the folder that still lists it.
+  @Test(.hangLimit, arguments: [("junk", "SPAM"), ("trash", "TRASH")], [false, true]) @MainActor
+  func graphSnoozedListsWhatWasRestoredFromAFolderThatCannotBeRead(
+    from: (command: String, folder: String), expired: Bool
+  ) async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command(from.command)
+    #expect(try await worker.folder(from.folder, in: inbox).map(\.message.id) == [row.message.id])
+    for command in ["failRemoved", "moveBack"] + (expired ? ["expire"] : []) {
+      try await store.command(command)
+    }
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+    #expect(rows.map(\.message.id) == [row.message.id])
+    let pinned = try await worker.saved(.pins, in: inbox, query: nil, pins: [row.source.pinKey])
+      .rows
+    #expect(pinned.map { $0.message.inView("INBOX") } == [true])
   }
 
   // The Inbox is read first and has the message again when the Archive's new list leaves it out.

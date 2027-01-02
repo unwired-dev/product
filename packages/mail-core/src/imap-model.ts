@@ -209,6 +209,8 @@ const DocumentSchema = Schema.Struct({
   history: Schema.optionalKey(Schema.Array(FolderHistorySchema)),
   // Invitation Responses sent from this mailbox, as for Gmail.
   responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
+  // The Snoozes of the Swift apps that a reply ended, kept as for Gmail.
+  snoozesAnswered: Schema.optionalKey(Schema.Unknown),
 });
 export type ImapDocument = typeof DocumentSchema.Type;
 const decodeSaved = Schema.decodeUnknownEffect(
