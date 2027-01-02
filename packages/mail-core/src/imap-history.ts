@@ -328,8 +328,8 @@ export function searchedHistory(
 
 // Every segment the document's history names, which a history commit keeps.
 export const historySegmentNames = (document: ImapDocument) =>
-  (document.history ?? []).flatMap(({ segments }) =>
-    segments.map(({ name }) => name),
+  [...(document.history ?? []), ...(document.unopened ?? [])].flatMap(
+    ({ segments }) => segments.map(({ name }) => name),
   );
 
 // The connection's progress, absent before its first history read. The total is known once every

@@ -2728,16 +2728,17 @@ The Swift clients save fields in the mailbox document that the maintained client
 and [IMAP](../../packages/mail-core/src/imap-model.ts) codecs keep every unknown field of the document
 and of a queued change when they save it again ([#4962](https://github.com/unwired-dev/product/issues/4962)).
 An unfinished [move to another connection](../command-palette.md) therefore waits while a maintained
-client runs, which still lists the message, and the Swift client finishes it later without a second copy.
-This has three limits:
+client runs, which still lists the message, and the Swift client finishes it later. It makes no second
+copy, unless the reply to the first one was lost and the person then moved that copy out of the
+destination folder. This has three limits:
 
-- Unknown fields inside a saved message, folder or history are dropped. The Swift client reads them
-  again, because without them it knows that an older app saved the mail.
-- The queued changes of Mail Rules are dropped, as the maintained clients cannot tell whether the
-  person changed the message since.
-- A maintained client does not update what it does not know. A copy of a message in such a field stays
-  as it was, and mail that arrived up to five minutes before that client's last refresh can still
-  count as new for Mail Rules, such as when it returns to the Inbox.
+- Unknown fields inside a saved message, folder or history are dropped, as before. The Swift client
+  treats such mail as saved by an older app.
+- Mail Rules keep what they handled, but their queued changes and the mail that waits for them are
+  dropped, as the maintained clients do not note whether the person changed it. The Swift client
+  takes the mail that they saved for mail from before Mail Rules, which the rules leave alone.
+- A maintained client does not update what it does not know, so a copy of a message in such a field
+  stays as it was.
 
 Run the [signed transition](../../native/private-inbox/integration/upgrade.zsh)
 with the [Mac storage probe signing settings](../private-inbox-storage.md#native-wiring-and-signing).

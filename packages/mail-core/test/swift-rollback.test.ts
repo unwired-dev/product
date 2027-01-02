@@ -11,6 +11,7 @@ import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 import { first, ready } from './expectations.ts';
 
 const Fields = Schema.Record(Schema.String, Schema.Unknown);
+const decodeFields = Schema.decodeUnknownSync(Fields);
 const Document = Schema.fromJsonString(
   Schema.StructWithRest(
     Schema.Struct({ pending: Schema.optionalKey(Schema.Array(Fields)) }),
@@ -30,7 +31,7 @@ const encode = Schema.encodeSync(Document);
 // What only the Swift apps save in a mailbox's document, and a field that a later one could add.
 const swiftFields = {
   transfers: [{ id: 'move-1', attempts: 1, mark: { history: '7' } }],
-  rules: { handled: ['m1'], waiting: [{ message: { id: 'm2' } }], imports: [] },
+  rules: { handled: ['m1'], waiting: [], imports: [], later: 'kept' },
   previews: { m1: 'What the reader shows' },
   endings: ['commit-1'],
   snoozesAnswered: [{ change: 'snooze-1', ended: true }],
@@ -57,6 +58,12 @@ const savedBySwift = async (
     encode({
       ...document,
       ...swiftFields,
+      // Neither outlasts this client, which does not note what the person does with waiting mail.
+      rules: {
+        ...swiftFields.rules,
+        waiting: [{ message: { id: 'm2' } }],
+        began: '2026-01-01T00:00:00Z',
+      },
       pending: pending.map((item) => ({ ...item, ...change })),
     }),
   );
@@ -93,6 +100,7 @@ describe('a mailbox that a Swift app saved', () => {
     await createInboxStore(gmail.native).load();
     const listed = await saved();
     expect(listed).toMatchObject({ ...swiftFields, pending: [] });
+    expect(listed.rules).toStrictEqual(swiftFields.rules);
     expect(JSON.stringify(listed.messages)).toContain('Later');
   });
 
@@ -139,5 +147,38 @@ describe('a mailbox that a Swift app saved', () => {
     expect(document).toMatchObject(swiftFields);
     expect(document.pending).toMatchObject([interrupted]);
     expect(JSON.stringify(document.mailboxes)).toContain('Later');
+  });
+
+  it('keeps the earlier IMAP histories that the Swift apps still read, and notes a partial listing', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Hello' });
+    await createImapInbox(imap.native).load();
+    const cache = decodeCache(await imap.native.openMailbox());
+    const unopened = [
+      { folder: 'INBOX', segments: [{ name: 'earlier', count: 1 }] },
+    ];
+    await imap.native.commitMailbox(
+      cache,
+      cache.revision,
+      encode({ ...cache.document, history: [], listsAll: true, unopened }),
+    );
+    imap.segments.set('earlier', '[]');
+
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapListFolders: async (...request) => ({
+        ...decodeFields(await imap.native.imapListFolders(...request)),
+        skippable: ['Shared/%'],
+      }),
+    });
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
+    });
+    const { document } = decodeCache(await imap.native.openMailbox());
+    expect(document).toMatchObject({ listsAll: false, unopened });
+    expect(imap.segments.size).toBeGreaterThan(1);
+    expect(imap.segments.get('earlier')).toBe('[]');
   });
 });

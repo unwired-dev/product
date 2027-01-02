@@ -1,6 +1,7 @@
 import * as DateTime from 'effect/DateTime';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
+import * as Struct from 'effect/Struct';
 
 // Keep the Swift queue's connection and Profile binding across a maintained-client save.
 export const MailboxOwnerSchema = Schema.Struct({
@@ -82,18 +83,26 @@ export const newMailSince = (synchronizedAt: string) =>
     DateTime.subtract(DateTime.makeUnsafe(synchronizedAt), { minutes: 5 }),
   );
 
+// What the Mail Rules of the Swift apps have handled. See `withoutRuleChanges`.
+export const RuleRunSchema = Schema.Record(Schema.String, Schema.Unknown);
+
 // Only the Swift apps can tell whether the person changed a message after a Mail Rule took it. This
 // client never sends a rule's waiting changes, so the message stays where the person last saw it.
+// For the same reason no message waits for the rules any longer. Without `began`, the Swift apps
+// take the mail saved here for mail from before Mail Rules, which is never new.
 export const withoutRuleChanges = <
   Document extends {
     readonly pending?: ReadonlyArray<{ readonly rule?: unknown }>;
+    readonly rules?: typeof RuleRunSchema.Type;
   },
 >(
   document: Document,
-): Document =>
-  document.pending === undefined
-    ? document
-    : {
-        ...document,
-        pending: document.pending.filter(({ rule }) => rule === undefined),
-      };
+): Document => ({
+  ...document,
+  ...(document.pending === undefined
+    ? {}
+    : { pending: document.pending.filter(({ rule }) => rule === undefined) }),
+  ...(document.rules === undefined
+    ? {}
+    : { rules: { ...Struct.omit(document.rules, ['began']), waiting: [] } }),
+});

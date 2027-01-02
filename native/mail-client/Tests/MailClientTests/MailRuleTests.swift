@@ -822,6 +822,36 @@ func imapRuleLeavesWaitingMailThatThePersonChanged(moved: Bool) async throws {
   #expect(try await row().message.unread)
 }
 
+#if os(macOS)
+  // The message waits for the rules when the person goes back to the React Native app. That app does
+  // not note what the person does with it there, such as Mark as Read and then as Unread.
+  @Test(.hangLimit) func rulesLeaveMailThatWaitedDuringARollback() async throws {
+    let store = IMAPFixture()
+    await store.allowMoves()
+    let rules = Rules(nil)
+    let worker = rules.worker(store, now: Date(timeIntervalSince1970: 2))
+    try await worker.refresh(allowBackfill: { false })
+    await store.present("<new@example.org>", uid: 4, received: 3_000)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.read().1.imap?.rules?.waiting.count == 1)
+    let saved = await store.read()
+    _ = try await store.commit(
+      document: documentSavedByReactNative(saved.document, model: "imap-model"),
+      expectedRevision: saved.revision)
+    let changes = await store.changes
+    rules.current.withLock { $0 = [rule("Status", from: "pat@example.org", .archive)] }
+    let later = rules.worker(store, now: Date(timeIntervalSince1970: 2_000))
+    try await later.refresh(allowBackfill: { false })
+    try await later.reconnect()
+    #expect(await store.changes == changes)
+    // The rules take what comes after that.
+    await store.present("<later@example.org>", uid: 5, received: 2_000_000)
+    try await later.refresh(allowBackfill: { false })
+    try await later.reconnect()
+    #expect(await store.changes.count == changes.count + 1)
+  }
+#endif
+
 // The first Mark as Read never reached the server. The second did, so the rule can take it back.
 @Test func imapRuleTakesBackARetriedRead() async throws {
   let store = IMAPFixture()

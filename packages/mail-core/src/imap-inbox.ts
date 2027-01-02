@@ -2405,6 +2405,7 @@ export function createImapInbox(
     const next: ImapDocument = {
       ...current,
       folders,
+      listsAll: skippable.length === 0,
       capabilities,
       mailboxes: current.mailboxes.filter(({ name }) => kept(name)),
       ...(current.history === undefined

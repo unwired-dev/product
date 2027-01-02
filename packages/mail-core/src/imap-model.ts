@@ -11,6 +11,7 @@ import {
   MailboxOwnerSchema,
   MessageIdSchema,
   newMailSince,
+  RuleRunSchema,
   SynchronizationTime,
   unknownFields,
   withoutRuleChanges,
@@ -185,6 +186,8 @@ export type ImapFolderHistory = typeof FolderHistorySchema.Type;
 const DocumentSchema = Schema.Struct({
   version: Schema.Literal(1),
   folders: Schema.Array(FolderSchema),
+  // Whether that listing named every folder, which the Swift apps rely on.
+  listsAll: Schema.optionalKey(Schema.Boolean),
   // Cached folders, most recently opened first after the Inbox.
   mailboxes: Schema.Array(
     Schema.Struct({ name: Schema.NonEmptyString, cache: FolderCacheSchema }),
@@ -210,6 +213,23 @@ const DocumentSchema = Schema.Struct({
   history: Schema.optionalKey(Schema.Array(FolderHistorySchema)),
   // Invitation Responses sent from this mailbox, as for Gmail.
   responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
+  rules: Schema.optionalKey(RuleRunSchema),
+  // Parts of earlier histories that the Swift apps still have to read, so their segments stay.
+  unopened: Schema.optionalKey(
+    Schema.Array(
+      Schema.StructWithRest(
+        Schema.Struct({
+          segments: Schema.Array(
+            Schema.StructWithRest(
+              Schema.Struct({ name: Schema.NonEmptyString }),
+              unknownFields,
+            ),
+          ),
+        }),
+        unknownFields,
+      ),
+    ),
+  ),
 });
 export type ImapDocument = typeof DocumentSchema.Type;
 const SavedSchema = Schema.fromJsonString(

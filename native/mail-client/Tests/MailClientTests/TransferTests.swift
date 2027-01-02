@@ -1219,7 +1219,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
 
 #if os(macOS)
   /// What the React Native app saves after it opened what the Swift client saved.
-  private func savedByReactNative(_ document: String?, model: String) async throws -> String {
+  func documentSavedByReactNative(_ document: String?, model: String) async throws -> String {
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/env")
     process.currentDirectoryURL =
@@ -1253,7 +1253,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
       let saved = try await gmail.read()
       #expect(saved.document?.contains(#""transfers":[{"#) == true)
       _ = try await gmail.commit(
-        document: savedByReactNative(saved.document, model: "mailbox-document"),
+        document: documentSavedByReactNative(saved.document, model: "mailbox-document"),
         expectedRevision: saved.revision)
       try await gmail.worker().reconnect()
       #expect(await icloud.appended.count == 1)
@@ -1270,7 +1270,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
     let saved = await server.read()
     #expect(saved.document?.contains(#""transfers":[{"#) == true)
     _ = try await server.commit(
-      document: savedByReactNative(saved.document, model: "imap-model"),
+      document: documentSavedByReactNative(saved.document, model: "imap-model"),
       expectedRevision: saved.revision)
     try await MailboxWorker(mailbox: icloud, profile: "personal").reconnect()
     #expect(await gmail.imported.count == 1)
