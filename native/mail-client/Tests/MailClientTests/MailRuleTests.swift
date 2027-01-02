@@ -1499,6 +1499,26 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     #expect(saved.pending == 0)
   }
 
+  // Another device filed the message before the Mac saw it, and then the person took it back.
+  @Test(.hangLimit) func graphRuleLeavesMailThatWasFiledBeforeItWasSeen() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .archive)
+    arrival.conditions = [.init(field: .subject, value: "New arrival")]
+    let worker = Rules([arrival]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("refill")
+    await store.raceCommit { try await store.command("fileArrival") }
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("returnArrival")
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.rows.contains { $0.message.subject == "New arrival" && $0.message.unread })
+    #expect(saved.pending == 0)
+  }
+
   // The app quits after that new list is saved. Another device then does what the rule asks, and the
   // person takes it back.
   @Test(.hangLimit) func graphRulesLeaveMailThatThePersonTookBackDuringANewListing() async throws {
@@ -2101,6 +2121,27 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
     [rule("Status", from: "pat@example.org", .archive)], on: [], owner: owner, roles: [],
     choices: [:])
   #expect(state.imap?.pending?.map(\.message.id) == ["7.299.INBOX", old.id])
+}
+
+// A sender can send the same text twice at once. Without a Message-ID, only the UID tells them apart.
+@Test func imapRuleTakesTwoMessagesThatLookTheSame() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  var first = try #require(state.imap?.cache("INBOX")?.messages.first)
+  first.messageID = nil
+  let text = String(decoding: try JSONEncoder().encode(first), as: UTF8.self)
+  let second = try JSONDecoder().decode(
+    IMAPState.Message.self,
+    from: Data(
+      text.replacing("\"uid\":\(first.uid)", with: "\"uid\":90")
+        .replacing("\"\(first.id)\"", with: "\"7.90.INBOX\"").utf8))
+  state.imap?.mailboxes[0].cache.messages = [second, first]
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [second.row, first.row],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  #expect(state.imap?.pending?.map(\.message.id) == [second.id, first.id])
 }
 
 @Test func imapMailOfSeveralSendersMatchesNoSender() async throws {

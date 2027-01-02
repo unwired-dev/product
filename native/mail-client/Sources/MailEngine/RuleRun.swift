@@ -192,7 +192,8 @@ extension InboxState {
         [key, message.id]
         + (arrival.original.map { [RuleRun.look($0)] } ?? [])
       guard !keys.contains(where: seen.contains) else { continue }
-      seen.insert(key)
+      // Two that came at once can look the same, but each has its own ID.
+      seen.insert(message.id)
       handled.append(key)
       let actions = rules.filter {
         $0.accepts(

@@ -2652,6 +2652,8 @@ extension MailboxWorker {
         failedFolders.remove(view)
         trimViews(&state)
         versions.merge(step.versions) { first, _ in first }
+        // Another device can have filed mail that this one never saw in the Inbox.
+        if rules != nil, view == "INBOX" { state.settle(moved: step.left) }
         // Its last step finds no change. The other folders have no arrivals.
         var arrivals = [InboxMessage]()
         if view == "INBOX" {
