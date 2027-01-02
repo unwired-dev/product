@@ -121,7 +121,9 @@ struct NewEventForm: View {
   }
 
   private var mainButton: some View {
-    Button {
+    // A press does what the button said, although the account can change before its task runs.
+    let main = main
+    return Button {
       Task {
         if main == .signIn {
           await event.signIn()

@@ -13,7 +13,6 @@ import MailEngine
     case offline, unsaved, refused
     /// It may have been added. The same event is sent again, so what was entered stays as it is.
     case unconfirmed
-    case signIn
   }
 
   let page: CalendarPage
@@ -93,13 +92,8 @@ import MailEngine
     page.sources.first { $0.id == calendar?.connection }
   }
 
-  /// Whether the chosen calendar's account needs its permission again, also when another read of it
-  /// was refused.
-  var needsSignIn: Bool {
-    // Nothing is left to sign in to once it was disconnected.
-    guard let source else { return false }
-    return failure == .signIn || source.connection.needsSignIn
-  }
+  /// Whether the chosen calendar's account needs its permission again, whatever found that out.
+  var needsSignIn: Bool { source?.connection.needsSignIn == true }
 
   private var takesEvents: Bool { page.writable.contains { $0.id == calendar } }
 
@@ -123,12 +117,12 @@ import MailEngine
     if needsSignIn { return refusal ?? page.catalog.text("calendar.newEvent.signIn") }
     let key: String? =
       switch failure {
+      case .unconfirmed: "calendar.newEvent.unconfirmed"
+      case _ where !takesEvents && !isSaving: "calendar.newEvent.refused"
       case .offline: Self.offline
       case .unsaved: "calendar.newEvent.unsaved"
       case .refused: "calendar.newEvent.refused"
-      case .unconfirmed: "calendar.newEvent.unconfirmed"
-      case .signIn where isUnconfirmed: "calendar.newEvent.unconfirmed"
-      case .signIn, nil: takesEvents || isSaving ? nil : "calendar.newEvent.refused"
+      case nil: nil
       }
     return key.map { page.catalog.text($0) }
   }
@@ -142,7 +136,7 @@ import MailEngine
       ? catalog.text("calendar.newEvent.allDayNote")
       : catalog.text(
         "calendar.newEvent.timedNote",
-        values: ["zone": catalog.zoneTitle(clock.timeZone, at: start)])
+        values: ["zone": catalog.zoneTitle(clock.timeZone, from: start, to: end)])
     if readOnly.isEmpty { return note }
     return catalog.text(
       readOnly.count == 1 ? "calendar.newEvent.readOnlyOne" : "calendar.newEvent.readOnlyMany",
@@ -180,7 +174,9 @@ import MailEngine
       isUnconfirmed = true
       failure = .unconfirmed
     } catch CalendarFailure.signInRequired {
-      failure = .signIn
+      // The account tells that it needs the permission, unless it was given again meanwhile.
+      failure = isUnconfirmed ? .unconfirmed : .unsaved
+      await page.reload()
     } catch {
       isUnconfirmed = false
       // Google never takes the ID of a deleted event again.

@@ -198,8 +198,8 @@
   /// Weeks to swipe through. The day keeps its weekday in the week that a swipe reaches.
   private struct WeekStrip: View {
     @Bindable var page: CalendarPage
-    /// Two years on either side of today.
-    private static let weeks = -104...104
+    /// Two years on either side of today, or as far as the shown day.
+    private var weeks: ClosedRange<Int> { min(-104, current - 1)...max(104, current + 1) }
     @State private var shown: Int?
     @Environment(\.colorScheme) private var scheme
 
@@ -216,7 +216,7 @@
       let colors = MailColors(scheme: scheme)
       ScrollView(.horizontal) {
         LazyHStack(spacing: 0) {
-          ForEach(Self.weeks, id: \.self) { week in
+          ForEach(Array(weeks), id: \.self) { week in
             HStack(spacing: 0) {
               ForEach(page.days(inWeekOf: page.day(week * 7, from: page.today)), id: \.self) {
                 cell($0, colors: colors)

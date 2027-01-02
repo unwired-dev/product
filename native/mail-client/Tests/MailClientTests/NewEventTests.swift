@@ -12,6 +12,11 @@ import Testing
   private let own = "mara@example.invalid"
   private let now = Date(timeIntervalSince1970: 1_793_959_500)
 
+  private let english = InterfaceCatalog(
+    directory: URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL,
+    preferred: { ["en"] })
+
   private func page(
     _ day: CalendarDate = CalendarDate(year: 2026, month: 11, day: 27),
     catalog: InterfaceCatalog = InterfaceCatalog()
@@ -34,6 +39,22 @@ import Testing
     page.day = day
     await page.refresh()
     return page
+  }
+
+  private func setNeedsSignIn(_ needsSignIn: Bool) {
+    google.state.withLock {
+      $0.connections = $0.connections.map {
+        CalendarConnection(
+          id: $0.id, profile: $0.profile, address: $0.address, selected: $0.selected,
+          needsSignIn: needsSignIn)
+      }
+    }
+  }
+
+  /// The next event finds that the account needs its permission again.
+  private func revoke() {
+    setNeedsSignIn(true)
+    google.state.withLock { $0.failures["add"] = CalendarFailure.signInRequired }
   }
 
   private func sent() throws -> [[String: Any]] {
@@ -120,7 +141,6 @@ import Testing
     for (error, failure) in [
       (SessionFailure.offline as any Error, NewEvent.Failure.offline),
       (SessionFailure.unavailable, .unsaved), (CalendarFailure.refused, .refused),
-      (CalendarFailure.signInRequired, .signIn),
     ] {
       google.state.withLock { $0.failures["add"] = error }
       #expect(!(await event.add()))
@@ -139,9 +159,9 @@ import Testing
     #expect(!(await event.add()))
     #expect(event.failure == .unconfirmed && event.isLocked)
     // Signing in again does not settle whether it was added.
-    google.state.withLock { $0.failures["add"] = CalendarFailure.signInRequired }
+    revoke()
     #expect(!(await event.add()))
-    #expect(event.failure == .signIn && event.isLocked)
+    #expect(event.needsSignIn && event.isLocked)
     await event.signIn()
     #expect(event.failure == .unconfirmed && event.isLocked)
     google.state.withLock { $0.failures["add"] = nil }
@@ -170,20 +190,14 @@ import Testing
   @Test func theChosenCalendarTellsWhatHelps() async throws {
     let page = try await page()
     let event = NewEvent(page, now: now)
-    google.state.withLock { $0.failures["add"] = CalendarFailure.signInRequired }
+    google.state.withLock { $0.failures["add"] = CalendarFailure.refused }
     #expect(!(await event.add()))
-    #expect(event.needsSignIn)
+    #expect(event.message != nil)
     event.calendar = page.writable.first?.id
-    #expect(!event.needsSignIn && event.message == nil && event.isValid)
+    #expect(event.message == nil && event.isValid)
     func change(_ needsSignIn: Bool, _ calendars: [String]) async {
-      google.state.withLock {
-        $0.connections = $0.connections.map {
-          CalendarConnection(
-            id: $0.id, profile: $0.profile, address: $0.address, selected: $0.selected,
-            needsSignIn: needsSignIn)
-        }
-        for id in $0.lists.keys { $0.lists[id] = calendars }
-      }
+      setNeedsSignIn(needsSignIn)
+      google.state.withLock { for id in $0.lists.keys { $0.lists[id] = calendars } }
       await page.refresh()
     }
     await change(true, [])
@@ -202,9 +216,16 @@ import Testing
       google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
       #expect(!(await event.add()))
     }
-    google.state.withLock { $0.failures["add"] = CalendarFailure.signInRequired }
+    revoke()
     #expect(!(await event.add()))
     #expect(event.needsSignIn)
+    // Another window can also give the permission again.
+    setNeedsSignIn(false)
+    await page.refresh()
+    #expect(!event.needsSignIn && event.isValid && event.isLocked == unconfirmed)
+    #expect(
+      event.message
+        == page.catalog.text("calendar.newEvent." + (unconfirmed ? "unconfirmed" : "unsaved")))
     google.state.withLock { $0.connections = [] }
     await page.refresh()
     #expect(!event.needsSignIn && event.isLocked == unconfirmed && event.isValid == unconfirmed)
@@ -212,12 +233,16 @@ import Testing
     #expect(event.message == page.catalog.text("calendar.newEvent." + key))
   }
 
+  /// In Prague clocks show 2:00 twice on this night.
+  @Test func aTimeNamesBothZonesWhenClocksChange() throws {
+    let prague = try #require(TimeZone(identifier: "Europe/Prague"))
+    let start = try Date("2027-10-31T02:00:00+02:00", strategy: .iso8601)
+    #expect(english.zoneTitle(prague, from: start, to: start + 3_600) == "Prague · CEST–CET")
+    #expect(english.zoneTitle(prague, from: start, to: start + 1_800) == "Prague · CEST")
+  }
+
   @Test func theNoteNamesTheCalendarsThatTakeNoEventsNow() async throws {
-    let directory = URL(filePath: #filePath).appending(
-      path: "../../../../../packages/localization/catalogs.bundle"
-    ).standardizedFileURL
-    let page = try await page(
-      catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    let page = try await page(catalog: english)
     let event = NewEvent(page, now: now)
     #expect(event.note.contains("Team holidays") && !event.note.contains("Family"))
     google.state.withLock {
