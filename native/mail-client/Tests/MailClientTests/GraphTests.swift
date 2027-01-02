@@ -92,7 +92,8 @@
         let deliverAfterDelta = false
         let purged = false
         let draft = false
-        let unsent, reply
+        let unsent, reply, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
+        let senders = []
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
           try {
@@ -127,7 +128,9 @@
                 contentId:'picture',bytes:[1]}]})
             if (command === 'huge') graph.deliver({subject:'Huge',
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
-            if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
+            if (command === 'expire') {graph.expireDelta(); arrival = graph.deliver({subject:'Arrival'})}
+            if (command === 'crowd') for (let i = 0; i < 200; i++) crowd = graph.deliver({subject:'Crowd'})
+            if (command === 'thin') graph.remove(crowd)
             const notes = [{name:'notes.pdf',contentType:'application/pdf',bytes:[1]}]
             const invitation = [{name:'invite.ics',contentType:'text/calendar',bytes:Buffer.from(
               'BEGIN:VCALENDAR\\r\\nMETHOD:REQUEST\\r\\nEND:VCALENDAR')}]
@@ -171,6 +174,11 @@
               continue
             }
             if (command === 'move') graph.move(item,'archive')
+            if (command === 'moveBack') graph.move(item,'inbox')
+            if (command === 'returnArrival') {
+              graph.restore(arrival); returned++; modified = '2026-09-01T01:00:00Z'
+            }
+            if (command === 'fileArrival') graph.move(arrival,'archive')
             if (command === 'junk') graph.move(item,'junkemail')
             if (command === 'reply') reply = graph.deliver({subject:'Re: Itinerary', conversation:'plans'})
             if (command === 'burst') {
@@ -178,6 +186,8 @@
               for (let i = 0; i < 200; i++) graph.deliver({subject:'Newer'})
             }
             if (command === 'moveReply') graph.move(reply,'archive')
+            if (command === 'several') senders = [{name:'From',
+              value:'Pat <pat@example.org>, Casey <casey@example.org>'}]
             if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
             if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
@@ -208,6 +218,17 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (url?.includes('changeKey') && result.status === 200) {
+              const body = JSON.parse(result.body)
+              const versioned = each => ({...each, changeKey:String(
+                graph.modifies.filter(({message}) => message === each.id).length
+                  + (each.id === arrival ? returned : 0))})
+              result.body = JSON.stringify(
+                body.value ? {...body, value:body.value.map(versioned)} : versioned(body))
+            }
+            if (url?.includes('lastModifiedDateTime') && result.status === 200) {
+              result.body = JSON.stringify({...JSON.parse(result.body),lastModifiedDateTime:modified})
+            }
             if (omitDraft && url?.includes('id,body')) {
               result.body = JSON.stringify({...JSON.parse(result.body),isDraft:undefined})
             }
@@ -226,7 +247,8 @@
             }
             if (deliverAfterDelta && url?.includes('$deltatoken')) {
               deliverAfterDelta = false
-              graph.deliver({subject:'New arrival'})
+              arrival = graph.deliver({subject:'New arrival', headers:senders,
+                from:{name:'Pat',address:'pat@example.org'}})
               graph.deliver({subject:'Already read', isRead:true})
             }
             console.log(JSON.stringify(result))

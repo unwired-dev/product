@@ -49,6 +49,7 @@ struct GmailReader: Sendable {
   struct Page {
     let ids: Set<String>
     let rows: [InboxMessage]
+    let versions: [String: String]
     let next: String?
   }
 
@@ -60,6 +61,10 @@ struct GmailReader: Sendable {
     let added: [GmailArrival]
     /// The messages that left the Inbox.
     let left: Set<String>
+    /// Messages that were put into the Inbox after they came, such as out of Spam, marked as unread or
+    /// had a label taken off.
+    let moved: Set<String>
+    let versions: [String: String]
     let more: Bool
   }
 
@@ -76,7 +81,16 @@ struct GmailReader: Sendable {
         let labelIds: [String]?
       }
       let id: String
-      let messagesAdded, messagesDeleted, labelsAdded, labelsRemoved: [Entry]?
+      struct Labels: Decodable {
+        let message: ID
+        let labelIds: [String]?
+        /// The message was put into the Inbox or marked as unread, which no rule overrides.
+        var renews: Bool { labelIds?.contains { ["INBOX", "UNREAD"].contains($0) } == true }
+        /// Gmail's own labels have other IDs.
+        var hasCustom: Bool { labelIds?.contains { $0.hasPrefix("Label_") } == true }
+      }
+      let messagesAdded, messagesDeleted: [Entry]?
+      let labelsAdded, labelsRemoved: [Labels]?
     }
     let historyId: String
     let history: [Record]?
@@ -90,7 +104,7 @@ struct GmailReader: Sendable {
     }
     let id, internalDate: String
     let threadId: ProviderThread.ID
-    let snippet: String?
+    let snippet, historyId: String?
     let payload: Payload?
     let labelIds: [String]?
 
@@ -118,7 +132,7 @@ struct GmailReader: Sendable {
 
     // As `sender` in gmail-reader.ts. A header with several mailboxes has no one sender to name or
     // block, so it is kept whole. Match scalars, so a combining mark cannot hide a delimiter.
-    private static func sender(_ header: String) -> (name: String, address: String) {
+    fileprivate static func sender(_ header: String) -> (name: String, address: String) {
       let from = header.trimmingCharacters(in: .whitespacesAndNewlines)
       let uncommented = MIMEHeaders.unfolded(from)?.trimmingCharacters(in: .whitespacesAndNewlines)
       let whole = uncommented.flatMap { $0.isEmpty ? nil : $0 } ?? from
@@ -179,7 +193,7 @@ struct GmailReader: Sendable {
         }
       }
       let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
-      return InboxMessage(
+      var message = InboxMessage(
         id: id, thread: threadId, sender: from.name, address: from.address,
         subject: header("subject"),
         preview: Self.decoded(snippet ?? ""),
@@ -187,6 +201,11 @@ struct GmailReader: Sendable {
         labels: labels, recipients: labels.contains("SENT") ? recipients : nil,
         attachment: header("content-type").lowercased().hasPrefix("multipart/mixed") ? true : nil,
         list: list?.lowercased() ?? "")
+      let senders = headers.filter { $0.name.lowercased() == "from" }
+      if senders.count > 1 || senders.contains(where: { GmailReader.namesSeveral($0.value) }) {
+        message.severalSenders = true
+      }
+      return message
     }
   }
 
@@ -347,11 +366,13 @@ struct GmailReader: Sendable {
       .map { GmailLabel(id: $0.id, name: $0.name) }.sorted { $0.name < $1.name }
   }
 
-  private func fetch(_ ids: Set<String>) async throws -> [InboxMessage] {
+  private func fetch(_ ids: Set<String>) async throws
+    -> (rows: [InboxMessage], versions: [String: String])
+  {
     guard ids.allSatisfy({ $0.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil }) else {
       throw MailboxFailure.unavailable
     }
-    return try await withThrowingTaskGroup(of: InboxMessage?.self) { group in
+    return try await withThrowingTaskGroup(of: (InboxMessage, String?)?.self) { group in
       var remaining = ids.makeIterator()
       func add() {
         guard let id = remaining.next() else { return }
@@ -361,16 +382,19 @@ struct GmailReader: Sendable {
           let reply = try await reads.metadata(message, on: transport)
           if reply.status == 404 { return nil }
           let value: Metadata = try decode(reply)
-          return try value.row(for: id)
+          return try (value.row(for: id), value.historyId)
         }
       }
       for _ in 0..<4 { add() }
-      var rows = [InboxMessage]()
-      for try await row in group {
-        if let row { rows.append(row) }
+      var rows = [InboxMessage](), versions = [String: String]()
+      for try await found in group {
+        if let (row, version) = found {
+          rows.append(row)
+          versions[row.id] = version
+        }
         add()
       }
-      return rows.sorted(by: InboxMessage.newer)
+      return (rows.sorted(by: InboxMessage.newer), versions)
     }
   }
 
@@ -381,7 +405,7 @@ struct GmailReader: Sendable {
       await transport.request(.search(query, pageToken: token)))
     let ids = listing.messages ?? []
     guard ids.count <= 50 else { throw MailboxFailure.unavailable }
-    let rows = try await fetch(Set(ids.map(\.id)))
+    let rows = try await fetch(Set(ids.map(\.id))).rows
     return (rows.filter { $0.inView("ALL_MAIL") }, listing.nextPageToken)
   }
 
@@ -395,7 +419,8 @@ struct GmailReader: Sendable {
       listing.nextPageToken == nil || listing.nextPageToken != token && listing.nextPageToken != ""
     else { throw MailboxFailure.unavailable }
     let ids = Set(listed.map(\.id))
-    return try await Page(ids: ids, rows: fetch(ids), next: listing.nextPageToken)
+    let (rows, versions) = try await fetch(ids)
+    return Page(ids: ids, rows: rows, versions: versions, next: listing.nextPageToken)
   }
 
   func history(after start: String, observed: String) async throws -> Delta? {
@@ -409,7 +434,7 @@ struct GmailReader: Sendable {
       end >= last, !more || !records.isEmpty
     else { throw MailboxFailure.unavailable }
     var deleted = Set<String>(), changed = Set<String>(), added = [String: UInt64]()
-    var left = Set<String>()
+    var left = Set<String>(), moved = Set<String>()
     for record in records {
       guard let id = UInt64(record.id), id > last, id <= end else {
         throw MailboxFailure.unavailable
@@ -419,13 +444,20 @@ struct GmailReader: Sendable {
       let arrivals = (record.messagesAdded ?? []).map(\.message.id)
       changed.formUnion(arrivals)
       changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
+      moved.formUnion((record.labelsAdded ?? []).filter(\.renews).map(\.message.id))
       changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
       for message in arrivals { added[message] = id }
       left.formUnion(
         (record.labelsRemoved ?? []).filter { $0.labelIds?.contains("INBOX") == true }
           .map(\.message.id))
+      // Another device's rule can have applied the label, and the person took it off.
+      moved.formUnion((record.labelsRemoved ?? []).filter(\.hasCustom).map(\.message.id))
     }
-    let rows = try await fetch(changed.subtracting(deleted))
+    let (rows, versions) = try await fetch(changed.subtracting(deleted))
+    // New mail that changed again before it was read here: only later history says how.
+    let outdated = added.contains { id, history in
+      history > boundary && versions[id].flatMap(UInt64.init).map { $0 > end } == true
+    }
     return Delta(
       id: more ? String(last) : page.historyId, ids: deleted.union(changed), rows: rows,
       arrivals: rows.filter {
@@ -441,15 +473,18 @@ struct GmailReader: Sendable {
           message: row.id, thread: row.conversation, history: history,
           elsewhere: row.inView("INBOX") ? nil : true)
       }
-      .sorted { $0.history < $1.history }, left: left, more: more)
+      .sorted { $0.history < $1.history }, left: left,
+      moved: moved, versions: versions, more: more || outdated)
   }
 
-  func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]?
+  func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws
+    -> (labels: [String], version: String?)?
   {
     struct Result: Decodable {
       let id: String
       let threadId: ProviderThread.ID
       let labelIds: [String]?
+      let historyId: String?
     }
     let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.thread)
     let reply: GmailReply
@@ -463,28 +498,41 @@ struct GmailReader: Sendable {
     guard result.id == message.id, result.threadId == message.thread else {
       throw MailboxFailure.invalidated
     }
-    return result.labelIds ?? []
+    return (result.labelIds ?? [], result.historyId)
   }
 }
 
 extension GmailReader {
+  /// Whether a From header names anything but one sender.
+  static func namesSeveral(_ from: String) -> Bool {
+    !MailRule.isAddress(Metadata.sender(from).address)
+  }
+
   struct Step {
     var done = false
     var restart = false
+    /// Gmail no longer knows what changed, so the Inbox is listed again.
+    var expired = false
     var arrivals = [InboxMessage]()
     var changed = Set<String>()
+    /// Gmail's version of each message that this step read for the Inbox.
+    var versions = [String: String]()
+    /// What a page of Gmail's history says was put into the Inbox or marked as unread.
+    var moved = Set<String>()
+    /// Mail that was read or has left the Inbox.
+    var left = Set<String>()
     // A view Gmail could not list now. It keeps its saved messages until the next synchronization.
     var failed: String?
   }
 
   private func list(
     _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing
-  ) async throws -> Bool {
+  ) async throws -> (restart: Bool, versions: [String: String]) {
     let filter = ["ALL_MAIL", "ARCHIVED"].contains(label) ? nil : label
     guard let page = try await page(label: filter, token: listing.pageToken) else {
       listing.pageToken = nil
       listing.seen = []
-      return true
+      return (true, [:])
     }
     let merged =
       (messages.filter { !page.ids.contains($0.id) } + page.rows.filter { $0.inView(label) })
@@ -500,7 +548,7 @@ extension GmailReader {
       messages = Array(verified.prefix(200))
       listing.pageToken = nil
     }
-    return false
+    return (false, page.versions)
   }
 
   /// A new listing does not say whether Gmail still has the mail that it has no place for.
@@ -508,7 +556,7 @@ extension GmailReader {
     async throws
   {
     let ids = state.asideIDs.subtracting(checked)
-    let rows = try await fetch(ids)
+    let rows = try await fetch(ids).rows
     state.setAside(rows.filter { $0.inView("ALL_MAIL") }, replacing: ids)
     state.history?.record(ids, rows: rows)
   }
@@ -524,7 +572,7 @@ extension GmailReader {
         historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
       var rows = state.messages
       let aside = state.asideIDs
-      let restart = try await list("INBOX", messages: &rows, listing: &listing)
+      let (restart, versions) = try await list("INBOX", messages: &rows, listing: &listing)
       state.replaceInbox(rows)
       try await checkAside(&state, besides: aside)
       state.notificationHistoryId = state.notificationHistoryId ?? id
@@ -532,7 +580,7 @@ extension GmailReader {
         restart || listing.pageToken != nil
         ? .init(kind: "backfill", historyId: id, pageToken: listing.pageToken, seen: listing.seen)
         : .init(historyId: id)
-      return Step(restart: restart)
+      return Step(restart: restart, versions: versions)
     }
 
     let listed = state.views?.firstIndex { $0.listing != nil && !failed.contains($0.label) }
@@ -541,7 +589,7 @@ extension GmailReader {
     {
       let restart: Bool
       do {
-        restart = try await list(view.label, messages: &view.messages, listing: &listing)
+        restart = try await list(view.label, messages: &view.messages, listing: &listing).restart
       } catch MailboxFailure.unavailable {
         return Step(failed: view.label)
       }
@@ -566,7 +614,7 @@ extension GmailReader {
       for index in state.views?.indices ?? 0..<0 {
         state.views?[index].listing = .init(historyId: profile.historyId, seen: [])
       }
-      return Step(restart: true)
+      return Step(restart: true, expired: true)
     }
     state.checkpoint = .init(historyId: delta.id)
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
@@ -578,7 +626,10 @@ extension GmailReader {
       || state.views?.contains { $0.listing != nil && !failed.contains($0.label) } == true
     return Step(
       done: !delta.more && !refill,
-      arrivals: delta.arrivals, changed: delta.ids)
+      arrivals: delta.arrivals, changed: delta.ids, versions: delta.versions,
+      moved: delta.moved,
+      left: delta.ids.subtracting(
+        delta.rows.filter { $0.unread && $0.inView("INBOX") }.map(\.id)))
   }
 }
 
@@ -614,27 +665,15 @@ extension GmailReader {
   // The messages with this Message-ID that Gmail added after `start` and still holds. Nil when
   // Gmail no longer keeps that history, or it is too long to read, so nothing can be proven.
   func added(after start: String, messageID: String) async throws -> [Copy]? {
-    var cursor = start
     var ids = Set<String>()
-    while true {
-      let reply = try await transport.request(.history(after: cursor))
-      if reply.status == 404 { return nil }
-      let page: History = try decode(reply)
-      let records = page.history ?? []
-      guard var last = UInt64(cursor), let end = UInt64(page.historyId), end >= last,
-        page.nextPageToken == nil || !records.isEmpty
-      else { throw MailboxFailure.unavailable }
-      for record in records {
-        guard let id = UInt64(record.id), id > last, id <= end else {
-          throw MailboxFailure.unavailable
-        }
-        last = id
-        ids.formUnion((record.messagesAdded ?? []).map(\.message.id))
-      }
-      guard ids.count <= 200 else { return nil }
-      guard page.nextPageToken != nil else { break }
-      cursor = String(last)
-    }
+    guard
+      try await readHistory(
+        after: start,
+        while: {
+          ids.formUnion(($0.messagesAdded ?? []).map(\.message.id))
+          return ids.count <= 200
+        })
+    else { return nil }
     var copies = [Copy]()
     for id in ids.sorted() {
       guard id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil else { throw MailboxFailure.unavailable }
@@ -651,5 +690,39 @@ extension GmailReader {
     return copies
   }
 
-  func message(_ id: String) async throws -> InboxMessage? { try await fetch([id]).first }
+  /// Whether the message was put into the Inbox, marked as unread or had a label taken off after
+  /// `start`, or Gmail no longer keeps that history.
+  func mayHaveReturned(_ id: String, after start: String) async throws -> Bool {
+    try await !readHistory(after: start) { record in
+      record.labelsAdded?.contains { $0.message.id == id && $0.renews } != true
+        && record.labelsRemoved?.contains { $0.message.id == id && $0.hasCustom } != true
+    }
+  }
+
+  /// Returns whether Gmail still keeps its history after `start` and `proceed` took all of it.
+  private func readHistory(after start: String, while proceed: (History.Record) -> Bool)
+    async throws -> Bool
+  {
+    var cursor = start
+    while true {
+      let reply = try await transport.request(.history(after: cursor))
+      if reply.status == 404 { return false }
+      let page: History = try decode(reply)
+      let records = page.history ?? []
+      guard var last = UInt64(cursor), let end = UInt64(page.historyId), end >= last,
+        page.nextPageToken == nil || !records.isEmpty
+      else { throw MailboxFailure.unavailable }
+      for record in records {
+        guard let id = UInt64(record.id), id > last, id <= end else {
+          throw MailboxFailure.unavailable
+        }
+        last = id
+        guard proceed(record) else { return false }
+      }
+      guard page.nextPageToken != nil else { return true }
+      cursor = String(last)
+    }
+  }
+
+  func message(_ id: String) async throws -> InboxMessage? { try await fetch([id]).rows.first }
 }

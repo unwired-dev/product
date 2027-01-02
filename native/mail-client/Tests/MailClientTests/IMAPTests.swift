@@ -90,6 +90,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var loseAppendReply = false
   func holdCopy(of messageID: String, uid: UInt32) { copies[messageID, default: []].append(uid) }
   func loseAppend() { loseAppendReply = true }
+  private var namesAppend = true
+  func confirmAppendWithoutUID() { namesAppend = false }
+  // Another device's Mail Rule moved every copy into this folder. `leaving` is the UID of a later one
+  // in the Inbox.
+  private var copiesIn: String?, copyLeft: UInt32?
+  func fileCopies(in folder: String, leaving uid: UInt32? = nil) {
+    (copiesIn, copyLeft) = (folder, uid)
+  }
   private var refuseSearch = false
   func refuseNextSearch() { refuseSearch = true }
   private var searchFails = false, lostFolder: String?
@@ -112,6 +120,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var filedAttribute: String?
   func markFiledAsDrafts() { filedAttribute = "\\Drafts" }
   func markFiled(as attribute: String) { filedAttribute = attribute }
+  private var savedAttributes = ["\\Archive"]
+  func markSaved(as attributes: [String]) { savedAttributes = attributes }
   private var inboxAttributes = [String]()
   func markInbox(as attribute: String) { inboxAttributes = [attribute] }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) {
@@ -146,7 +156,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared(_ value: Bool = true) { skipped = value }
   private var extra: String?
-  func listFolder(_ name: String?) { extra = name }
+  private var extraAttributes = [String]()
+  func listFolder(_ name: String?, as attributes: [String] = []) {
+    (extra, extraAttributes) = (name, attributes)
+  }
   private var archiveRemoved = false
   // Other writers can win this many commits right after the first read that finds a folder gone.
   private var conflicts = 0, conflictsLeft = 0
@@ -162,9 +175,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func refuseInbox() { inboxRefused = true }
   func expungeSource() { absent = true }
   func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
+  func putBack(_ uid: UInt32, in folder: String) { expunged.remove("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
-  func present(_ messageID: String, uid: Int) {
+  private var received = 2000
+  func present(_ messageID: String, uid: Int, received: Int = 2000) {
     absent = false
+    self.received = received
     self.messageID = messageID
     self.uid = uid
     next = uid + 1
@@ -270,7 +286,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       try JSONSerialization.data(withJSONObject: value)
     }
     var row: [String: Any] = [
-      "uid": uid, "flags": flags, "received": 2000,
+      "uid": uid, "flags": flags, "received": received,
       "sender": "Pat", "address": "pat@example.org",
       "subject": "status", "recipients": ["sam@example.org"],
     ]
@@ -284,12 +300,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .list:
       var folders: [[String: Any]] = [
         ["name": "inbox", "attributes": inboxAttributes],
-        ["name": "Saved", "attributes": ["\\Archive"]],
+        ["name": "Saved", "attributes": savedAttributes],
         ["name": "Filed", "attributes": ["\\Sent"]], ["name": "Bin", "attributes": ["\\Trash"]],
         ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
-      if let extra { folders.append(["name": extra, "attributes": []]) }
+      if let extra { folders.append(["name": extra, "attributes": extraAttributes]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
       if let filedAttribute { folders[2]["attributes"] = [filedAttribute] }
       if let number = archiveNames {
@@ -322,7 +338,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .from:
       var arrival = row
       arrival["uid"] = acceptsMoves ? uid : next
-      return try json(["messages": [arrival]])
+      return try json(["messages": absent ? [] : [arrival]])
     case .newest(let count, _):
       #expect(count == 200)
       return try json(["messages": absent ? [] : [row]])
@@ -368,7 +384,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       refuseSearch = false
       throw IMAPFailure.rejected
     case .sent(let folder, let id, _) where folder != "Filed":
-      let uids = (copies[id] ?? []).sorted(by: >)
+      let uids =
+        copiesIn == nil || copiesIn == folder
+        ? (copies[id] ?? []).sorted(by: >)
+        : folder == "INBOX" ? [copyLeft].compactMap(\.self) : []
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity,
         "uids": Array(uids.prefix(2)), "total": uids.count,
@@ -383,6 +402,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         loseAppendReply = false
         throw MailboxFailure.unavailable
       }
+      guard namesAppend else { return try json([:]) }
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uid": assigned,
       ])
@@ -440,6 +460,11 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       if rejectDeletion { throw IMAPFailure.rejected }
       if changes.count == 2 { throw MailboxFailure.unavailable }
       setFlags(["\\Deleted"], in: try #require(session.flatMap { selected[$0] }), uid: uid)
+    case .mark(let uid, .seen, let set):
+      changes.append("flag")
+      let folder = try #require(session.flatMap { selected[$0] })
+      let others = (overrides["\(uid).\(folder)"] ?? flags).filter { $0 != "\\Seen" }
+      setFlags(others + (set ? ["\\Seen"] : []), in: folder, uid: uid)
     case .mark: changes.append("flag")
     case .expunge(let uid):
       changes.append("expunge \(uid)")

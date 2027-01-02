@@ -82,6 +82,7 @@ public final class PrivateInboxStore: Sendable {
     "dev.unwired.private-inbox.send-reminders.v1".utf8)
   private let blockedSendersAssociatedData = Data(
     "dev.unwired.private-inbox.blocked-senders.v1".utf8)
+  private let mailRulesAssociatedData = Data("dev.unwired.private-inbox.mail-rules.v1".utf8)
   private let inboxPreferencesAssociatedData = Data(
     "dev.unwired.private-inbox.inbox-preferences.v1".utf8)
   private let readingPreferencesAssociatedData = Data(
@@ -592,7 +593,7 @@ public final class PrivateInboxStore: Sendable {
   private func requireEmptyStore() throws {
     for name in [
       "inbox.enc", "drafts.enc", "draft-assets", "composer-recovery", "mail-templates.enc",
-      "send-reminders.enc", "blocked-senders.enc", "inbox-preferences.enc",
+      "send-reminders.enc", "blocked-senders.enc", "mail-rules.enc", "inbox-preferences.enc",
       "reading-preferences.enc", "compose-preferences.enc", "pins.enc",
       "snoozes.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
       "recent-searches.enc", "calendars.enc", "mailbox.enc", "mailboxes", "bodies",
@@ -722,6 +723,18 @@ public final class PrivateInboxStore: Sendable {
   {
     try commitDocument(
       "blocked-senders.enc", authenticating: blockedSendersAssociatedData, owner: owner,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  // The Product Account's Mail Rules, kept like its Blocked Senders.
+  func openMailRuleDocument(owner: String) throws -> (revision: Int, document: String?) {
+    try openDocument("mail-rules.enc", authenticating: mailRulesAssociatedData, owner: owner)
+  }
+
+  func commitMailRuleDocument(owner: String, expectedRevision: Int, document: String) throws -> Int
+  {
+    try commitDocument(
+      "mail-rules.enc", authenticating: mailRulesAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
   }
 
@@ -1225,8 +1238,8 @@ public final class PrivateInboxStore: Sendable {
 
   // Every connection's cache, bodies and Downloaded Attachments, including the cache written
   // before connections, and the account's Drafts, their assets, its composer recovery records, its
-  // Mail Templates, Send Reminders, Blocked Senders, Inbox preferences, Pins, sent unsubscribe
-  // requests, window places, Saved Searches, recent searches and calendars: everything an account purge
+  // Mail Templates, Send Reminders, Blocked Senders, Mail Rules, Inbox preferences, Pins, sent
+  // unsubscribe requests, window places, Saved Searches, recent searches and calendars: everything an account purge
   // removes from this store.
   public func removeMailboxes() throws {
     try unlockedTransaction {
@@ -1234,9 +1247,9 @@ public final class PrivateInboxStore: Sendable {
         [
           "mailboxes", "mailbox.enc", "bodies", "drafts.enc", "draft-assets", "composer-recovery",
           "composer-forgotten", "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
-          "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
-          "pins.enc", "snoozes.enc", "unsubscribe-requests.enc", "window-places.enc",
-          "saved-searches.enc", "recent-searches.enc", "calendars.enc",
+          "mail-rules.enc", "inbox-preferences.enc", "reading-preferences.enc",
+          "compose-preferences.enc", "pins.enc", "snoozes.enc", "unsubscribe-requests.enc",
+          "window-places.enc", "saved-searches.enc", "recent-searches.enc", "calendars.enc",
         ].map { directory.appending(path: $0) } + [attachments, mailExportStaging])
     }
   }

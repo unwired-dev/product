@@ -208,6 +208,212 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(pending?.map(\.message.uid) == [4])
 }
 
+// The Inbox already held the message, and a Mail Rule moves that one to the folder before the move
+// makes its copy. Nothing tells it from the copy, so the person decides. Another move can have brought
+// the same message into the Inbox again.
+@Test(arguments: [nil, 50]) func aMessageThatARuleMovedToTheFolderIsNotTakenForTheCopy(
+  later: UInt32?
+) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.holdCopy(of: "trip@example.org", uid: 2)
+  await icloud.beforeRequest { if case .append = $0 { throw MailboxFailure.unavailable } }
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.mark != nil)
+  await icloud.holdCopy(of: "trip@example.org", uid: 30)
+  await icloud.fileCopies(in: "Saved", leaving: later)
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.isEmpty)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// An app from before Mail Rules did not save what the Inbox held, so a message in the folder proves
+// nothing. Without one there, no copy was made.
+@Test func anOlderMarkNeverClaimsAMessageInTheFolder() async throws {
+  let (_, _, icloud, target) = try await connections()
+  let id = "trip@example.org"
+  var mark = try await target.copyMark("Saved", messageID: id)
+  mark.inbox = nil
+  #expect(try await target.findCopy("Saved", messageID: id, mark: mark) == nil)
+  await icloud.holdCopy(of: id, uid: 30)
+  await icloud.fileCopies(in: "Saved")
+  await #expect(throws: (any Error).self) {
+    try await target.findCopy("Saved", messageID: id, mark: mark)
+  }
+}
+
+// The reply to the APPEND is lost, and a Mail Rule of another device archives the copy. Nothing
+// proves which message it is now, so the person decides and no second copy is made. The server can
+// also leave the folder out of its list.
+@Test(arguments: [true, false]) func aCopyThatARuleMovedStopsTheMove(listed: Bool) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  let id = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  await icloud.skipShared(!listed)
+  try await source.reconnect()
+  let stopped = try await source.read().1.transfers?.first
+  #expect(stopped?.id == id && stopped?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// As above, but the folder then becomes one where a move does not look, because the message can be
+// there for another reason. An `older` app did not save which folders a rule could use.
+@Test(arguments: ["\\Sent", "\\Noselect"], [false, true])
+func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String, older: Bool) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  await icloud.markSaved(as: [attribute])
+  if older { try await source.update { $0.transfers?[0].mark?.folders = nil } }
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// As above, but the server left that folder out of its list when the copy was made.
+@Test func aFolderThatWasNotListedStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.skipShared()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  await icloud.skipShared(false)
+  await icloud.markSaved(as: ["\\Sent"])
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// A folder is new since the move was saved. The first attempt ended before the APPEND, so nothing can be
+// in that folder. With `filed`, its reply was lost, a rule moved the copy into the new folder, that
+// became Sent, and another move brought the same message into the Inbox.
+@Test(arguments: [false, true]) func aNewFolderStopsAMoveWithALostReply(filed: Bool) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  if filed {
+    await icloud.loseAppend()
+  } else {
+    await icloud.beforeRequest {
+      if case .append = $0 { throw MailboxFailure.unavailable }
+    }
+  }
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.beforeRequest { _ in }
+  await icloud.listFolder("New", as: filed ? ["\\Sent"] : [])
+  if filed { await icloud.fileCopies(in: "New", leaving: 50) }
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == (filed ? true : nil))
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX") == filed)
+}
+
+// Saved was Sent when the move was saved and is again. A rule of another device moved the copy there in
+// between, which no list of folders shows.
+@Test func aCopyInAFolderThatWasBrieflyUsableStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.markSaved(as: ["\\Sent"])
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// As above, and then another move brings the same message into the Inbox. That copy is not this move's,
+// also when the server confirmed the APPEND but did not name its UID.
+@Test(arguments: [true, false])
+func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  if confirmed {
+    await icloud.confirmAppendWithoutUID()
+    await icloud.beforeRequest {
+      if case .sent("INBOX", _, _) = $0 { await icloud.fileCopies(in: "Saved", leaving: 50) }
+    }
+  } else {
+    await icloud.loseAppend()
+    try await source.reconnect()
+    await icloud.fileCopies(in: "Saved", leaving: 50)
+  }
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// The copy is found, and then the server renumbers the Inbox, so its UID no longer names the copy.
+@Test func anInboxRenumberedAfterTheSearchStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "INBOX")
+  let searched = Mutex(false)
+  await icloud.beforeRequest {
+    if case .sent("INBOX", _, _) = $0 { searched.withLock { $0 = true } }
+    if case .examine("INBOX") = $0, searched.withLock({ $0 }) { await icloud.reset(to: 99) }
+  }
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// As above, but the server lists the folder and then does not open it.
+@Test func aFolderThatCannotBeSearchedStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved", leaving: 50)
+  await icloud.beforeRequest {
+    if case .sent("Saved", _, _) = $0 { throw IMAPFailure.missingFolder }
+  }
+  try await source.reconnect()
+  // The search can still work later, so it does not stop the move at once.
+  #expect(try await source.read().1.transfers?.first?.isBlocked == false)
+  for _ in 0..<4 { try await source.reconnect() }
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// Sent and All Mail can hold a message that is also elsewhere, so a move cannot tell a rule's copy
+// there. No rule can name them, and every folder that a rule can use is searched. Nor can one name Trash
+// or Junk, also if the person chose them.
+@Test func rulesUseOnlyFoldersThatAMoveSearches() async throws {
+  let (_, _, icloud, _) = try await connections()
+  var state = try IMAPState.decode(await icloud.read().document).snapshot()
+  let roles = [
+    "Sent": ["sent"], "All": ["all", "archive"], "Drafts": ["drafts"], "Work": [], "Bin": [],
+  ]
+  state.imap?.folders = roles.map {
+    .init(name: $0.key, roles: $0.value, selectable: true, delimiter: "/")
+  }
+  #expect(roles.keys.filter { state.takes($0, choices: ["trash": "Bin"]) } == ["Work"])
+}
+
 // Without a Message-ID no copy could be proven ours, so nothing is appended or trashed.
 @Test func messageWithoutMessageIDStaysAtTheSource() async throws {
   let (gmail, source, icloud, target) = try await connections()
@@ -812,6 +1018,175 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await gmail.imported.count == 1)
 }
 
+// Gmail's history lists an imported message like new mail. The person chose where it goes, also if
+// they then gave up the move because its reply was lost.
+@Test(arguments: [(false, false), (true, false), (true, true)])
+func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async throws {
+  let account = UUID().uuidString
+  let server = IMAPFixture(account: account)
+  await server.allowMoves()
+  let headers = ["Message-ID: <s@example.org>", "From: Pat <pat@example.org>", "Subject: status"]
+  let bytes = headers.joined(separator: "\r\n") + "\r\n\r\nHi"
+  let icloud = ICloudSource(server, bytes: Data(bytes.utf8))
+  let source = MailboxWorker(mailbox: icloud, profile: "personal")
+  try await source.refresh()
+  let gmail = Gmail(count: 1, account: account)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(field: .subject, value: "t")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  // Just before the time that the fixture gives an import.
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source, target])
+  let row = try #require(
+    try await window.project(.inboxes).rows.first { $0.id.thread.scope == source.scope })
+  try await window.select([row.id])
+  let inbox = try #require(await window.moveTargets().first { $0.name == "INBOX" })
+  if lostReply { await gmail.loseImport() }
+  _ = try await window.move(to: inbox)
+  _ = try? await window.reconnect()
+  #expect(await gmail.imported.count == 1)
+  if discards {
+    await gmail.failRequests(.unavailable)
+    for _ in 0..<4 { try await source.reconnect() }
+    await gmail.failRequests(nil)
+    let move = try #require(try await source.read().1.transfers?.first)
+    try await source.recover(move.id, .discard)
+    try await target.refresh(allowBackfill: { false })
+  } else if lostReply {
+    // The destination finds the copy before the move does.
+    try await target.refresh(allowBackfill: { false })
+    try await target.reconnect()
+    #expect(await gmail.state("900").contains("INBOX"))
+    let restarted = MailboxWorker(mailbox: icloud, profile: "personal")
+    let peers = try SearchCoordinator(
+      account: source.scope.account, profile: "personal", workers: [restarted, target])
+    _ = try await peers.reconnect()
+    #expect(await gmail.imported.count == 1)
+  }
+  await gmail.deliver("950", from: "pat@example.org", subject: "Invitation")
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.state("900").contains("INBOX"))
+  // New mail still meets the rule.
+  #expect(await !gmail.state("950").contains("INBOX"))
+}
+
+// Two moves of mail with the same sender and subject can overlap. The end of one leaves the copy of
+// the other, whose reply was lost, out of the rules.
+@Test func overlappingImportsEachKeepTheirExclusion() async throws {
+  let gmail = Gmail(count: 1)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  let message = InboxMessage(
+    id: "1", thread: nil, sender: "Pat", address: "pat@example.org", subject: "Status",
+    preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil, attachment: nil, list: nil)
+  let (lost, done) = (UUID(), UUID())
+  for id in [lost, done] {
+    try await target.expectImport(id, of: message, messageID: "s@example.org")
+  }
+  try await target.settleImport(
+    done, .gmail(.init(id: "900", thread: "900")), of: message, messageID: "s@example.org",
+    mark: .init(history: "1"), in: "INBOX")
+  await gmail.deliver("901", from: "pat@example.org", subject: "Status")
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.state("901").contains("INBOX"))
+}
+
+// The reply to a move was lost, and many more moves follow before the destination refreshes.
+@Test func aRuleLeavesAnImportThatManyOthersFollowed() async throws {
+  let gmail = Gmail(count: 1)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  for number in 0...50 {
+    let message = InboxMessage(
+      id: "\(number)", thread: nil, sender: "Pat", address: "pat@example.org",
+      subject: "Status \(number)", preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil,
+      attachment: nil, list: nil)
+    try await target.expectImport(UUID(), of: message, messageID: "s@example.org")
+  }
+  await gmail.deliver("901", from: "pat@example.org", subject: "Status 0")
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.state("901").contains("INBOX"))
+}
+
+// A copy on its way into a label never reaches the Inbox, so new mail that looks the same is new.
+@Test func aMoveIntoALabelLeavesTheInboxToTheRules() async throws {
+  let account = UUID().uuidString
+  let (_, _, source) = try await icloudSource(account: account)
+  let gmail = Gmail(count: 1, account: account)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+  try await target.refresh(allowBackfill: { false })
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Label_1")
+  await gmail.loseImport()
+  try await source.reconnect()
+  #expect(await gmail.imported.count == 1)
+  await gmail.deliver("901", from: row.message.address, subject: row.message.subject)
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await !gmail.state("901").contains("INBOX"))
+}
+
+// The person gives up a move that never reached Gmail. Mail that looks the same is new once a
+// refresh has shown that no copy came, also within the minutes allowed for a provider's clock. If the
+// destination could not save the end of the move, the exclusion ends by itself.
+@Test(arguments: [true, false]) func aDiscardedImportLeavesNoExclusion(saved: Bool) async throws {
+  let account = UUID().uuidString
+  let (_, _, source) = try await icloudSource(account: account)
+  let gmail = Gmail(count: 1, account: account)
+  var rule = MailRule()
+  rule.name = "All"
+  rule.conditions = [.init(value: "@")]
+  rule.actions = [.archive]
+  let rules = [rule]
+  // The fixture delivers at a fixed time.
+  let clock = Mutex<Int64>(1_797_242_280_000 - (saved ? 0 : 3_600_000))
+  let target = MailboxWorker(
+    mailbox: gmail, profile: "personal", rules: { rules }, now: { clock.withLock { $0 } })
+  try await target.refresh(allowBackfill: { false })
+  let (inbox, row) = try await firstRow(source)
+  let id = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await target.expectImport(id, of: row.message, messageID: "s@example.org")
+  await gmail.failRequests(.unavailable)
+  for _ in 0..<5 { try await source.reconnect() }
+  await gmail.failRequests(nil)
+  if !saved { await gmail.failCommit() }
+  try await source.recover(id, .discard)
+  clock.withLock { $0 += saved ? 60_000 : 3_660_000 }
+  try await target.refresh(allowBackfill: { false })
+  clock.withLock { $0 += 60_000 }
+  await gmail.deliver("901", from: row.message.address, subject: row.message.subject)
+  try await target.refresh(allowBackfill: { false })
+  try await target.reconnect()
+  #expect(await gmail.imported.isEmpty)
+  #expect(await !gmail.state("901").contains("INBOX"))
+}
+
 // The import lands but its reply is lost, and the app restarts. Gmail's history since the mark
 // names the copy, so nothing is imported again and the source goes to Trash once.
 @Test func interruptedImportResumesWithoutAnotherImport() async throws {
@@ -1102,6 +1477,100 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     #expect(try await restarted.permitsTransferUndo(id))
   }
 
+  // As above, but a Mail Rule of another device archives the copy before this one finds it. Another
+  // move can have made that copy too, so the person decides.
+  @Test(.hangLimit) func anOutlookImportThatARuleMovedStopsTheMove() async throws {
+    let (gmail, source, _, _) = try await connections()
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
+        epoch: "1", generation: "1"))
+    defer { Task { await outlook.close() } }
+    let target = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await target.refresh()
+    await outlook.grantImport()
+    await outlook.loseImport()
+    let (inbox, row) = try await firstRow(source)
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    #expect(await gmail.state("1").contains("INBOX"))
+    let graph = try #require(await target.graph)
+    let copy = try #require(try await graph.copies("trip@example.org", in: nil)?.first)
+    _ = try await outlook.graph(.move(message: copy, folder: "archive"))
+    #expect(try await graph.copies("trip@example.org", in: "INBOX") == [])
+    try await source.reconnect()
+    #expect(await outlook.imports == 1)
+    #expect(await gmail.state("1").contains("INBOX"))
+    #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  }
+
+  // Outlook's Inbox already held the message, and a Mail Rule moves that one to the folder before the
+  // move makes its copy.
+  @Test(.hangLimit) func aMessageThatARuleMovedToTheOutlookFolderIsNotTakenForTheCopy() async throws
+  {
+    let outlook = try Outlook()
+    defer { Task { await outlook.close() } }
+    let target = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await target.refresh()
+    await outlook.grantImport()
+    let graph = try #require(await target.graph)
+    let message = Data(
+      "From: pat@example.org\r\nMessage-ID: <trip@example.org>\r\n\r\nTrip\r\n".utf8)
+    let held = try #require(try await graph.importCopy(message, into: "INBOX"))
+    let mark = try await target.copyMark("archive", messageID: "trip@example.org")
+    _ = try await outlook.graph(.move(message: held, folder: "archive"))
+    #expect(try await graph.copies("trip@example.org", in: "archive") == [held])
+    #expect(
+      try await target.findCopy("archive", messageID: "trip@example.org", mark: mark) == nil)
+    // An older app's mark does not tell that the Inbox held it.
+    let older = try JSONDecoder().decode(Transfer.Mark.self, from: Data(#"{"held":[]}"#.utf8))
+    await #expect(throws: (any Error).self) {
+      try await target.findCopy("archive", messageID: "trip@example.org", mark: older)
+    }
+    let copy = try #require(try await graph.importCopy(message, into: "archive"))
+    #expect(
+      try await target.findCopy("archive", messageID: "trip@example.org", mark: mark)
+        == .graph(copy))
+  }
+
+  // An older app's mark names only the copies in the Inbox. One elsewhere can be this move's or one
+  // that Outlook already held, so it is neither taken for this move's nor copied again.
+  @Test(.hangLimit) func anOlderMarkNeverClaimsACopyElsewhere() async throws {
+    let (_, source, _, _) = try await connections()
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
+        epoch: "1", generation: "1"))
+    defer { Task { await outlook.close() } }
+    let target = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await target.refresh()
+    await outlook.grantImport()
+    let (inbox, row) = try await firstRow(source)
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    let graph = try #require(await target.graph)
+    let copy = try #require(try await graph.copies("trip@example.org", in: nil)?.first)
+    _ = try await outlook.graph(.move(message: copy, folder: "archive"))
+    let older = try JSONDecoder().decode(Transfer.Mark.self, from: Data(#"{"held":[]}"#.utf8))
+    await #expect(throws: (any Error).self) {
+      try await target.findCopy("INBOX", messageID: "trip@example.org", mark: older)
+    }
+    // Another move's copy in the Inbox does not stand for the one that a rule filed.
+    let other = Data("From: pat@example.org\r\nMessage-ID: <trip@example.org>\r\n\r\nTrip\r\n".utf8)
+    let second = try #require(try await graph.importCopy(other, into: "INBOX"))
+    #expect(try await graph.copies("trip@example.org", in: "INBOX") == [second])
+    await #expect(throws: (any Error).self) {
+      try await target.findCopy("INBOX", messageID: "trip@example.org", mark: older)
+    }
+    #expect(
+      try await target.findCopy(
+        "INBOX", messageID: "trip@example.org", mark: .init(held: [copy])) == .graph(second))
+    let mark = try await target.copyMark("INBOX", messageID: "trip@example.org")
+    #expect(Set(mark.held ?? []) == [copy, second])
+    #expect(
+      try await target.findCopy("INBOX", messageID: "trip@example.org", mark: mark) == nil)
+  }
+
   // A Gmail message imports into an Outlook folder whose account holds the grant.
   @Test(.hangLimit) func gmailMessageImportsIntoOutlook() async throws {
     let (gmail, source, _, _) = try await connections()
@@ -1167,6 +1636,50 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     try await source.reconnect()
     #expect(await gmail.imported["900"]?.labels == ["Label_2", "UNREAD"])
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
+  }
+
+  // Microsoft's lists do not tell that a message has two senders, and Gmail does. The reply to the
+  // import was lost.
+  @Test(.hangLimit) func aMailRuleLeavesAnOutlookImportFromSeveralSenders() async throws {
+    let account = UUID().uuidString
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
+        generation: "1"))
+    defer { Task { await outlook.close() } }
+    let source = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await source.refresh()
+    let gmail = Gmail(count: 1, account: account)
+    let (inbox, row) = try await firstRow(source)
+    let message = row.message
+    #expect(message.severalSenders == nil)
+    var rule = MailRule()
+    rule.name = "All"
+    rule.conditions = [.init(field: .subject, value: message.subject)]
+    rule.actions = [.archive]
+    let rules = [rule]
+    // Just before the time that the fixture gives an import.
+    let target = MailboxWorker(
+      mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+    try await target.refresh(allowBackfill: { false })
+    let headers = [
+      "Message-ID: <s@example.org>", "From: \(message.address), sam@example.org",
+      "Subject: \(message.subject)",
+    ]
+    await outlook.supplyRaw(
+      message.id, Data((headers.joined(separator: "\r\n") + "\r\n\r\nHi").utf8))
+    await gmail.loseImport()
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    #expect(await gmail.imported.count == 1)
+    try await target.refresh(allowBackfill: { false })
+    try await target.reconnect()
+    #expect(await gmail.state("900").contains("INBOX"))
+    // New mail still meets the rule.
+    await gmail.deliver("950", from: "new@example.org", subject: message.subject)
+    try await target.refresh(allowBackfill: { false })
+    try await target.reconnect()
+    #expect(await !gmail.state("950").contains("INBOX"))
   }
 #endif
 

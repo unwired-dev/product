@@ -489,6 +489,7 @@ private struct DesktopSettings: View {
   @State private var search = ""
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
+  @State private var ruleEditor: RuleEditor?
   @State private var chosenProfile: String?
   @AppStorage("UnwiredMessageZoom") private var zoom = 100
   @AppStorage("UnwiredFitWideMessages") private var fitWide = true
@@ -496,6 +497,7 @@ private struct DesktopSettings: View {
     ("accounts", [("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop")]),
     ("mail", [("reading", "text.book.closed"), ("calendar", "calendar")]),
     ("composing", [("signatures", "signature"), ("templates", "doc.on.doc")]),
+    ("automation", [("rules", "arrow.triangle.branch")]),
     (
       "application",
       [("appearance", "paintbrush"), ("language", "translate"), ("privacy", "hand.raised")]
@@ -522,7 +524,7 @@ private struct DesktopSettings: View {
 
   /// Whether the page's title and cards start 12pt from the sidebar.
   private var closeToSidebar: Bool {
-    ["signatures", "templates", "appearance", "privacy", "reporting", "calendar"].contains(
+    ["signatures", "templates", "rules", "appearance", "privacy", "reporting", "calendar"].contains(
       destination)
   }
 
@@ -788,6 +790,15 @@ private struct DesktopSettings: View {
         )
         // Mailbox moves replace the workers, but the account still owns this edit.
         .id(ObjectIdentifier(mail.writing))
+      } else if selection == "rules" {
+        RulesPage(
+          writing: mail.writing, catalog: catalog, regular: true,
+          profiles: mail.profiles.list.map { profile in
+            .init(
+              id: profile.id, name: mail.profiles.name(profile.id),
+              connections: mail.connections.filter { mail.profile($0) == profile.id })
+          }, editing: $ruleEditor
+        ).id(ObjectIdentifier(mail.writing))
       } else if selection == "profiles" {
         profileGroups(mail)
       } else if selection == "reading" {

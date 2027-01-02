@@ -495,10 +495,13 @@ public actor MailboxWorker {
   private var syncFailure: MailboxFailure?
   private var backfillFailure: MailboxFailure?
   private let arrived: @Sendable ([InboxMessage]) async -> Void
+  /// Nil leaves the Mail Rules, and the mail that waits for them, to another worker.
+  private let rules: (@Sendable () async throws -> [MailRule])?
 
   public init(
     mailbox: some MailboxStore, profile: String, quarantined: Bool = false,
     arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
+    rules: (@Sendable () async throws -> [MailRule])? = nil,
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
     waits: GmailWaits = GmailWaits(), transferPeer: Bool = true, readsOpenedViews: Bool = true
   ) {
@@ -524,6 +527,7 @@ public actor MailboxWorker {
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
     self.arrived = arrived
+    self.rules = rules
     // Any operation on the connection can be the first to find that this device has no access.
     (mailbox as? any AccessLossSource)?.onAccessLost { [savedTexts] in savedTexts.forget() }
     if takesCopies && transferPeer { TransferPeers.shared.add(self) }
@@ -567,6 +571,10 @@ public actor MailboxWorker {
       }
     } else {
       result.destinations = state.labels ?? []
+      result.takesLabels = !state.isGraph
+    }
+    if state.movesAtOnce {
+      result.ruleFolders = result.destinations.filter { state.takes($0.id, choices: choices) }
     }
     result.sectionFolders = sectionFolders(state, choices: choices)
     result.unread["INBOX"] = inbox(state).count { $0.unread }
@@ -582,10 +590,16 @@ public actor MailboxWorker {
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
-    for read in state.pending ?? [] where read.silent {
+    for change in state.pending ?? [] {
+      if let read = change.ruleRead { result.reads[change.message.id] = read }
+    }
+    for change in state.imap?.pending ?? [] {
+      if let read = change.ruleRead { result.reads[change.message.id] = read }
+    }
+    for read in state.pending ?? [] where read.silent && read.action.kind == .read {
       result.reads[read.message.id] = read.id.uuidString
     }
-    for read in state.imap?.pending ?? [] where read.silent {
+    for read in state.imap?.pending ?? [] where read.silent && read.action.kind == .read {
       result.reads[read.message.id] = read.id
     }
     result.changes = blockedChanges(state)
@@ -603,6 +617,9 @@ public actor MailboxWorker {
     result.snoozeFailure = snoozeFailure
     result.missesSnoozes = view == .snoozed && snoozeFailure != nil
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
+    result.rulesArchive =
+      result.canArchive && state.movesAtOnce
+      && state.imap?.folders.unique("archive").map { state.takes($0, choices: choices) } != false
     if let folders = state.imap?.folders.resolving(choices) {
       // Some servers give the Inbox itself one of these roles.
       for folder in folders where folder.name != "INBOX" && !folder.roles.contains("drafts") {
@@ -1071,10 +1088,11 @@ public actor MailboxWorker {
     bodiesGone(ids)
   }
 
-  /// The saved bodies of the IMAP messages that `left` names go with this commit.
+  /// The saved bodies of the IMAP messages that `left` names go with this commit. `settled` names the
+  /// Gmail and Microsoft mail that was read or has left the Inbox, whose saved bodies stay.
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    left: Set<String> = [], rejection: UUID? = nil, absent: Bool = false,
+    left: Set<String> = [], settled: Set<String> = [], rejection: UUID? = nil, absent: Bool = false,
     excluded: (id: UUID, discarded: Bool)? = nil
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
@@ -1097,6 +1115,20 @@ public actor MailboxWorker {
       await compareSnoozes(with: base)
     } while !snoozeChanges.isEmpty || snoozes.revision != compared
     var state = state
+    if rules != nil {
+      let before: InboxState
+      if let published, latest.revision == base.revision.number {
+        before = published
+      } else if imap != nil {
+        before = try IMAPState.decode(base.document).snapshot()
+      } else {
+        before = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
+      }
+      let since = before.inboxRefreshed ?? before.ruleRun?.began
+      let recent = since.map(Self.arrivalCutoff) ?? ""
+      state.settle(leaving: before, left: settled, recent: recent)
+      state.settleChanged(recent: recent)
+    }
     let cached = state.cachedIDs
     let adopted = previews
     let known = unsavedPreviews.merging(state.previews ?? [:]) { $1 }.merging(adopted) { $1 }
@@ -1565,7 +1597,8 @@ public actor MailboxWorker {
     func claim(_ state: inout InboxState) -> [String] {
       var ids = [String]()
       for i in (state.pending ?? []).indices {
-        guard let read = state.pending?[i], read.silent, read.message.id == message
+        guard let read = state.pending?[i], read.silent, read.action.kind == .read,
+          read.message.id == message
         else { continue }
         state.pending?[i].quiet = nil
         state.pending?[i].claimed = true
@@ -1573,7 +1606,8 @@ public actor MailboxWorker {
         ids.append(read.id.uuidString)
       }
       for i in (state.imap?.pending ?? []).indices {
-        guard let read = state.imap?.pending?[i], read.silent, read.message.id == message
+        guard let read = state.imap?.pending?[i], read.silent, read.action.kind == .read,
+          read.message.id == message
         else { continue }
         state.imap?.pending?[i].quiet = nil
         state.imap?.pending?[i].claimed = true
@@ -1585,22 +1619,24 @@ public actor MailboxWorker {
     var unclaimed: ReadClaim {
       shown.map { refusedReads[message]?.contains($0) == true } == true ? .refused : .none
     }
-    guard var published, !claim(&published).isEmpty else { return unclaimed }
+    guard var published, !claim(&published).isEmpty || published.claimRuleRead(message) else {
+      return unclaimed
+    }
     // The commit that settles the read sees the claim, or this one finds the read gone. That can be
     // before the reply to this one, so who hears of a refusal is known first.
     var asked = Set<String>()
     claiming.insert(token)
     defer { claiming.remove(token) }
     do {
-      let reads = try await update { state in
-        let ids = claim(&state)
+      let claimed = try await update { state in
+        let ids = claim(&state), sent = state.claimRuleRead(message)
         for id in ids {
           claimedReads[id, default: [:]][token] = .init(subscription: inbox.id, report: report)
         }
         asked.formUnion(ids)
-        return ids
+        return sent || !ids.isEmpty
       }
-      return reads.isEmpty ? unclaimed : .claimed
+      return claimed ? .claimed : unclaimed
     } catch {
       // The claim can be saved without its reply. The mailbox has then read it before the automatic
       // read settled, even if others have saved since.
@@ -1822,6 +1858,8 @@ public actor MailboxWorker {
 
   /// Undo took a change out of the queue before its first attempt.
   struct Withdrawn: Error {}
+  /// The person made the rule's read theirs before the rest of the rule was sent.
+  private struct ReadClaimed: Error {}
 
   // A claim can be saved while its read is being sent.
   private nonisolated func requireHead(_ head: Pending, _ state: InboxState) throws {
@@ -1829,6 +1867,8 @@ public actor MailboxWorker {
     first?.quiet = head.quiet
     first?.claimed = head.claimed
     first?.claims = head.claims
+    // The person can have claimed the Mark as Read that the rule sent before it.
+    first?.rule = head.rule
     guard first != head else { return }
     if head.attempts.isEmpty, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
@@ -1841,6 +1881,8 @@ public actor MailboxWorker {
     first?.quiet = head.quiet
     first?.claimed = head.claimed
     first?.claims = head.claims
+    // The person can have claimed the Mark as Read that the rule sent before it.
+    first?.rule = head.rule
     guard first != head else { return }
     if head.attempts == 0, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
@@ -1908,12 +1950,18 @@ public actor MailboxWorker {
         return
       }
       guard !unconfirmed.contains(head.id) else { return }
+      // Before the message is read, so that a change made elsewhere during the wait counts.
+      if (1..<5).contains(head.count), head.refused != true, recovery == nil {
+        let delay = Int.random(in: 80...120) << (head.count - 1)
+        try await Task.sleep(for: .milliseconds(delay))
+      }
       var observed = state
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
       let fromTrash = head.action.kind == .restore && head.action.remove == ["TRASH"]
-      let protectsDraft = head.action.kind == .spam || undoSpam || fromTrash
+      let protectsDraft =
+        head.action.kind == .spam || undoSpam || fromTrash || head.rule != nil
       func membership(_ item: Pending, write: Bool = false) async throws
-        -> (labels: [String], draft: Bool)?
+        -> (labels: [String], draft: Bool, version: String?)?
       {
         let change = write ? item.action : nil
         if let graph {
@@ -1921,10 +1969,10 @@ public actor MailboxWorker {
             item.message, roles: roles, change: change,
             protectingDrafts: protectsDraft)
         }
-        let labels = try await queueRequest(prepared: write ? item : nil) {
+        let found = try await queueRequest(prepared: write ? item : nil) {
           try await $0.membership(item.message, change: change)
         }
-        return labels.map { ($0, $0.contains("DRAFT")) }
+        return found.map { ($0.labels, $0.labels.contains("DRAFT"), $0.version) }
       }
       func applied(_ action: Pending.Change, to labels: [String]) -> [String] {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
@@ -1932,11 +1980,19 @@ public actor MailboxWorker {
       let discarding = recovery?.1 == .discard
       var labels: [String]?
       var draft = false
+      var version: String?
+      var history: String?
       do {
         if let graph, roles.isEmpty { roles = try await graph.discover() }
+        // Before the message is read, so that its later history names every later change. Gmail can
+        // have forgotten the history since the message itself changed.
+        if graph == nil, !discarding, precedesRule(head, in: state) {
+          history = try await queueRequest { try await $0.profile().historyId }
+        }
         let found = try await membership(head)
         labels = found?.labels
         draft = found?.draft == true
+        version = found?.version
       } catch let failure as MailboxFailure {
         try await checkWithdrawn(after: failure) { try requireHead(head, $0) }
         switch failure {
@@ -1946,9 +2002,10 @@ public actor MailboxWorker {
           // replay later edits over it. The next sync picks up a lost reply.
           try await update(excluded: (head.id, true)) { state in
             try requireHead(head, state)
-            state.pending?.removeFirst()
+            let removed = state.pending?.removeFirst()
             // After a refusal there is nothing to reverse. An uncertain write keeps its Undo.
             if head.refused == true { state.pending?.removeAll { $0.undoes == head.id } }
+            if head.rule != nil { abandonRule(after: removed ?? head, in: &state) }
           }
           return
         default: throw failure
@@ -1964,13 +2021,34 @@ public actor MailboxWorker {
       func isRestored(_ labels: [String]) -> Bool {
         restores && !labels.contains(head.action.remove[0])
       }
-      func leaves(_ labels: [String]) -> Bool {
+      let sent = !head.attempts.isEmpty
+      // The person can have made the rule's Mark as Read theirs.
+      let automatic = head.rule != nil && head.claimed != true
+      let seen = version
+      var confirmed = false
+      // The message was changed elsewhere since a rule took it. Another device can have done the
+      // rule's work, and the person can have taken that back. After an attempt whose reply was lost,
+      // the change can be the rule's own, unless the message does not show it.
+      func isReversed(_ labels: [String], _ version: String?) -> Bool {
+        guard automatic, let rule = head.rule, let version else { return false }
+        guard let attempt = head.attempts.last else {
+          return rule.version.map { $0 != version } == true
+        }
+        return attempt.version.map { $0 != version } == true
+          && applied(head.action, to: labels) != labels
+      }
+      func leaves(_ labels: [String], _ version: String?) -> Bool {
         // Undo of Not Spam leaves mail that has since been filed elsewhere.
-        isRestored(labels)
+        isRestored(labels) || isReversed(labels, version)
           || undoesNotSpam && !labels.contains("INBOX") && !labels.contains("SPAM")
+          || automatic && !labels.contains("INBOX")
+          // The person read it. Only a rule's own Mark as Read can look the same.
+          || head.rule?.read == .no && !(sent && head.action.kind == .read)
+            && !labels.contains("UNREAD")
       }
       let alreadyRestored = labels.map(isRestored) == true
-      let leaveInPlace = labels.map(leaves) == true
+      let leaveInPlace = if let labels { leaves(labels, version) } else { false }
+      let reversed = if let labels { isReversed(labels, version) } else { false }
       // Unless an attempt whose reply was lost had put it where this change wants it.
       let movedElsewhere =
         alreadyRestored
@@ -1984,12 +2062,9 @@ public actor MailboxWorker {
           catalog = try await queueRequest { try await $0.labels() }
         }
         if graph != nil || head.action.custom.isSubset(of: (catalog ?? []).map(\.id)) {
-          if head.count > 0 && recovery == nil {
-            let delay = Int.random(in: 80...120) << (head.count - 1)
-            try await Task.sleep(for: .milliseconds(delay))
-          }
           recovery = nil
-          let attempt = Pending.Attempt(id: UUID(), at: now())
+          let attempt = Pending.Attempt(
+            id: UUID(), at: now(), version: head.rule == nil ? nil : version, history: history)
           try await update { current in
             try requireHead(head, current)
             try checkGmailLimit(automatic: true)
@@ -2000,21 +2075,35 @@ public actor MailboxWorker {
           guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
           try requireHead(head, prepared)
           // Another save since this pass began can hold another client's move, or show that the
-          // message became a Draft. If it is now to be left alone, the next pass settles the change
-          // without sending it.
-          if protectsDraft, saved.revision.number != base.revision.number + 1 {
-            let found: (labels: [String], draft: Bool)?
+          // message became a Draft. So can the time that the labels took. If it is now to be left
+          // alone, the next pass settles the change without sending it.
+          if protectsDraft,
+            catalog != nil || saved.revision.number != base.revision.number + 1
+          {
+            let found: (labels: [String], draft: Bool, version: String?)?
             do { found = try await membership(head) } catch {
               try await removeUnsentAttempt(of: head)
               throw error
             }
-            guard let found, !leaves(found.labels), !found.draft else {
+            guard let found, !leaves(found.labels, found.version), !found.draft else {
               try await removeUnsentAttempt(of: head)
               continue
             }
           }
+          // The person made the rule's read theirs meanwhile, so the next pass leaves the message.
+          // Another process can have saved that, which only `prepared` shows.
+          if [prepared, published].contains(where: {
+            $0?.pending?.first?.id == head.id
+              && $0?.pending?.first?.rule?.read != head.rule?.read
+          }) {
+            try await removeUnsentAttempt(of: head)
+            continue
+          }
           observed = prepared
-          labels = try await membership(head, write: true)?.labels
+          let written = try await membership(head, write: true)
+          labels = written?.labels
+          version = written?.version
+          confirmed = true
           if let labels, applied(head.action, to: labels) != labels {
             throw MailboxFailure.unavailable
           }
@@ -2022,6 +2111,20 @@ public actor MailboxWorker {
           // A label name can be reused. Never redirect a saved action to the new ID.
           labels = nil
         }
+      }
+      // What a rule still does to the message needs the version that this change left. If the message
+      // may have come back to the Inbox meanwhile, it finds the older version and is left alone.
+      if !discarding, head.refused != true, let labels,
+        let old = confirmed ? seen : head.attempts.last?.version, version != old,
+        precedesRule(head, in: observed)
+      {
+        // Gmail's reply to a change does not name it.
+        if version == nil, let found = try await membership(head),
+          Set(found.labels) == Set(labels)
+        {
+          version = found.version
+        }
+        if try await mayHaveReturned(head, confirmed: confirmed) { version = old }
       }
       if !discarding && labels == nil && head.refused != true {
         try await update { current in
@@ -2052,6 +2155,8 @@ public actor MailboxWorker {
       ) { current in
         removed = false
         try requireHead(head, current)
+        // The person claimed it during the check, and would not have it left alone.
+        if leaveInPlace, current.pending?.first?.claimed != head.claimed { return false }
         func target(in state: InboxState) -> GmailHistory.Change? {
           let id = head.message.id
           if let row = state.messages.first(where: { $0.id == id }) {
@@ -2076,12 +2181,23 @@ public actor MailboxWorker {
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
           }
-          let lost =
-            !discarding && head.refused == true && labels != nil
-            && current.pending?.contains(where: {
-              $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
-            }) != true
-          if lost, sent?.quiet == true {
+          if head.rule != nil, head.refused == true || discarding || reversed {
+            abandonRule(after: sent ?? head, reversed: reversed, in: &current)
+          } else if head.rule != nil, sent?.claimed != true {
+            if !head.attempts.isEmpty {
+              if head.action.kind == .read {
+                current.ruleMarkedRead(
+                  head.message.id, confirmed ? .yes : .maybe, by: head.id.uuidString)
+              }
+              current.ruleChanged(head.message.id, to: version)
+            }
+          } else if confirmed, head.refused != true {
+            // The person's own change, from this device.
+            current.ruleChanged(head.message.id, from: seen, to: version)
+          }
+          let unset = labels != nil && !current.setsRead(head.message.id)
+          let lost = !discarding && head.refused == true && unset
+          if lost || leaveInPlace && unset, sent?.quiet == true {
             refusedReads[head.message.id, default: []].insert(head.id.uuidString)
           }
           if lost, sent?.claimed == true {
@@ -2099,6 +2215,10 @@ public actor MailboxWorker {
               changeOrigins[head.id] = claimOrigin(head.id.uuidString, saved: sent?.claims)
             }
           }
+        }
+        // What the person moved into the Inbox is not new, but Microsoft lists it like new mail.
+        if head.refused != true, head.action.add.contains("INBOX") {
+          current.settle([head.message.id], recent: "~")
         }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
@@ -2122,6 +2242,49 @@ public actor MailboxWorker {
       recovery = nil
       claimedReads[head.id.uuidString] = nil
     }
+  }
+
+  /// A Mark as Read of the rule that is dropped or taken back leaves the message unread, as a refused
+  /// one does.
+  private func abandonRule(
+    after head: Pending, reversed: Bool = false, in state: inout InboxState
+  ) {
+    let reads = state.abandonRule(after: head, reversed: reversed)
+    if !reads.isEmpty { refusedReads[head.message.id, default: []].formUnion(reads) }
+  }
+
+  private func abandonRule(
+    after head: IMAPState.Intent, reversed: Bool = false, in state: inout IMAPState
+  ) {
+    let reads = state.abandonRule(after: head, reversed: reversed)
+    if !reads.isEmpty { refusedReads[head.message.id, default: []].formUnion(reads) }
+  }
+
+  /// Whether a rule still does something to the message after `head`, or can once it is read.
+  private func precedesRule(_ head: Pending, in state: InboxState) -> Bool {
+    state.pending?.contains {
+      $0.rule != nil && $0.id != head.id && $0.message.id == head.message.id
+    } == true
+      || state.rules?.waiting.contains { $0.message.id == head.message.id } == true
+      || state.rules?.listed?[head.message.id] != nil
+  }
+
+  /// Whether someone may have put the message back in the Inbox, marked it as unread or, in Gmail, taken
+  /// a label off around this device's last attempt.
+  /// Gmail's history tells. Microsoft names the version that a change made, but after a lost reply only
+  /// the time of the last change, which is this device's own if it is close to the attempt.
+  private func mayHaveReturned(_ head: Pending, confirmed: Bool) async throws -> Bool {
+    guard let attempt = head.attempts.last else { return false }
+    guard let graph else {
+      guard let history = attempt.history else { return true }
+      return try await queueRequest {
+        try await $0.mayHaveReturned(head.message.id, after: history)
+      }
+    }
+    guard !confirmed else { return false }
+    let sent = Date(timeIntervalSince1970: Double(attempt.at) / 1000)
+      .ISO8601Format(.init(includingFractionalSeconds: true))
+    return Self.arrivalCutoff(try await graph.modified(head.message.id)) > sent
   }
 
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
@@ -2234,8 +2397,13 @@ public actor MailboxWorker {
       return
     }
     failedFolders.removeAll()
+    try await synchronizeGmail(started: started)
+  }
+
+  private func synchronizeGmail(started: String) async throws {
     var restarts = 0
     var catalog: [GmailLabel]?
+    var versions = [String: String]()
     while true {
       for attempt in 0...2 {
         do {
@@ -2244,6 +2412,8 @@ public actor MailboxWorker {
           guard !base.cacheOnly else { throw MailboxFailure.unavailable }
           if catalog == nil { catalog = try await gmail.labels() }
           if let catalog { state.adopt(catalog) }
+          let since = state.synchronizedAt
+          settleSaved(&state)
           let step = try await gmail.advance(
             &state, initial: base.document == nil, skipping: failedFolders)
           if let failed = step.failed {
@@ -2259,14 +2429,195 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
-          try await commit(state, over: base)
+          // A later page of the history can say that the person moved an arrival in, so the rules and
+          // the announcement wait for the last one. A list of the Inbox can come between two pages or
+          // follow the last, and history always ends a synchronization.
+          let more = rules != nil && !step.done
+          versions.merge(step.versions) { first, _ in first }
+          // Another device can have filed mail that this one never saw in the Inbox.
+          if rules != nil { state.settle(moved: step.moved.union(step.left)) }
+          // Gmail forgot what changed since the first listing. What that found is not new, but what a
+          // later one found can be.
+          if step.expired, since == nil, let run = state.ruleRun, run.relisting == nil,
+            let began = run.began
+          {
+            state.settle([], recent: Self.arrivalCutoff(began))
+          }
+          let arrivals = try await runRules(
+            on: step.arrivals, left: step.left, since: since, started: started,
+            versions: versions, relists: step.expired, more: more, in: &state)
+          try await commit(state, over: base, settled: step.left)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
-          await report(step.arrivals)
+          await report(arrivals)
           if step.done { return }
           break
         } catch MailboxFailure.conflict where attempt < 2 { catalog = nil }
+      }
+    }
+  }
+
+  /// Mail Rules join the commit that saves the arrivals. A crash or a conflict then neither repeats
+  /// nor loses what they do. `since` is when the Inbox was last refreshed, nil if never. Arrivals wait
+  /// while `more` of the refresh follows, so that it reads the rules once. Returns the arrivals to
+  /// announce.
+  private func runRules(
+    on arrivals: [InboxMessage], left: Set<String> = [], since: String?, started: String,
+    versions: [String: String] = [:], relists: Bool = false, more: Bool = false,
+    in state: inout InboxState
+  ) async throws -> [InboxMessage] {
+    guard let rules, !quarantined else { return arrivals }
+    // Mail that came after the first listing began is new, also if that refresh was cut short. Microsoft
+    // and IMAP report mail that was moved in like new mail. Gmail's history tells, and it names mail
+    // that came while the Inbox was being listed.
+    guard let since = since ?? state.ruleRun?.began else {
+      if graph != nil || imap != nil {
+        state.settle([], recent: Self.arrivalCutoff(started))
+      }
+      var run = state.ruleRun ?? RuleRun()
+      run.began = run.began ?? started
+      state.ruleRun = run
+      return arrivals
+    }
+    let cutoff = Self.arrivalCutoff(since)
+    state.ruleRun?.imports.removeAll { $0.until < since }
+    var run = state.ruleRun ?? RuleRun()
+    if relists {
+      run.relisting = run.relisting ?? owner.profile
+      // Gmail forgot the changes that followed these, such as a label that the person took off.
+      if graph == nil {
+        run.handle(run.waiting.filter { $0.unannounced == true }.map(\.message.id))
+      }
+    }
+    if run.relisting != nil {
+      if !more {
+        // Nothing tells whether waiting mail that the new list leaves out was filed meanwhile.
+        let listed = Set(state.savedInbox.map(\.id))
+        for i in run.waiting.indices where !listed.contains(run.waiting[i].message.id) {
+          run.waiting[i].unannounced = nil
+        }
+      }
+      run.listed = (run.listed ?? [:]).merging(versions) { first, _ in first }
+      state.ruleRun = run
+    }
+    state.settleWaiting(left: left, more: more)
+    // By now the rules know of all mail in the Inbox, so none of it is new when it returns, is marked
+    // as unread or is listed again.
+    defer {
+      if !more, state.ruleRun?.relisting == nil { state.settle([], recent: cutoff) }
+      if !more { state.ruleRun?.trim() }
+    }
+    let versions = run.listed ?? versions
+    let known = Set((arrivals + (state.ruleRun?.waiting ?? []).map(\.message)).map(\.id))
+    let found =
+      !more
+      ? state.relisted(since: cutoff, profile: owner.profile).filter { !known.contains($0.id) } : []
+    guard !arrivals.isEmpty || !found.isEmpty || state.ruleRun?.waiting.isEmpty == false else {
+      return arrivals
+    }
+    let current: [MailRule]?
+    do { current = more ? nil : try await rules() } catch {
+      try Task.checkCancellation()
+      current = nil
+    }
+    let new = state.run(
+      current, on: arrivals + found, since: cutoff, versions: versions, more: more, owner: owner,
+      roles: Set(roles.values), choices: imap?.transport.imapChoices ?? [:])
+    return new.filter { known.contains($0.id) }
+  }
+
+  /// An app from before Mail Rules saved this Inbox, so none of its mail is new, also if it is listed
+  /// again. If that app never finished a refresh, its newest message tells when it listed the Inbox.
+  private func settleSaved(_ state: inout InboxState) {
+    guard rules != nil, state.ruleRun?.began == nil else { return }
+    // The list that follows can leave out saved mail that returns later, so remember it here.
+    guard !state.unlisted else { return state.settle([]) }
+    // What that app moved into or out of the Inbox, until a refresh of the destination forgets it.
+    let moved = (state.imap?.arrivals ?? []).filter {
+      $0.folder == "INBOX" || $0.message.folder == "INBOX"
+    }.map { RuleRun.key($0.message) }
+    guard let refreshed = state.inboxRefreshed ?? state.savedInbox.map(\.receivedAt).max() else {
+      return state.settle(moved)
+    }
+    // A message can carry a date that is still to come.
+    let since = min(refreshed, timestamp())
+    state.settle(moved, recent: Self.arrivalCutoff(since))
+    var run = state.ruleRun ?? RuleRun()
+    run.began = since
+    // A refresh is saved with the time it began, and can list mail that came until it ended.
+    run.updated = min(Self.date(since, after: 300), timestamp())
+    state.ruleRun = run
+  }
+
+  /// Mail received before the last refresh is not new. Five minutes allow for a provider's clock.
+  static func arrivalCutoff(_ refreshed: String) -> String { date(refreshed, after: -300) }
+
+  private static func date(_ text: String, after seconds: TimeInterval) -> String {
+    instant(text)?.addingTimeInterval(seconds)
+      .ISO8601Format(.init(includingFractionalSeconds: true)) ?? text
+  }
+
+  static func instant(_ text: String) -> Date? {
+    (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+      ?? (try? Date.ISO8601FormatStyle().parse(text))
+  }
+
+  /// A message moved here from another mailbox is not new, though the provider reports it so. Saved
+  /// before the copy is made. A copy lands within the hour or not at all, and the first refresh that
+  /// begins after that lists it, so the move then stops counting, also if nothing ever ends it.
+  func expectImport(_ id: UUID, of message: InboxMessage, messageID: String) async throws {
+    guard rules != nil else { return }
+    let item = RuleRun.Import(
+      id, of: message, messageID: imap == nil ? nil : "<\(messageID)>", until: date(after: 3600))
+    try await update { state in
+      var run = state.ruleRun ?? RuleRun()
+      run.imports = run.imports.filter { $0.id != id } + [item]
+      state.ruleRun = run
+    }
+  }
+
+  /// The move ended without a known copy. One can still have landed, and the next refresh then lists
+  /// it, so the message counts as moved here until that refresh. An IMAP copy can have left before it
+  /// and return later, so there it counts for as long as it could be taken for an arrival.
+  func endImport(_ id: UUID) async throws {
+    guard try await readable()?.1.ruleRun?.imports.contains(where: { $0.id == id }) == true
+    else { return }
+    let now = date(after: 0)
+    try await update { state in
+      guard let i = state.ruleRun?.imports.firstIndex(where: { $0.id == id }),
+        let received = state.ruleRun?.imports[i].received
+      else { return }
+      let until = state.imap == nil ? now : max(now, Self.date(received, after: 300))
+      state.ruleRun?.imports[i].until = until
+    }
+  }
+
+  private func date(after seconds: TimeInterval) -> String {
+    Date(timeIntervalSince1970: Double(now()) / 1000).addingTimeInterval(seconds)
+      .ISO8601Format(.init(includingFractionalSeconds: true))
+  }
+
+  /// A confirmed copy is known by its ID. One in an IMAP Inbox can leave and return with another UID
+  /// before a refresh shows it, so until one does it is also known by its looks and when it came.
+  func settleImport(
+    _ move: UUID, _ copy: Transfer.Copy, of message: InboxMessage, messageID: String,
+    mark: Transfer.Mark, in folder: String
+  ) async throws {
+    guard rules != nil else { return }
+    let id =
+      switch copy {
+      case .gmail(let copy): copy.id
+      case .graph(let id): id
+      case .uid(let uid): "\(mark.uidValidity ?? 0).\(uid).\(folder)"
+      }
+    let until = max(date(after: 0), Self.date(message.receivedAt, after: 300))
+    try await update {
+      $0.settle([id], recent: "~")
+      $0.ruleRun?.imports.removeAll { $0.id == move }
+      if case .uid = copy, folder == "INBOX" {
+        $0.ruleRun?.imports.append(
+          .init(move, of: message, messageID: "<\(messageID)>", until: until, copy: id))
       }
     }
   }
@@ -2332,6 +2683,8 @@ public actor MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        // This can forget what an older app moved.
+        settleSaved(&state)
         let changed = state.changed
         func finished() -> Bool {
           if paused {
@@ -2732,6 +3085,7 @@ extension MailboxWorker {
   {
     var views = [String]()
     var discover = true, conflicts = 0
+    var versions = [String: String]()
     // Bound each delta round separately. All Mail alone can keep more than 200 folders open.
     var pages = 0
     while pages < 200 {
@@ -2777,14 +3131,16 @@ extension MailboxWorker {
           if views.isEmpty { return }
           continue
         }
-        let step: (done: Bool, expired: Bool, arrivals: [InboxMessage], changed: Set<String>)
+        let since = state.synchronizedAt
+        settleSaved(&state)
+        let step: GraphReader.Step
         do {
           step = try await graph.advance(
-            &state, view: view, roles: roles, initial: base.document == nil)
+            &state, view: view, roles: roles)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
-          step = (true, true, [], [])
+          step = .init(done: true, expired: true)
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
           failedFolders.insert(view)
@@ -2799,14 +3155,24 @@ extension MailboxWorker {
         }
         failedFolders.remove(view)
         trimViews(&state)
-        try await commit(state, over: base)
+        versions.merge(step.versions) { first, _ in first }
+        // Another device can have filed mail that this one never saw in the Inbox.
+        if rules != nil, view == "INBOX" { state.settle(moved: step.left.union(step.removed)) }
+        // Its last step finds no change. The other folders have no arrivals.
+        var arrivals = [InboxMessage]()
+        if view == "INBOX" {
+          arrivals = try await runRules(
+            on: step.arrivals, left: step.left, since: since, started: started,
+            versions: versions, relists: step.expired, more: rules != nil && !step.done, in: &state)
+        }
+        try await commit(state, over: base, settled: view == "INBOX" ? step.left : [])
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
           followable = latest.revision
           lostFolder = false
         }
         discover = false
-        await report(step.arrivals)
+        await report(arrivals)
         pages += 1
         if step.done { views.removeFirst() }
         if views.isEmpty { return }
@@ -3327,8 +3693,10 @@ extension MailboxWorker {
   {
     for attempt in 0...2 {
       do {
-        let (base, state) = try await read()
-        guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
+        var (base, state) = try await read()
+        guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        settleSaved(&state)
+        guard let current = state.imap else { throw MailboxFailure.unavailable }
         var (next, arrivals, changes) = try await imap.synchronize(
           current, folder: folder, started: started)
         var files: [String: String]?
@@ -3357,6 +3725,20 @@ extension MailboxWorker {
           let hidden = next.mailboxes.lastIndex { !kept.contains($0.name) }
           next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)
         }
+        var saved = next.snapshot()
+        if folder == "INBOX" {
+          // Mail that was read or has left the Inbox.
+          let left = (current.cache("INBOX")?.messages ?? []).filter {
+            switch changes[$0.uid] {
+            case .departed, .flags(unread: false, _, _): true
+            default: false
+            }
+          }.map(\.id)
+          arrivals = try await runRules(
+            on: arrivals, left: Set(left), since: current.cache("INBOX")?.synchronizedAt,
+            started: started, in: &saved)
+        }
+        next = saved.imap ?? next
         let left = await left(&next, since: current, expunged: expunged, files: files ?? [:])
         try await commit(next.snapshot(), over: base, files: files, left: left)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.
@@ -3397,7 +3779,8 @@ extension MailboxWorker {
         try await changeIMAP(excluded: UUID(uuidString: head.id).map { ($0, true) }) { state in
           guard state.pending?.first?.id == blockedMove.id, state.pending?.first?.blocked == true
           else { throw MailboxFailure.invalidated }
-          state.pending?.removeFirst()
+          let removed = state.pending?.removeFirst()
+          if head.rule != nil { abandonRule(after: removed ?? head, in: &state) }
         }
       }
     }
@@ -3420,9 +3803,16 @@ extension MailboxWorker {
           outcome = try await imap.apply(head) {
             try await self.changeIMAP { current in
               try requireHead(head, current)
+              guard current.pending?.first?.rule?.read == head.rule?.read else {
+                throw ReadClaimed()
+              }
               current.pending?[0].attempts = 1
             }
           }
+        } catch is ReadClaimed {
+          // The next pass leaves the message.
+          sending = nil
+          continue
         } catch is IMAPFailure {
           outcome = try await imap.refusal(head)
         }
@@ -3450,8 +3840,16 @@ extension MailboxWorker {
     let settling: IMAPState.Settlement? =
       switch outcome {
       case .applied(let copy): .init(item: head, absent: false, moved: copy)
+      case .uncertain: .init(item: head, absent: false, moved: nil)
       case .absent: .init(item: head, absent: true, moved: nil)
       case .draft: .init(item: head, absent: false, moved: nil, draft: true)
+      case .left(let read):
+        // The saved message shows what the server says.
+        .init(
+          item: .init(
+            id: head.id, action: .init(kind: read ? .read : .unread, destination: nil),
+            message: head.message, attempts: head.attempts),
+          absent: false, moved: nil)
       case .copied, .refused, .partial: nil
       }
     let rejection: UUID? =
@@ -3464,7 +3862,7 @@ extension MailboxWorker {
     let repeated = UUID()
     try await changeIMAP(settling: settling, rejection: rejection) { current in
       var expected = head
-      if head.action.destination != nil && current.pending?.first?.attempts == 1 {
+      if current.pending?.first?.attempts == 1 {
         expected.attempts = 1
       }
       try requireHead(expected, current)
@@ -3490,6 +3888,18 @@ extension MailboxWorker {
       }
       let sent = current.pending?.first
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
+      if head.rule != nil {
+        switch outcome {
+        case .refused, .partial: abandonRule(after: sent ?? head, in: &current)
+        case .absent, .left, .draft:
+          abandonRule(after: sent ?? head, reversed: true, in: &current)
+        case .applied where head.action.kind == .read && sent?.claimed != true:
+          current.ruleMarkedRead(head.message.id, .yes, by: head.id)
+        case .uncertain where sent?.claimed != true:
+          current.ruleMarkedRead(head.message.id, .maybe, by: head.id)
+        default: break
+        }
+      }
       guard case .refused = outcome,
         current.pending?.contains(where: { $0.repeats(head) }) != true
       else { return }

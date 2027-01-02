@@ -1397,6 +1397,26 @@ private func imapSnoozeKnowsMailThatJustLostItsPlace() async throws {
 }
 
 @Test(.hangLimit) @MainActor
+private func imapSnoozeEndsAtAReplyThatAMailRuleFiles() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
+  var rule = MailRule()
+  rule.name = "Replies"
+  rule.conditions = [.init(field: .subject, value: "3")]
+  rule.actions = [.archive]
+  // The server dates its mail from 1970.
+  let worker = MailboxWorker(
+    mailbox: server, profile: "personal", rules: { [rule] in [rule] }, now: { 0 })
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  try await MailCollections(Collections(server.scope), profile: "personal", workers: [worker])
+    .snooze(worker.row(2, .inboxes, in: inbox), .reply)
+  await server.deliver(3...3, answering: 2)
+  try await worker.refresh()
+  #expect(try await !worker.uids(.inboxes, in: inbox).contains(3))
+  try await waitUntil { try await worker.uids(.snoozed, in: inbox).isEmpty }
+}
+
+@Test(.hangLimit) @MainActor
 private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
   let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
   let (device, mac, inbox, _) = try await keptUIDs(mail)

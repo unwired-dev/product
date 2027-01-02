@@ -15,6 +15,14 @@ struct IMAPState: Codable, Sendable {
     let selectable: Bool
     let delimiter: String?
     var priority: Int { name == "INBOX" ? 0 : roles.isEmpty ? 2 : 1 }
+    /// Whether a move into this mailbox looks for its copy here. Sent and All Mail can hold a message
+    /// that is also elsewhere, so there it could not tell a copy that a rule filed.
+    var holdsCopies: Bool { selectable && Set(roles).isDisjoint(with: ["sent", "drafts", "all"]) }
+    /// Whether a Mail Rule can move mail here from the Inbox. None may discard it, also not by Archive
+    /// when the server gives one folder both roles. The roles must include the person's choices.
+    var takesRules: Bool {
+      name != "INBOX" && holdsCopies && Set(roles).isDisjoint(with: ["junk", "trash"])
+    }
     // A folder chosen for one role that the server marks with the other is neither.
     var removal: String? {
       let found = Set(roles).intersection(["junk", "trash"])
@@ -39,6 +47,8 @@ struct IMAPState: Codable, Sendable {
     var attachment: Bool?
     var list: String?
     var left: Bool?
+    /// Whether `address` is only the first of several senders.
+    var severalSenders: Bool?
 
     var valid: Bool {
       uidValidity > 0 && uid > 0 && !folder.isEmpty
@@ -115,11 +125,13 @@ struct IMAPState: Codable, Sendable {
       var labels = [folder == "INBOX" ? folder : "imap:" + folder]
       if unread { labels.append("UNREAD") }
       if flagged == true { labels.append("STARRED") }
-      return InboxMessage(
+      var message = InboxMessage(
         id: id, thread: .init(rawValue: thread ?? id), sender: sender, address: address,
         subject: subject,
         preview: preview, receivedAt: receivedAt, labels: labels, recipients: recipients,
         attachment: attachment, list: list, draft: draft, sentAt: sentAt)
+      message.severalSenders = severalSenders
+      return message
     }
   }
 
@@ -168,7 +180,11 @@ struct IMAPState: Codable, Sendable {
   }
 
   struct Mailbox: Codable { let name: String; var cache: Cache }
-  struct Capabilities: Codable { let moves, idle: Bool }
+  struct Capabilities: Codable {
+    let moves, idle: Bool
+    /// Whether the server moves mail in one step. Without it, a move copies and then deletes.
+    var atomic: Bool?
+  }
   struct Relocation: Codable { let from: String; let to: String? }
   // A message this device moved or copied to a folder: as it was before, and its new ID if the
   // server said so.
@@ -216,6 +232,7 @@ struct IMAPState: Codable, Sendable {
   var snoozesAnswered: [ThreadSnooze]?
   // The snoozed mail that left the newest Inbox mail before history had it.
   var snoozedMail: [Message]?
+  var rules: RuleRun?
   // As for Gmail.
   var leavingMail: [Message]?
   var endings: [UUID]?
@@ -223,7 +240,7 @@ struct IMAPState: Codable, Sendable {
   var retired = Set<String>()
   private enum CodingKeys: String, CodingKey {
     case version, folders, listsAll, mailboxes, capabilities, pending, partialCopies, relocations
-    case arrivals, history, unopened, transfers, endings
+    case arrivals, history, unopened, transfers, rules, endings
     case snoozesAnswered, snoozedMail, leavingMail
   }
 
@@ -414,7 +431,8 @@ struct IMAPState: Codable, Sendable {
         recipients: recipients, sentAt: sent ? date(when) : nil,
         draft: flags.contains("\\draft") ? true : nil,
         messageID: messageID, nameless: messageID == nil ? true : nil,
-        thread: thread, attachment: mixed ? true : nil, list: list)
+        thread: thread, attachment: mixed ? true : nil, list: list,
+        severalSenders: item.severalSenders)
     }
   }
 }

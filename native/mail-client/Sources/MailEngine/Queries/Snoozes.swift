@@ -497,6 +497,7 @@ extension MailboxWorker {
     var coverage = MailboxProjection.Coverage(scope: scope)
     coverage.folders = ["INBOX"]
     coverage.revealed = .max
+    let state = state.beforeRules
     let rows = try await savedRows(
       state, window: UUID(), allFolders: false, scan: true, since: since, previous: nil,
       coverage: &coverage)
@@ -644,6 +645,19 @@ extension InboxState {
   /// The Inbox mail in the window, what was kept beside it, in the changes since history was read,
   /// and in new history files.
   fileprivate func inboxMail(_ files: [String: String]) -> [InboxMessage] {
+    beforeRules.arrivedMail(files)
+  }
+
+  /// The mail as it came. A Mail Rule can file a reply in the commit that brings it, and the reply
+  /// still ends the Snooze.
+  fileprivate var beforeRules: Self {
+    var state = self
+    state.pending?.removeAll { $0.rule != nil }
+    state.imap?.pending?.removeAll { $0.rule != nil }
+    return state
+  }
+
+  private func arrivedMail(_ files: [String: String]) -> [InboxMessage] {
     if let imap {
       let departed = Set(imap.pass("INBOX")?.departed ?? [])
       let saved = historyRows(IMAPState.Message.self, in: files).filter {

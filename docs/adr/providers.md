@@ -71,8 +71,34 @@ transaction.
   action records the destination folder's `UIDVALIDITY` and `UIDNEXT`. A copy
   counts as this move's only when it has that `UIDVALIDITY`, the same
   `Message-ID` and a UID at or above the recorded `UIDNEXT`, or when the
-  server's `APPENDUID` names it. A copy the destination already held, such as
-  the same message delivered to both accounts, is never mistaken for it.
+  server's `APPENDUID` names it. A Mail Rule on another device can take a copy
+  out of the Inbox before the move has found it, when the reply was lost or
+  named no UID, and another move can then bring the same message there. So if
+  another folder, other than Sent, Drafts and All Mail, holds the `Message-ID`,
+  the server did not list and search every folder, or the destination has more
+  than one such copy, the move stops as user-action-required. A rule moves no
+  mail to those three, nor to Junk or Trash. The action also records the
+  server's folders and which of them it searches, and stops if either has since
+  changed. It also stops if none were recorded, because the server did not list every folder or
+  the app was from before Mail Rules. If the Inbox holds no copy, it is appended
+  again only while the Inbox still has the recorded `UIDNEXT`, which proves that
+  none was made. Any other new mail there since then also stops the move. No list
+  shows a folder that a rule could use only between two attempts. If a rule put
+  the copy there and another move then brought the same message into the Inbox,
+  this move takes that one for its own: no mail is lost, but its Undo moves the
+  other copy to Trash. A copy the
+  destination already held, such as the same message delivered to both accounts,
+  is never mistaken for it. A rule can also move one that the Inbox already held
+  into the destination. So for a move to another folder the action records which
+  ones the Inbox holds, and a new one in the folder stops the move unless the
+  Inbox still holds them all. A search names only the newest two, so more than
+  two also stop it. So does a move that an app from before Mail Rules began, if
+  the folder has a new one, in IMAP and in Microsoft. One that reaches the Inbox
+  only after the action recorded this, and that a rule files in the destination
+  before an interrupted move tries again, is taken for the copy, and Undo moves
+  it to Trash. So is one that is delivered to the destination in that time, as
+  before Mail Rules. The `Message-ID` alone identifies a message here: if a
+  sender gave it to two different messages, the source is still in its Trash.
   The other destinations follow the same rule
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
   - **Gmail** imports the bytes with `messages.import`, which the existing
@@ -87,10 +113,13 @@ transaction.
     longer keeps proves nothing, as a changed `UIDVALIDITY` does.
   - **Microsoft** imports the bytes into the folder with Graph's `importMime`,
     which makes a delivered, non-draft message without sending it. Before the
-    import the action records the IDs of the folder's messages with the same
-    `Message-ID`. A copy counts as this move's only when the import's reply
-    names it, or it is the one such message in the folder that the record
-    does not name.
+    import the action records the IDs of the messages with the same
+    `Message-ID` in every folder, because a Mail Rule can move one that the
+    Inbox already held into the destination. A copy counts as this move's only
+    when the import's reply names it, or it is the one such message in the
+    folder that the record does not name. A Mail Rule on another device can
+    also take the copy out of the Inbox, so for a move to the Inbox a new one
+    in another folder stops the move as user-action-required.
 - **Failure and partial copies.** An interrupted or ambiguous attempt
   reconciles before it retries: if the destination holds this move's copy, it
   is not appended again and the source is trashed once. A changed
