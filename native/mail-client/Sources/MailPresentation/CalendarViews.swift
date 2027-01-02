@@ -444,7 +444,10 @@ struct MiniMonth: View {
         ForEach(page.month, id: \.first) { week in
           HStack(spacing: 0) {
             ForEach(week, id: \.self) { day in
-              cell(day, shown: shown.contains(day), touch: touch, colors: colors)
+              // A month is on screen as a whole, and keeps one day selected.
+              cell(
+                day, shown: page.layout == .month ? day == page.day : shown.contains(day),
+                touch: touch, colors: colors)
             }
           }
           .background {

@@ -75,9 +75,10 @@ do not show. Times use the device's time zone; an all-day event keeps its dates.
 ## Where it is
 
 Calendar follows Pins in the sidebar and in iPhone's Mailboxes. iPhone shows a
-week to choose a day from and the rest of that week as a list, or one day where a large
-iPhone in landscape has room for the sidebar. iPad and Mac
-show a [week or a day](#the-week-on-ipad-and-mac). iPad opens the month and the calendars from
+week or a [month](#the-month-on-iphone-and-ipad) to choose a day from and the rest of the day's
+week as a list, or one day where a large iPhone in landscape has room for the sidebar. iPad and Mac
+show a [week or a day](#the-week-on-ipad-and-mac), and iPad also a month. iPad opens a small month
+and the calendars from
 the button beside the month's name, and Mac keeps them in the middle column. On iPad an event shorter than 44pt
 also takes touches from the free space around it, and the small month keeps the
 37pt days of its frame. Settings › Calendar connects,
@@ -86,8 +87,6 @@ Profile's calendar once it has a mailbox, and Settings says so where it has none
 After the last mailbox is removed they open Settings no more, so the page that adds
 one offers Calendar, which selects and disconnects calendars as Settings does.
 
-[#1746](https://github.com/unwired-dev/product/issues/1746) owns the month views on iPhone and iPad,
-which wait for an approved design,
 [#1749](https://github.com/unwired-dev/product/issues/1749) creating events, and
 [#1754](https://github.com/unwired-dev/product/issues/1754) the display settings.
 
@@ -124,6 +123,24 @@ as the window's Profile.
 
 On the Mac, the Calendar row's context menu opens the Profile's calendar in a new window, and
 Settings › Calendar.
+
+## The month on iPhone and iPad
+
+The month, the week and the day keep one selected day. A month shows whole weeks, so it can begin
+and end with days of its neighbors, and a tap on one of those brings its month. A swipe to the side
+shows the month before or after, on the same day of it or the last one of a shorter month.
+
+- **iPhone:** the month's name above the week opens the month in its place and closes it again. A dot
+  stands below a day for each calendar with events on it, for up to three. The month scrolls with
+  the list. Today is beside the name once another day is selected.
+- **iPad:** Month is beside Day and Week. All-day events run over their days, and the others follow
+  with their start. A day with more than fits says how many more it has. A tap anywhere in a day lists its
+  events, where one opens its details and Show Day opens the day.
+- **Incomplete months:** the days that an account has not read are shaded. iPad names the account and
+  the dates in the week with the most room, and iPhone above the list. Google is read for all of the
+  month's weeks at once.
+- **VoiceOver:** each day is a button that says its events, that it has none or that it is not
+  loaded.
 
 ## Checks
 

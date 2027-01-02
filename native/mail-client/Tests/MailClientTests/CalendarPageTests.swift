@@ -194,7 +194,7 @@ extension CalendarConnection {
     let page = await page()
     // Only the read fails: what this device holds can be shown right after it.
     google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
-    await page.calendars.refresh(profile: "personal", days: page.reading.week, force: true)
+    await page.calendars.refresh(profile: "personal", days: page.reading.days, force: true)
     google.state.withLock { $0.failures = [:] }
     await page.reload()
     #expect(page.events(on: today).count == 1)
@@ -205,7 +205,7 @@ extension CalendarConnection {
   @Test func aFailedReadStaysSaidUntilItsOwnDaysAreRead() async throws {
     let page = await page(), settings = another(page.calendars, showsEvents: false)
     google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
-    await page.calendars.refresh(profile: "personal", days: page.reading.week, force: true)
+    await page.calendars.refresh(profile: "personal", days: page.reading.days, force: true)
     google.state.withLock { $0.failures = [:] }
     // Settings reads only the lists.
     await settings.refresh()
@@ -278,7 +278,7 @@ extension CalendarConnection {
   }
 
   @Test func aReadIsDueFiveMinutesAfterTheLast() async throws {
-    let page = await page(), days = page.reading.week
+    let page = await page(), days = page.reading.days
     clock.withLock { $0 += 200 }
     #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(100))
     await page.refresh()
@@ -451,7 +451,7 @@ extension CalendarConnection {
     clock.withLock { $0 += 300 }
     correction.withLock { $0 = change }
     #expect(page.freshness(on: [page.day]) == age(300, on: page))
-    let days = page.reading.week
+    let days = page.reading.days
     #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(1))
     await page.calendars.refresh(profile: "personal", days: days)
     #expect(requested > requests)
@@ -759,6 +759,62 @@ extension CalendarConnection {
       title: "Night", location: nil, time: .timed(start: start + 3_600, end: start + 4 * 3_600))
     let block = DayBlock.blocks([night], in: interval, clock: calendar).first
     #expect(block?.start == 3_600 && block?.end == (28 - hours) * 3_600)
+  }
+
+  @Test func aMonthReadsAllOfItsWeeksAndKeepsTheDay() async {
+    let page = await page()
+    page.day = CalendarDate(year: 2027, month: 1, day: 31)
+    page.layout = .month
+    #expect(page.weeks.allSatisfy { $0.contains { $0.month == 1 } })
+    #expect(page.shownDays.filter { $0.month == 1 }.count == 31)
+    #expect(page.reading.days.start == page.date(page.shownDays[0]))
+    #expect(page.reading.days.end == page.date(page.day(1, from: page.shownDays.last!)))
+    page.step(1)
+    #expect(page.day == CalendarDate(year: 2027, month: 2, day: 28))
+    await page.refresh()
+    #expect(page.gaps.isEmpty)
+    // The week is part of what was read for its month.
+    page.layout = .week
+    #expect(!page.isLookingUp)
+    #expect(page.day == CalendarDate(year: 2027, month: 2, day: 28))
+    page.isMonthOpen = true
+    #expect(page.reading.days.end == page.date(page.day(1, from: page.weeks.last!.last!)))
+  }
+
+  @Test func aMonthCountsTheEventsThatItHasNoLineFor() {
+    let days = (1...7).map { CalendarDate(year: 2026, month: 11, day: $0 + 1) }
+    let calendar = PersonalCalendar.ID(connection: "grant", calendar: "mara")
+    func event(_ id: String, _ time: CalendarEvent.Time) -> CalendarEvent {
+      CalendarEvent(
+        id: .init(calendar: calendar, event: id), title: id, location: nil, time: time)
+    }
+    let trip = event("trip", .allDay(start: days[1], end: days[4]))
+    let party = event("party", .allDay(start: days[2], end: days[3]))
+    let timed = (0..<4).map {
+      event("\($0)", .timed(start: Date(timeIntervalSince1970: Double($0)), end: .distantFuture))
+    }
+    func week(_ rows: Int, _ events: [Int: [CalendarEvent]]) -> MonthWeek {
+      MonthWeek(days, events: days.indices.map { events[$0] ?? [] }, rows: rows)
+    }
+    func lines(_ week: MonthWeek, _ day: Int) -> [String] {
+      week.lines.filter { $0.days.contains(day) }.sorted { $0.row < $1.row }.map(\.id.event.event)
+    }
+    let full = week(3, [1: [trip] + timed[..<2], 2: [trip, party] + timed[..<1], 3: [trip]])
+    #expect(full.more == Array(repeating: 0, count: 7))
+    #expect(lines(full, 1) == ["trip", "0", "1"])
+    #expect(lines(full, 2) == ["trip", "party", "0"])
+    #expect(full.used == [0, 3, 3, 1, 0, 0, 0])
+    // One more needs the last line to say how many have none.
+    let over = week(3, [0: timed, 1: [trip], 2: [trip], 3: [trip]])
+    #expect(lines(over, 0) == ["0", "1"])
+    #expect(over.more[0] == 2)
+    // An event over days is drawn on all of them or counted on each.
+    let hidden = week(2, [1: [trip], 2: [trip, party] + timed[..<1], 3: [trip]])
+    #expect(lines(hidden, 2) == ["trip"])
+    #expect(hidden.more == [0, 0, 2, 0, 0, 0, 0])
+    let counted = week(1, [1: [trip], 2: [trip, party], 3: [trip]])
+    #expect(counted.lines.isEmpty)
+    #expect(counted.more == [0, 1, 2, 1, 0, 0, 0])
   }
 
   @Test func eventsInTheHourThatClocksRepeatShareTheWidth() throws {

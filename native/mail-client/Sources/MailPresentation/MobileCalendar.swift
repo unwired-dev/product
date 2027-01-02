@@ -2,7 +2,8 @@
   import MailDomain
   import SwiftUI
 
-  /// iPhone's Calendar page: a week to choose a day from, and what the rest of that week holds.
+  /// iPhone's Calendar page: a week or a month to choose a day from, and what the rest of the day's
+  /// week holds.
   struct MobileCalendar: View {
     @Bindable var page: CalendarPage
     /// The bar's inset does not reach into the navigation stack.
@@ -16,7 +17,8 @@
     var body: some View {
       VStack(spacing: 0) {
         if page.content == .events {
-          WeekStrip(page: page)
+          month
+          if !page.isMonthOpen { WeekStrip(page: page).transition(.opacity) }
           agenda
         } else {
           CalendarPane(page: page) { CalendarMessage(page: page) { choosing = true } }
@@ -27,12 +29,6 @@
       .toolbar {
         ToolbarItem(placement: .principal) {
           MobileAccountTitle(catalog.text("calendar.title"))
-        }
-        if page.content == .events, page.day != page.today {
-          ToolbarItem(placement: .primaryAction) {
-            Button(catalog.text("calendar.today")) { page.day = page.today }
-              .topBarGlass()
-          }
         }
         if !page.sources.isEmpty {
           ToolbarItem(placement: .primaryAction) {
@@ -51,11 +47,42 @@
       }
     }
 
+    /// The month's name, which opens the month below it, and Today.
+    private var month: some View {
+      HStack(spacing: MailSpacing.l) {
+        Button {
+          withAnimation(.snappy) { page.isMonthOpen.toggle() }
+        } label: {
+          HStack(spacing: MailSpacing.s) {
+            Text(page.monthTitle).contentTransition(.identity)
+            Image(systemName: page.isMonthOpen ? "chevron.up" : "chevron.down")
+              .foregroundStyle(colors.ink).accessibilityHidden(true)
+          }
+          .font(.headline).frame(minHeight: 44).contentShape(.rect)
+        }
+        .accessibilityLabel(page.monthTitle).accessibilityAddTraits(.isHeader)
+        .accessibilityValue(catalog.text(page.isMonthOpen ? "common.expanded" : "common.collapsed"))
+        Spacer(minLength: 0)
+        if page.day != page.today {
+          Button {
+            withAnimation(.snappy) { page.day = page.today }
+          } label: {
+            Text(catalog.text("calendar.today")).frame(minWidth: 44, minHeight: 44)
+              .contentShape(.rect)
+          }
+          .transition(.opacity)
+        }
+      }
+      .buttonStyle(.plain).padding(.horizontal, MailSpacing.l)
+      .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
     private var agenda: some View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
-          CalendarNotices(page: page, notices: page.notices(on: page.agenda)).padding(
-            .top, MailSpacing.s)
+          // It scrolls with the list, which a short window would leave no room for.
+          if page.isMonthOpen { MobileMonth(page: page).transition(.opacity) }
+          ForEach(page.notices(on: page.agenda), content: notice)
           if let loading = page.loading(on: page.agenda) {
             Text(loading).font(.footnote).foregroundStyle(colors.secondary)
               .padding(.vertical, MailSpacing.s)
@@ -81,6 +108,31 @@
         .padding(.horizontal, MailSpacing.l).padding(.bottom, end + MailSpacing.l)
       }
       .refreshable { await page.refresh() }
+    }
+
+    private func notice(_ notice: CalendarPage.Notice) -> some View {
+      VStack(alignment: .leading, spacing: MailSpacing.xs) {
+        VStack(alignment: .leading, spacing: MailSpacing.xs) {
+          Text(notice.title).frame(minHeight: 22)
+          if !notice.detail.isEmpty {
+            Text(notice.detail).font(.subheadline).foregroundStyle(colors.secondary)
+              .frame(minHeight: 20)
+          }
+        }
+        .accessibilityElement(children: .combine)
+        Button {
+          Task { await page.resolve(notice) }
+        } label: {
+          Text(catalog.text(notice.signIn ? "calendar.signIn" : "common.retry"))
+            .fontWeight(.semibold).frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(page.isReading).opacity(page.isReading ? 0.4 : 1)
+      }
+      .fixedSize(horizontal: false, vertical: true).padding(MailSpacing.l)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(colors.quiet, in: .rect(cornerRadius: MailRadius.profileSwitcher))
+      .padding(.top, MailSpacing.m).transition(.opacity)
     }
 
     private func heading(_ day: CalendarDate) -> some View {
@@ -209,7 +261,7 @@
         .scrollTargetLayout()
       }
       .scrollTargetBehavior(.paging).scrollIndicators(.hidden).scrollPosition(id: $shown)
-      .frame(height: 54).padding(.top, MailSpacing.xs)
+      .frame(height: 54)
       .dynamicTypeSize(...DynamicTypeSize.xxLarge)
       .onChange(of: current, initial: true) {
         if shown != current { shown = current }
@@ -240,7 +292,7 @@
     }
   }
 
-  /// iPad's week or day, beside Mailboxes. A large iPhone in landscape shows a day here too.
+  /// iPad's month, week or day, beside Mailboxes. A large iPhone in landscape shows a day here too.
   struct PadCalendar: View {
     @Bindable var page: CalendarPage
     /// Brings Mailboxes back. Nil while they show.
@@ -305,9 +357,30 @@
         .buttonStyle(.plain).padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.l)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         ZStack {
-          CalendarDay(page: page, scale: MailScale.ipadList) { choosing = true }
-            .id(page.shownDays)
-            .transition(edge.flatMap { reduceMotion ? nil : .push(from: $0) } ?? .opacity)
+          Group {
+            if page.layout == .month, page.content == .events {
+              CalendarPane(page: page) {
+                MonthGrid(
+                  page: page,
+                  select: { day in
+                    // A day of the month before or after brings that month.
+                    if day.month == page.day.month {
+                      (page.day, page.openDay) = (day, day)
+                    } else {
+                      change(from: nil) { (page.day, page.openDay) = (day, day) }
+                    }
+                  },
+                  showDay: { change(from: nil) { page.layout = .day } }
+                )
+                .padding(.trailing, MailSpacing.s)
+              }
+              .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            } else {
+              CalendarDay(page: page, scale: MailScale.ipadList) { choosing = true }
+            }
+          }
+          .id(page.shownDays)
+          .transition(edge.flatMap { reduceMotion ? nil : .push(from: $0) } ?? .opacity)
         }
         .clipped()
         .gesture(StepGesture { step(direction == .rightToLeft ? -$0 : $0) })
@@ -356,15 +429,19 @@
     /// own track out.
     private func layouts(_ colors: MailColors) -> some View {
       HStack(spacing: 0) {
-        ForEach([CalendarPage.Layout.day, .week], id: \.self) { layout in
+        ForEach([CalendarPage.Layout.day, .week, .month], id: \.self) { layout in
           let chosen = page.layout == layout
           Button {
             change(from: nil) { page.layout = layout }
           } label: {
-            Text(page.catalog.text(layout == .day ? "calendar.day" : "calendar.week"))
-              .font(.subheadline.weight(chosen ? .semibold : .regular)).lineLimit(1)
-              .padding(.horizontal, MailSpacing.m).frame(minWidth: 66, minHeight: 32)
-              .background(chosen ? colors.quiet : .clear, in: .capsule).touchTarget(height: 32)
+            Text(
+              page.catalog.text(
+                layout == .day
+                  ? "calendar.day" : layout == .week ? "calendar.week" : "calendar.month")
+            )
+            .font(.subheadline.weight(chosen ? .semibold : .regular)).lineLimit(1)
+            .padding(.horizontal, MailSpacing.m).frame(minWidth: 66, minHeight: 32)
+            .background(chosen ? colors.quiet : .clear, in: .capsule).touchTarget(height: 32)
           }
           .accessibilityAddTraits(chosen ? .isSelected : [])
         }
@@ -377,7 +454,7 @@
 
   /// A swipe to the side, with a finger or on a trackpad, beside a scroll up or down. A swipe to the
   /// left gives 1.
-  private struct StepGesture: UIGestureRecognizerRepresentable {
+  struct StepGesture: UIGestureRecognizerRepresentable {
     let step: (Int) -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }

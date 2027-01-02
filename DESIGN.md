@@ -1672,11 +1672,15 @@ app follows under the issue named:
   (#2979).
 - **Swift Calendar:** the Swift apps read Google calendars only
   ([#1703](https://github.com/unwired-dev/product/issues/1703)), so what the frames
-  (iPhone 3659:227562, 1167:26650 and 3659:227468, iPad 3659:228141, 3661:34295 and
-  3661:33801, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
-  - iPad and the Mac offer Day and Week (#1745, #1746). Month has no approved frame of its own, so
-    it is not offered, and iPhone keeps its week. iPad leaves out the time zone where the pane is
+  (iPhone 3659:227562, 1167:26650, 3659:227468 and 4203:4948, iPad 3659:228141, 3661:34295,
+  3661:33801 and 4203:18953, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
+  - iPad offers Day, Week and Month, and the Mac Day and Week (#1745, #1746), because the Mac's
+    Month has no approved frame of its own. iPad leaves out the time zone where the pane is
     too narrow for it.
+  - In the month frames (4203:4948 and 4203:18953), the button for a new event waits for #1749.
+    Until then the header's other buttons stand at its trailing end, and they move left for it.
+    Today is marked with a ring once another day is selected. In an iPad month, a day too
+    narrow for an event's title and time leaves out the time.
   - The Calendar row's context menu leaves out Remove from Favorites, which waits for
     #2106. An account whose refresh failed “hasn’t loaded” for its missing days, where the frame
     says “is still loading” beside the failure. That line moves below events that would cover it.
@@ -1690,8 +1694,7 @@ app follows under the issue named:
     without an arrow on iPad. In a week it opens beside the event, with the system's arrow on the Mac.
     The Mac's has `surface/panel` at 75% over the system's glass, so that events show through it as in
     the frames and secondary text stays legible in Dark.
-  - iPhone's page adds Calendars, a button for the choice that iPad and Mac have beside the
-    month, and Today once another day shows. Today's heading says so.
+  - iPhone's heading for today says so.
   - Consent and Settings name reading alone, until the app adds events (#1749). Settings
     lists each Mail Profile's calendars with a switch, Disconnect and Connect Calendar.
     Its Display group waits for #1754.

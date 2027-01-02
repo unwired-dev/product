@@ -114,11 +114,14 @@
     var gap: CGFloat = 13
     /// Stands at the source's left or right instead, where the window has more room.
     var beside = false
+    /// How far right of the source's left edge it starts. Nil centers it on the source.
+    var inset: CGFloat?
     var reader: UIView?
     func makeUIViewController(context: Context) -> PlacementController {
       let controller = PlacementController()
       controller.gap = gap
       controller.beside = beside
+      controller.inset = inset
       controller.reader = reader
       controller.above = above
       return controller
@@ -132,6 +135,7 @@
     final class PlacementController: UIViewController {
       var gap: CGFloat = 13
       var beside = false
+      var inset: CGFloat?
       weak var reader: UIView?
       var above: Bool? = true {
         didSet {
@@ -198,14 +202,18 @@
         let above = above ?? (middle > (source?.window?.bounds.midY ?? 0))
         let window = source?.convert(anchor, to: nil).midX ?? 0
         let leading = window > (source?.window?.bounds.midX ?? 0)
-        let rect =
-          beside
-          ? CGRect(
-            x: leading ? anchor.minX - gap - size.width : anchor.maxX + gap,
-            y: anchor.midY - height / 2, width: size.width, height: height)
-          : CGRect(
-            x: anchor.minX, y: above ? anchor.minY - gap - height : anchor.maxY + gap,
-            width: anchor.width, height: height)
+        var rect = CGRect(origin: anchor.origin, size: CGSize(width: anchor.width, height: height))
+        if beside {
+          rect.size.width = size.width
+          rect.origin.x = leading ? anchor.minX - gap - size.width : anchor.maxX + gap
+          rect.origin.y = anchor.midY - height / 2
+        } else {
+          rect.origin.y = above ? anchor.minY - gap - height : anchor.maxY + gap
+          if let inset {
+            rect.origin.x += inset
+            rect.size.width = size.width
+          }
+        }
         guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else {
           return
         }

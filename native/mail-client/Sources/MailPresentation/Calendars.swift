@@ -268,13 +268,14 @@ public typealias CalendarSignIn =
 
   enum Content: Equatable { case loading, unreadable, unconnected, unselected, events }
 
-  /// How much of the calendar iPad and the Mac show at once. iPhone shows its own list.
-  enum Layout { case day, week }
+  /// How much of the calendar iPad and the Mac show at once. iPhone shows its own list, and only
+  /// iPad offers a month.
+  enum Layout { case day, week, month }
 
   /// What a window's read depends on. Another page starts its own.
   struct Reading: Equatable {
     let page: ObjectIdentifier
-    let week: DateInterval
+    let days: DateInterval
     let choice: Int
   }
 
@@ -302,12 +303,20 @@ public typealias CalendarSignIn =
     set { chosen = newValue }
   }
   var layout = Layout.day {
-    didSet { open = nil }
+    didSet { (open, openDay) = (nil, nil) }
   }
+  /// Whether iPhone shows the day's month above its list, in place of the week.
+  var isMonthOpen = false
   /// The days on screen on iPad and the Mac.
-  var shownDays: [CalendarDate] { layout == .week ? days(inWeekOf: day) : [day] }
+  var shownDays: [CalendarDate] {
+    switch layout {
+    case .day: [day]
+    case .week: days(inWeekOf: day)
+    case .month: weeks.flatMap(\.self)
+    }
+  }
   private(set) var snapshot: CalendarSnapshot?
-  /// The week and the choice that the snapshot is of. Others can be on screen before their own
+  /// The days and the choice that the snapshot is of. Others can be on screen before their own
   /// arrives.
   private var held: Reading?
   private var unheld = false
@@ -317,8 +326,11 @@ public typealias CalendarSignIn =
   /// The read that the person asked for.
   @ObservationIgnored private var asked: Task<Void, Never>?
   /// The event whose details are open.
-  var open: CalendarEvent.ID?
-  /// The day of the week that the details are beside. An event past midnight stands on two.
+  var open: CalendarEvent.ID? {
+    didSet { if open == nil { openDay = nil } }
+  }
+  /// The day of the week or month that the details are beside. An event past midnight stands on two.
+  /// Without an event, a month lists the day's events there.
   var openDay: CalendarDate?
   var request: CalendarRequest?
   /// What an alert says about a change that failed.
@@ -372,15 +384,36 @@ public typealias CalendarSignIn =
       ?? DateInterval(start: date(day), duration: 7 * 86_400)
   }
   var reading: Reading {
-    Reading(page: ObjectIdentifier(self), week: week(of: day), choice: calendars.choice)
+    Reading(page: ObjectIdentifier(self), days: period, choice: calendars.choice)
+  }
+  private var showsMonth: Bool { layout == .month || isMonthOpen }
+  /// The weeks on screen: the day's own, or all of its month's.
+  private var period: DateInterval {
+    guard showsMonth, let month = calendar.dateInterval(of: .month, for: date(day)) else {
+      return week(of: day)
+    }
+    let first = CalendarDate(month.start, in: zone), last = CalendarDate(month.end - 1, in: zone)
+    return DateInterval(start: week(of: first).start, end: week(of: last).end)
   }
   /// The days to read. Without events there are none.
-  private var span: DateInterval? { showsEvents ? week(of: day) : nil }
+  private var span: DateInterval? { showsEvents ? period : nil }
   var holding: Holding { Holding(page: ObjectIdentifier(self), revision: calendars.revision) }
 
   /// Shows the days before or after the ones on screen.
   func step(_ direction: Int) {
-    day = day(direction * (layout == .week ? 7 : 1), from: day)
+    if layout == .month {
+      stepMonth(direction)
+    } else {
+      day = day(direction * (layout == .week ? 7 : 1), from: day)
+    }
+  }
+
+  /// Keeps the day of the month, or takes the last one of a shorter month.
+  func stepMonth(_ direction: Int) {
+    guard let next = calendar.date(byAdding: .month, value: direction, to: date(day)) else {
+      return
+    }
+    day = CalendarDate(next, in: zone)
   }
 
   func days(inWeekOf day: CalendarDate) -> [CalendarDate] {
@@ -396,6 +429,13 @@ public typealias CalendarSignIn =
     // Its days lead to an earlier week, also from a month that begins with one.
     let first = self.day(-1, from: CalendarDate(year: day.year, month: day.month, day: 1))
     return (0..<6).map { days(inWeekOf: self.day($0 * 7, from: first)) }
+  }
+
+  /// The weeks with a day of the day's month.
+  var weeks: [[CalendarDate]] {
+    let first = CalendarDate(year: day.year, month: day.month, day: 1)
+    return (0..<6).map { days(inWeekOf: self.day($0 * 7, from: first)) }
+      .filter { $0.contains { $0.month == day.month } }
   }
 
   /// The time zone that the days are in.
@@ -441,7 +481,7 @@ public typealias CalendarSignIn =
   }
 
   private func follow() async {
-    let days = week(of: day)
+    let days = period
     await load(days)
     while !Task.isCancelled {
       // Moving quickly through the weeks asks Google only for the last one.
@@ -462,14 +502,14 @@ public typealias CalendarSignIn =
   }
 
   /// Shows what this device holds now.
-  func reload() async { await load(week(of: day)) }
+  func reload() async { await load(period) }
 
   private func load(_ days: DateInterval) async {
     let reading = reading
     do {
       let value = try await calendars.snapshot(
         profile: profile, days: showsEvents ? days : nil)
-      guard !Task.isCancelled, days == week(of: day) else { return }
+      guard !Task.isCancelled, days == period else { return }
       snapshot = value
       held = reading
       unheld = false
@@ -495,7 +535,7 @@ public typealias CalendarSignIn =
   }
 
   private func read() async {
-    let days = week(of: day)
+    let days = period
     if snapshot == nil { await load(days) }
     await calendars.refresh(profile: profile, days: showsEvents ? days : nil, force: true)
     await load(days)
@@ -507,8 +547,11 @@ public typealias CalendarSignIn =
     (snapshot?.sources ?? []).filter { !calendars.removed.contains($0.id) }
   }
 
-  /// What this device holds of the week on screen. Nil until it was looked up.
-  private var shown: CalendarSnapshot? { held?.week == week(of: day) ? snapshot : nil }
+  /// What this device holds of the weeks on screen. Nil until it was looked up.
+  private var shown: CalendarSnapshot? {
+    guard let held, held.days.start <= period.start, held.days.end >= period.end else { return nil }
+    return snapshot
+  }
 
   /// The account's chosen calendars that the snapshot tells about. One that was chosen since, even
   /// again, was not looked up yet.
@@ -541,11 +584,14 @@ public typealias CalendarSignIn =
     snapshot?.events.first { $0.id == open && isKnown($0.id.calendar) }
   }
 
-  func events(on day: CalendarDate) -> [CalendarEvent] {
+  func events(on day: CalendarDate) -> [CalendarEvent] { events(on: [day])[0] }
+
+  /// The events of each day.
+  func events(on days: [CalendarDate]) -> [[CalendarEvent]] {
     // An event that the person declined stays out, as the approved display settings start.
     // Another week's events stay out too: how old they are here is not known yet.
-    (shown?.events ?? []).filter { !$0.declined && isKnown($0.id.calendar) }
-      .events(on: day, in: zone)
+    let events = (shown?.events ?? []).filter { !$0.declined && isKnown($0.id.calendar) }
+    return days.map { events.events(on: $0, in: zone) }
   }
 
   /// Where a day opens: at 8:00, or the line before an earlier event.
@@ -567,9 +613,10 @@ public typealias CalendarSignIn =
     return (first.timeIntervalSince(start) / 3600).rounded(.down)
   }
 
-  func calendar(of event: CalendarEvent) -> PersonalCalendar? {
-    sources.first { $0.id == event.id.calendar.connection }?.calendars
-      .first { $0.id == event.id.calendar }
+  func calendar(of event: CalendarEvent) -> PersonalCalendar? { calendar(event.id.calendar) }
+
+  func calendar(_ id: PersonalCalendar.ID) -> PersonalCalendar? {
+    sources.first { $0.id == id.connection }?.calendars.first { $0.id == id }
   }
 
   /// What is known of some days for the account's chosen calendars.
@@ -582,11 +629,11 @@ public typealias CalendarSignIn =
     }.filter { part in spans.contains { $0.start < part.days.end && $0.end > part.days.start } }
   }
 
-  /// The accounts with a chosen calendar whose events for some days, or else for the week on screen,
-  /// are not on this device.
+  /// The accounts with a chosen calendar whose events for some days, or else for the weeks on
+  /// screen, are not on this device.
   private func incomplete(on days: [CalendarDate]? = nil) -> [CalendarConnection] {
     guard shown != nil else { return [] }
-    let days = days ?? self.days(inWeekOf: day)
+    let days = days ?? (showsMonth ? weeks.flatMap(\.self) : self.days(inWeekOf: day))
     return sources.map(\.connection).filter {
       known($0) != calendars.selection($0) || parts($0, on: days).contains { $0.read == nil }
     }
@@ -596,7 +643,7 @@ public typealias CalendarSignIn =
   func isIncomplete(on day: CalendarDate) -> Bool {
     shown == nil || !incomplete(on: [day]).isEmpty
   }
-  /// Whether this device still looks up what it holds of the week on screen.
+  /// Whether this device still looks up what it holds of the weeks on screen.
   var isLookingUp: Bool { shown == nil && !unreadable }
   /// What a day without events says. Only a day that was read is free.
   var emptyDay: String {
@@ -609,9 +656,19 @@ public typealias CalendarSignIn =
     return events(on: day).isEmpty ? catalog.text("calendar.noEvents") : ""
   }
 
+  /// The same for a day of the month, where nothing else speaks its events.
+  func summary(of day: CalendarDate, with events: [CalendarEvent]) -> String {
+    let titles = events.map(title).formatted(
+      .list(type: .and, width: .narrow).locale(catalog.locale))
+    return [titles, events.isEmpty || isIncomplete(on: day) ? summary(of: day) : ""]
+      .filter { !$0.isEmpty }.joined(separator: ". ")
+  }
+
   /// The days on screen that are not fully read, as runs of neighbors.
-  var gaps: [[CalendarDate]] {
-    shownDays.filter(isIncomplete(on:)).reduce(into: []) { runs, day in
+  var gaps: [[CalendarDate]] { gaps(in: shownDays) }
+
+  func gaps(in days: [CalendarDate]) -> [[CalendarDate]] {
+    days.filter(isIncomplete(on:)).reduce(into: []) { runs, day in
       if let last = runs.last?.last, self.day(1, from: last) == day {
         runs[runs.count - 1].append(day)
       } else {
@@ -631,7 +688,7 @@ public typealias CalendarSignIn =
     let days = run.filter { day in incomplete(on: [day]).contains { $0.id == waiting.id } }
     let message = naming(
       days, loading == nil ? "calendar.missing" : "calendar.loading",
-      ["address": catalog.source(waiting.address)])
+      ["address": layout == .month ? waiting.address : catalog.source(waiting.address)])
     let unread = incomplete(on: days).map(\.id)
     let others = sources.contains {
       !unread.contains($0.id) && !parts($0.connection, on: days).isEmpty
@@ -639,10 +696,11 @@ public typealias CalendarSignIn =
     return others ? catalog.text("calendar.othersShown", values: ["message": message]) : message
   }
 
-  /// A message about one day or several neighbors, by the names of the first and the last.
+  /// A message about one day or several neighbors, by the names of the first and the last, which a
+  /// month has more than once.
   private func naming(_ days: [CalendarDate], _ key: String, _ values: [String: String]) -> String {
     func name(_ day: CalendarDate?) -> String {
-      day.map { format($0) { $0.weekday(.wide) } } ?? ""
+      day.map { format($0) { layout == .month ? $0.month(.wide).day() : $0.weekday(.wide) } } ?? ""
     }
     return catalog.text(
       key + (days.count == 1 ? "Day" : "Days"),
@@ -685,7 +743,7 @@ public typealias CalendarSignIn =
         let updated = (updated(connection, on: days)?.date).map(time)
         let missing = incomplete(on: days).contains { $0.id == connection.id }
         let gap =
-          layout == .week
+          layout != .day
           ? days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } } : []
         let detail =
           if let updated, gap.count < days.count, let first = gap.first,
@@ -1052,6 +1110,48 @@ nonisolated struct WeekBar: Identifiable, Equatable {
       bars[index].lane = lane
     }
     return bars
+  }
+}
+
+/// Where a week of a month lists its events: all-day ones over the days they cover, and the others in
+/// the lines that those leave free.
+nonisolated struct MonthWeek {
+  struct Line: Identifiable, Equatable {
+    struct ID: Hashable { let event: CalendarEvent.ID, day: Int }
+
+    let event: CalendarEvent
+    /// Positions in the week.
+    let days: ClosedRange<Int>
+    let row: Int
+    var id: ID { ID(event: event.id, day: days.lowerBound) }
+  }
+
+  let lines: [Line]
+  /// How many events each day has no line for. Its last line says so.
+  let more: [Int]
+  /// How many lines each day takes up.
+  let used: [Int]
+
+  init(_ days: [CalendarDate], events: [[CalendarEvent]], rows: Int) {
+    var known = Set<CalendarEvent.ID>()
+    var lines = WeekBar.bars(events.joined().filter { known.insert($0.id).inserted }, over: days)
+      .map { Line(event: $0.event, days: $0.days, row: $0.lane) }
+    for (index, events) in events.enumerated() {
+      var taken = Set(lines.filter { $0.days.contains(index) }.map(\.row))
+      for event in events {
+        guard case .timed = event.time else { continue }
+        let row = (0...).first { !taken.contains($0) } ?? 0
+        taken.insert(row)
+        lines.append(Line(event: event, days: index...index, row: row))
+      }
+    }
+    let all = days.indices.map { index in lines.filter { $0.days.contains(index) } }
+    // A day with too many keeps its last line for how many more it has.
+    let free = all.map { day in day.contains { $0.row >= rows } ? rows - 1 : rows }
+    self.lines = lines.filter { line in line.days.allSatisfy { line.row < free[$0] } }
+    let shown = Set(self.lines.map(\.id))
+    more = all.map { $0.filter { !shown.contains($0.id) }.count }
+    used = all.map { day in min(rows, (day.map(\.row).max() ?? -1) + 1) }
   }
 }
 
