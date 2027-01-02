@@ -24,6 +24,7 @@ private let start: Int64 = 1_797_242_410_000
 
   private var watch: Task<Void, any Error>?
   private let shown = AsyncStream.makeStream(of: MailboxProjection.self)
+  private(set) var latest: MailboxProjection?
 
   init(_ gmail: Gmail, vault: Collections? = nil, profile: String = "personal") throws {
     let clock = Clock()
@@ -41,10 +42,13 @@ private let start: Int64 = 1_797_242_410_000
 
   /// Keeps the list open, for `next`.
   func open(_ view: MailboxSelection = .inboxes, pages: Int = 0) {
-    watch = Task { [window, shown] in
+    watch = Task { [window, shown, weak self] in
       try await window.observe(
         view, pins: { [] }, initialPages: pages, openResult: { nil }
-      ) { projection, _ in shown.continuation.yield(projection) }
+      ) { projection, _ in
+        self?.latest = projection
+        shown.continuation.yield(projection)
+      }
     }
   }
 
@@ -425,6 +429,32 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   try await mac.store.snooze(row, nil)
   await mac.next { $0.rows.map(\.message.id) == ["3"] }
   server.open()
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func mailSavedDuringASnoozeIsListedAfterTheServersCheck() async throws
+{
+  let gmail = Gmail(count: 3)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  mac.open(pages: 1)
+  let listed = try #require(await mac.next { $0.rows.count == 3 })
+  let row = try #require(listed.rows.first { $0.message.id == "3" })
+  await gmail.deliver("4", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  // A refresh saves new mail while the list is read for the Snooze.
+  let server = Gate()
+  defer { server.open() }
+  await gmail.duringLocalReads { [worker = mac.worker] in
+    await gmail.duringLocalReads(nil)
+    try? await worker.refresh(allowBackfill: { false })
+    await gmail.beforeDeviceCheck { try? await server.hold() }
+  }
+  try await mac.store.snooze(row, .reply)
+  await server.entered()
+  #expect(mac.latest?.rows.contains { $0.message.id == "4" } == false)
+  server.open()
+  await mac.next { $0.rows.map(\.message.id).sorted() == ["1", "2", "4"] }
   await mac.close()
 }
 

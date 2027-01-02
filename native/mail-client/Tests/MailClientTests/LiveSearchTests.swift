@@ -100,7 +100,8 @@ private final class TypingPause: Sendable {
   }
 
   @Test func serverMatchFollowsASnooze() async throws {
-    let gmail = Gmail(count: 2)
+    // Bodies that other tests save in the same account would have this search read its own again.
+    let gmail = Gmail(count: 2, account: #function)
     await gmail.find(["2"])
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -109,8 +110,15 @@ private final class TypingPause: Sendable {
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: "invoice") }
     defer { observing.cancel() }
-    try await waitUntil { model.snapshot?.online.count == 1 }
+    try await waitUntil {
+      model.snapshot?.online.count == 1
+        && model.snapshot?.coverage.first?.searchPending == false
+    }
     let row = try #require(model.snapshot?.online.first)
+    // It does not wait for Unwired's server.
+    let server = Gate()
+    defer { server.open() }
+    await gmail.beforeDeviceCheck { try? await server.hold() }
     try await store.snooze(row, .reply)
     try await waitUntil { model.snapshot?.online.first?.snooze == .reply }
     try await store.snooze(row, nil)

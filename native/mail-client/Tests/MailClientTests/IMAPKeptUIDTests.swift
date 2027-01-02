@@ -714,7 +714,8 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   #expect(try await worker.uids(.inboxes, in: inbox) == [1, 3, 4])
 }
 
-@Test @MainActor private func imapSnoozeOutlivesANewUIDOfAnotherMessageOfItsMoment() async throws {
+@Test(arguments: [false, true]) @MainActor
+private func imapSnoozeOutlivesANewUIDOfAnotherMessageOfItsMoment(deep: Bool) async throws {
   let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
   await server.deliver(3...3, answering: 2)
   await server.receive(3, with: 2)
@@ -735,11 +736,27 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   await server.restore(beside, as: 4)
   try await worker.refresh()
   #expect(try await worker.uids(.inboxes, in: inbox) == [1])
-  // A reply of the same moment still ends it.
-  await server.deliver(5...5, answering: 2)
-  await server.receive(5, with: 2)
+  guard deep else {
+    // A reply of the same moment still ends it.
+    await server.deliver(5...5, answering: 2)
+    await server.receive(5, with: 2)
+    try await worker.refresh()
+    #expect(try await worker.uids(.inboxes, in: inbox).count == 4)
+    return
+  }
+  // Another process reads both only from history.
+  await server.deliver(10...260, answering: 1)
   try await worker.refresh()
-  #expect(try await worker.uids(.inboxes, in: inbox).count == 4)
+  while try await worker.backfillStep() {}
+  await worker.close(inbox)
+  let next = MailboxWorker(mailbox: server, profile: "personal")
+  let window = try await next.open(profile: "personal")
+  await next.adopt(snoozes: vault.open(.snoozes))
+  await next.examineSnoozes()
+  #expect(try await next.uids(.snoozed, in: window) == [4])
+  await server.deliver(261...261, answering: 2)
+  try await next.refresh()
+  #expect(try await next.uids(.snoozed, in: window).isEmpty)
 }
 
 @Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {

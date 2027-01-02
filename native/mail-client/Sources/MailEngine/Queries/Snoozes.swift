@@ -341,7 +341,8 @@ extension MailboxWorker {
     var answered = answered(in: state).filter(isOpen)
     let active = active(in: state)
     if !active.isEmpty {
-      answered += active.filter(SnoozeMail(state.inboxMail(files), state).answers)
+      let rows = state.imap == nil ? [] : historyRows(IMAPState.Message.self, in: files)
+      answered += active.filter(SnoozeMail(state.inboxMail(files), state, imap: rows).answers)
     }
     state.snoozesAnswered = answered.isEmpty ? nil : answered
   }
@@ -357,9 +358,9 @@ extension MailboxWorker {
       let active = active(in: state)
       do {
         if let since = active.map(\.receivedAt).min() {
-          let rows = try await inboxMail(of: state, since: since).map(\.message)
-          snoozesEnded += active.filter(SnoozeMail(rows, state).answers)
-            .filter(isOpen)
+          let rows = try await inboxMail(of: state, since: since)
+          let mail = SnoozeMail(rows.map(\.message), state, imap: rows.compactMap(\.imap))
+          snoozesEnded += active.filter(mail.answers).filter(isOpen)
         }
       } catch {
         // A commit can have replaced the history that this read.
@@ -449,14 +450,19 @@ extension MailboxWorker {
   }
 }
 
+private func historyRows<Row: Decodable>(_: Row.Type, in files: [String: String]) -> [Row] {
+  files.values.flatMap { (try? JSONDecoder().decode([Row].self, from: Data($0.utf8))) ?? [] }
+}
+
 /// Inbox mail by Thread. Joining a Thread's parts can change its identity, so the message that it
 /// was snoozed at finds it first.
 private struct SnoozeMail {
   private var threads = [String: String](), listed = [String: [InboxMessage]]()
-  private let arrivals: [GmailArrival], imap: IMAPState?
+  private let arrivals: [GmailArrival], imap: IMAPState?, history: [IMAPState.Message]
 
-  init(_ mail: [InboxMessage], _ state: InboxState) {
-    (arrivals, imap) = (state.gmailArrivals ?? [], state.imap)
+  /// `history` is the IMAP mail in `mail` that the mailbox document does not have.
+  init(_ mail: [InboxMessage], _ state: InboxState, imap history: [IMAPState.Message] = []) {
+    (arrivals, imap, self.history) = (state.gmailArrivals ?? [], state.imap, history)
     for message in mail {
       threads[message.id] = message.conversation
       listed[message.conversation, default: []].append(message)
@@ -470,12 +476,14 @@ private struct SnoozeMail {
     let thread = thread(of: snooze)
     let known = threads[snooze.message] != nil
     return listed[thread]?.contains { message in
-      snooze.isAnswered(
-        by: message,
-        named: imap?.cache("INBOX")?.messages.first { $0.id == message.id }?.messageID,
-        listed: known)
+      snooze.isAnswered(by: message, named: messageID(of: message), listed: known)
     } == true
       || arrivals.contains { $0.thread == thread && snooze.isAnswered(by: $0) }
+  }
+  private func messageID(of message: InboxMessage) -> String? {
+    guard let imap else { return nil }
+    return ((imap.cache("INBOX")?.messages ?? []) + (imap.snoozedMail ?? []) + history)
+      .first { $0.id == message.id }?.messageID
   }
 }
 
@@ -549,12 +557,9 @@ extension InboxState {
   /// The Inbox mail in the window, what was kept beside it, in the changes since history was read,
   /// and in new history files.
   fileprivate func inboxMail(_ files: [String: String]) -> [InboxMessage] {
-    func rows<Row: Decodable>(_: Row.Type) -> [Row] {
-      files.values.flatMap { (try? JSONDecoder().decode([Row].self, from: Data($0.utf8))) ?? [] }
-    }
     if let imap {
       let departed = Set(imap.pass("INBOX")?.departed ?? [])
-      let saved = rows(IMAPState.Message.self).filter {
+      let saved = historyRows(IMAPState.Message.self, in: files).filter {
         $0.folder == "INBOX" && !departed.contains($0.uid)
       }
       return imap.visible(saved + (imap.cache("INBOX")?.messages ?? []))
@@ -562,7 +567,7 @@ extension InboxState {
     let history =
       isGraph ? graphHistory?.folders.first { $0.folder == "INBOX" }?.history : history
     var saved = [String: InboxMessage]()
-    for message in rows(InboxMessage.self) + (snoozedMail ?? []) + messages {
+    for message in historyRows(InboxMessage.self, in: files) + (snoozedMail ?? []) + messages {
       saved[message.id] = message
     }
     for change in history?.changes ?? [] { saved[change.id] = change.message }
