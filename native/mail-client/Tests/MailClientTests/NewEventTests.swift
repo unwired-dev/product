@@ -458,7 +458,8 @@ import Testing
   }
 
   /// Two accounts can have a shared calendar of the same name and of the other one's address.
-  @Test func everyCalendarHasItsOwnLabel() async throws {
+  @Test(arguments: ["mara@example.invalid", "petra@example.invalid"])
+  func everyCalendarHasItsOwnLabel(account: String) async throws {
     let page = try await page(catalog: english)
     let mara = try #require(google.state.withLock { $0.lists.keys.first })
     let petra = try await page.calendars.connect(
@@ -477,7 +478,9 @@ import Testing
     #expect(labels.count == 3 && Set(labels).count == 3)
     #expect(event.note.contains("Home · petra@example.invalid · mara@example.invalid is read"))
     // A locked event still says where to look.
-    let chosen = try #require(event.calendars.first { $0.id == event.calendar })
+    let chosen = try #require(
+      event.calendars.first { $0.account == account && $0.id.calendar == account })
+    event.calendar = chosen.id
     let label = event.label(of: chosen)
     google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
     #expect(!(await event.add()))
@@ -485,6 +488,8 @@ import Testing
       try #require(page.sources.first { $0.id == chosen.id.connection }).connection)
     await page.refresh()
     #expect(event.label(of: chosen) == label)
+    let left = page.sources.flatMap(\.calendars).map(event.label)
+    #expect(!left.isEmpty && !left.contains(label))
   }
 
   @Test func aSecondPressSendsNothing() async throws {

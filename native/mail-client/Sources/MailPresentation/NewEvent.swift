@@ -116,11 +116,13 @@ import MailEngine
       : calendar.name
   }
 
-  /// A calendar's title with its account, unless that account is the only connected one. No two
+  /// A calendar's title with its account, unless the form shows no other account. No two
   /// calendars have the same.
   func label(of calendar: PersonalCalendar) -> String {
     let title = title(of: calendar), isNamesake = title != calendar.name
-    let isOnlyAccount = page.sources.map(\.id) == [calendar.id.connection]
+    // The chosen calendar's account can be disconnected already.
+    let accounts = Set(page.sources.map(\.id) + [chosen?.id.connection].compactMap(\.self))
+    let isOnlyAccount = accounts == [calendar.id.connection]
     // The ID of an account's own calendar is its address already.
     if isNamesake, isOnlyAccount || calendar.id.calendar == calendar.account { return title }
     return isOnlyAccount
