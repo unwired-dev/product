@@ -2713,6 +2713,11 @@ func imapDownloadDropsWaitingMailThatIsGone(change: InboxChange) async throws {
   ("pat@example.org.", false),
   // Else a sender could match a rule for another sender's address.
   ("\"pat@example.org\"@example.net", false),
+  // A combining mark makes one character with what is before it.
+  ("\"pat@\u{301}example.org\"@example.net", false), ("\"pat \u{301}lee\"@example.org", false),
+  ("\"pat\\\"\u{301}lee\"@example.org", false),
+  ("\"\u{301}pat\"\u{301}@example.org", false), ("pat@[192.0.2.1,\u{301}2]", false),
+  ("pate\u{301}@example.org", true),
 ])
 func toAndCcReadOnlyPlainAddresses(text: String, valid: Bool) {
   #expect(MailRule.address(text) == (valid ? text : nil))

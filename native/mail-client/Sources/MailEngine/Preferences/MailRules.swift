@@ -83,8 +83,10 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
   /// Servers and senders quote a part before the @ that has odd dots, which a person types without
   /// the quotes.
   static func address(_ text: String) -> String? {
-    let plain = text.replacing(#/^"((?:\\.|[^"\\])*+)"@/#) {
-      $0.1.replacing(#/\\(.)/#) { $0.1 } + "@"
+    // A combining mark makes one character with the @ or quote before it, so match scalars.
+    let quoted = #/^"((?:\\.|[^"\\])*+)"@/#.matchingSemantics(.unicodeScalar)
+    let plain = text.replacing(quoted) {
+      $0.1.replacing(#/\\(.)/#.matchingSemantics(.unicodeScalar)) { $0.1 } + "@"
     }
     // Other quoted parts are refused, because a sender can put another address in one, such as
     // "pat@example.org"@example.net. Providers do deliver mail with odd dots before the @.
@@ -94,7 +96,7 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
         [^\s\p{Cc},;:<>"@()\[\]\\]+ @
         (?: [^\s\p{Cc},;:<>"@()\[\]\\.]+ (?: \. [^\s\p{Cc},;:<>"@()\[\]\\.]+ )*
           | \[ [^\s\p{Cc},;<>"@()\[\]\\]+ \] )
-      /#)
+      /#.matchingSemantics(.unicodeScalar))
     return whole == nil ? nil : plain
   }
 
