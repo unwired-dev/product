@@ -139,7 +139,7 @@ extension GraphReader {
       state.setAside(updated.filter { $0.inView("ALL_MAIL") }, replacing: found)
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
-    // An opened folder can be listed anew without the older mail that was moved there.
+    // Microsoft names it in the delta of its new folder, which this device may not have opened.
     let here = window.union(state.aside.filter { $0.inView(view) }.map(\.id))
     let gone = (before + aside).filter { !here.contains($0.id) }
     let cached = state.cachedIDs
@@ -152,19 +152,22 @@ extension GraphReader {
       changed: ids, left: left, removed: page?.removed ?? [], versions: versions)
   }
 
-  /// Asks Microsoft where this mail is now, and keeps what is in the Inbox, an opened folder or its
-  /// own. The downloaded mail can have it where it was, and a delta that expired does not say that
-  /// it left.
+  /// Asks Microsoft where this mail is now, and keeps what is in a folder that this device knows.
+  /// The downloaded mail can have it where it was, and a delta that expired does not say that it
+  /// left.
   private func locate(_ rows: [InboxMessage], in state: inout InboxState, roles: Roles)
     async throws
   {
     guard !rows.isEmpty else { return }
     let ids = Set(rows.map(\.id)), cached = state.cachedIDs
-    let folders = Set((state.views ?? []).map(\.label) + ["INBOX"] + rows.flatMap(\.labels))
+    let downloaded = state.graphHistory?.folders.map(\.folder) ?? []
+    let folders = Set(
+      ["INBOX", "ARCHIVE", "SENT"] + (state.labels ?? []).map(\.id) + downloaded
+        + rows.flatMap(\.labels))
     let found = try await placed(ids, views: folders, roles: roles).map(\.row)
     state.setAside(
       found.filter { $0.inView("ALL_MAIL") && !cached.contains($0.id) }, replacing: ids)
-    for folder in state.graphHistory?.folders.map(\.folder) ?? [] {
+    for folder in downloaded {
       state.graphHistory?.record(folder, ids: ids, rows: found.filter { $0.inView(folder) })
     }
   }

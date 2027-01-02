@@ -884,13 +884,13 @@ so the sync asks for each snoozed message that the Inbox, the opened folders or 
 and corrects all of them and the downloaded mail. Mail that a list dropped before its Thread was
 snoozed is kept until the next step, which asks for it too. A snoozed message that only the downloaded older mail has is corrected when that
 mail is downloaded again, as in All Mail. The sync also asks Microsoft where a snoozed message went
-that left a folder, and keeps it when that is the Inbox or another opened folder. It also keeps snoozed mail that another client moves to an
+that left an opened folder, and keeps it when that is another folder except Junk or Trash, opened or not. It also keeps snoozed mail that another client moves to an
 opened Microsoft folder and that its 200 newest messages leave out, then or later, or whose folder
 gives up its place among the eight cached ones. Junk and Trash keep none, and a deleted folder's mail
 goes with it, also what was downloaded as older mail. What was read of a message in its new folder
 stays when the list that it left, which can be read later, has no more place for it. An action on
-this device can push mail out too, and so can newer mail in Gmail's saved lists. Mail that moves to a folder which this device has not opened is missing from Snoozed
-until older mail is read. Other mail that a commit pushes out is kept until the next commit, because it can be
+this device can push mail out too, and so can newer mail in Gmail's saved lists. IMAP mail that moves to a folder which this device has not opened is missing from Snoozed
+until older mail is read, and Microsoft mail that moves on from such a folder is corrected then. Other mail that a commit pushes out is kept until the next commit, because it can be
 snoozed while the first one is being saved, and until the Snoozes were read once. Lists leave it out unless it is snoozed, also when a
 Snooze of it cannot be saved. The snoozed mail includes mail whose Snooze ended before newer mail
 took its place, such as while the app was closed. Every view and search reads it as saved mail, and
