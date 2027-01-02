@@ -362,15 +362,16 @@ extension MailboxWorker {
     if match == nil, !byConversation {
       if view == .snoozed {
         candidates = candidates.filter { snoozed[$0.value.message.conversation] != nil }
-        let listed = Set(candidates.values.map(\.message.conversation))
-        for row in state.unlistedRows(window: inbox.id, coverage: coverage)
-        where snoozed[row.message.conversation] != nil
-          && !listed.contains(row.message.conversation)
-        {
-          candidates[row.message.id] = row
-        }
         candidates = try await withoutRemovedCopies(
           candidates, state: state, coverage: coverage, window: inbox.id)
+        for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []
+        where snoozed[row.conversation] != nil
+          && !candidates.values.contains(where: { $0.imap?.repeats(message) == true })
+        {
+          candidates[row.id] = Row(
+            window: inbox.id, message: row, imap: message, folder: folder,
+            searchRevision: coverage.revision)
+        }
         let threads = Dictionary(
           grouping: candidates.values.filter {
             !$0.message.isDraft
@@ -794,6 +795,9 @@ extension MailboxWorker {
           }
           saved[row.id] = row
         }
+        for row in folder == "INBOX" ? current.snoozedMail ?? [] : [] where saved[row.id] == nil {
+          saved[row.id] = row
+        }
         for original in saved.values {
           guard let row = current.visible([original]).first else {
             hidden?(original)
@@ -902,6 +906,8 @@ extension MailboxWorker {
       }
       // A message that a pending change takes out of the Inbox is still saved mail.
       includeCached(allFolders ? state.projectedWindow : state.projected, folder: "INBOX")
+      let listed = state.removedIDs.union(found.map(\.message.id))
+      includeCached((state.snoozedMail ?? []).filter { !listed.contains($0.id) }, folder: "INBOX")
       sent.subtract(draftsInSent)
       unsent.subtract(sent)
       for (message, folder, draft) in found where !draft || !sent.contains(message.id) {

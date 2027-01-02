@@ -324,6 +324,14 @@ extension MailboxProjection {
     return row.message.inView("TRASH") ? .trash : row.message.inView("SPAM") ? .spam : nil
   }
 
+  /// Whether a change of its read state or star can be saved now.
+  package func takesFlags(_ row: Row) -> Bool {
+    !row.found && !row.source.moving && !mayBeDraft(row)
+      && coverage.contains {
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
+      }
+  }
+
   package func canRestore(_ row: Row) -> Bool {
     guard removed(row) != nil, !row.found, !row.message.isDraft, !mayBeDraft(row),
       let status = coverage.first(where: { $0.scope == row.id.thread.scope })

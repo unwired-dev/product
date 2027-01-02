@@ -866,11 +866,13 @@ also after its last Inbox message was archived, and its search and folders keep 
 Drafts, Spam or Trash folder does not stand for the Thread there, nor does its copy in a server's
 `\All` folder. Until older mail is read, the mailbox's own document keeps the snoozed mail that
 newer mail pushes out of the 200 newest messages of the Inbox, for every provider, and what Gmail
-and Microsoft say of it later. IMAP mail that waits to move to another folder is listed from that
-wait. A change is listed at once, before it is saved. It belongs to the mail that was saved at that
-moment, later changes wait for it, and one that cannot be saved is taken back alone, in the badge
-too. The mailbox saves nothing else until then, so that a reply cannot come and leave the Inbox
-without being seen. When the Snooze document cannot be read, the last one stays in force, the
+and Microsoft say of it later. Every view and search reads it as saved mail, also once its Snooze
+ends. Snoozed lists IMAP mail that waits to move to another folder, but offers no change of it until
+it moved. An IMAP Thread that only a UID names stays snoozed under the UID that this device's move
+gave it. A change is listed at once, before it is saved. It belongs to the mail that was saved at
+that moment, later changes wait for it, and one that cannot be saved is taken back alone, in the
+badge too. The mailbox saves nothing else until then, so that a reply cannot come and leave the
+Inbox without being seen. When the Snooze document cannot be read, the last one stays in force, the
 mailbox reports the failure, and the next refresh reads it again. Until it was read once, the
 mailbox has no badge count. The worker publishes again, and counts the badge again, at the next due
 instant. A newer message in the Inbox, or another one of the same moment while the snoozed one is

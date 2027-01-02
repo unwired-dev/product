@@ -666,9 +666,7 @@ public actor SearchCoordinator {
       else { return nil }
     }
     for row in selected {
-      guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
-        !status.cacheOnly, status.failure == nil, !current.mayBeDraft(row)
-      else { return nil }
+      guard current.takesFlags(row) else { return nil }
       if action == .archive && !current.canArchive(row) { return nil }
     }
     return (change, selected)
@@ -906,10 +904,8 @@ public actor SearchCoordinator {
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
   /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
   package func readOpened(_ id: MailboxProjection.ID) async throws -> Outcome {
-    guard !closed, let row = current.row(id), !row.found, row.message.unread,
-      !current.mayBeDraft(row),
-      let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, let source = sources[id.thread.scope]
+    guard !closed, let row = current.row(id), row.message.unread, current.takesFlags(row),
+      let source = sources[id.thread.scope]
     else { throw MailboxFailure.invalidated }
     do {
       _ = try await source.worker.organize(.read, rows: [row.source], in: source.inbox, quiet: true)

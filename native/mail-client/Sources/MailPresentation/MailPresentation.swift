@@ -357,10 +357,7 @@ import Observation
   }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
-    canChange && !row.found && snapshot?.mayBeDraft(row) == false
-      && snapshot?.coverage.contains {
-        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
-      } == true
+    canChange && snapshot?.takesFlags(row) == true
   }
 
   func canStar(_ row: MailboxProjection.Row) -> Bool {

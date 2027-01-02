@@ -175,7 +175,7 @@ extension MailboxWorker {
     if let published {
       // The next commit can take such an answer out of the Inbox.
       snoozesEnded += active(in: published).filter(
-        SnoozeMail(published.inboxMail([:]), published.gmailArrivals).answers)
+        SnoozeMail(published.inboxMail([:]), published).answers)
     }
     snoozesUnexamined = true
     republish()
@@ -240,7 +240,7 @@ extension MailboxWorker {
   func snoozed(in state: InboxState) -> [String: ThreadSnooze] {
     let active = active(in: state)
     guard !active.isEmpty || !snoozeChanges.isEmpty else { return [:] }
-    let mail = SnoozeMail(state.presentInbox, state.gmailArrivals)
+    let mail = SnoozeMail(state.presentInbox, state)
     var result = [String: ThreadSnooze]()
     for snooze in active where !mail.answers(snooze) {
       let thread = mail.thread(of: snooze)
@@ -259,14 +259,17 @@ extension MailboxWorker {
       ? state.projected : state.projected.filter { snoozed[$0.conversation] == nil }
   }
 
-  /// Of the mail that left the newest Inbox mail, keeps what is snoozed until older mail was read.
+  /// Of the mail that left the newest Inbox mail, keeps what is snoozed until older mail was read,
+  /// also once its Snooze ends.
   func keepSnoozed(in state: inout InboxState) {
     // Snoozes that were not read yet could be about any of it.
     guard snoozes.revision >= 0 else { return }
     let snoozed = snoozed(in: state)
+    let kept = Set(
+      published?.imap?.snoozedMail?.map(\.id) ?? published?.snoozedMail?.map(\.id) ?? [])
     if let imap = state.imap {
       let rows = (imap.snoozedMail ?? []).filter {
-        snoozed[$0.row.conversation] != nil && !imap.hasRead($0)
+        (kept.contains($0.id) || snoozed[$0.row.conversation] != nil) && !imap.hasRead($0)
       }
       state.imap?.snoozedMail = rows.isEmpty ? nil : rows
       return
@@ -276,7 +279,8 @@ extension MailboxWorker {
       ?? state.history?.displayed.complete
     let listed = Set(state.messages.map(\.id))
     let rows = (state.snoozedMail ?? []).filter {
-      complete != true && snoozed[$0.conversation] != nil && !listed.contains($0.id)
+      complete != true && !listed.contains($0.id)
+        && (kept.contains($0.id) || snoozed[$0.conversation] != nil)
     }
     state.snoozedMail = rows.isEmpty ? nil : rows
   }
@@ -288,7 +292,7 @@ extension MailboxWorker {
     var answered = answered(in: state).filter(isOpen)
     let active = active(in: state)
     if !active.isEmpty {
-      answered += active.filter(SnoozeMail(state.inboxMail(files), state.gmailArrivals).answers)
+      answered += active.filter(SnoozeMail(state.inboxMail(files), state).answers)
     }
     state.snoozesAnswered = answered.isEmpty ? nil : answered
   }
@@ -305,7 +309,7 @@ extension MailboxWorker {
       do {
         if let since = active.map(\.receivedAt).min() {
           let rows = try await inboxMail(of: state, since: since)
-          snoozesEnded += active.filter(SnoozeMail(rows, state.gmailArrivals).answers)
+          snoozesEnded += active.filter(SnoozeMail(rows, state).answers)
             .filter(isOpen)
         }
       } catch {
@@ -399,17 +403,19 @@ extension MailboxWorker {
 /// was snoozed at finds it first.
 private struct SnoozeMail {
   private var threads = [String: String](), listed = [String: [InboxMessage]]()
-  private let arrivals: [GmailArrival]
+  private let arrivals: [GmailArrival], imap: IMAPState?
 
-  init(_ mail: [InboxMessage], _ arrivals: [GmailArrival]?) {
-    self.arrivals = arrivals ?? []
+  init(_ mail: [InboxMessage], _ state: InboxState) {
+    (arrivals, imap) = (state.gmailArrivals ?? [], state.imap)
     for message in mail {
       threads[message.id] = message.conversation
       listed[message.conversation, default: []].append(message)
     }
   }
 
-  func thread(of snooze: ThreadSnooze) -> String { threads[snooze.message] ?? snooze.thread }
+  func thread(of snooze: ThreadSnooze) -> String {
+    threads[snooze.message] ?? imap?.relocated(snooze.thread) ?? snooze.thread
+  }
   func answers(_ snooze: ThreadSnooze) -> Bool {
     let thread = thread(of: snooze)
     let known = threads[snooze.message] != nil
@@ -419,6 +425,12 @@ private struct SnoozeMail {
 }
 
 extension IMAPState {
+  /// The Thread after the moves that this device made. One that only its message's UID names gets
+  /// another name in each folder.
+  fileprivate func relocated(_ thread: String) -> String {
+    (relocations ?? []).reduce(thread) { $1.from == $0 ? $1.to ?? $0 : $0 }
+  }
+
   /// Whether the Inbox's window lists this message, or its history has read this far.
   fileprivate func hasRead(_ message: Message) -> Bool {
     guard let cache = cache("INBOX"), cache.uidValidity == message.uidValidity else { return true }
@@ -429,11 +441,13 @@ extension IMAPState {
 
   /// The mail that waits to move to these folders, or moved there since they were read, as its new
   /// folder is to list it.
-  fileprivate func movingRows(into folders: [String]) -> [(Message, InboxMessage, String)] {
+  func movingRows(into folders: [String]) -> [(Message, InboxMessage, String)] {
     let moves =
       (pending ?? []).compactMap { item in item.action.destination.map { (item.message, $0) } }
       + (arrivals ?? []).map { ($0.message, $0.folder) }
     return moves.filter { folders.contains($0.1) }.map { message, folder in
+      var message = message
+      message.thread = relocated(message.thread ?? message.id)
       let row = message.row
       return (message, row.withLabels(["imap:" + folder] + row.labels.dropFirst()), folder)
     }
@@ -441,25 +455,6 @@ extension IMAPState {
 }
 
 extension InboxState {
-  /// The mail that stands for a snoozed Thread while no saved folder lists any of it.
-  func unlistedRows(window: UUID, coverage: MailboxProjection.Coverage) -> [MailboxWorker.Row] {
-    func row(_ message: InboxMessage, _ imap: IMAPState.Message?, _ folder: String?)
-      -> MailboxWorker.Row
-    {
-      .init(
-        window: window, message: message, imap: imap, folder: folder,
-        searchRevision: coverage.revision)
-    }
-    if let imap {
-      return (imap.snoozedMail ?? []).compactMap { saved in
-        imap.visible([saved]).first.map { row($0, saved, saved.folder) }
-      } + imap.movingRows(into: coverage.folders).map { row($0.1, $0.0, $0.2) }
-    }
-    let removed = removedIDs
-    return (snoozedMail ?? []).filter { !removed.contains($0.id) && !moving($0.id) }
-      .map { row(project($0), nil, nil) }
-  }
-
   /// Microsoft's folders are read one after another, so a message that moves to Junk or Trash
   /// meanwhile is listed there and still in the Inbox.
   var removedIDs: Set<String> {

@@ -32,6 +32,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   private(set) var documents = [String]()
   // Messages whose sender named no Message-ID.
   private var nameless = Set<UInt32>()
+  func omitMessageID(of uid: UInt32) { nameless.insert(uid) }
   // Messages that a page leaves out, although the folder holds them.
   private var withheld = Set<UInt32>()
   func withhold(_ uids: Set<UInt32>) { withheld = uids }
@@ -364,12 +365,40 @@ private func imapReplyThatComesAndLeavesWhileASnoozeIsSavedEndsIt() async throws
   let listed = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
   // No connection answers, so the archive waits.
   try await worker.organize(.archive, #require(listed.first).source, in: inbox)
-  let waiting = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+  let snoozed = try await worker.saved(.snoozed, in: inbox, query: nil, pins: [])
+  let waiting = snoozed.rows
   #expect(waiting.map(\.source.imap?.uid) == [4])
+  // The mailbox takes no other change of it until then.
+  #expect(waiting.allSatisfy { !snoozed.takesFlags($0) && !snoozed.canTrash($0) })
   // Its Snooze still ends from there.
   try await store.snooze(#require(waiting.first), nil)
   #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
   #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+}
+
+@Test @MainActor private func imapSnoozeFollowsAMessageThatOnlyItsUIDNames() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": []])
+  await server.omitMessageID(of: 4)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  let row = try #require(rows.first { $0.source.imap?.uid == 4 })
+  try await store.snooze(row, .reply)
+  try await worker.organize(.archive, row.source, in: inbox)
+  #expect(try await worker.uids(.snoozed, in: inbox) == [4])
+  try await worker.reconnect()
+  #expect(try await worker.uids(.snoozed, in: inbox) == [4])
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let moved = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+  #expect(moved.map(\.source.imap?.folder) == ["Archive"])
+  // Its Snooze still ends from there.
+  try await store.snooze(#require(moved.first), nil)
+  #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
 }
 
 @Test @MainActor private func imapSnoozedListsWhatNewerMailPushedOutOfTheWindow() async throws {

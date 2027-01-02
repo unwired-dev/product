@@ -568,9 +568,52 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
   try await mac.worker.refresh(allowBackfill: { false })
   #expect(try await mac.ids(.snoozed) == ["1"])
+  // All Mail, search and Report Spam have it too.
+  #expect(try await mac.ids(.unified(.all)).contains("1"))
+  #expect(try await mac.ids(.inboxes, query: "is:unread").contains("1"))
+  let inbox = try await mac.worker.open(profile: "personal")
+  let snoozed = try await mac.worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+  #expect(try await mac.worker.spamTargets(snoozed, in: inbox).map(\.message.id) == ["1"])
   while try await mac.worker.backfillStep() {}
   #expect(try await mac.ids(.snoozed) == ["1"])
   #expect(try await mac.all().count == 200)
+  await mac.close()
+}
+
+@Test @MainActor func snoozedThreadWithoutAPlaceInTheWindowReturnsAndStays() async throws {
+  let gmail = Gmail(count: 200)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("1"), .until(tonight))
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await !mac.ids(.inboxes).contains("1"))
+  mac.wait(until: tonight)
+  #expect(try await mac.ids(.inboxes).contains("1"))
+  await gmail.deliver("301", from: "jonas@example.org", subject: "Ropes")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes).contains("1"))
+  await mac.close()
+}
+
+@Test @MainActor func snoozedThreadOutlivesItsTrashedMessage() async throws {
+  let gmail = Gmail(count: 200)
+  for id in ["1", "2"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  try await mac.worker.refresh(allowBackfill: { false })
+  let inbox = try await mac.worker.open(profile: "personal")
+  let row = try #require(
+    try await mac.worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.first)
+  #expect(row.message.id == "2")
+  // Gmail does not answer, so the change waits.
+  await gmail.failRequests(.unavailable)
+  try await mac.worker.organize(.trash, row.source, in: inbox)
+  #expect(try await mac.ids(.snoozed) == ["1"])
   await mac.close()
 }
 
