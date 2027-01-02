@@ -25,6 +25,11 @@ struct GmailHistory: Codable, Sendable {
   struct Change: Codable, Equatable {
     let id: String
     let message: InboxMessage?
+
+    init(id: String, message: InboxMessage?) {
+      self.id = id
+      self.message = message?.withoutAddressees
+    }
   }
 
   struct Fold: Codable {
@@ -127,7 +132,8 @@ struct GmailHistory: Codable, Sendable {
   {
     guard !rows.isEmpty else { return [] }
     let name = UUID().uuidString.lowercased().replacing("-", with: "")
-    files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
+    files[name] = String(
+      decoding: try JSONEncoder().encode(rows.map(\.withoutAddressees)), as: UTF8.self)
     return [Segment(name: name, count: rows.count)]
   }
 

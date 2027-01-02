@@ -57,6 +57,12 @@ struct IMAPState: Codable, Sendable {
         && id.utf8.elementsEqual("\(uidValidity).\(uid).\(folder)".utf8)
     }
 
+    var withoutAddressees: Self {
+      var copy = self
+      copy.addressees = nil
+      return copy
+    }
+
     /// Saved by an older app without the Message-ID that it can have.
     var unidentified: Bool { messageID == nil && nameless != true && left != true }
 
@@ -266,8 +272,11 @@ struct IMAPState: Codable, Sendable {
   }
 
   func encoded(over text: String?) throws -> String {
+    var saved = self
+    for index in (pending ?? []).indices { saved.pending?[index].message.addressees = nil }
+    for index in (transfers ?? []).indices { saved.transfers?[index].message.addressees = nil }
     var values =
-      try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any] ?? [:]
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any] ?? [:]
     if let text, let old = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
     {
       for (key, value) in old

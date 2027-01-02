@@ -56,7 +56,7 @@ struct Transfer: Codable, Equatable, Sendable {
 
   let id: UUID
   let owner: MailboxOwner
-  let message: InboxMessage
+  var message: InboxMessage
   let destination: Destination
   var mark: Mark?
   var attempts = 0

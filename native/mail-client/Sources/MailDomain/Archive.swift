@@ -78,6 +78,13 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   /// The provider's star, or IMAP's `\Flagged`. Unwired's own Pins are separate.
   public var starred: Bool { labels.contains("STARRED") }
 
+  /// For a copy that can outlive the message's time in the Inbox.
+  package var withoutAddressees: Self {
+    var copy = self
+    copy.addressees = nil
+    return copy
+  }
+
   package func identifies(_ other: InboxMessage) -> Bool {
     id == other.id && threadId == other.threadId && receivedAt == other.receivedAt
   }

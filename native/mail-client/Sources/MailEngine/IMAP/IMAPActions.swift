@@ -50,7 +50,7 @@ extension IMAPState {
   struct Intent: Codable, Equatable {
     let id: String
     let action: Action
-    let message: Message
+    var message: Message
     var attempts: Int
     var quiet, undoing: Bool?
     // As for Gmail's queued changes.

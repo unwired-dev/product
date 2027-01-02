@@ -278,6 +278,7 @@ extension IMAPState.History {
   static func segment(
     _ rows: [IMAPState.Message], identified: Bool? = nil, files: inout [String: String]
   ) throws -> Segment {
+    let rows = rows.map(\.withoutAddressees)
     let name = UUID().uuidString.lowercased().replacing("-", with: "")
     files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
     return .init(

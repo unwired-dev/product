@@ -3,34 +3,25 @@ import MailDomain
 
 extension Draft.Recipient {
   // Match drafts.ts entry boundaries, including commas in quoted display names.
-  static func split(_ text: String) -> [String] { entries(text).map(\.text) }
-
-  /// Each entry with the separator after it. A combining mark after a quote or comma makes one
-  /// character with it, so this reads Unicode scalars.
-  static func entries(_ text: String) -> [(text: String, end: Unicode.Scalar?)] {
-    var entries = [(text: String, end: Unicode.Scalar?)]()
-    var entry = ""
-    var (quoted, escaped, angle) = (false, false, false)
-    for ch in text.unicodeScalars {
+  static func split(_ text: String) -> [String] {
+    var parts = [""]
+    var end: Character?
+    var escaped = false
+    for ch in text {
       if escaped {
         escaped = false
-      } else if quoted {
-        if ch == "\\" { escaped = true }
-        if ch == "\"" { quoted = false }
-      } else if ch == "\"" {
-        quoted = true
-      } else if angle {
-        if ch == ">" { angle = false }
-      } else if ch == "<" {
-        angle = true
-      } else if ch == "," || ch == ";" || Character(ch).isNewline {
-        entries.append((entry, ch))
-        entry = ""
-        continue
+      } else if end == "\"", ch == "\\" {
+        escaped = true
+      } else if ch == end {
+        end = nil
+      } else if end == nil {
+        if ch == "," || ch == ";" || ch.isNewline { parts.append(""); continue }
+        if ch == "\"" { end = ch }
+        if ch == "<" { end = ">" }
       }
-      entry.unicodeScalars.append(ch)
+      parts[parts.count - 1].append(ch)
     }
-    return entries + [(entry, nil)]
+    return parts
   }
 
   static func parse(_ text: String) -> Self? {

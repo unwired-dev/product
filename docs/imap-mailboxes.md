@@ -283,7 +283,7 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   and Bcc, as [Gmail's Sent mail does](gmail-inbox.md#behavior). Each envelope read
   already carries them, so nothing more is requested, and those of mail elsewhere are
   dropped, except that the Swift apps keep the To and Cc of Inbox mail apart as `addressees` for
-  [Mail Rules](architecture/product/organization.md#mail-rules), also when that folder is the server's `\All` folder. A move out of it drops
+  [Mail Rules](architecture/product/organization.md#mail-rules), but not in downloaded history or queued changes, also when that folder is the server's `\All` folder. A move out of it drops
   them too, also from the message's row in Sent's downloaded history, which is saved
   with an empty list with the move and goes with that folder's next expunge check. The
   Swift client also keeps a moved message without its recipients until the folder it went

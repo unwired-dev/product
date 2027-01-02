@@ -1,6 +1,7 @@
 import Foundation
 import MailContent
 import MailDomain
+import RegexBuilder
 
 extension InboxMessage {
   var isDraft: Bool { draft == true || labels.contains("DRAFT") }
@@ -488,28 +489,45 @@ extension GmailReader {
     !MailRule.isAddress(Metadata.sender(from).address)
   }
 
-  /// The addresses in a To or Cc header, with the members of each group that ends. A display name
-  /// can look like an address.
+  /// The addresses in a To or Cc header, with the members of each group. None when any part of it is
+  /// malformed, because text that only looks like an address could then be taken for one.
   static func addresses(_ header: String) -> [String] {
     guard let text = MIMEHeaders.unfolded(header) else { return [] }
-    let group = #/(?:"(?:\\.|[^"\\])*"|[^"<>@:])+:/#.matchingSemantics(.unicodeScalar)
-    let named = #/(?:"(?:\\.|[^"\\])*"|[^"<>:])*<([^<>]*)>/#.matchingSemantics(.unicodeScalar)
-    var found = [String]()
-    var open: Int?
-    for (part, end) in Draft.Recipient.entries(text) {
-      var entry = part.trimmingCharacters(in: .whitespaces)
-      if open == nil, let prefix = entry.prefixMatch(of: group) {
-        open = found.count
-        entry = entry[prefix.range.upperBound...].trimmingCharacters(in: .whitespaces)
-      }
-      let address = (entry.wholeMatch(of: named)?.1 ?? entry[...])
-        // A comment beside the @ leaves a space there.
-        .split(separator: "@", omittingEmptySubsequences: false)
-        .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "@")
-      if let address = MailRule.address(address) { found.append(address) }
-      if end == ";" { open = nil }
+    // A comment beside the @ leaves a space there.
+    let address =
+      #/((?:"(?:\\.|[^"\\])*+"|[^\s"<>,;:@()\[\]\\]++))\s*+@\s*+(\[[^\[\]\\]*+\]|[^\s"<>,;:@()\[\]\\]++)/#
+    let named = Regex {
+      #/(?:"(?:\\.|[^"\\])*+"|[^"<>:;,])*+<\s*+/#
+      address
+      #/\s*+>/#
     }
-    return Array(found.prefix(open ?? found.count))
+    let bare = Regex {
+      #/\s*+/#
+      address
+    }
+    var rest = text[...]
+    func take<Output>(_ pattern: Regex<Output>) -> Output? {
+      // A combining mark makes one character with the comma or quote before it.
+      let match = rest.prefixMatch(of: pattern.matchingSemantics(.unicodeScalar))
+      if let match { rest = rest[match.range.upperBound...] }
+      return match?.output
+    }
+    var found = [String]()
+    var grouped = false
+    while true {
+      if take(#/(?:"(?:\\.|[^"\\])*+"|[^"<>@:;,])*+:/#) != nil {
+        guard !grouped else { return [] }
+        grouped = true
+      }
+      if let (_, local, domain) = take(named) ?? take(bare) {
+        if let address = MailRule.address("\(local)@\(domain)") { found.append(address) }
+      }
+      if take(#/\s*+;/#) != nil {
+        guard grouped else { return [] }
+        grouped = false
+      }
+      if take(#/\s*+,/#) == nil { return take(#/\s*+\z/#) != nil && !grouped ? found : [] }
+    }
   }
 
   struct Step {

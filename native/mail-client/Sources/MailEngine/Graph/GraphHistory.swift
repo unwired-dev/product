@@ -149,6 +149,10 @@ extension InboxState {
       mark(&view.messages, folder: view.label)
       views?[index] = view
     }
+    let changes = next.folders.first { $0.folder == "INBOX" }?.history.changes ?? []
+    let latest = Dictionary(changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    // A full window does not show whether mail that waits for the rules has left.
+    rules?.settle(left: Set(latest.values.filter { $0.message == nil }.map(\.id)))
     graphHistory = next
   }
 }

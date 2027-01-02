@@ -490,7 +490,9 @@ no address; a row without it is other mail, or Sent mail saved before
 [#3223](https://github.com/unwired-dev/product/issues/3223) whose recipients are unknown, and is
 not listed again for them. In the Swift apps, a message in the Inbox also keeps `addressees`: the
 addresses in its To and Cc, which only
-[Mail Rules](architecture/product/organization.md#mail-rules) read. Both are kept as the rest of the row is: in the encrypted device-local
+[Mail Rules](architecture/product/organization.md#mail-rules) read. Downloaded history and queued
+changes leave them out, and they go when the message leaves the Inbox. A To or Cc line that is
+malformed anywhere gives none. Both are kept as the rest of the row is: in the encrypted device-local
 cache, or only in memory for an online search result outside it. Rows are grouped under Today, Yesterday, Last Week and month dividers by
 the day they arrived in the device's time zone; a row shows the time today,
 Yesterday for the prior day, the weekday within the last week and the date before

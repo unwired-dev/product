@@ -1818,6 +1818,13 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
   (["To": "Mara <mara+receipts(work)@example.org>"], true),
   (["To": "\"mara+receipts\"@example.org"], true),
   (["To": "Mara mara+receipts@example.org"], false),
+  (["To": "pat@[x,mara+receipts@example.org,y]"], false),
+  (["To": "pat@[x;mara+receipts@example.org;y]"], false),
+  (["To": "Not an address; mara+receipts@example.org"], false),
+  (["To": "Not an address, mara+receipts@example.org"], false),
+  (["To": "pat@example.org\nmara+receipts@example.org"], false),
+  (["To": "alerts@[IPv6:2001:db8::1], , mara+receipts@example.org,"], true),
+  (["To": "\"ops team\"@example.org, mara+receipts@example.org"], true),
   (["To": "\"\u{301},mara+receipts@example.org,M\" <pat@example.org>"], false),
   (["To": "a:b:mara+receipts@example.org"], false),
   (["To": "a:b:<mara+receipts@example.org>;"], false),
@@ -1862,6 +1869,48 @@ func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool)
   await store.present("<new@example.org>", uid: 90, received: 3_000)
   try await worker.refresh(allowBackfill: { false })
   #expect(try await snapshot(inbox).pending == 1)
+}
+
+// History and queued changes outlive the message's time in the Inbox.
+@Test func savedMailKeepsToAndCcOnlyInTheInbox() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", addressed: ["To": "mara@example.org"])
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "10" })
+  try await worker.organize(.star, row, in: inbox)
+  let held = try #require(try await gmail.read().document)
+  #expect(held.contains("mara@example.org"))
+  await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  let left = try #require(try await gmail.read().document)
+  let state = try await worker.read().1
+  #expect(state.pending?.count == 1)
+  let segments = try #require(state.history?.names)
+  #expect(!segments.isEmpty && !left.contains("mara@example.org"))
+  for name in segments { #expect(try await !gmail.segment(name).contains("mara@example.org")) }
+}
+
+@Test func savedIMAPMailKeepsToAndCcOnlyInTheInbox() async throws {
+  let store = IMAPFixture()
+  let worker = Rules([]).worker(store)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let row = try #require(try await snapshot(inbox).rows.first)
+  try await worker.organize(.star, row, in: inbox)
+  let held = try IMAPState.decode(await store.read().document)
+  #expect(held.cache("INBOX")?.messages.first?.addressees?.isEmpty == false)
+  #expect(!held.names.isEmpty)
+  for name in held.names { #expect(try await !store.segment(name).contains("addressees")) }
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+  let left = await store.read().document
+  #expect(try IMAPState.decode(left).pending?.count == 1)
+  #expect(left?.contains("addressees") == false)
 }
 
 // The history can find first that mail left the Inbox, also when the full window does not show it.
@@ -2386,6 +2435,12 @@ func conditionsReadOnlyOnePlainAddress(text: String, valid: Bool) {
   #expect(adopting(left, after: empty).addressees == nil)
   let folded = adopting(empty, after: left)
   #expect(folded.left == true && folded.addressees == nil)
+  // The full window no longer shows mail that waits for the rules.
+  var state = InboxState(
+    checkpoint: .init(kind: "graph-listing"), graphHistory: empty,
+    rules: .init(waiting: [.init(message: message)]))
+  state.adopt(left)
+  #expect(state.rules?.waiting.isEmpty == true && state.rules?.handled == ["1"])
 }
 
 @Test func conditionsMatchWhatTheyName() {

@@ -142,7 +142,7 @@ keeps `recipients`: the addresses in its To, Cc and Bcc, as
 [Gmail's Sent mail does](gmail-inbox.md#behavior). Graph is asked for recipients only
 when it reads Sent Items or searches every folder, and those of mail elsewhere are
 dropped. The Swift apps also ask for the To and Cc of Inbox mail, which they keep apart as
-`addressees` for [Mail Rules](architecture/product/organization.md#mail-rules). The list is empty when the message names no address; a Sent Items row without
+`addressees` for [Mail Rules](architecture/product/organization.md#mail-rules), but not in downloaded history or queued changes. The list is empty when the message names no address; a Sent Items row without
 it was saved before [#3227](https://github.com/unwired-dev/product/issues/3227), or read
 from a page of a listing begun before it, so its recipients are unknown and it is not
 listed again for them.
