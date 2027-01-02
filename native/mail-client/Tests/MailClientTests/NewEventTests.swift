@@ -262,6 +262,22 @@ import Testing
     #expect(event.message == page.catalog.text("calendar.newEvent." + key))
   }
 
+  /// Signing in would not tell whether the event is there.
+  @Test func anUnselectedCalendarAsksForNoSignIn() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
+    #expect(!(await event.add()))
+    setNeedsSignIn(true)
+    await page.refresh()
+    #expect(event.needsSignIn)
+    let id = try #require(event.calendar?.connection)
+    try await google.select(["family"], connection: id)
+    await page.refresh()
+    #expect(!event.needsSignIn && !event.isValid)
+    #expect(event.message == page.catalog.text("calendar.newEvent.unreachable"))
+  }
+
   private func clock(_ zone: String) throws -> Calendar {
     var clock = Calendar(identifier: .gregorian)
     clock.timeZone = try #require(TimeZone(identifier: zone))

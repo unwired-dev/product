@@ -482,18 +482,31 @@ public actor CalendarLibrary {
         document?.accounts[id] = theirs
         continue
       }
+      // Older copies go before an addition does, which a later read can have settled.
+      for added in theirs.added ?? [] {
+        for event in added.events {
+          seen[event.id] = max(added.order, seen[event.id] ?? added.order)
+        }
+      }
       for (calendar, blocks) in theirs.events {
         mine.events[calendar] = reconciled(
-          blocks.merging(mine.events[calendar] ?? [:]) { $0.order > $1.order ? $0 : $1 })
+          blocks.merging(mine.events[calendar] ?? [:]) { theirs, mine in
+            guard theirs.order == mine.order else {
+              return theirs.order > mine.order ? theirs : mine
+            }
+            // Both are the same read. What one of them dropped since is gone.
+            var both = mine
+            let kept = Set(theirs.events.map(\.id))
+            both.events.removeAll { !kept.contains($0.id) }
+            return both
+          })
       }
-      let known = Set((mine.added ?? []).flatMap(\.events).map(\.id))
-      mine.added =
-        (mine.added ?? [])
-        + (theirs.added ?? []).filter { added in
-          added.events.allSatisfy {
-            !known.contains($0.id) && added.order >= seen[$0.id] ?? added.order
-          }
+      var known: Set<CalendarEvent.ID> = []
+      mine.added = ((mine.added ?? []) + (theirs.added ?? [])).filter { added in
+        added.events.allSatisfy {
+          added.order >= seen[$0.id] ?? added.order && known.insert($0.id).inserted
         }
+      }
       mine.settle()
       document?.accounts[id] = mine
     }

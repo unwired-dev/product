@@ -337,7 +337,10 @@ extension CalendarSnapshot {
       $0.events["mara@example.invalid"]?.append(event("trip", "2026-11-06", "2026-11-08"))
     }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
-    #expect(try await isKept(library, in: days))
+    // Another process of the app has the old day too, and reads later.
+    clock.withLock { $0 += 60 }
+    let other = self.library()
+    for library in [library, other] { #expect(try await isKept(library, in: days)) }
     google.state.withLock {
       $0.answer = Data(event("trip", "2027-06-04", "2027-06-05").utf8)
       $0.events["mara@example.invalid"]?.removeLast()
@@ -345,9 +348,9 @@ extension CalendarSnapshot {
     try await library.add(new, confirming: true)
     #expect(try await isKept(library, in: moved))
     #expect(try await !isKept(library, in: days))
-    clock.withLock { $0 += 60 }
+    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
     #expect(try await library.refresh(profile: "default", days: moved).isEmpty)
-    for library in [library, self.library()] {
+    for library in [other, library, self.library()] {
       for days in [days, moved] { #expect(try await !isKept(library, in: days)) }
     }
   }
@@ -369,22 +372,28 @@ extension CalendarSnapshot {
     google.state.withLock { $0.answer = cancelled }
     await #expect(throws: CalendarFailure.deleted) { try await library.add(new, confirming: true) }
     for library in [library, self.library()] { #expect(try await !isKept(library)) }
-    // The same for one that a read had, and for a read that Google answers from before the deletion.
-    google.state.withLock {
-      $0.events["mara@example.invalid"]?.append(event("trip", "2026-11-06", "2026-11-08"))
-    }
+    // The same for one that a read had, also in another process of the app that saves later.
+    let trip = event("trip", "2026-11-06", "2026-11-08")
+    google.state.withLock { $0.events["mara@example.invalid"]?.append(trip) }
     clock.withLock { $0 += 60 }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    let other = self.library()
+    for library in [library, other] { #expect(try await isKept(library)) }
+    await #expect(throws: CalendarFailure.deleted) { try await library.add(new, confirming: true) }
+    google.state.withLock { _ = $0.events["mara@example.invalid"]?.removeLast() }
+    let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
+    #expect(try await other.refresh(profile: "default", days: later).isEmpty)
+    for library in [other, library, self.library()] { #expect(try await !isKept(library)) }
+    // It was restored in Google Calendar.
+    google.state.withLock { $0.events["mara@example.invalid"]?.append(trip) }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     #expect(try await isKept(library))
+    // A read that Google answers from before the deletion does not bring it back.
     google.state.withLock {
       $0.beforeEvents = { _ = try? await library.add(new, confirming: true) }
     }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     for library in [library, self.library()] { #expect(try await !isKept(library)) }
-    // It was restored in Google Calendar.
-    clock.withLock { $0 += 60 }
-    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
-    #expect(try await isKept(library))
   }
 
   // The clock can also be set back meanwhile.

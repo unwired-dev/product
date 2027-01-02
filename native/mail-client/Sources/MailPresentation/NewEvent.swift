@@ -112,8 +112,9 @@ import MailEngine
     page.sources.first { $0.id == calendar?.connection }
   }
 
-  /// Whether the chosen calendar's account needs its permission again, whatever found that out.
-  var needsSignIn: Bool { source?.connection.needsSignIn == true }
+  /// Whether the chosen calendar's account needs its permission again, whatever found that out. It
+  /// does not bring back a calendar that is not selected any more.
+  var needsSignIn: Bool { isReachable && source?.connection.needsSignIn == true }
 
   private var takesEvents: Bool { page.writable.contains { $0.id == calendar } }
 
