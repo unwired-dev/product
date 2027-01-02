@@ -407,6 +407,56 @@ func aRuleLeavesMailThatIsBeingMovedIntoTheInbox(moving: Bool) async throws {
   #expect(await gmail.state("10") == ["UNREAD", "Label_1"])
 }
 
+// Two devices queued the same change, and the other one sent it first. The person took it back before
+// this one reconnects, or between two changes of the rule.
+@Test(
+  arguments: [[.archive], [.read, .archive], [.label("Work"), .archive]] as [[MailRule.Action]],
+  [false, true])
+func aFirstAttemptLeavesMailThatThePersonTookBack(actions: [MailRule.Action], between: Bool)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  var receipts = rule("Receipts")
+  receipts.actions = actions
+  let worker = Rules([receipts]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let back: @Sendable () async -> Void = {
+    await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+    await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  }
+  if between, actions.count > 1 { await gmail.beforeReply(back) } else { await back() }
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
+// The person's own star from this Mac does not count as a change made elsewhere, unless the message was
+// already changed elsewhere before it.
+@Test(arguments: [false, true])
+func aRuleFinishesAfterThePersonsOwnChange(elsewhere: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .read, .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await worker.read().1.messages.first { $0.id == "10" })
+  let owner = await worker.owner
+  try await worker.update { state in
+    state.pending?.insert(
+      Pending(id: UUID(), owner: owner, message: row, action: .init(GmailAction.star)), at: 0)
+  }
+  if elsewhere {
+    await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+    await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  }
+  try await worker.reconnect()
+  #expect(
+    Set(await gmail.state("10")) == (elsewhere ? ["INBOX", "UNREAD", "STARRED"] : ["STARRED"]))
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
 // Gmail did what the rule asked, but the reply was lost. The person takes it back on another device
 // before the Mac tries again. Without that, or when Gmail did nothing, the rule finishes its work.
 @Test(
@@ -449,6 +499,22 @@ func aRetriedRuleLeavesMailThatThePersonTookBack(actions: [MailRule.Action], sen
   try await worker.reconnect()
   #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
   #expect(await gmail.state("11") == ["UNREAD"])
+}
+
+// Between those two pages a full Inbox loses a message, so the Mac lists it again before it reads on.
+@Test func rulesWaitForTheHistoryThatFollowsAnInboxListing() async throws {
+  let gmail = Gmail(count: 201)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "1000", from: "info@alza.cz", subject: "Receipt", labels: ["SPAM", "UNREAD"])
+  await gmail.change(["150"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.change(["1000"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  await gmail.deliver("1001", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("1000") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("1001") == ["UNREAD"])
 }
 
 // The rules wait for the last page of the history. If it cannot be read, the mail is announced now and
@@ -615,7 +681,8 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   }
 
   // Microsoft moved the message, but the reply was lost, and the person moved it back.
-  @Test(.hangLimit) func graphRuleLeavesMailThatThePersonTookBack() async throws {
+  @Test(.hangLimit, arguments: [true, false])
+  func graphRuleLeavesMailThatThePersonTookBack(sent: Bool) async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
     defer { Task { await store.close() } }
     var arrival = rule("Arrivals", .move(to: "Projects"))
@@ -628,8 +695,11 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     try await store.command("refill")
     try await worker.refresh(allowBackfill: { false })
     #expect(try await snapshot(inbox).pending == 1)
-    try await store.command("lost")
-    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    // If not, another device did what the rule asks.
+    if sent {
+      try await store.command("lost")
+      await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    }
     try await store.command("returnArrival")
     try await worker.reconnect()
     try await worker.refresh(allowBackfill: { false })

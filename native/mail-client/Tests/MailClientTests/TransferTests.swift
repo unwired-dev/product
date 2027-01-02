@@ -226,6 +226,23 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// As above, but the folder then becomes one where a move does not look, because the message can be
+// there for another reason.
+@Test(arguments: ["\\Sent", "\\Noselect"])
+func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  await icloud.markSaved(as: [attribute])
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // As above, and then another move brings the same message into the Inbox. That copy is not this move's,
 // also when the server confirmed the APPEND but did not name its UID.
 @Test(arguments: [true, false])

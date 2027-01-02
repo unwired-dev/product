@@ -18,11 +18,12 @@ struct Transfer: Codable, Equatable, Sendable {
   // or above `uidNext` is ours, in Gmail only a message added after `history`, and in a Microsoft
   // folder only a message `held` does not name. For the Inbox, `held` names the copies in every
   // Microsoft folder, so that a new one elsewhere is known. An older app's mark names only those in
-  // the Inbox.
+  // the Inbox. For an IMAP Inbox, `folders` names those that a Mail Rule could then move the copy to.
   struct Mark: Codable, Equatable, Sendable {
     var uidValidity, uidNext: UInt32?
     var history: String?
     var held: [String]?
+    var folders: [String]?
 
     var valid: Bool {
       switch (uidValidity, uidNext, history, held) {
@@ -176,19 +177,19 @@ extension MailboxWorker {
         return .init(history: history)
       }
     }
-    let selection: IMAPReader.Selection = try await imap.session { session in
+    let (selection, folders): (IMAPReader.Selection, [IMAPState.Folder]) = try await imap.session {
       // A folder the server no longer lists is a definite refusal, not a retry.
-      guard
-        try await session.listing().folders.contains(where: {
-          $0.selectable && $0.name.utf8.elementsEqual(folder.utf8)
-        })
+      let folders = try await $0.listing().folders
+      guard folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) })
       else { throw IMAPFailure.missingFolder }
-      return try await session.read(.examine(folder))
+      return try await ($0.read(.examine(folder)), folders)
     }
     guard selection.uidValidity > 0, selection.uidNext > 0 else {
       throw MailboxFailure.unavailable
     }
-    return .init(uidValidity: selection.uidValidity, uidNext: selection.uidNext)
+    return .init(
+      uidValidity: selection.uidValidity, uidNext: selection.uidNext,
+      folders: folder == "INBOX" ? folders.filter(\.takesRules).map(\.name) : nil)
   }
 
   // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
@@ -237,19 +238,24 @@ extension MailboxWorker {
     guard ours.count <= 1 else { throw TransferFailure.renumbered }
     // Another move can have brought the one in the Inbox, after a rule took this move's copy out.
     // Even a confirmed APPEND proves no more when the server does not name its UID.
-    if folder == "INBOX", try await mayHoldElsewhere(messageID, imap) {
+    if folder == "INBOX", try await mayHoldElsewhere(messageID, mark, imap) {
       throw TransferFailure.renumbered
     }
     return ours.first.map(Transfer.Copy.uid)
   }
 
   // As for Microsoft's Inbox. This searches every folder that a rule can use. The copy can also be
-  // in one that the server did not list.
-  private func mayHoldElsewhere(_ messageID: String, _ imap: IMAPReader) async throws -> Bool {
+  // in one that the server did not list, or in one that a rule could use when the copy was made and
+  // that has since gone or become Sent, Drafts or All Mail.
+  private func mayHoldElsewhere(
+    _ messageID: String, _ mark: Transfer.Mark, _ imap: IMAPReader
+  ) async throws -> Bool {
     try await imap.session { session in
       let listing = try await session.listing()
-      for folder in listing.folders
-      where folder.name != "INBOX" && folder.takesRules {
+      let folders = listing.folders.filter(\.takesRules)
+      let searched = Set(folders.map { Data($0.name.utf8) })
+      guard searched.isSuperset(of: (mark.folders ?? []).map { Data($0.utf8) }) else { return true }
+      for folder in folders where folder.name != "INBOX" {
         do {
           let found: IMAPReader.Matches = try await session.read(
             .sent(folder.name, messageID: messageID))
@@ -369,7 +375,7 @@ extension MailboxWorker {
       if let row = cached(id) {
         message = row
       } else {
-        message = try await graph.changed([id], view: folder, roles: roles).first
+        message = try await graph.changed([id], view: folder, roles: roles).rows.first
       }
     case .uid: throw MailboxFailure.invalidated
     }

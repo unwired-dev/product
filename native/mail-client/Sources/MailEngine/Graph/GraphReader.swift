@@ -140,7 +140,7 @@ struct GraphReader: Sendable {
   static let addressed = listed + ",toRecipients,ccRecipients,bccRecipients,sentDateTime"
   static func fields(_ view: String, history: Bool = false) -> String {
     if view == "SENT" { return addressed }
-    return view == "INBOX" && !history ? listed + ",internetMessageHeaders" : listed
+    return view == "INBOX" && !history ? listed + ",internetMessageHeaders,changeKey" : listed
   }
 
   struct Message: Decodable {
@@ -150,7 +150,7 @@ struct GraphReader: Sendable {
     }
     struct Header: Decodable { let name, value: String }
     let id, receivedDateTime: String
-    let conversationId, subject, bodyPreview, parentFolderId, sentDateTime: String?
+    let conversationId, subject, bodyPreview, parentFolderId, sentDateTime, changeKey: String?
     let isRead, isDraft, hasAttachments: Bool?
     let categories: [String]?
     let from: Person?
@@ -195,7 +195,7 @@ struct GraphReader: Sendable {
     _ view: String, roles: Roles, until: String? = nil, scan: String? = nil,
     history: Bool = false, top: Int = 200
   )
-    async throws -> (rows: [InboxMessage], next: String?)
+    async throws -> (rows: [InboxMessage], versions: [String: String], next: String?)
   {
     let path = Self.path(view) + "/messages"
     let fields = Self.fields(view, history: history)
@@ -203,19 +203,22 @@ struct GraphReader: Sendable {
     var url =
       scan ?? Self.root + path + "?$select=\(fields)&$orderby=receivedDateTime%20desc&$top=\(limit)"
       + (until.map { "&$filter=receivedDateTime%20le%20\($0)" } ?? "")
-    var rows = [String: InboxMessage]()
+    var rows = [String: InboxMessage](), versions = [String: String]()
     for _ in 0..<200 {
       try Self.check(url, path: path, roles: roles)
       let reply = try await request(.read(url))
       if reply.status == 404 { throw Missing.folder }
       let page: Page<Message> = try decode(reply)
       try Self.check(page.next, path: path, roles: roles)
-      for item in page.value { rows[item.id] = try item.row(view) }
+      for item in page.value {
+        rows[item.id] = try item.row(view)
+        versions[item.id] = item.changeKey
+      }
       guard page.next != url else { throw MailboxFailure.unavailable }
       if history || page.next == nil || rows.count >= limit {
         return (
           Array(rows.values.sorted(by: InboxMessage.newer).prefix(history ? rows.count : limit)),
-          page.next
+          versions, page.next
         )
       }
       guard let next = page.next else { throw MailboxFailure.unavailable }
@@ -249,8 +252,10 @@ struct GraphReader: Sendable {
 
   // A delta can repeat, partially describe or remove the same immutable ID.
   // Read its placement now, even for a tombstone. A move can win that read.
-  func changed(_ ids: Set<String>, view: String, roles: Roles) async throws -> [InboxMessage] {
-    try await withThrowingTaskGroup(of: InboxMessage?.self) { group in
+  func changed(_ ids: Set<String>, view: String, roles: Roles) async throws
+    -> (rows: [InboxMessage], versions: [String: String])
+  {
+    try await withThrowingTaskGroup(of: (InboxMessage, String?)?.self) { group in
       var remaining = ids.makeIterator()
       func add() {
         guard let id = remaining.next() else { return }
@@ -262,16 +267,20 @@ struct GraphReader: Sendable {
           guard message.id == id, let parent = message.parentFolderId, Self.valid(parent) else {
             throw MailboxFailure.unavailable
           }
-          return (roles[parent] ?? parent) == view ? try message.row(view) : nil
+          return (roles[parent] ?? parent) == view
+            ? try (message.row(view), message.changeKey) : nil
         }
       }
       for _ in 0..<4 { add() }
-      var rows = [InboxMessage]()
-      for try await row in group {
-        if let row { rows.append(row) }
+      var rows = [InboxMessage](), versions = [String: String]()
+      for try await found in group {
+        if let (row, version) = found {
+          rows.append(row)
+          versions[row.id] = version
+        }
         add()
       }
-      return rows
+      return (rows, versions)
     }
   }
 }

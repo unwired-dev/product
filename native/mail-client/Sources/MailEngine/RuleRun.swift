@@ -11,6 +11,9 @@ struct RuleRun: Codable, Equatable {
     /// left alone. After a lost reply nobody knows who did: the rules finish their work, so that the
     /// message does not stay in the Inbox as read, but never mark it as unread.
     var read = Read.no
+    /// The provider's version of the message when the rules took it, or after their last change to it.
+    /// Another one means that the message was changed elsewhere since. Nil for IMAP.
+    var version: String?
   }
 
   /// A message that is being moved here from another mailbox. The copy can arrive before the move
@@ -31,6 +34,8 @@ struct RuleRun: Codable, Equatable {
     var message: InboxMessage
     /// What the IMAP queue needs to change it.
     var original: IMAPState.Message?
+    /// The provider's version of it when it came.
+    var version: String?
   }
 
   /// Mail that the rules have seen. Mail that returns to the Inbox keeps its key, so a rule never
@@ -86,9 +91,11 @@ extension InboxState {
 
   /// Queues what `rules` do with `arrivals`, and with mail that waited for the rules. Nil rules
   /// could not be read, so the arrivals wait. Mail received before `cutoff` was only moved in, which
-  /// is the person's choice. Returns the arrivals that are still new to the person.
+  /// is the person's choice. `versions` are the provider's, by message. Returns the arrivals that are
+  /// still new to the person.
   mutating func run(
     _ rules: [MailRule]?, on arrivals: [InboxMessage], since cutoff: String = "",
+    versions: [String: String] = [:],
     owner: MailboxOwner, roles: Set<String>, choices: [String: String]
   ) -> [InboxMessage] {
     var run = ruleRun ?? RuleRun()
@@ -111,8 +118,12 @@ extension InboxState {
       + (imap?.pending ?? []).filter { $0.rule == nil && $0.action.destination == "INBOX" }
       .map { RuleRun.key($0.message) }
     run.handle(imported.map(ruleKey) + restored)
-    let new = received.filter { $0.receivedAt >= cutoff && $0.draft != true }
-      .map { RuleRun.Arrival(message: $0, original: inboxMessage($0.id)) }
+    let came = Dictionary(
+      run.waiting.map { ($0.message.id, $0.version) }, uniquingKeysWith: { first, _ in first })
+    let new = received.filter { $0.receivedAt >= cutoff && $0.draft != true }.map {
+      RuleRun.Arrival(
+        message: $0, original: inboxMessage($0.id), version: came[$0.id] ?? versions[$0.id])
+    }
     guard let rules else {
       run.waiting = Array(
         (run.waiting.filter { !arriving.contains($0.message.id) } + new).suffix(RuleRun.limit))
@@ -161,7 +172,7 @@ extension InboxState {
         return saved.count >= 200 && !saved.contains(id) ? arrival : nil
       }
       guard row.unread, row.inView("INBOX") else { return nil }
-      return .init(message: row, original: arrival.original)
+      return .init(message: row, original: arrival.original, version: arrival.version)
     }
   }
 
@@ -273,7 +284,7 @@ extension InboxState {
       let changes = actions.map {
         Pending(
           id: UUID(), owner: owner, message: message, action: .init($0), quiet: true,
-          rule: .init())
+          rule: .init(version: arrival.version))
       }
       guard changes.allSatisfy({ isGraph ? $0.action.graphValid : $0.action.valid }),
         (try? validate(message)) != nil
@@ -294,6 +305,15 @@ extension InboxState {
   mutating func ruleMarkedRead(_ id: String, _ read: RuleRun.Origin.Read) {
     for i in (pending ?? []).indices where pending?[i].message.id == id {
       pending?[i].rule?.read = read
+    }
+  }
+
+  /// The rest of the rule's work is on the message as this device left it. With `old`, only if
+  /// nobody had changed it elsewhere before that.
+  mutating func ruleChanged(_ id: String, from old: String? = nil, to version: String?) {
+    for i in (pending ?? []).indices where pending?[i].message.id == id {
+      if let old, pending?[i].rule?.version != old { continue }
+      pending?[i].rule?.version = version
     }
   }
 

@@ -15,10 +15,18 @@ extension InboxState.Checkpoint {
 }
 
 extension GraphReader {
+  struct Step {
+    let done, expired: Bool
+    var arrivals = [InboxMessage]()
+    var changed = Set<String>()
+    /// Microsoft's version of each message that this step read for the Inbox.
+    var versions = [String: String]()
+  }
+
   // A page is published only together with its next cursor. On a conflict
   // the worker discards the entire response and reads the winner's cursor.
   func advance(_ state: inout InboxState, view: String, roles: Roles, initial: Bool)
-    async throws -> (done: Bool, expired: Bool, arrivals: [InboxMessage], changed: Set<String>)
+    async throws -> Step
   {
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
@@ -29,10 +37,11 @@ extension GraphReader {
       ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
     var next = InboxState.Checkpoint(kind: "graph-listing")
     var rows = before, arrivals = [InboxMessage]()
-    var listed = [InboxMessage]()
+    var listed = [InboxMessage](), versions = [String: String]()
     var done = false, ids = Set<String>()
     if let page, checkpoint?.kind == "graph-current" {
-      let changed = try await changed(page.ids, view: view, roles: roles)
+      let changed: [InboxMessage]
+      (changed, versions) = try await self.changed(page.ids, view: view, roles: roles)
       ids = page.ids
       let known = Set(before.map(\.id))
       let merged = before.filter { !page.ids.contains($0.id) } + changed
@@ -59,7 +68,7 @@ extension GraphReader {
     } else {
       // On first use or expiry, list before and again after the full round.
       // Keep that round's final link to cover mail arriving during the relist.
-      rows = try await listing(view, roles: roles).rows
+      (rows, versions, _) = try await listing(view, roles: roles)
       listed = rows
       if let page {
         next = .init(kind: "graph-current", link: page.link, lists: view == "INBOX" ? true : nil)
@@ -80,6 +89,8 @@ extension GraphReader {
       guard let index else { throw MailboxFailure.invalidated }
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
-    return (done, page == nil && checkpoint?.kind == "graph-current", arrivals, ids)
+    return Step(
+      done: done, expired: page == nil && checkpoint?.kind == "graph-current", arrivals: arrivals,
+      changed: ids, versions: versions)
   }
 }

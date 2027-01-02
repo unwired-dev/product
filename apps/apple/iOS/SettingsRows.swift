@@ -50,7 +50,7 @@
         HStack(spacing: regular ? 12 : 14) {
           if let icon {
             Image(systemName: icon)
-              .font(iconFont)
+              .font(iconFont).imageScale(icon == "plus" ? .large : .medium)
               .foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
               // The icon keeps its size while the name grows, as in Mailboxes.
               .dynamicTypeSize(.large).accessibilityHidden(true)
