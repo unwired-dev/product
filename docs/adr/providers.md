@@ -72,9 +72,10 @@ transaction.
   counts as this move's only when it has that `UIDVALIDITY`, the same
   `Message-ID` and a UID at or above the recorded `UIDNEXT`, or when the
   server's `APPENDUID` names it. A Mail Rule on another device can take a copy
-  out of the Inbox before its lost reply is reconciled. If the Inbox lacks the
-  copy but another folder, other than Sent, Drafts and All Mail, holds the
-  `Message-ID`, or the server did not list and search every folder, the move stops as
+  out of the Inbox before its lost reply is reconciled, and another move can then
+  bring the same message there. So if another folder, other than Sent, Drafts and
+  All Mail, holds the `Message-ID`, the server did not list and search every
+  folder, or the destination has more than one such copy, the move stops as
   user-action-required. A rule moves no mail to those three. A copy the
   destination already held, such as the same message delivered to both accounts,
   is never mistaken for it.

@@ -90,9 +90,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var loseAppendReply = false
   func holdCopy(of messageID: String, uid: UInt32) { copies[messageID, default: []].append(uid) }
   func loseAppend() { loseAppendReply = true }
-  // Another device's Mail Rule moved every copy into this folder.
-  private var copiesIn: String?
-  func fileCopies(in folder: String) { copiesIn = folder }
+  // Another device's Mail Rule moved every copy into this folder. `leaving` is the UID of a later one
+  // in the Inbox.
+  private var copiesIn: String?, copyLeft: UInt32?
+  func fileCopies(in folder: String, leaving uid: UInt32? = nil) {
+    (copiesIn, copyLeft) = (folder, uid)
+  }
   private var refuseSearch = false
   func refuseNextSearch() { refuseSearch = true }
   private var searchFails = false, lostFolder: String?
@@ -330,7 +333,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       refuseSearch = false
       throw IMAPFailure.rejected
     case .sent(let folder, let id) where folder != "Filed":
-      let uids = copiesIn == nil || copiesIn == folder ? (copies[id] ?? []).sorted(by: >) : []
+      let uids =
+        copiesIn == nil || copiesIn == folder
+        ? (copies[id] ?? []).sorted(by: >) : [copyLeft].compactMap(\.self)
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity,
         "uids": Array(uids.prefix(2)), "total": uids.count,

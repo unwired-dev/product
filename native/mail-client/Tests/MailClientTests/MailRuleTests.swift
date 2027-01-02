@@ -192,6 +192,38 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
   #expect(state.imap?.pending?.contains { $0.rule != nil } ?? false == (settled == nil))
 }
 
+// The Undo of an Archive knows the message by its looks, and a refresh can find the message in the Inbox
+// before the Undo is settled.
+@Test(arguments: [false, true]) func imapRuleLeavesMailWhoseUndoIsNotSettled(undone: Bool)
+  async throws
+{
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let message = try #require(state.imap?.cache("INBOX")?.messages.first)
+  #expect(message.messageID != nil)
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  state.imap?.rules = nil
+  if undone {
+    let archive = UUID()
+    try state.imap?.enqueue(.archive, id: archive, message: message, owner: owner)
+    let item = try #require(state.imap?.pending?.first)
+    let box = state.imap?.mailboxes
+    state.imap?.finish(.init(item: item, absent: false, moved: .init(uidValidity: 7, uid: 90)))
+    _ = try state.imap?.undo(
+      archive, original: message.row, owner: owner, spam: false, notSpam: false)
+    #expect(state.imap?.pending?.map(\.action.destination) == ["INBOX"])
+    // The Inbox lists it again. Nothing that is seen there names the Undo.
+    if let box { state.imap?.mailboxes = box }
+    state.imap?.relocations = nil
+  }
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [message.row], owner: owner, roles: [],
+    choices: [:])
+  #expect(state.imap?.pending?.contains { $0.rule != nil } ?? false == !undone)
+}
+
 // Without MOVE, each of two devices would leave its own copy.
 @Test func imapRuleMovesNothingWithoutMove() async throws {
   let store = IMAPFixture()
@@ -304,6 +336,28 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
   let rows = try await snapshot(inbox)
   #expect(rows.pending == 0)
   #expect(rows.rows.contains { $0.message.id == "10" && $0.message.unread })
+}
+
+// A star is no decision about whether the message is read.
+@Test func aRefusedRuleLeavesAStarredMessageNew() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .move(to: "Work"), .read)]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await worker.read().1.messages.first { $0.id == "10" })
+  let owner = await worker.owner
+  await gmail.beforeReply {
+    try? await worker.update { state in
+      state.pending?.append(
+        Pending(id: UUID(), owner: owner, message: row, action: .init(GmailAction.star)))
+    }
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+  }
+  try await worker.reconnect()
+  #expect(Set(await gmail.state("10")) == ["INBOX", "UNREAD", "STARRED"])
+  #expect(try await snapshot(inbox).pending == 0)
 }
 
 // The person chose Mark as Read while the rule's own was waiting behind a label that Gmail refuses.
@@ -714,9 +768,12 @@ private func meet(_ mac: inout MailRules, _ phone: inout MailRules) throws {
   try await rules.worker(gmail).refresh(allowBackfill: { false })
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
   await gmail.expire()
-  // The list ends in one launch and the refresh in the next.
-  await gmail.failCommit()
+  // The new list begins in one launch and ends in the next.
+  await gmail.beforeCommitReply { await gmail.failCommit() }
   _ = try? await rules.worker(gmail).refresh(allowBackfill: { false })
+  let saved = try await rules.worker(gmail).read().1
+  #expect(saved.ruleRun?.relisting == "personal")
+  #expect(await gmail.effects == 0)
   let worker = rules.worker(gmail)
   try await worker.refresh(allowBackfill: { false })
   try await worker.reconnect()

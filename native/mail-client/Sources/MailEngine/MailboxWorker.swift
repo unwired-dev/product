@@ -1917,10 +1917,11 @@ public actor MailboxWorker {
   }
 
   /// A message moved here from another mailbox is not new, though the provider reports it so. Saved
-  /// before the copy is made. A move that never ends stops counting after a month.
+  /// before the copy is made. A copy lands within the hour or not at all, and the first refresh that
+  /// begins after that lists it, so the move then stops counting, also if nothing ever ends it.
   func expectImport(_ id: UUID, of message: InboxMessage) async throws {
     guard rules != nil else { return }
-    let until = date(after: 30 * 86_400)
+    let until = date(after: 3600)
     let key = RuleRun.Import.key(message)
     try await update { state in
       var run = state.ruleRun ?? RuleRun()

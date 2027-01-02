@@ -226,6 +226,20 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// As above, and then another move brings the same message into the Inbox. That copy is not this move's.
+@Test func anotherMovesCopyIsNotTakenForOneThatARuleMoved() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved", leaving: 50)
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // As above, but the server lists the folder and then does not open it.
 @Test func aFolderThatCannotBeSearchedStopsTheMove() async throws {
   let (gmail, source, icloud, target) = try await connections()
@@ -887,8 +901,9 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
 }
 
 // The person gives up a move that never reached Gmail. Mail that looks the same is new once a
-// refresh has shown that no copy came, also within the minutes allowed for a provider's clock.
-@Test func aDiscardedImportLeavesNoExclusion() async throws {
+// refresh has shown that no copy came, also within the minutes allowed for a provider's clock. If the
+// destination could not save the end of the move, the exclusion ends by itself.
+@Test(arguments: [true, false]) func aDiscardedImportLeavesNoExclusion(saved: Bool) async throws {
   let account = UUID().uuidString
   let (_, _, source) = try await icloudSource(account: account)
   let gmail = Gmail(count: 1, account: account)
@@ -897,7 +912,8 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   rule.conditions = [.init(value: "@")]
   rule.actions = [.archive]
   let rules = [rule]
-  let clock = Mutex<Int64>(1_797_242_280_000)
+  // The fixture delivers at a fixed time.
+  let clock = Mutex<Int64>(1_797_242_280_000 - (saved ? 0 : 3_600_000))
   let target = MailboxWorker(
     mailbox: gmail, profile: "personal", rules: { rules }, now: { clock.withLock { $0 } })
   try await target.refresh(allowBackfill: { false })
@@ -907,8 +923,9 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   await gmail.failRequests(.unavailable)
   for _ in 0..<5 { try await source.reconnect() }
   await gmail.failRequests(nil)
+  if !saved { await gmail.failCommit() }
   try await source.recover(id, .discard)
-  clock.withLock { $0 += 60_000 }
+  clock.withLock { $0 += saved ? 60_000 : 3_660_000 }
   try await target.refresh(allowBackfill: { false })
   clock.withLock { $0 += 60_000 }
   await gmail.deliver("901", from: row.message.address, subject: row.message.subject)

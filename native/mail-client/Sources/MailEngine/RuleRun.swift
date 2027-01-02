@@ -49,7 +49,12 @@ struct RuleRun: Codable, Equatable {
 
   // A server gives a returning IMAP message another ID, but keeps when it was received.
   static func key(_ message: IMAPState.Message) -> String {
-    (message.messageID ?? message.address + " " + message.subject) + " " + message.receivedAt
+    message.messageID.map { $0 + " " + message.receivedAt } ?? look(message)
+  }
+
+  // An Undo or a search result restores a message without its Message-ID.
+  static func look(_ message: IMAPState.Message) -> String {
+    message.address + " " + message.subject + " " + message.receivedAt
   }
 
   mutating func handle(_ keys: [String]) {
@@ -115,7 +120,8 @@ extension InboxState {
     for arrival in late + new {
       let message = arrival.message
       let key = Self.ruleKey(message, arrival.original)
-      guard !run.handled.contains(key), !run.handled.contains(message.id) else { continue }
+      let keys = [key, message.id] + (arrival.original.map { [RuleRun.look($0)] } ?? [])
+      guard !keys.contains(where: run.handled.contains) else { continue }
       run.handle([key])
       let actions = rules.filter {
         $0.accepts(message, in: mailbox, oneSender: arrival.original?.severalSenders != true)
@@ -276,8 +282,8 @@ extension InboxState {
   }
 
   /// A rule does all of its work or leaves the message new. After a refusal the rest is not sent,
-  /// and a message that a rule already marked as read is unread again. A later choice of the person
-  /// stands, and so does a Mark as Read that the person has asked for too.
+  /// and a message that a rule already marked as read is unread again. The person's later Mark as Read
+  /// or Unread stands, and so does a move out of the Inbox.
   mutating func abandonRule(after head: Pending) {
     for i in (pending ?? []).indices
     where pending?[i].claimed == true && pending?[i].message.id == head.message.id {
@@ -285,7 +291,10 @@ extension InboxState {
     }
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
     guard head.rule?.read == .yes, head.action.kind != .unread,
-      pending?.contains(where: { $0.message.id == head.message.id }) != true
+      pending?.contains(where: {
+        $0.message.id == head.message.id
+          && ([.read, .unread].contains($0.action.kind) || $0.action.remove.contains("INBOX"))
+      }) != true
     else { return }
     // Still a rule's change, so it leaves a Draft and mail that has left the Inbox alone.
     pending?.append(
@@ -306,7 +315,10 @@ extension IMAPState {
   mutating func abandonRule(after head: Intent) {
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
     guard head.rule?.read == .yes, head.action.kind != .unread,
-      pending?.contains(where: { $0.message.id == head.message.id }) != true
+      pending?.contains(where: {
+        $0.message.id == head.message.id
+          && ([.read, .unread].contains($0.action.kind) || $0.action.destination != nil)
+      }) != true
     else { return }
     pending?.append(
       Intent(

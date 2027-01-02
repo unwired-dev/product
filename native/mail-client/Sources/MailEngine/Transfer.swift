@@ -192,10 +192,11 @@ extension MailboxWorker {
   }
 
   // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
-  // Gmail history proves nothing.
-  func findCopy(_ folder: String, messageID: String, mark: Transfer.Mark) async throws
-    -> Transfer.Copy?
-  {
+  // Gmail history proves nothing. `landed` when the server has just confirmed an APPEND without
+  // naming its UID.
+  func findCopy(
+    _ folder: String, messageID: String, mark: Transfer.Mark, landed: Bool = false
+  ) async throws -> Transfer.Copy? {
     if let graph {
       guard let held = mark.held else { throw TransferFailure.renumbered }
       let inbox = folder == "INBOX"
@@ -233,11 +234,13 @@ extension MailboxWorker {
     }
     try matches.validate(limit: 2)
     guard matches.uidValidity == uidValidity else { throw TransferFailure.renumbered }
-    if let uid = matches.uids.filter({ $0 >= uidNext }).min() { return .uid(uid) }
-    if folder == "INBOX", try await mayHoldElsewhere(messageID, imap) {
+    let ours = matches.uids.filter { $0 >= uidNext }
+    guard ours.count <= 1 else { throw TransferFailure.renumbered }
+    // Another move can have brought the one in the Inbox, after a rule took this move's copy out.
+    if folder == "INBOX", ours.isEmpty || !landed, try await mayHoldElsewhere(messageID, imap) {
       throw TransferFailure.renumbered
     }
-    return nil
+    return ours.first.map(Transfer.Copy.uid)
   }
 
   // As for Microsoft's Inbox. This searches every folder that a rule can use. The copy can also be
@@ -650,7 +653,8 @@ extension MailboxWorker {
         copy = try await target.appendCopy(
           bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
         if copy == nil {
-          copy = try await target.findCopy(folder, messageID: messageID, mark: mark)
+          copy = try await target.findCopy(
+            folder, messageID: messageID, mark: mark, landed: true)
         }
       }
     } catch TransferFailure.renumbered {
