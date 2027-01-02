@@ -1726,9 +1726,11 @@ app follows under the issue named:
     Calendar. Its Display group waits for #1754.
   - New Event (Mac 4205:231, iPhone 4206:2, iPad 4207:2) offers Google's calendars only. Dates
     and hours follow the region, and the Mac's fields are AppKit's, with digits and no weekday. The
-    system draws iPhone's and iPad's date capsules, which are darker than the frames', and the
-    track of a switch. The Mac and iPad sheets cover the events behind them, which the frames let
-    through.
+    system draws iPhone's and iPad's date capsules, which are darker than the frames' and 4pt apart
+    for 8pt, with 17pt text on iPad for 15pt, and the track of a switch. A locked event keeps the
+    4pt, so that nothing moves. The Mac and iPad sheets cover the events behind them, which the
+    frames let through. The Mac's Dark frames keep Light's `fill/control` in the disc of the
+    calendar's pop-up button, where the app has Dark's, as in the iPad frames.
   - Apple Calendar, Show Invitation and Join Meeting are not offered. Ask About Calendar
     waits for #1756.
   - Hours and dates follow the region, such as 2 PM. The day opens at 8:00, as on the Mac, or
