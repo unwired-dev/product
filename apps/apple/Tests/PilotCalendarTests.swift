@@ -2,7 +2,7 @@ import XCTest
 
 /// #1703: a personal day beside mail. The fixture answers like Google and contacts no server.
 final class PilotCalendarTests: XCTestCase {
-  /// When the app was launched. The days of a journey stay the same when midnight passes.
+  /// When the app was launched.
   private var launched = Date.now
 
   @MainActor func testCalendarOpensBesideMailAndLeavesItAsItWas() throws {
@@ -468,6 +468,11 @@ final class PilotCalendarTests: XCTestCase {
       "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", fixture,
       "-CalendarFixture", calendars, "-dev.unwired.preference.command-palette-hint", "seen",
     ]
+    // Today is the same day for the app and for all of the journey: none begins just before midnight.
+    let calendar = Calendar.current, soon = Date.now + 600
+    if !calendar.isDateInToday(soon) {
+      Thread.sleep(until: calendar.startOfDay(for: soon) + 1)
+    }
     launched = .now
     app.launch()
     return app

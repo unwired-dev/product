@@ -133,9 +133,11 @@ shows the month before or after, on the same day of it or the last one of a shor
 - **iPhone:** the month's name above the week opens the month in its place and closes it again. A dot
   stands below a day for each calendar with events on it, for up to three. The month scrolls with
   the list. Today is beside the name once another day is selected.
-- **iPad:** Month is beside Day and Week. All-day events run over their days, and the others follow
-  with their start. A day with more than fits says how many more it has. A tap anywhere in a day lists its
-  events, where one opens its details and Show Day opens the day.
+- **iPad:** Month is beside Day and Week. All-day events run over their days, each on one line. The
+  others take the lines that these leave free on their day, also one between two all-day events, so
+  that as many as possible fit, and show their start. A day with more than fits says how many more
+  it has. A tap anywhere in a day lists its events, where one opens its details and Show Day opens
+  the day.
 - **Incomplete months:** the days that an account has not read are shaded. iPad names the account and
   the dates in the week with the most room, and iPhone above the list. Where none of an account's
   days were read, its notice says so without dates. Google is read for all of the month's weeks at

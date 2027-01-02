@@ -1046,6 +1046,10 @@ private final class EnglishDefaults: UserDefaults {
     #expect(lines(full, 1) == ["trip", "0", "1"])
     #expect(lines(full, 2) == ["trip", "party", "0"])
     #expect(full.used == [0, 3, 3, 1, 0, 0, 0])
+    // A line that ended all-day events leave free is taken before those below it.
+    let fair = event("fair", .allDay(start: days[0], end: days[2]))
+    let between = week(3, [0: [fair], 1: [fair, trip], 2: [trip] + timed[..<2], 3: [trip]])
+    #expect(lines(between, 2) == ["0", "trip", "1"])
     // One more needs the last line to say how many have none.
     let over = week(3, [0: timed, 1: [trip], 2: [trip], 3: [trip]])
     #expect(lines(over, 0) == ["0", "1"])
