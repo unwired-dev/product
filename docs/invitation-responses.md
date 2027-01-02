@@ -437,8 +437,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   synchronization applies neither, and one that waits for the calendar is not made. Opening one of
   them later does not apply it either. Both give way to a newer version. An update with a `DTSTAMP`
   that is repeated or cannot be read changes nothing either. The sender's address is the one in
-  `From`, which the mail provider checks but Unwired does not. A message in Spam changes nothing,
-  and its card says nothing of it.
+  `From`, which the mail provider checks but Unwired does not. A message in Spam or with several
+  senders changes nothing, and its card says nothing of it.
 - An update of one meeting of a series, by its `RECURRENCE-ID`, changes only that meeting. An update
   of the series changes its other meetings. When it gives the series other times, it also moves
   those that were changed alone, which keep their own title, place, notes and alerts. When the

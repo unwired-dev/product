@@ -148,7 +148,7 @@ final class PilotInvitationTests: XCTestCase {
     let calendar = XCUIApplication(bundleIdentifier: "com.apple.mobilecal")
     calendar.launch()
     // The first launch says what is new.
-    let news = calendar.buttons["Continue"]
+    let news = calendar.buttons["Continue"].firstMatch
     if news.waitForExistence(timeout: 5) { news.tap() }
     calendar.buttons["calendars-button"].firstMatch.tap()
     let add = calendar.buttons.matching(NSPredicate(format: "label ENDSWITH 'Add Calendar'"))
@@ -273,7 +273,7 @@ final class PilotInvitationTests: XCTestCase {
     app.buttons["Show in Calendar"].tap()
     let calendar = XCUIApplication(bundleIdentifier: "com.apple.mobilecal")
     XCTAssertTrue(calendar.wait(for: .runningForeground, timeout: 15))
-    let news = calendar.buttons["Continue"]
+    let news = calendar.buttons["Continue"].firstMatch
     if news.waitForExistence(timeout: 5) { news.tap() }
     // iPad shows the title again in the details beside the day.
     let event = calendar.buttons.matching(identifier: "event-shown:Q4 roadmap review")

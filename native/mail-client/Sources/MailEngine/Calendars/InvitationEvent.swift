@@ -198,6 +198,7 @@ extension InvitationEvent {
     if let meeting, latest == nil {
       // Only what differs from its series is sent about one meeting.
       guard let current = current(meeting) else {
+        if order == .older { return .older }
         return invitation.start.at == meeting ? .same : .newer
       }
       return wanted(invitation) == current ? .same : order ?? .newer

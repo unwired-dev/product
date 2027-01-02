@@ -109,7 +109,8 @@ public actor InvitationCalendar {
         of: Mail(
           invitation: invitation, sender: row.message.address,
           names: Self.names(reader, at: context),
-          junk: await context.worker.isJunk(row.message), offline: false, opened: true),
+          refused: await context.worker.isJunk(row.message) || row.message.severalSenders == true,
+          offline: false, opened: true),
         at: context.scope)
     }
   }
@@ -119,7 +120,9 @@ public actor InvitationCalendar {
     let invitation: Invitation
     let sender: String
     let names: [String]
-    let junk, offline: Bool
+    /// It is junk, or has more senders than `sender`, which can hide who sent it.
+    let refused: Bool
+    let offline: Bool
     /// Whether the person opened it, and a synchronization did not find it.
     let opened: Bool
 
@@ -128,7 +131,7 @@ public actor InvitationCalendar {
       !invitation.ambiguous && (invitation.cancelled || invitation.fitsCalendar)
     }
 
-    var counts: Bool { fromOrganizer && !junk && changesCalendar && !invitation.unclearStamp }
+    var counts: Bool { fromOrganizer && !refused && changesCalendar && !invitation.unclearStamp }
 
     /// Whether both are about the same meeting in one version, but differ. As in
     /// `InvitationEvent.contradicts`.
@@ -211,8 +214,8 @@ public actor InvitationCalendar {
         saved.records.contains(where: { $0.concerns(invitation) })
       else { continue }
       let mail = Mail(
-        invitation: invitation, sender: message.address, names: [message.id], junk: false,
-        offline: offline, opened: false)
+        invitation: invitation, sender: message.address, names: [message.id],
+        refused: message.severalSenders == true, offline: offline, opened: false)
       // One that cannot be applied does not stand in for an earlier one that can.
       if mail.counts {
         mails.append((mail, message))
@@ -417,7 +420,7 @@ public actor InvitationCalendar {
       else { throw DeviceCalendarFailure.unknownPlace }
       return .update(.older(event))
     case .same:
-      guard mail.fromOrganizer, !mail.junk else {
+      guard mail.fromOrganizer, !mail.refused else {
         return invitation.cancelled ? .cancelled : place ?? none
       }
       // Two versions that nothing tells apart. The calendar can have another time than this one.
@@ -440,8 +443,8 @@ public actor InvitationCalendar {
     case .newer: break
     }
 
-    // Nothing that looks like junk changes a calendar, and nothing on the card says that it did.
-    guard !mail.junk, !invitation.unclearStamp else { throw DeviceCalendarFailure.unknownPlace }
+    // Such a message changes no calendar, and nothing on the card says that it did.
+    guard !mail.refused, !invitation.unclearStamp else { throw DeviceCalendarFailure.unknownPlace }
     guard mail.fromOrganizer else {
       return event.map { .update(.stranger($0, sender: mail.sender)) } ?? none
     }
@@ -602,12 +605,18 @@ public actor InvitationCalendar {
     var alone: Set<Double> = []
     if let event = change.event {
       if change.meeting == nil, let starts = event.starts {
-        // A series that got longer can have meetings that were added on their own.
+        // A series that got longer can have meetings that were added on their own. One that the
+        // person deleted does not come back, unless the series already had it.
+        let had = Set([record.added, change.was].compactMap { $0?.starts }.joined())
         let others = saved.values.flatMap(\.records).filter {
           $0.uid == record.uid && $0.organizer.lowercased() == record.organizer.lowercased()
-            && $0.gone != true
         }
-        alone = Set(others.compactMap(\.recurrence)).intersection(starts)
+        alone = Set(
+          others.filter { other in
+            other.gone != true
+              || !had.isEmpty && other.recurrence.map { !had.contains($0) } == true
+          }.compactMap(\.recurrence)
+        ).intersection(starts)
       }
       found = try await device.update(
         record.event, meeting: change.meeting, from: change.was, tried: change.tried ?? [],

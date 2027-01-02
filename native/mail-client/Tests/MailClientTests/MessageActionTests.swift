@@ -92,8 +92,11 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
   func setAvailable(_ available: Bool, day: Int) {
     if available { unavailable.remove("m\(day)") } else { unavailable.insert("m\(day)") }
   }
-  func send(from address: String, junk: Bool) {
+  func send(from address: String, junk: Bool, severalSenders: Bool) {
     text = text.replacing("pat@example.org", with: address)
+    if severalSenders {
+      text = text.replacing(#""labels":["#, with: #""severalSenders":true,"labels":["#)
+    }
     guard junk else { return }
     text =
       text.replacing("INBOX", with: "SPAM").replacing(
@@ -108,14 +111,17 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
     text = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
   }
   /// A newer message that carries `calendar` arrives beside the earlier ones.
-  func receive(_ calendar: String, day: Int = 2, from address: String = "sam@example.org") {
+  func receive(
+    _ calendar: String, day: Int = 2, from address: String = "sam@example.org",
+    severalSenders: Bool = false
+  ) {
     received["m\(day)"] = calendar
     text = text.replacing(
       #""messages":["#,
       with: """
         "messages":[{"id":"m\(day)","threadId":"t\(day)","sender":"Sam","address":"\(address)",
         "subject":"Copy","preview":"","receivedAt":"1970-01-0\(day)T00:00:00.000Z","unread":true,
-        "labels":["INBOX","UNREAD"]},
+        "labels":["INBOX","UNREAD"]\(severalSenders ? #","severalSenders":true"# : "")},
         """)
   }
   /// Records saved by older versions do not name the message they answered.
@@ -4428,10 +4434,10 @@ func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
 /// Opens the one message of a synthetic mailbox.
 @MainActor private func openInvitation(
   _ calendar: String, in provider: DeliveryProvider = .gmail,
-  from sender: String = "pat@example.org", junk: Bool = false
+  from sender: String = "pat@example.org", junk: Bool = false, severalSenders: Bool = false
 ) async throws -> (MessageReader, MobileScene, Letters, Task<Void, Never>) {
   let letters = Letters(provider, calendar: calendar)
-  await letters.send(from: sender, junk: junk)
+  await letters.send(from: sender, junk: junk, severalSenders: severalSenders)
   let worker = MailboxWorker(mailbox: letters, profile: "personal")
   let (scene, observing) = try await openFirst(
     worker, vault: DeliveryFixture(), catalog: shippedCatalog(),
@@ -6081,10 +6087,10 @@ func addingToACalendarNeverClaimsAnEventThatIsNotThere() async throws {
 
   func open(
     _ calendar: String, in provider: DeliveryProvider = .gmail,
-    from sender: String = "pat@example.org", junk: Bool = false
+    from sender: String = "pat@example.org", junk: Bool = false, severalSenders: Bool = false
   ) async throws -> MessageReader {
     let (reader, _, _, task) = try await openInvitation(
-      calendar, in: provider, from: sender, junk: junk)
+      calendar, in: provider, from: sender, junk: junk, severalSenders: severalSenders)
     observing.append(task)
     return reader
   }
@@ -6596,9 +6602,9 @@ func aChangeOfAMeetingWaitsForItsSeriesAndTheAccount() async throws {
   #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second + 3 * hour])
 }
 
-/// The organizer extends a series to a meeting that the person added on its own.
-@Test(.hangLimit) @MainActor
-func aLongerSeriesLeavesOutTheMeetingThatWasAddedAlone() async throws {
+/// The organizer extends a series to a meeting that the person added on its own, and maybe deleted.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aLongerSeriesLeavesOutTheMeetingThatWasAddedAlone(deleted: Bool) async throws {
   let mail = OpenedInvitations()
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
@@ -6609,6 +6615,10 @@ func aLongerSeriesLeavesOutTheMeetingThatWasAddedAlone() async throws {
   _ = try await calendar.add(
     mail.open(weekly.replacing("COUNT=3", with: "COUNT=2")), titled: "Project review", to: "home")
   let (event, before) = try #require(await device.events.first { $0.key != alone })
+  if deleted {
+    try await device.remove(alone)
+    _ = try await calendar.place(of: mail.open(third))
+  }
   _ = try await calendar.place(
     of: mail.open(weekly.replacing("SEQUENCE:1", with: "SEQUENCE:2")))
   let now = try #require(await device.events[event]?.event)
@@ -7237,6 +7247,48 @@ func aMeetingOfASeriesOfAnOlderVersionIsNotForgotten(contradicted: Bool) async t
     #expect(
       await device.events[event]?.event.skipped == [before.event.start.at + 168 * hour])
   }
+}
+
+/// A copy of the series tells when it was written, and nothing else is known of it.
+@Test(.hangLimit) @MainActor
+func aMeetingOlderThanItsSeriesOfAnOlderVersionChangesNothing() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  _ = try await InvitationCalendar(device, store: ScenarioInvitationEvents())
+    .add(mail.open(weekly), titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  let record =
+    #"[{"uid":"event-1","organizer":"pat@example.org","sequence":1,"message":["m"],"event":{"local":"\#(event.local)","calendar":"work","account":""}}]"#
+  let calendar = InvitationCalendar(
+    device, store: ScenarioInvitationEvents(["gmail": (1, record)]))
+  _ = try await calendar.place(of: mail.open(stamped(weekly, 3)))
+  let moved = movedMeeting.replacing("SEQUENCE:2", with: "SEQUENCE:1")
+  _ = try await calendar.place(of: mail.open(stamped(moved, 2)))
+  #expect(await device.saves == 0)
+}
+
+/// An IMAP message keeps only the first address of its From header.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aMessageOfSeveralSendersChangesNoCalendar(opened: Bool) async throws {
+  let (reader, _, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  if opened {
+    let update = try await OpenedInvitations().open(cancelled(invitation), severalSenders: true)
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.place(of: update)
+    }
+  } else {
+    await letters.receive(
+      cancelled(invitation), day: 3, from: "pat@example.org", severalSenders: true)
+    await letters.commitUnrelated()
+    let worker = try #require(reader.context).worker
+    _ = try await worker.open(profile: "personal")
+    await calendar.catchUp(worker, offline: false)
+  }
+  #expect(await device.events.count == 1)
 }
 
 /// The copy can have left the Inbox once the calendar can be changed again.
