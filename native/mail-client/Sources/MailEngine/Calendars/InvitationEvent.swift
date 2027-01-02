@@ -203,6 +203,8 @@ extension InvitationEvent {
       }
       return wanted(invitation) == current ? .same : order ?? .newer
     }
+    // Nothing tells what the calendar has of an event that an older version of the app added.
+    if change == nil, added == nil, order == .newer { return .newer }
     guard let event = change?.event ?? added, !invitation.cancelled, wanted(invitation) != event
     else {
       return change?.pending == true ? .newer : .same

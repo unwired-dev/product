@@ -7249,6 +7249,25 @@ func aMeetingOfASeriesOfAnOlderVersionIsNotForgotten(contradicted: Bool) async t
   }
 }
 
+/// A copy tells when it was written, and nothing else is known of the event.
+@Test(.hangLimit) @MainActor
+func anEventOfAnOlderVersionFollowsALaterChangeOfItsVersion() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  _ = try await InvitationCalendar(device, store: ScenarioInvitationEvents())
+    .add(mail.open(invitation), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let record =
+    #"[{"uid":"event-1","organizer":"pat@example.org","sequence":1,"message":["m"],"event":{"local":"\#(event.local)","calendar":"work","account":""}}]"#
+  let calendar = InvitationCalendar(
+    device, store: ScenarioInvitationEvents(["gmail": (1, record)]))
+  _ = try await calendar.place(of: mail.open(stamped(invitation, 2)))
+  #expect(await device.saves == 0)
+  let moved = invitation.replacing("20261103T120000", with: "20261103T150000")
+  _ = try await calendar.place(of: mail.open(stamped(moved, 3)))
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 3 * hour)
+}
+
 /// A copy of the series tells when it was written, and nothing else is known of it.
 @Test(.hangLimit) @MainActor
 func aMeetingOlderThanItsSeriesOfAnOlderVersionChangesNothing() async throws {
