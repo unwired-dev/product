@@ -427,13 +427,19 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await runtime.updateNotifications()
   var first = counts.makeAsyncIterator()
   #expect(await first.next() == 2)
-  // No refresh follows the due time or a change made here.
+  // No refresh follows the due time or a change made here, and neither waits for Unwired's server,
+  // not even while a refresh does.
+  let answered = try await woken.row("1"), row = try await woken.row("3")
+  let server = Gate()
+  await gmail.beforeDeviceCheck { try? await server.hold() }
+  let checking = Task { await runtime.updateNotifications() }
+  await server.entered()
   woken.wait(until: tonight)
   await next(3)
-  try await woken.store.snooze(woken.row("1"), .reply)
+  try await woken.store.snooze(answered, .reply)
   await next(2)
   // The badge follows a change before it is saved, and goes back when it fails.
-  let row = try await woken.row("3"), gate = Gate()
+  let gate = Gate()
   mac.vault.nextSave = (gate, .locked)
   let refused = Task { try await woken.store.snooze(row, .reply) }
   await gate.entered()
@@ -441,6 +447,8 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   gate.open()
   await #expect(throws: MailboxFailure.locked) { try await refused.value }
   await next(2)
+  server.open()
+  await checking.value
   runtime.retire()
   await woken.close()
 }

@@ -880,7 +880,8 @@ saved is taken back alone, in the badge too. The mailbox saves nothing else unti
 reply cannot come and leave the Inbox without being seen. When the Snooze document cannot be read,
 the last one stays in force, the mailbox reports the failure, and the next refresh reads it again.
 Until it was read once, the mailbox has no badge count. The worker publishes again, and counts the
-badge again, at the next due instant. A newer message in the Inbox, or another one of the same
+badge again, at the next due instant. The badge counts this device's files alone, so neither a
+Snooze nor a due instant waits for Unwired's server. A newer message in the Inbox, or another one of the same
 moment while the snoozed one is there, ends the Snooze at once, and so does mail that Gmail adds
 later with an earlier date. The commit that saves such a message also notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has
@@ -1150,7 +1151,7 @@ The opt-in registration builds retain one [RefreshCoordinator](../../native/mail
 for the current account and its workers. Activation, the five-minute poll,
 IMAP IDLE and system refreshes share work per connection. A Gmail push
 supplies only its opaque route. The coordinator resolves it again before
-refreshing and reads other saved Inboxes for the badge. Each connection's
+refreshing and reads all saved Inboxes again for the badge. Each connection's
 progress uses the same [coverage and status](#saved-history-and-sync-status)
 as the window observing its worker.
 

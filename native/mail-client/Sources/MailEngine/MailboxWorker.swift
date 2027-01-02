@@ -562,6 +562,19 @@ public actor MailboxWorker {
   /// Unread mail in the saved Inbox, or nil when it cannot be read.
   public func unreadInbox() async -> Int? { await savedInbox().unread }
 
+  /// The same count without asking whether this device was removed. It changes no window.
+  func unreadLocally() async -> Int? {
+    if snoozes.revision < 0 { await loadSnoozes() }
+    // Without the Snoozes, no count says what the Inbox has.
+    if snoozes.revision < 0, snoozeFailure != nil { return nil }
+    for _ in 0...1 {
+      do {
+        return inbox(try await read(displayOnly: true, locally: true).1).count { $0.unread }
+      } catch MailboxFailure.conflict { continue } catch { return nil }
+    }
+    return nil
+  }
+
   /// What a sidebar shows for the mailbox, from saved mail.
   package func savedCoverage() async -> MailboxProjection.Coverage { await savedInbox().coverage }
 
