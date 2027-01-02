@@ -49,13 +49,13 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 
   /// A provider can date messages to the second, so one of the same moment can be new. Older mail
   /// that returns to the Inbox is not, nor is the snoozed message itself, to which IMAP then gives
-  /// another ID. `returned` is whether this is such a one. Gmail lists the person's own message
+  /// another ID and can give it a later date. `returned` is whether this is such a one. Gmail lists the person's own message
   /// as sent and in the Inbox when it is also addressed to them.
   func isAnswered(by other: InboxMessage, returned: @autoclosure () -> Bool) -> Bool {
     guard !other.labels.contains("SENT") else { return false }
-    return other.receivedAt > receivedAt
-      || other.receivedAt == receivedAt && other.id != message
-        && beside?.contains(other.id) != true && !returned()
+    guard other.receivedAt <= receivedAt else { return !returned() }
+    return other.receivedAt == receivedAt && other.id != message
+      && beside?.contains(other.id) != true && !returned()
   }
 
   func isAnswered(by arrival: GmailArrival) -> Bool {

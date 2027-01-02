@@ -1027,7 +1027,8 @@ private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
   try await waitUntil { try await phone.uids(.snoozed, in: window).isEmpty }
 }
 
-@Test @MainActor private func imapSnoozeOutlivesANewUIDOfItsMessage() async throws {
+@Test(arguments: [false, true]) @MainActor
+private func imapSnoozeOutlivesANewUIDOfItsMessage(dated: Bool) async throws {
   let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
   let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh()
@@ -1039,6 +1040,8 @@ private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
   await server.move(2, from: "INBOX", to: "")
   try await worker.refresh()
   await server.restore(2, as: 3)
+  // The server can date it anew.
+  if dated { await server.receive(2, with: 3) }
   try await worker.refresh()
   #expect(try await worker.uids(.inboxes, in: inbox) == [1])
   #expect(try await worker.uids(.snoozed, in: inbox) == [3])

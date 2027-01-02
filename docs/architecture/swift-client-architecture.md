@@ -895,10 +895,11 @@ change that is still being saved. The badge counts this device's files alone, an
 Snooze changed is read from them too, so neither a Snooze nor a due instant waits for the server
 check of a refresh. A newer message in the Inbox, or another one of the same moment, ends the Snooze
 at once, and so does mail that Gmail adds later with an earlier date. An IMAP message that returns
-to the Inbox gets another UID, so the record keeps the Message-IDs of that moment's messages, and
-one with such an ID is not new. Such a message without a Message-ID, or whose Message-ID this device
-did not know when it was snoozed, ends the Snooze when it returns: it cannot be told from a reply,
-which must not stay hidden. The commit that saves such a message also notes the end in the mailbox's
+to the Inbox gets another UID and can get a later date, so the record keeps the Message-IDs of that
+moment's messages, and one with such an ID is not new. A returning message without a Message-ID, or
+whose Message-ID this device did not know when it was snoozed, ends the Snooze when it returns: it
+cannot be told from a reply, which must not stay hidden. The commit that saves such a message also
+notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has
 the end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker
 therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could
