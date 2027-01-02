@@ -697,11 +697,18 @@ public typealias CalendarSignIn =
     }
   }
 
-  /// The days that miss the account's events, unless others stand between them.
-  private func gap(of connection: CalendarConnection, in days: [CalendarDate]) -> [CalendarDate]? {
-    let gap = days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } }
-    guard let first = gap.first, day(gap.count - 1, from: first) == gap.last else { return nil }
-    return gap
+  /// The days that miss the account's events, as runs of neighbors.
+  private func gaps(of connection: CalendarConnection, in days: [CalendarDate])
+    -> [[CalendarDate]]
+  {
+    days.filter { day in incomplete(on: [day]).contains { $0.id == connection.id } }
+      .reduce(into: []) { runs, day in
+        if let last = runs.last?.last, self.day(1, from: last) == day {
+          runs[runs.count - 1].append(day)
+        } else {
+          runs.append([day])
+        }
+      }
   }
 
   /// Names an account whose events are missing from a run of the week's days, and those days.
@@ -716,6 +723,11 @@ public typealias CalendarSignIn =
     let message = naming(
       days, loading == nil ? "calendar.missing" : "calendar.loading",
       ["address": extent == .month ? waiting.address : catalog.source(waiting.address)])
+    return namingOthers(message, on: days)
+  }
+
+  /// Adds that other accounts' events are there on the days that miss one's.
+  private func namingOthers(_ message: String, on days: [CalendarDate]) -> String {
     let unread = incomplete(on: days).map(\.id)
     let others = sources.contains {
       !unread.contains($0.id) && !parts($0.connection, on: days).isEmpty
@@ -747,8 +759,10 @@ public typealias CalendarSignIn =
         !$0.needsSignIn && !failures.contains($0.id)
       })
     else { return nil }
-    if extent == .month, let gap = gap(of: waiting, in: days) {
-      return naming(gap, "calendar.loading", ["address": waiting.address])
+    if extent == .month {
+      let gaps = gaps(of: waiting, in: days)
+      let messages = gaps.map { naming($0, "calendar.loading", ["address": waiting.address]) }
+      return namingOthers(messages.joined(separator: " "), on: gaps.flatMap(\.self))
     }
     return catalog.text(
       "calendar.loading", values: ["address": catalog.source(waiting.address)])
@@ -772,11 +786,10 @@ public typealias CalendarSignIn =
         guard refused || failures.contains(connection.id) else { return nil }
         let updated = (updated(connection, on: days)?.date).map(time)
         let missing = incomplete(on: days).contains { $0.id == connection.id }
+        let gaps = extent == .day ? [] : gaps(of: connection, in: days)
         let detail =
-          if let updated, extent != .day, let gap = gap(of: connection, in: days),
-            gap.count < days.count
-          {
-            naming(gap, "calendar.showing", ["time": updated])
+          if let updated, gaps.count == 1, gaps[0].count < days.count {
+            naming(gaps[0], "calendar.showing", ["time": updated])
           } else if let updated {
             catalog.text(
               missing ? "calendar.showingPartly" : "calendar.showing", values: ["time": updated])

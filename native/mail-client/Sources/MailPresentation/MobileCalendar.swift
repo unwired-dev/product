@@ -13,6 +13,8 @@
 
     private var colors: MailColors { MailColors(scheme: scheme) }
     private var catalog: InterfaceCatalog { page.catalog }
+    /// What the messages above and below the list tell about.
+    private var days: [CalendarDate] { page.isMonthOpen ? page.shownDays : page.agenda }
 
     var body: some View {
       VStack(spacing: 0) {
@@ -83,7 +85,6 @@
         LazyVStack(alignment: .leading, spacing: 0) {
           // It scrolls with the list, which a short window would leave no room for.
           if page.isMonthOpen { MobileMonth(page: page).transition(.opacity) }
-          let days = page.isMonthOpen ? page.shownDays : page.agenda
           ForEach(page.notices(on: days), content: notice)
           if let loading = page.loading(on: days) {
             Text(loading).font(.footnote).foregroundStyle(colors.secondary)
@@ -180,7 +181,7 @@
     private var calendars: some View {
       CalendarSheet(title: catalog.text("calendar.calendars"), catalog: catalog) {
         CalendarSources(page: page, scale: MailScale.ipadList)
-        CalendarFreshness(page: page, days: page.agenda).font(.caption.weight(.medium))
+        CalendarFreshness(page: page, days: days).font(.caption.weight(.medium))
       }
     }
 

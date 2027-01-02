@@ -53,6 +53,12 @@ extension CalendarConnection {
     return page
   }
 
+  private var english: InterfaceCatalog {
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    return InterfaceCatalog(directory: directory, preferred: { ["en"] })
+  }
+
   private func another(
     _ calendars: Calendars, showsEvents: Bool = true,
     catalog: InterfaceCatalog = InterfaceCatalog()
@@ -689,9 +695,7 @@ extension CalendarConnection {
   // A week that begins on the day a block does, or the day after, misses none or one of its days.
   @Test(.enabled(if: !(4...6).contains(Calendar.current.firstWeekday)))
   func aWeekReadInPartNamesItsMissingDays() async throws {
-    let directory = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-    let page = await page(catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    let page = await page(catalog: english)
     page.layout = .week
     // The next block of 28 days begins on a Thursday, in the middle of a week.
     let length = CalendarLibrary.blockLength
@@ -800,11 +804,7 @@ extension CalendarConnection {
   }
 
   @Test func aMonthNamesEachAccountOnlyForTheDaysItMisses() async throws {
-    let page = await page(
-      catalog: InterfaceCatalog(
-        directory: URL(filePath: #filePath).deletingLastPathComponent()
-          .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL,
-        preferred: { ["en"] }))
+    let page = await page(catalog: english)
     google.state.withLock {
       $0.connections.append(
         CalendarConnection(
@@ -813,8 +813,8 @@ extension CalendarConnection {
       $0.lists["other"] = [#"{"id":"work","summary":"Work"}"#]
       $0.failures["work"] = SessionFailure.offline
     }
-    // A block of 28 days lies within this month's weeks, and the first account has only that one.
-    page.day = CalendarDate(year: 2027, month: 6, day: 15)
+    // A block of 28 days begins on May 2, whichever day the region's weeks begin on, and the first account has only that one.
+    page.day = CalendarDate(year: 2030, month: 5, day: 15)
     await page.refresh()
     google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
     page.layout = .month
@@ -829,6 +829,33 @@ extension CalendarConnection {
         "last": page.format(read.last!) { $0.month(.wide).day() },
       ])
     #expect(page.missing(on: read)?.contains(expected) == true)
+  }
+
+  @Test func aMonthNamesBothEndsThatStillLoad() async throws {
+    let page = await page(catalog: english)
+    page.isList = true
+    page.day = CalendarDate(year: 2030, month: 5, day: 15)
+    await page.refresh()
+    page.isMonthOpen = true
+    await page.reload()
+    let release = hold()
+    let read = Task { await page.refresh() }
+    try await until { page.isReading && requested >= 1 }
+    #expect(page.gaps.count == 2)
+    let expected = page.gaps.map { run in
+      page.catalog.text(
+        run.count == 1 ? "calendar.loadingDay" : "calendar.loadingDays",
+        values: [
+          "address": "mara@example.invalid",
+          "first": page.format(run.first!) { $0.month(.wide).day() },
+          "last": page.format(run.last!) { $0.month(.wide).day() },
+        ])
+    }
+    // No other account is there to be shown.
+    #expect(page.loading(on: page.shownDays) == expected.joined(separator: " "))
+    release.finish()
+    await read.value
+    #expect(page.loading(on: page.shownDays) == nil && page.gaps.isEmpty)
   }
 
   @Test func aMonthCountsTheEventsThatItHasNoLineFor() {
@@ -887,9 +914,7 @@ extension CalendarConnection {
     #expect(blocks.map(\.end) == [10_800, 9_000, 14_400])
     #expect(blocks.map(\.columns) == [2, 2, 1])
     // Their times tell the passes apart.
-    let directory = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-    let catalog = InterfaceCatalog(directory: directory, preferred: { ["en"] })
+    let catalog = english
     let times = [1.75, 2, 2.75, 3, 3.75, 4].map { day.start + $0 * 3_600 }
     let distinct = times.map { catalog.distinctClock($0, zone: calendar.timeZone) }
     let plain = times.map { catalog.clock($0, zone: calendar.timeZone) }
@@ -952,9 +977,7 @@ extension CalendarConnection {
   }
 
   @Test func aLoadingAccountIsNamedBeforeOneThatFailed() async throws {
-    let directory = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-    let page = await page(catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    let page = await page(catalog: english)
     google.state.withLock {
       $0.connections = [
         CalendarConnection(
