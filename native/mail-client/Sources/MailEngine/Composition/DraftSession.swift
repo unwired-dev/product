@@ -361,7 +361,7 @@ public struct UnsavedDraft {
         if !ended { throw error }
       }
       // A retry would repeat itself.
-      if !retrying, !self.changed { repository.resumeAutosaves() }
+      if !retrying, gaveWay || !self.changed { repository.resumeAutosaves() }
     }
   }
 

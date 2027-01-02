@@ -1623,7 +1623,9 @@ func aMovedWindowKeepsItsRecordDuringARemoval(refused: Bool, closes: Bool) async
   func recorded(_ draft: Draft) async throws -> [Draft] {
     try await replacement.recorded([draft.id]).map(\.version)
   }
-  #expect(try await recorded(draft).map(\.subject) == [refused ? "First" : bcc.subject])
+  // The original keeps the refused text until the copy has it, which a retry can store by now.
+  let kept = try await recorded(draft) + recorded(copy)
+  #expect(kept.map(\.subject).contains("First"))
   #expect(await replacement.finishAdopting())
   #expect(try await recorded(copy).map(\.subject) == ["First"])
   // A removal keeps only the new text of two windows that close with it.
@@ -4324,6 +4326,45 @@ func aRecordNamedByALockIsRemovedWithoutAReadOfTheRecords(
   vault.afterRecoveries = nil
   #expect(vault.recovery.isEmpty)
   #expect(try await relaunched(vault).isEmpty)
+}
+
+// Storage refused the newer text of the first window. The second one had the recorded text, and then
+// only the Bcc field, which leaves the record to the first.
+@Test @MainActor func aWindowThatGivesWayLetsRefusedTextBeStored() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: first)
+  try await first.checkpoint()
+  vault.refuseJournal = true
+  try type("Newer", at: 3, in: first)
+  await #expect(throws: (any Error).self) { try await first.checkpoint() }
+  try type("Older", at: 4, in: second)
+  vault.refuseJournal = false
+  for window in await repository.editorsToRetry() {
+    try await window.checkpoint(retrying: true)
+  }
+  #expect(try await relaunched(vault) == ["Older"])
+  var edit = second.base
+  (edit.copies, edit.updatedAt) = (true, 5)
+  try second.edit(edit)
+  try await second.checkpoint()
+  try await waitUntil { try await relaunched(vault) == ["Newer"] }
+}
+
+// Both windows had the same text, so the one that is still open did not wait for the record.
+@Test @MainActor func aDiscardOfReturnedTextKeepsTheSameTextOfAnOpenWindow() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Same", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Same", at: 3, in: second)
+  repository.takeBack(second.retire())
+  #expect(await repository.finishAdopting())
+  #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Same"])
+  try await repository.discardRecovery(id: draft.id, profile: "personal")
+  try await waitUntil { !vault.recovery.isEmpty }
+  #expect(first.changed)
+  #expect(try await relaunched(vault) == ["Same"])
 }
 
 // A slow read of the records starts after the first write failed. The same text is written again

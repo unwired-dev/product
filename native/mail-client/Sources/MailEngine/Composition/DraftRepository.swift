@@ -1365,8 +1365,8 @@ struct Recovery: Codable {
       await releaseRecords()
       for repository in holders.repositories.allObjects
       where repository.previous?[id]?.token == token { repository.previous?[id] = nil }
-      // An open window can store its own text now.
-      resumeAutosaves()
+      // An open window can store its own text now, also the same text, which did not wait.
+      retryAutosaves()
     } catch {
       Self.discarded.remove(token)
       throw error

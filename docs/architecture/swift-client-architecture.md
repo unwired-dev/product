@@ -2314,8 +2314,8 @@ Bcc field or an address that became a recipient differs. Until then, text that t
 such a record alone too. A window that moved to a conflict copy needs the record of the
 original only until the copy has one. Until then, another window that no longer needs that record
 leaves it to the moved window. A window whose record was replaced by newer text of another window
-writes its own again once that one saves, closes or undoes it, and so does a window whose write
-storage refused. If storage refused newer text of two windows that recorded the same text, the newest
+writes its own again once that one saves, closes, undoes it or leaves the record to it, and so does a
+window whose write storage refused. If storage refused newer text of two windows that recorded the same text, the newest
 one replaces that record at the next retry. The newest text also goes first when a relaunch would
 offer no record of the Draft, and the older one waits until it is stored. A Save, Discard or write
 that is still running when a removal closes the windows leaves the other ones the record that they
@@ -2340,7 +2340,7 @@ late for its window leaves newer text of an open window alone, also when storage
 and offers nothing without unsaved text
 of its own. If the person has undone that newer text, its own text is kept. If the open window moved to
 a conflict copy, that window stores its text with the copy first, and both texts are kept. Once the person discards an
-offered text, an open window of that Draft stores its own again. A text that the person undoes before such input, while its own write still reads, is not stored,
+offered text, an open window of that Draft stores its own again, also the same text. A text that the person undoes before such input, while its own write still reads, is not stored,
 also when the person goes back to an older unsaved text. After a move to a conflict copy, the next
 retry stores the recorded text with the copy, because the original can end. An edit is never dated before the last one of its Draft, also when the clock was set back, so
 the newest text is the one typed last. If storage cannot be read
