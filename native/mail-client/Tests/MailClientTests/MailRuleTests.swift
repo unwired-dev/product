@@ -698,6 +698,38 @@ func imapRuleLeavesMailThatThePersonMarkedAsUnread(lost: Bool) async throws {
   #expect(settled.messages.first?.unread == true)
 }
 
+// Another device read the message, or it became a Draft, before the rule's first change was sent. None of
+// the rule is left, also if that is undone before the next refresh.
+@Test(arguments: ["\\Seen", "\\Draft"])
+func imapRuleStopsAtMailThatChangedFirst(flag: String) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  let (base, saved) = try await worker.read()
+  var state = saved
+  let message = try #require(state.messages.first)
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive, .read)], on: [message],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  _ = try await store.commit(
+    document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
+  let checks = Mutex(0)
+  await store.beforeRequest {
+    guard case .flags = $0 else { return }
+    let first = checks.withLock {
+      $0 += 1; return $0 == 1
+    }
+    await store.setFlags(first ? [flag] : [], in: "INBOX", uid: 3)
+  }
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  let settled = try #require(try await worker.read().1.imap)
+  #expect(settled.pending?.isEmpty != false)
+  let row = try #require(settled.cache("INBOX")?.messages.first)
+  #expect(row.unread == (flag == "\\Draft") && (row.draft == true) == (flag == "\\Draft"))
+}
+
 // The first Mark as Read never reached the server. The second did, so the rule can take it back.
 @Test func imapRuleTakesBackARetriedRead() async throws {
   let store = IMAPFixture()

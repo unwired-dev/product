@@ -3315,12 +3315,12 @@ extension MailboxWorker {
       case .uncertain: .init(item: head, absent: false, moved: nil)
       case .absent: .init(item: head, absent: true, moved: nil)
       case .draft: .init(item: head, absent: false, moved: nil, draft: true)
-      case .reversed:
+      case .left(let read):
         // The saved message shows what the server says.
         .init(
           item: .init(
-            id: head.id, action: .init(kind: .unread, destination: nil), message: head.message,
-            attempts: head.attempts),
+            id: head.id, action: .init(kind: read ? .read : .unread, destination: nil),
+            message: head.message, attempts: head.attempts),
           absent: false, moved: nil)
       case .copied, .refused, .partial: nil
       }
@@ -3363,7 +3363,7 @@ extension MailboxWorker {
       if head.rule != nil {
         switch outcome {
         case .refused, .partial: current.abandonRule(after: head)
-        case .reversed: current.abandonRule(after: head, reversed: true)
+        case .left, .draft: current.abandonRule(after: head, reversed: true)
         case .applied where head.action.kind == .read && !claimed:
           current.ruleMarkedRead(head.message.id, .yes)
         case .uncertain where !claimed: current.ruleMarkedRead(head.message.id, .maybe)
