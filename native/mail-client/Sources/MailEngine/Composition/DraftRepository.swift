@@ -637,6 +637,12 @@ struct Recovery: Codable {
   /// is gone or a text of another window competes with it.
   private func storeUnreported() async {
     guard !holders.unreported.isEmpty, let records = try? await records() else { return }
+    // Storage took the later text of a moved window after all. Another text can replace it from here on.
+    for (text, move) in holders.moved where move.since == .infinity {
+      guard let version = records[move.copy]?.version, version.recordedText?.digest == move.later
+      else { continue }
+      holders.moved[text]?.since = version.updatedAt
+    }
     let all = storing
     storing.removeAll { text in
       guard text.wasRecorded, let record = records[text.edit.id], let token = record.token,
@@ -1227,6 +1233,15 @@ struct Recovery: Codable {
 
   private func tokens(of records: [Draft.ID: Recovery]) -> [(version: Draft, token: String)] {
     records.values.compactMap { record in record.token.map { (record.version, $0) } }
+  }
+
+  /// Tells the other windows which of their failed writes storage kept, before this one replaces them.
+  func confirmWrites(of id: Draft.ID, besides editor: DraftSession) async {
+    let others = editors.compactMap(\.value).filter {
+      $0 !== editor && $0.unconfirmed.contains { $0.id == id }
+    }
+    guard !others.isEmpty, let records = try? await recorded([id]) else { return }
+    for other in others { other.confirmStored(records) }
   }
 
   /// This window writes the text now, so a record with it is no longer the write of another one.

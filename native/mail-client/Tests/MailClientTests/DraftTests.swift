@@ -3108,6 +3108,46 @@ func aRemovalOffersNoOlderTextOnceTheCopyHasItsRecord(_ late: LateCopy) async th
   #expect(try await relaunched(vault).isEmpty)
 }
 
+/// What the write of the moved window's text to storage did.
+enum MovedWrite: CaseIterable { case stored, lostReply, refused }
+
+// Another window of the copy has newer text, which takes the only record of the copy. The older text of
+// the original is obsolete if storage took the moved one, also when the reply to that write was lost.
+@Test(arguments: MovedWrite.allCases, [false, true]) @MainActor
+func aRemovalOffersNoOlderTextBesideANewerOneOfTheCopy(_ write: MovedWrite, saved: Bool)
+  async throws
+{
+  let vault = DraftFixture()
+  let (repository, draft, first, _) = try await twoWindows(vault)
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Older", at: 2, in: first)
+  try await first.checkpoint()
+  first.follow(draft, to: copy)
+  try type("Kept", at: 3, in: first)
+  vault.loseJournalReply = write == .lostReply
+  vault.refuseJournal = write == .refused
+  vault.refuseForget = true
+  try? await first.checkpoint()
+  (vault.refuseForget, vault.refuseJournal) = (false, false)
+  try first.edit(copy)
+  let second = try await repository.open(id: copy.id, profile: "personal")
+  try type("Later", at: 4, in: second)
+  if saved { try await second.checkpoint() }
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt(
+    [first.retire(copy, hidesText: true), second.retire()].compactMap(\.self),
+    replacing: repository)
+  #expect(await next.finishAdopting())
+  // The last text that storage took from the first window stands for its hidden input.
+  let older = write == .refused ? ["Older"] : []
+  #expect(
+    try await Set(next.recovered(profile: "personal").map(\.subject)) == Set(["Later"] + older))
+  try await next.discardRecovery(id: copy.id, profile: "personal")
+  #expect(try await relaunched(vault) == older)
+}
+
 // The first window typed its text last, but the record with the same text is the older one of another
 // window. So a third window with text from between must not replace it.
 @Test @MainActor func aRemovalKeepsTheOrderOfATextThatTwoWindowsRecorded() async throws {
@@ -3457,6 +3497,8 @@ func aRemovalKeepsTheSameTextOfAnotherComposer(_ difference: ComposerDifference,
   vault.loseJournalReply = true
   await #expect(throws: SessionFailure.locked) { try await first.checkpoint() }
   try type("First", at: 3, in: second)
+  // So the first window has to find out itself what its write did.
+  vault.afterRecoveries = { throw DraftFailure.unavailable }
   try await second.checkpoint()
   var shown = draft
   (shown.copies, shown.updatedAt) = (true, 4)

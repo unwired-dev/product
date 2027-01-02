@@ -267,6 +267,7 @@ public struct UnsavedDraft {
       repository.askEditorsAgain()
     }
     await confirmWrites()
+    await repository.confirmWrites(of: edit.id, besides: self)
     var edit = edit
     if retrying, hidesText, !hasNewText {
       // Storage may have kept newer text than the last record that this window knows.
@@ -394,8 +395,15 @@ public struct UnsavedDraft {
   }
 
   private func confirmWrites(in records: [(version: Draft, token: String)]) {
-    found += records.filter { unconfirmed.contains($0.version) }
+    confirmStored(records)
     unconfirmed.removeAll()
+  }
+
+  /// A write that is not in storage can still be running.
+  func confirmStored(_ records: [(version: Draft, token: String)]) {
+    let stored = records.filter { unconfirmed.contains($0.version) }
+    found += stored
+    unconfirmed.removeAll { write in stored.contains { $0.version == write } }
   }
 
   func disclaim(_ edit: Draft) { unconfirmed.removeAll { $0 == edit } }
