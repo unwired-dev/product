@@ -1782,11 +1782,13 @@ public actor MailboxWorker {
     }
   }
 
-  /// Whether a rule still does something to the message after `head`.
+  /// Whether a rule still does something to the message after `head`, or can once it is read.
   private func precedesRule(_ head: Pending, in state: InboxState) -> Bool {
     state.pending?.contains {
       $0.rule != nil && $0.id != head.id && $0.message.id == head.message.id
     } == true
+      || state.rules?.waiting.contains { $0.message.id == head.message.id } == true
+      || state.rules?.listed?[head.message.id] != nil
   }
 
   /// Whether someone may have put the message back in the Inbox, or marked it as unread, around this

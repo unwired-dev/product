@@ -958,6 +958,54 @@ func aRuleFinishesAfterThePersonsOwnChange(elsewhere: Bool, refused: Bool) async
   #expect(try await worker.read().1.pending?.isEmpty != false)
 }
 
+// As above, but the message still waited for the rules when the person starred it.
+@Test(arguments: [false, true])
+func aRuleTakesWaitingMailThatThePersonStarred(elsewhere: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "10" })
+  if elsewhere {
+    await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved")
+    await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  }
+  try await worker.organize(.star, row, in: inbox)
+  try await worker.reconnect()
+  rules.current.withLock { $0 = [rule("Receipts", .read, .archive)] }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(
+    Set(await gmail.state("10")) == (elsewhere ? ["INBOX", "UNREAD", "STARRED"] : ["STARRED"]))
+}
+
+// The message waited for the rules. The person moved it to another account and took that back before a
+// copy was made.
+@Test func aRuleLeavesWaitingMailWhoseTransferWasUndone() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await worker.read().1.messages.first { $0.id == "10" })
+  let owner = await worker.owner
+  let item = Transfer(
+    id: UUID(), owner: owner, message: row,
+    destination: .init(
+      account: owner.account, profile: "personal", folder: "INBOX", connection: "other", epoch: nil)
+  )
+  try await worker.update { $0.transfers = [item] }
+  try await worker.update { $0.transfers = [] }
+  rules.current.withLock { $0 = [rule("Receipts", .archive)] }
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+}
+
 // Gmail did what the rule asked, but the reply was lost. The person takes it back on another device
 // before the Mac tries again. Without that, or when Gmail did nothing, the rule finishes its work.
 @Test(
@@ -2310,7 +2358,9 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
 }
 
 // A sender can send the same text twice at once. Without a Message-ID, only the UID tells them apart.
-@Test func imapRuleTakesTwoMessagesThatLookTheSame() async throws {
+// With `changed`, they wait for the rules and the person marks one as read: the other is still new.
+@Test(arguments: [false, true])
+func imapRuleTakesTwoMessagesThatLookTheSame(changed: Bool) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
   try await Rules([]).worker(store).refresh(allowBackfill: { false })
@@ -2324,10 +2374,18 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
       text.replacing("\"uid\":\(first.uid)", with: "\"uid\":90")
         .replacing("\"\(first.id)\"", with: "\"7.90.INBOX\"").utf8))
   state.imap?.mailboxes[0].cache.messages = [second, first]
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  if changed {
+    _ = state.run(nil, on: [second.row, first.row], owner: owner, roles: [], choices: [:])
+    try state.imap?.enqueue(.read, id: UUID(), message: first, owner: owner)
+    state.settleChanged()
+    state.imap?.pending = nil
+    state = try #require(state.imap).snapshot()
+  }
   _ = state.run(
-    [rule("Status", from: "pat@example.org", .archive)], on: [second.row, first.row],
-    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
-  #expect(state.imap?.pending?.map(\.message.id) == [second.id, first.id])
+    [rule("Status", from: "pat@example.org", .archive)],
+    on: changed ? [] : [second.row, first.row], owner: owner, roles: [], choices: [:])
+  #expect(state.imap?.pending?.map(\.message.id) == [second.id] + (changed ? [] : [first.id]))
 }
 
 @Test func imapMailOfSeveralSendersMatchesNoSender() async throws {

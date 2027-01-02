@@ -166,6 +166,11 @@ extension InboxState {
         unannounced: more ? true : nil)
     }
     guard let rules else {
+      // Checked now, because one of two that look the same can be handled while the other waits.
+      let seen = Set(run.handled)
+      let new = new.filter {
+        $0.original == nil || !Self.ruleKeys($0).contains(where: seen.contains)
+      }
       var waiting = run.waiting.filter { !arriving.contains($0.message.id) }
       let late = more ? [] : waiting.filter { $0.unannounced == true }.map(\.message)
       if !more { for i in waiting.indices { waiting[i].unannounced = nil } }
@@ -185,16 +190,14 @@ extension InboxState {
     var handled = [String]()
     var taken = Set<String>()
     let mailbox = MailRule.Mailbox(owner)
+    let waited = Set(late.map(\.message.id))
     for arrival in late + new {
       let message = arrival.message
-      let key = Self.ruleKey(message, arrival.original)
-      let keys =
-        [key, message.id]
-        + (arrival.original.map { [RuleRun.look($0)] } ?? [])
+      let keys = waited.contains(message.id) ? [message.id] : Self.ruleKeys(arrival)
       guard !keys.contains(where: seen.contains) else { continue }
       // Two that came at once can look the same, but each has its own ID.
       seen.insert(message.id)
-      handled.append(key)
+      handled.append(Self.ruleKey(message, arrival.original))
       let actions = rules.filter {
         $0.accepts(
           message, in: mailbox,
@@ -244,7 +247,7 @@ extension InboxState {
       + (imap?.pending ?? []).filter {
         $0.rule == nil
           && ($0.action.destination != nil || [.read, .unread].contains($0.action.kind))
-      }.map(\.message.id)
+      }.map(\.message.id) + (transfers ?? []).map(\.message.id)
     settleWaiting(left: Set(changed), more: true)
   }
 
@@ -287,6 +290,12 @@ extension InboxState {
 
   private static func ruleKey(_ message: InboxMessage, _ original: IMAPState.Message?) -> String {
     original.map(RuleRun.key) ?? message.id
+  }
+
+  /// What a message that the rules have seen can be known by.
+  private static func ruleKeys(_ arrival: RuleRun.Arrival) -> [String] {
+    [ruleKey(arrival.message, arrival.original), arrival.message.id]
+      + (arrival.original.map { [RuleRun.look($0)] } ?? [])
   }
 
   private func inboxMessage(_ id: String) -> IMAPState.Message? {
@@ -399,14 +408,19 @@ extension InboxState {
     }
   }
 
-  /// The rest of the rule's work is on the message as this device left it. With `old`, only if
-  /// nobody had changed it elsewhere before that.
+  /// The rest of the rule's work is on the message as this device left it, also while the message waits
+  /// for the rules. With `old`, only if nobody had changed it elsewhere before that.
   mutating func ruleChanged(_ id: String, from old: String? = nil, to version: String?) {
     guard let version else { return }
     for i in (pending ?? []).indices where pending?[i].message.id == id {
       if let old, pending?[i].rule?.version != old { continue }
       pending?[i].rule?.version = version
     }
+    for i in (rules?.waiting ?? []).indices where rules?.waiting[i].message.id == id {
+      if let old, rules?.waiting[i].version != old { continue }
+      rules?.waiting[i].version = version
+    }
+    if let old, rules?.listed?[id] == old { rules?.listed?[id] = version }
   }
 
   /// A rule does all of its work or leaves the message new. After a refusal the rest is not sent,
