@@ -198,7 +198,7 @@ extension IMAPReader {
     case draft(partial: Bool)
     // A rule's Mark as Read whose reply was lost: the message is read, by the rule or the person.
     case uncertain
-    // The person marked as unread what the rule had marked as read.
+    // The message is unread again after it was read by the rule, or possibly by the person.
     case reversed
   }
   private struct Selected: Decodable { let uidValidity: UInt32 }
@@ -351,7 +351,8 @@ extension IMAPReader {
       {
         return item.action.kind == .read && item.attempts > 0 ? .uncertain : .refused
       }
-      if item.rule?.read == .yes, item.action.kind != .unread,
+      // Someone marked it as unread. Also after a lost reply, it was seen as read before.
+      if [.yes, .maybe].contains(item.rule?.read), item.action.kind != .unread,
         !source.contains(where: { $0.lowercased() == "\\seen" })
       {
         return .reversed

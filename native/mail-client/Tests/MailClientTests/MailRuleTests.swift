@@ -662,7 +662,9 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
 }
 
 // The rule marked the message as read, and the person marked it as unread before the archive was sent.
-@Test func imapRuleLeavesMailThatThePersonMarkedAsUnread() async throws {
+// With `lost`, the Mac first had to find out that its own mark arrived.
+@Test(arguments: [false, true])
+func imapRuleLeavesMailThatThePersonMarkedAsUnread(lost: Bool) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
   let worker = Rules([]).worker(store)
@@ -675,15 +677,25 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
     owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
   _ = try await store.commit(
     document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
-  let marked = Mutex(false)
+  // How often the Mac still sees the message as read.
+  let reads = Mutex<Int?>(nil)
   await store.beforeRequest {
-    if case .mark(_, .seen, _) = $0 { return marked.withLock { $0 = true } }
-    guard case .flags = $0, marked.withLock({ $0 }) else { return }
-    await store.setFlags([], in: "INBOX", uid: 3)
+    if case .mark(_, .seen, _) = $0 {
+      reads.withLock { $0 = lost ? 1 : 0 }
+      guard lost else { return }
+      await store.setFlags(["\\Seen"], in: "INBOX", uid: 3)
+      throw MailboxFailure.unavailable
+    }
+    guard case .flags = $0, let left = reads.withLock({ $0 }) else { return }
+    if left == 0 { await store.setFlags([], in: "INBOX", uid: 3) }
+    reads.withLock { $0 = left - 1 }
   }
+  if lost { await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() } }
   try await worker.reconnect()
-  #expect(await store.changes == ["flag"])
-  #expect(try await worker.read().1.imap?.pending?.isEmpty != false)
+  #expect(await store.changes == (lost ? [] : ["flag"]))
+  let settled = try await worker.read().1
+  #expect(settled.imap?.pending?.isEmpty != false)
+  #expect(settled.messages.first?.unread == true)
 }
 
 // The first Mark as Read never reached the server. The second did, so the rule can take it back.
@@ -932,6 +944,23 @@ func aRuleLeavesLabelledMailThatThePersonTookBack(lost: Bool, returned: Bool) as
     Set(await gmail.state("10"))
       == (returned ? ["INBOX", "UNREAD", "Label_2"] : ["UNREAD", "Label_2"]))
   #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
+// The person marked the message as unread before the Mac could archive it.
+@Test func aRuleLeavesMailThatThePersonMarkedAsUnreadMeanwhile() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .read, .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.beforeReply {
+    await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  }
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  let settled = try await worker.read().1
+  #expect(settled.pending?.isEmpty != false)
+  #expect(settled.messages.first { $0.id == "10" }?.unread == true)
 }
 
 // The label arrived but its reply was lost. Another device then marked the message as read, and the

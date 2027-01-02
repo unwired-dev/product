@@ -3315,7 +3315,14 @@ extension MailboxWorker {
       case .uncertain: .init(item: head, absent: false, moved: nil)
       case .absent: .init(item: head, absent: true, moved: nil)
       case .draft: .init(item: head, absent: false, moved: nil, draft: true)
-      case .copied, .refused, .partial, .reversed: nil
+      case .reversed:
+        // The saved message shows what the server says.
+        .init(
+          item: .init(
+            id: head.id, action: .init(kind: .unread, destination: nil), message: head.message,
+            attempts: head.attempts),
+          absent: false, moved: nil)
+      case .copied, .refused, .partial: nil
       }
     let rejection: UUID? =
       switch outcome {
