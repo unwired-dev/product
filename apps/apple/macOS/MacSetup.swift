@@ -32,7 +32,7 @@
         case .opening:
           Welcome(opening: true) {}
         case .inbox(let account) where MacRuntime.shared.mail != nil:
-          AccountSetup(host: host, account: account, colors: colors, perform: perform)
+          AccountSetup(host: host, account: account, colors: colors, run: perform)
             .id(account.account)
         case .unavailable:
           StartupFailed(
@@ -71,7 +71,7 @@
           perform { try await $0.signIn(provider) }
         }
       case .account(let account):
-        AccountSetup(host: host, account: account, colors: colors, perform: perform)
+        AccountSetup(host: host, account: account, colors: colors, run: perform)
           .id(account.account)
       case .removing(let operation, let acknowledged):
         let deletion = operation == .deletion
@@ -97,14 +97,15 @@
       }
     }
 
-    private func perform(_ action: @escaping SetupCommand) {
+    private func perform(interrupting: Bool = false, _ action: @escaping SetupCommand) {
       guard !busy, host.window.isVisible else { return }
       host.registering = true
       Task {
         defer { host.registering = false }
         let session = ApplicationSession.shared
         do {
-          _ = try await session.perform(in: host.window) { coordinator in
+          _ = try await session.perform(in: host.window, interrupting: interrupting) {
+            coordinator in
             // Restoration can finish while this command waits for the session gate.
             guard host.window.isVisible, UnwiredMac.shared.inboxes.first === host,
               MacRegistration(read: { try session.adapter?.state() }) == registration
@@ -119,6 +120,8 @@
           } else {
             failure = "recoveryKeyConfirmation.mismatch"
           }
+        } catch SessionFailure.removalUnpublished {
+          failure = "accountRemoval.unpublished"
         } catch {
           failure = "registration.setupFailed"
         }
@@ -309,7 +312,7 @@
     let host: DesktopWindow
     let account: AccountSession
     let colors: MailColors
-    let perform: (@escaping SetupCommand) -> Void
+    let run: (_ interrupting: Bool, @escaping SetupCommand) -> Void
     @State private var code: String?
     @State private var recoveryKey: String?
     @State private var entry = ""
@@ -318,6 +321,10 @@
     @State private var showingBackup = false
     private var provider: [String: String] {
       ["provider": text("providers." + account.provider.rawValue)]
+    }
+
+    private func perform(interrupting: Bool = false, _ action: @escaping SetupCommand) {
+      run(interrupting, action)
     }
 
     var body: some View {
@@ -346,6 +353,14 @@
               if account.setupReason == "unavailable" || account.setupReason == "interrupted" {
                 Button(text("registration.signInAgain", provider)) {
                   perform { try await $0.signIn(account.provider) }
+                }.buttonStyle(SetupButton(width: 420))
+              }
+              if let notice = account.removalNotice {
+                Text(text(notice)).foregroundStyle(colors.warning)
+                Button(text("common.retry")) {
+                  perform(interrupting: true) {
+                    try await $0.finishRemoval(for: account.account)
+                  }
                 }.buttonStyle(SetupButton(width: 420))
               }
               if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }

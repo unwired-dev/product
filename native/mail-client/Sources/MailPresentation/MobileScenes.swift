@@ -28,7 +28,13 @@ public final class MobileScenes {
   public func retire(for next: DraftRepository?) {
     unsaved += scenes.allObjects.compactMap { $0.retire() }
     scenes.removeAllObjects()
-    guard let next else { return }
+    if let next { save(in: next) }
+  }
+
+  /// Saves the text of retired windows also while the account shows no mailbox, as the app can end
+  /// before one comes back. Windows that are still open keep their repository until they retire.
+  public func save(in next: DraftRepository) {
+    guard scenes.allObjects.isEmpty else { return }
     next.adopt(unsaved, replacing: drafts)
     unsaved = []
     drafts = next

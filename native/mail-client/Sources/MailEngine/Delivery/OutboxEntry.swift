@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MailContent
 import MailDomain
@@ -20,6 +21,10 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   public internal(set) var unsubscribe: ListRequest?
   public var editable: Bool { invitation == nil && unsubscribe == nil }
   var claim: Claim?
+  /// Whether it can have another sender than its mailbox's own address.
+  var canUseAlias: Bool {
+    editable && message.segments.first?.text?.hasPrefix("From: " + draft.from + "\r\n") == true
+  }
   public internal(set) var problem: DeliveryFailure?
 
   /// Whether it was sent from this mailbox, and not from one that the same connection held before.
@@ -35,6 +40,17 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
     return invitation == other.invitation && request == other.unsubscribe && id == other.id
       && message == other.message && epoch == other.epoch && mailboxAddress == other.mailboxAddress
       && sendAt == other.sendAt && draft == other.draft
+  }
+
+  /// The same for entries that match, and tells nothing about the message.
+  var fingerprint: Data {
+    var same = moving(to: .sending)
+    same.claim = nil
+    same.unsubscribe?.answered = nil
+    same.unsubscribe?.predecessorSentAt = nil
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return Data(SHA256.hash(data: (try? encoder.encode(same)) ?? Data()))
   }
 
   func moving(to state: State, _ problem: DeliveryFailure? = nil) -> Self {
@@ -151,6 +167,73 @@ extension DraftDocument {
       values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
   }
 
+  var removals: [ConfirmedRemoval] { get throws { try Self.removals(delivery) } }
+
+  /// Reads them beside a Draft or message that this version cannot read. What is stored is intact,
+  /// so a refusal is never `DraftFailure.invalid`: a later version may read it.
+  static func removals(in text: String?) throws -> [ConfirmedRemoval] {
+    guard let text else { return [] }
+    guard let fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      fields["version"] as? Int == 1, let removals = try? removals(fields)
+    else { throw DraftFailure.unavailable }
+    return removals
+  }
+
+  private static func removals(_ fields: [String: Any]) throws -> [ConfirmedRemoval] {
+    guard let values = fields["mailboxRemovals"] else { return [] }
+    return try decodeDraftValue(
+      [ConfirmedRemoval].self, JSONSerialization.data(withJSONObject: values))
+  }
+
+  mutating func setRemovals(_ values: [ConfirmedRemoval]) throws {
+    delivery["mailboxRemovals"] =
+      values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
+  }
+
+  private func isDelivery(_ row: [String: Any], of connection: MailboxScope.Connection.ID) -> Bool {
+    (row["draft"] as? [String: Any])?["connection"] as? String == connection.rawValue
+  }
+
+  /// What `discardDeliveries` would discard, also the messages this version cannot read. `known`
+  /// applies the answers that are not saved yet.
+  func unsent(
+    of connection: MailboxScope.Connection.ID, known: (OutboxEntry) -> OutboxEntry = { $0 }
+  ) throws -> [UnsentMail.Message] {
+    try unsentRows(of: connection, known: known).map(\.message)
+  }
+
+  private func unsentRows(
+    of connection: MailboxScope.Connection.ID, known: (OutboxEntry) -> OutboxEntry
+  ) throws -> [(id: String, message: UnsentMail.Message)] {
+    let readable = Dictionary(
+      try entries.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+    return try rows.filter { isDelivery($0, of: connection) }.map { row in
+      let id = row["id"] as? String ?? ""
+      let message = readable[id].map { UnsentMail.Message(known($0)) }
+      return (id, message ?? .init(id: id, subject: "", outcome: .unreadable))
+    }
+  }
+
+  /// Forgets the `reviewed` messages of a mailbox that is being removed, and keeps those that are
+  /// new or changed since. The provider draft of one that was certainly not sent becomes
+  /// `abandoned`. Another's may be the message itself, so it is left alone.
+  mutating func discardDeliveries(
+    of connection: MailboxScope.Connection.ID, _ reviewed: [UnsentMail.Message],
+    known: (OutboxEntry) -> OutboxEntry = { $0 }
+  ) throws {
+    let unsent = try unsentRows(of: connection, known: known)
+    let discarded = Set(unsent.filter { reviewed.contains($0.message) }.map(\.id))
+    let kept = try rows.filter { !discarded.contains($0["id"] as? String ?? "") }
+    delivery["outbox"] = kept.isEmpty ? nil : kept
+    let times = accepted.filter { !discarded.contains($0.key) }
+    delivery["accepted"] = times.isEmpty ? nil : times
+    let uncertain = Set(unsent.filter { !$0.message.outcome.isCertainlyUnsent }.map(\.id))
+    for intent in try cleanup
+    where discarded.intersection(uncertain).contains(intent.id.rawValue) {
+      try setCleanup(nil, for: intent.id)
+    }
+  }
+
   func confirmedRetrySource(_ entry: OutboxEntry) throws -> Bool {
     if entry.unsubscribe?.predecessorSentAt != nil { return true }
     guard let ids = entry.unsubscribe?.retries else { return false }
@@ -163,6 +246,13 @@ extension DraftDocument {
       guard let sent = delivery["sent"] else { return [] }
       return try decodeDraftValue([SentReceipt].self, JSONSerialization.data(withJSONObject: sent))
     }
+  }
+
+  /// Refuses a message from a mailbox whose removal is confirmed.
+  mutating func admit(_ entry: OutboxEntry, from mailbox: DeliveryMailbox) throws {
+    let removal = ConfirmedRemoval(connection: mailbox.connection, epoch: mailbox.firstEpoch)
+    guard try !removals.contains(removal) else { throw DraftFailure.stale }
+    try replace(nil, with: entry)
   }
 
   /// When the mail server accepted each response that still waits for its copy in Sent. Older

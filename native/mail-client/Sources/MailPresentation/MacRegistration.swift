@@ -19,4 +19,13 @@ public enum MacRegistration: Equatable {
       }
     } catch { self = .unavailable }
   }
+
+  /// The account whose Settings show a `removalNotice`. The mailbox can have been the last one.
+  public var unfinishedRemoval: AccountSession? {
+    if case .inbox(let account) = self, account.removalNotice != nil {
+      account
+    } else {
+      nil
+    }
+  }
 }

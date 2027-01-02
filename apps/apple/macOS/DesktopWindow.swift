@@ -20,11 +20,15 @@ import SwiftUI
   private var catalog: InterfaceCatalog { app.catalog }
   private weak var origin: DesktopWindow?
   private(set) var profile: String?
+  var registering = false
   #if REGISTRATION
-    var registering = false
     /// Whether Continue left Welcome or Back returned to it. Nil until the person chooses.
     var welcomed: Bool?
   #endif
+  /// The mailbox that is being removed.
+  var removing: MailboxScope.Connection.ID?
+  /// Asks about a mailbox's removal, or tells why it failed, while that may be shown.
+  @ObservationIgnored var removalAlert: (alert: NSAlert, allowed: () -> Bool)?
   private var working = false
   private(set) var closed = false
   private var preservingPlace = false
@@ -379,7 +383,7 @@ import SwiftUI
 
   var blocked: Bool {
     closed || working || composer?.busy == true || composer?.question == true
-      || shortcuts || window.attachedSheet != nil || printing != nil
+      || shortcuts || window.attachedSheet != nil || printing != nil || removing != nil
   }
 
   func allows(_ command: MacInbox.Command) -> Bool {
@@ -435,7 +439,7 @@ import SwiftUI
       try await self.expand(saved)
     }
     guard self.mail === mail, mail === MacRuntime.shared.mail, !closed else {
-      editor.tearDown()
+      mail.refresh.drafts.takeBack(editor.retire())
       throw DraftFailure.stale
     }
     editor.commands = { [weak self] in self?.palette.toggle() }

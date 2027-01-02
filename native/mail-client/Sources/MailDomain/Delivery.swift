@@ -49,17 +49,21 @@ public struct GraphDraftFile: Sendable {
 public struct DeliveryMailbox: Equatable, Sendable {
   public let connection: MailboxScope.Connection.ID
   public let address, epoch, generation: String
+  /// `SessionMailbox.epoch`, by which a confirmed removal names the mailbox.
+  public let firstEpoch: String
   public let provider: DeliveryProvider
   public let access: SessionMailbox.Access
 
   package init(
-    connection: MailboxScope.Connection.ID, address: String, epoch: String, generation: String,
-    provider: DeliveryProvider, access: SessionMailbox.Access
+    connection: MailboxScope.Connection.ID, address: String, epoch: String,
+    firstEpoch: String? = nil, generation: String, provider: DeliveryProvider,
+    access: SessionMailbox.Access
   ) {
     self.provider = provider
     self.connection = connection
     self.address = address
     self.epoch = epoch
+    self.firstEpoch = firstEpoch ?? epoch
     self.generation = generation
     self.access = access
   }

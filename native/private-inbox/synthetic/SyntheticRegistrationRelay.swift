@@ -256,20 +256,20 @@
       else { throw RegistrationError.invalidIdentity }
       return try identity(await ask("google.refresh", ["subject": subject]))
     }
-    func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws
+    func verifyGmail(_ access: GoogleAccess) async throws
       -> GmailRegistrationReceipt
     {
       try decode(
-        GmailRegistrationReceipt.self, await ask("google.verify", ["subject": identity.subject]))
+        GmailRegistrationReceipt.self, await ask("google.verify", ["subject": access.subject]))
     }
     func gmail(
-      _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+      _ access: GoogleAccess, url: URL, body: Data?, contentType: String,
       method: String
     ) async throws -> (Int, Data) {
       try await exchange(
         "google.gmail",
         [
-          "subject": identity.subject, "url": url.absoluteString, "body": text(body),
+          "subject": access.subject, "url": url.absoluteString, "body": text(body),
           "contentType": contentType, "method": method,
         ])
     }
@@ -310,11 +310,11 @@
     func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
       try identity(await ask("microsoft.refresh"))
     }
-    func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt {
+    func verify(_ accessToken: String) async throws -> GmailRegistrationReceipt {
       try decode(GmailRegistrationReceipt.self, await ask("microsoft.verify"))
     }
     func graph(
-      _ identity: MicrosoftMailIdentity, url: URL, method: String, body: Data?,
+      _ accessToken: String, url: URL, method: String, body: Data?,
       contentType: String
     ) async throws -> (Int, Data) {
       try await exchange(

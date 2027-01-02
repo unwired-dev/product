@@ -389,12 +389,11 @@ extension RegistrationStore {
     return try identity(refreshed)
   }
 
-  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
-  {
+  func verifyGmail(_ access: GoogleAccess) async throws -> GmailRegistrationReceipt {
     let address: String
     do {
       address = try await GmailTransport.profileAddress(
-        token: identity.accessToken, session: mailSession)
+        token: access.accessToken, session: mailSession)
     } catch let error as URLError where error.code == .cancelled {
       throw CancellationError()
     } catch is CancellationError {
@@ -404,15 +403,15 @@ extension RegistrationStore {
     } catch {
       throw RegistrationError.gmailUnavailable
     }
-    return GmailRegistrationReceipt(subject: identity.subject, address: address)
+    return GmailRegistrationReceipt(subject: access.subject, address: address)
   }
 
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String,
     method: String
   ) async throws -> (Int, Data) {
     try await GmailTransport.send(
-      token: identity.accessToken, url: url, body: body, session: mailSession,
+      token: access.accessToken, url: url, body: body, session: mailSession,
       contentType: contentType, method: method)
   }
 }

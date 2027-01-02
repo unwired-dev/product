@@ -6,18 +6,19 @@ import UniformTypeIdentifiers
 // they open offline and while a mailbox waits for authorization; an account that is pending or
 // being removed has none.
 extension RegistrationStore {
-  func draftOwner() throws -> (PrivateInboxStore, String) {
+  func draftOwner(pending: Bool = false) throws -> (PrivateInboxStore, String) {
     guard let mailCache else { throw RegistrationError.unavailable }
     guard let saved = try load(), saved.accountRemoval == nil, let product = saved.product,
-      product.pending != true
+      (product.pending == true) == pending
     else { throw PrivateInboxError.mailboxInvalidated }
     return (mailCache, product.productAccountId)
   }
 
   func draftWork<Value: Sendable>(
+    pending: Bool = false,
     _ work: @escaping @Sendable (PrivateInboxStore, String) throws -> Value
   ) async throws -> (String, Value) {
-    let (store, owner) = try draftOwner()
+    let (store, owner) = try draftOwner(pending: pending)
     guard store.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
     let value: Value
     do {
@@ -27,7 +28,7 @@ extension RegistrationStore {
       throw error
     }
     guard store.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
-    let (_, current) = try draftOwner()
+    let (_, current) = try draftOwner(pending: pending)
     guard current == owner else { throw PrivateInboxError.mailboxInvalidated }
     return (owner, value)
   }
