@@ -115,7 +115,7 @@ struct IMAPReader: Sendable {
     }
   }
 
-  struct Matches: Decodable {
+  struct Matches: Codable, Equatable {
     let uidValidity: UInt32
     let uids: [UInt32]
     let total: Int

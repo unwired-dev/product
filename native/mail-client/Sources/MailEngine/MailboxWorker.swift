@@ -1022,10 +1022,11 @@ public actor MailboxWorker {
     bodiesGone(ids)
   }
 
-  /// The saved bodies of the IMAP messages that `left` names go with this commit.
+  /// The saved bodies of the IMAP messages that `left` names go with this commit. `settled` names the
+  /// Gmail and Microsoft mail that was read or has left the Inbox, whose saved bodies stay.
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    left: Set<String> = [], rejection: UUID? = nil, absent: Bool = false,
+    left: Set<String> = [], settled: Set<String> = [], rejection: UUID? = nil, absent: Bool = false,
     excluded: (id: UUID, discarded: Bool)? = nil
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
@@ -1043,7 +1044,7 @@ public actor MailboxWorker {
       }
       let since = before.inboxRefreshed ?? before.ruleRun?.began
       let recent = since.map(Self.arrivalCutoff) ?? ""
-      state.settle(leaving: before, left: left, recent: recent)
+      state.settle(leaving: before, left: settled, recent: recent)
       state.settleChanged(recent: recent)
     }
     let cached = state.cachedIDs
@@ -2344,7 +2345,7 @@ public actor MailboxWorker {
           let arrivals = try await runRules(
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: more, in: &state)
-          try await commit(state, over: base, left: step.left)
+          try await commit(state, over: base, settled: step.left)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
@@ -3062,7 +3063,7 @@ extension MailboxWorker {
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: rules != nil && !step.done, in: &state)
         }
-        try await commit(state, over: base, left: view == "INBOX" ? step.left : [])
+        try await commit(state, over: base, settled: view == "INBOX" ? step.left : [])
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
           followable = latest.revision

@@ -89,9 +89,10 @@ transaction.
   other copy to Trash. A copy the
   destination already held, such as the same message delivered to both accounts,
   is never mistaken for it. A rule can also move one that the Inbox already held
-  into the destination. So for a move to another folder the action records how
-  many the Inbox holds, and a new one in the folder stops the move if the Inbox
-  has fewer by then.
+  into the destination. So for a move to another folder the action records which
+  ones the Inbox holds, and a new one in the folder stops the move unless the
+  Inbox still holds them all. A search names only the newest two, so more than
+  two also stop it.
   The other destinations follow the same rule
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
   - **Gmail** imports the bytes with `messages.import`, which the existing

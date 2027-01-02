@@ -148,6 +148,21 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(rules.announced.withLock { $0 }.isEmpty)
 }
 
+// What the rules hear of mail that was read or archived elsewhere must not take its saved body, which
+// still opens offline.
+@Test(arguments: [["INBOX"], ["UNREAD"]]) func mailChangedElsewhereKeepsItsSavedBody(
+  labels: [String]
+) async throws {
+  let gmail = Gmail(count: 2)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  let revision = try await worker.read().0.revision
+  try await gmail.cache("body", id: "1", protectedIDs: [], revision: revision)
+  await gmail.change(["1"], to: labels, event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await gmail.body(id: "1", readOnly: true) == "body")
+}
+
 // Gmail forgets its history before the next launch, so only a new list shows what came.
 @Test func aRuleTakesMailThatCameBeforeTheFirstHistoryExpired() async throws {
   let gmail = Gmail(count: 1)

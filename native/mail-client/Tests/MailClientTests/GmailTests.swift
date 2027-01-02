@@ -19,7 +19,7 @@ extension CachedBodyStore {
   }
 }
 
-actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource,
+actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, MailExportSource,
   RevocationSource, AccessLossSource
 {
   private let losses = Mutex([@Sendable () -> Void]())
@@ -404,6 +404,21 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     let next = try await commit(document: document, expectedRevision: expectedRevision)
     files.merge(segments) { _, new in new }
     files = files.filter { keep.contains($0.key) }
+    return next
+  }
+
+  // The app's store takes saved bodies with a commit for every provider.
+  func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing bodies: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    let next =
+      if let history {
+        try await commit(
+          document: document, expectedRevision: expectedRevision, segments: history.segments,
+          keep: history.keep)
+      } else { try await commit(document: document, expectedRevision: expectedRevision) }
+    for id in bodies { savedBodies[id] = nil }
     return next
   }
 

@@ -209,8 +209,11 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
 }
 
 // The Inbox already held the message, and a Mail Rule moves that one to the folder before the move
-// makes its copy. Nothing tells it from the copy, so the person decides.
-@Test func aMessageThatARuleMovedToTheFolderIsNotTakenForTheCopy() async throws {
+// makes its copy. Nothing tells it from the copy, so the person decides. Another move can have brought
+// the same message into the Inbox again.
+@Test(arguments: [nil, 50]) func aMessageThatARuleMovedToTheFolderIsNotTakenForTheCopy(
+  later: UInt32?
+) async throws {
   let (gmail, source, icloud, target) = try await connections()
   await icloud.holdCopy(of: "trip@example.org", uid: 2)
   await icloud.beforeRequest { if case .append = $0 { throw MailboxFailure.unavailable } }
@@ -219,7 +222,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   try await source.reconnect()
   #expect(try await source.read().1.transfers?.first?.mark != nil)
   await icloud.holdCopy(of: "trip@example.org", uid: 30)
-  await icloud.fileCopies(in: "Saved")
+  await icloud.fileCopies(in: "Saved", leaving: later)
   try await source.reconnect()
   #expect(try await source.read().1.transfers?.first?.isBlocked == true)
   #expect(await icloud.appended.isEmpty)
