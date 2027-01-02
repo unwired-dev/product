@@ -453,6 +453,14 @@ extension IMAPReader {
         }
       }
       state.identifyWindow(folder, validity: page.uidValidity, from: rows)
+      // So was what is kept for Snoozed.
+      let found = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+      for index in state.snoozedMail?.indices ?? 0..<0 {
+        guard let row = state.snoozedMail.flatMap({ found[$0[index].id] }) else { continue }
+        state.snoozedMail?[index].unread = row.unread
+        state.snoozedMail?[index].flagged = row.flagged
+        state.snoozedMail?[index].draft = row.draft
+      }
       let fresh = Set(rows.map(\.uid))
       state.returned(rows)
       if history.rereading != nil {

@@ -706,8 +706,36 @@ private func imapSnoozedListsAMessageWhoseUndoWaits(read: Bool) async throws {
   #expect(older.filter { $0.source.imap?.uid == 1 }.map(\.message.unread) == [false])
   await server.move(1, from: "INBOX", to: "Trash")
   try await worker.refresh(allowBackfill: { false })
-  #expect(try await !worker.uids(.inboxes, in: inbox).contains(1))
+  #expect(try await !worker.uids(.inboxes, in: inbox, pages: .max).contains(1))
   #expect(await worker.savedInbox().unread == unread)
+}
+
+@Test @MainActor private func imapSnoozedAgreesWithOlderMail() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  for uid: UInt32 in [1, 2] {
+    try await store.snooze(worker.row(uid, .inboxes, in: inbox), .reply)
+  }
+  await server.deliver(201...202, answering: 150)
+  try await worker.refresh(allowBackfill: { false })
+  // Older mail is read after another client changed what is kept.
+  await server.see(1)
+  while try await worker.backfillStep() {}
+  let unread = try #require(await worker.savedInbox().unread)
+  #expect(try await !worker.row(1, .snoozed, in: inbox).message.unread)
+  try await store.snooze(worker.row(1, .snoozed, in: inbox), nil)
+  #expect(await worker.savedInbox().unread == unread)
+  // And it is changed after that mail was read.
+  await server.move(2, from: "INBOX", to: "Trash")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.snoozed, in: inbox, pages: .max).isEmpty)
+  #expect(try await !worker.uids(.unified(.all), in: inbox, pages: .max).contains(2))
 }
 
 @Test(arguments: [true, false]) @MainActor

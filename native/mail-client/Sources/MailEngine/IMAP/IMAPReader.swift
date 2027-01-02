@@ -332,6 +332,11 @@ struct IMAPReader: Sendable {
         cache.remember(
           departures + aside.filter { merged[$0.uid] == nil && kept[$0.uid] == nil })
         cache.departures?.removeAll { merged[$0.uid] != nil }
+        // History can have the same messages, and each change makes it read all of them.
+        for old in aside where merged[old.uid] == nil {
+          guard let row = kept[old.uid] else { changes[old.uid] = .departed; continue }
+          if row != old { changes[old.uid] = .flags(of: row) }
+        }
         let listed = Set(messages.map(\.uid))
         state.leavingMail = kept.values.filter { leaving.contains($0.id) }
         state.snoozedMail =

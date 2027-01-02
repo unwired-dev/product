@@ -830,10 +830,7 @@ extension MailboxWorker {
             }
           }
         }
-        // What was kept for Snoozed is checked with the window. History can still say that it is
-        // unread, or that one that is back had left.
-        let kept = folder == "INBOX" ? current.snoozedMail ?? [] : []
-        for var row in kept + (cache?.messages ?? []) {
+        for var row in cache?.messages ?? [] {
           // A pre-upgrade window can lack the Message-ID that history has since learned.
           if row.messageID == nil { row.messageID = saved[row.id]?.messageID }
           // An older app could save a window that missed the draft flag its history has.
@@ -842,6 +839,11 @@ extension MailboxWorker {
           {
             hidden?(older)
           }
+          saved[row.id] = row
+        }
+        // History can still say that one that is back had left.
+        for row in folder == "INBOX" ? current.snoozedMail ?? [] : []
+        where saved[row.id].map({ $0.left == true }) != false {
           saved[row.id] = row
         }
         for original in saved.values {
