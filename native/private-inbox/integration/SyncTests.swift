@@ -35,6 +35,12 @@ import Testing
   var loseReplacementReply = false
   var recoveryUnavailable = false
   var onRequest: ((String) -> Void)?
+  // The server answers this request that the device was removed, and then none.
+  var revokesDuring: String?
+  // This request gets no answer.
+  var unanswered: String?
+  // How the server refuses the next Product Sign-In.
+  var refusesSignIn: RegistrationError?
   var items = DeviceKeychain.Items.system
   var onRevocationCheck: (() -> Void)?
   var replacements = 0
@@ -84,7 +90,10 @@ import Testing
       },
       transport: { [self] request in try await send(request, keys: keys) },
       mailCache: cache,
-      connect: { [self] _, device, _ in try backend.connect(account, device: device) })
+      connect: { [self] _, device, _ in
+        if let refusesSignIn { throw refusesSignIn }
+        return try backend.connect(account, device: device)
+      })
     let adapter = AppleSession(SessionVault(store))
     return (store, adapter, SessionCoordinator(adapter))
   }
@@ -108,6 +117,11 @@ import Testing
     let value: Any
     let wire = try JSONSerialization.data(withJSONObject: args)
     #expect(!String(decoding: wire, as: UTF8.self).contains("same@example.invalid"))
+    if request.path == revokesDuring {
+      backend.offline = true
+      throw RegistrationError.revoked
+    }
+    if request.path == unanswered { throw URLError(.timedOut) }
     if product.pending != true { try backend.trusted(product) }
     onRequest?(request.path)
     switch request.path {
@@ -167,6 +181,8 @@ import Testing
           "deviceEncryptionPublicKey": backend.deviceKeys[$0]?.base64EncodedString() as Any,
         ]
       }
+    case "productAccount:unregisterTrustedDevice":
+      value = ["registered": false]
     case "productSync:getEncryptedPayloadForTrustedDevice":
       if recoveryUnavailable { throw URLError(.notConnectedToInternet) }
       value = try object(
@@ -275,6 +291,7 @@ import Testing
           #require(request.identity), product,
           record.payloadIdentifier, record.encryptedPayload, args["expectedUpdatedAt"] as? Double))
     case "productSync:declareMailProfileCapability": value = ["fenced": fenced]
+    case "pushRelay:removeGmailConnection": value = ["hasRemainingGmailConnections": true]
     case "productSync:putEncryptedPayloadsAtomically":
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)

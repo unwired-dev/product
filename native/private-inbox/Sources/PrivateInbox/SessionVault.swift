@@ -9,6 +9,9 @@ import Foundation
     public let authorizationNeeded: Bool
     public let verified: Bool
     public let cached: Bool
+    /// A new one for each connection, also when the same mailbox is connected again. It stays when
+    /// synchronization gives the connection another epoch.
+    public let epoch: String
   }
 
   public struct Account {
@@ -18,6 +21,7 @@ import Foundation
     public let pending: Bool
     public let mailboxes: [Mailbox]
     public let lastMailboxRemoved: Bool
+    public let mailboxRemovalPending: Bool
     public let setupReason: String?
   }
 
@@ -30,9 +34,15 @@ import Foundation
 
   let store: RegistrationStore
   let gate = RegistrationOperationGate()
+  /// How long Google's renewal, or the server of a mailbox that already opens here, may keep other
+  /// work waiting.
+  var verificationLimit = Duration.seconds(10)
   var link: (ticket: String, provider: SignInProvider, account: String)?
 
-  init(_ store: RegistrationStore) { self.store = store }
+  init(_ store: RegistrationStore) {
+    self.store = store
+    store.gate = gate
+  }
 
   /// The mail servers a domain's SRV records name.
   public static func discoverIMAP(domain: String) async -> (
@@ -58,6 +68,12 @@ import Foundation
     await gate.acquire()
   }
 
+  /// A mailbox's removal waits in `work`, and no provider holds it up.
+  public func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value
+  {
+    try await gate.interruptingProviders(work)
+  }
+
   public func beginCommand() throws {
     guard gate.tryAcquire() else { throw RegistrationError.unavailable }
   }
@@ -71,6 +87,33 @@ import Foundation
 
   public func drafts(account: String) throws -> DraftAccess {
     try DraftAccess(store: store, gate: gate, account: account)
+  }
+
+  /// The confirmed removals of the mailboxes still saved on a Pending Device, which may not open its
+  /// Drafts, so nothing else of their record leaves the vault. Call it inside a command.
+  public func pendingRemovals() async throws -> [(connection: String, epoch: String)] {
+    struct Record: Decodable {
+      struct Removal: Decodable {
+        let connection: String
+        let epoch: String?
+      }
+      let version: Int
+      let mailboxRemovals: [Removal]?
+    }
+    guard store.mailCache != nil, try store.saved().product?.pending == true else { return [] }
+    let (_, removals) = try await store.draftWork(pending: true) { cache, owner in
+      guard let document = try cache.openDraftDocument(owner: owner).document else {
+        return [(String, String?)]()
+      }
+      // What is stored is intact, so a later version may read it.
+      guard let record = try? JSONDecoder().decode(Record.self, from: Data(document.utf8)),
+        record.version == 1
+      else { throw PrivateInboxError.unavailable }
+      return (record.mailboxRemovals ?? []).map { ($0.connection, $0.epoch) }
+    }
+    return try store.saved().connections.map { ($0.id, $0.firstEpoch) }.filter { saved in
+      removals.contains { $0.0 == saved.0 && $0.1 == saved.1 }
+    }
   }
 
   public func downloads(account: String, clearing confirmed: PrivateInboxStore.Downloads? = nil)
@@ -139,10 +182,15 @@ import Foundation
               id: $0.id, provider: $0.receipt.mailProvider,
               authorizationNeeded: $0.authorizationNeeded == true,
               verified: store.verifiedMailboxes.contains($0.id),
-              cached: store.cacheOnlyMailboxes.contains($0.id))
+              cached: store.cacheOnlyMailboxes.contains($0.id),
+              epoch: $0.firstEpoch)
           },
         // The first grant creates the list. Removing its last connection persists an empty list.
-        lastMailboxRemoved: saved.mailboxes?.isEmpty == true, setupReason: saved.mailboxSetupReason)
+        lastMailboxRemoved: saved.mailboxes?.isEmpty == true,
+        // The server can still hold the push registration of a removed mailbox.
+        mailboxRemovalPending: saved.mailboxRemovalPending
+          || saved.pushRouteRemovals?.isEmpty == false,
+        setupReason: saved.mailboxSetupReason)
     )
   }
 
@@ -174,7 +222,9 @@ import Foundation
   }
 
   public func renewGoogle() async throws {
-    _ = try await store.renewIdentity()
+    _ = try await gate.answering(until: .now + verificationLimit) {
+      try await store.renewIdentity()
+    }
     try Task.checkCancellation()
     guard let identity = store.identity, try store.opens(store.load(), identity) else {
       throw RegistrationError.invalidIdentity
@@ -194,10 +244,10 @@ import Foundation
 
   public func switchIdentity() async throws { try await store.connectIdentity(.switch) }
 
-  private func verifyGrant() async throws {
+  private func verifyGrant(of id: String? = nil) async throws {
     guard let grant = store.mailboxAuthorization?.grant else { throw RegistrationError.unavailable }
     guard grant.readsMail else { throw RegistrationError.declined }
-    _ = try await store.verifyMailbox()
+    _ = try await store.verifyMailbox(id)
   }
 
   /// Returns the connection that got the permission, and whether that covers sending.
@@ -226,7 +276,14 @@ import Foundation
     )
   }
 
-  public func verify(_ id: String) async throws {
+  /// Holds the gate that opening any mailbox and removing a device need. A `bounded` verification
+  /// that takes too long counts as offline, so its mailbox stays open until the next attempt.
+  public func verify(_ id: String, bounded: Bool = false) async throws {
+    guard bounded else { return try await confirm(id) }
+    try await gate.answering(until: .now + verificationLimit) { try await confirm(id) }
+  }
+
+  private func confirm(_ id: String) async throws {
     try Task.checkCancellation()
     guard let connection = try store.saved().connection(id) else {
       throw RegistrationError.unavailable
@@ -234,7 +291,7 @@ import Foundation
     try await store.asking(id) {
       if connection.receipt.mailProvider == .imap { return try await store.verifyImap(id) }
       _ = try await store.refreshMailbox(id)
-      try await verifyGrant()
+      try await verifyGrant(of: id)
       // Compares the accounts before it stops for a cancellation.
       try store.confirmMailbox(id)
     }

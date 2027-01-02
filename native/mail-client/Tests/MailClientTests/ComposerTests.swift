@@ -1197,7 +1197,8 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
   }
 
-  // The other window's own record of the text had no reply, and its next edit is refused.
+  // The other window's own record of the text had no reply, and its next edit is refused. That one is
+  // the newest, so it goes first.
   @Test(.hangLimit) @MainActor func aRetryKeepsTextThatAnotherWindowRecordedWithoutAReply()
     async throws
   {
@@ -1207,12 +1208,17 @@ private let sender = Draft.Sender(
     try edit(second, "Shared")
     try? await second.checkpoint()
     vault.refusedTexts = ["Only second", "Only first"]
-    try edit(second, "Only second")
+    var newest = second.value
+    newest.subject = "Only second"
+    newest.updatedAt += 1
+    try second.edit(newest)
     try? await second.checkpoint()
     try edit(first, "Shared")
     try await first.checkpoint()
     try edit(first, "Only first")
     try? await first.checkpoint()
+    newest.updatedAt += 1
+    try second.edit(newest)
     vault.refusedTexts = []
     try await retryAutosave(first)
     #expect(try await recovered(vault) == ["Shared"])
@@ -1426,9 +1432,13 @@ private let sender = Draft.Sender(
     }
     repository.retryAutosaves()
     try await waitUntil { collected }
-    // Time for the retries to write.
-    try await Task.sleep(for: .seconds(0.5))
-    #expect(try await recovered(vault) == [shared ? "Shared" : "Latest"])
+    if shared {
+      // Time for the retries to write.
+      try await Task.sleep(for: .seconds(0.5))
+      #expect(try await recovered(vault) == ["Shared"])
+    } else {
+      try await waitUntil { try await recovered(vault) == ["Latest"] }
+    }
   }
 
   @Test(.hangLimit) @MainActor func retriesKnowTheTextOfAnEditorOpenedMeanwhile() async throws {
@@ -1679,17 +1689,12 @@ private let sender = Draft.Sender(
   // Both windows typed a recorded text that is gone, so nothing is left to protect.
   @Test(.hangLimit) @MainActor func aRetryWritesWhenTheSharedRecordIsGone() async throws {
     let vault = DeliveryFixture()
-    let (repository, first, second) = try await twoWindows(vault)
-    let third = try await repository.open(id: first.value.id, profile: "personal")
+    let (_, first, second) = try await twoWindows(vault)
     for window in [first, second] {
       try edit(window, "Shared")
       try await window.checkpoint()
     }
-    try edit(third, "Third")
-    try await third.checkpoint()
-    _ = try await third.save()
-    try await third.close()
-    #expect(vault.recovery.isEmpty)
+    vault.recovery = [:]
     vault.refusedTexts = ["One", "Two"]
     try edit(first, "One")
     try? await first.checkpoint()
@@ -1759,7 +1764,7 @@ private let sender = Draft.Sender(
       try await repository.recovered(profile: "personal").map(\.subject) == ["Checkpointed"])
   }
 
-  @Test @MainActor func retiredEditorsOfferTheNewestEditOrTheLastCheckpoint() async throws {
+  @Test @MainActor func retiredEditorsOfferTheNewestEdit() async throws {
     let vault = DraftFixture()
     let model = try await openComposer(vault)
     let repository = model.session.repository
@@ -1776,10 +1781,10 @@ private let sender = Draft.Sender(
     let restored = try await repository.open(
       id: model.draft.id, profile: "personal", restoring: true)
     var next = restored.value
-    next.subject = "Too late"
+    next.subject = "Not stored"
     vault.refuseJournal = true
     repository.adopt([try #require(restored.retire(next))])
-    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Newest"])
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Not stored"])
   }
 
   @Test @MainActor func undoRetiresCheckpointWhileUnchangedPeerStaysOpen() async throws {
@@ -1823,6 +1828,7 @@ private let sender = Draft.Sender(
       try peer.edit(draft)
       _ = try await peer.save()
       draft.subject = "Newer unsaved edits"
+      draft.updatedAt = Date.now.timeIntervalSince1970 * 1000
       try peer.edit(draft)
       try await peer.checkpoint()
     }

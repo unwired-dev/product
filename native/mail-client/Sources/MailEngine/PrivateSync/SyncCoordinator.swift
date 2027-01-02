@@ -93,10 +93,12 @@ import MailDomain
         try vault.checkpoint(mailbox.id, epoch: mailbox.epoch, published: true)
       }
     }
+    // A mailbox removed more than once settles as a whole, once none of its removals is still live.
     try await vault.settleRemovals(
       local.removals.compactMap { removal in
         guard let row = final[removal.record], row.readable,
-          row.removed || !matches(removal, row)
+          row.removed
+            || !local.removals.contains(where: { $0.record == removal.record && matches($0, row) })
         else { return nil }
         return removal.record
       })

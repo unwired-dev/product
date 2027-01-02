@@ -779,15 +779,16 @@ export function createProductSyncProgram(vault: NativeRegistrationVault) {
       stored = yield* descriptors;
     }
     // A removal that is marked, or overtaken by another addition, is done. Missing or unreadable
-    // is no evidence that it committed.
+    // is no evidence that it committed. A mailbox removed more than once settles as a whole, once
+    // none of its removals is still live.
     const settled = removals
-      .filter((removal) => {
-        const descriptor = stored.get(removal.record)?.descriptor;
-        return (
-          descriptor !== undefined &&
-          (descriptor.removed === true || removes(removal) === undefined)
-        );
-      })
+      .filter(
+        ({ record }) =>
+          stored.get(record)?.descriptor !== undefined &&
+          removals.every(
+            (other) => other.record !== record || removes(other) === undefined,
+          ),
+      )
       .map(({ record }) => record);
     const confirmed: Record<string, string> = {};
     for (const connection of connections) {

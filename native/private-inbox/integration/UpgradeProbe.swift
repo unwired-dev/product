@@ -13,12 +13,11 @@ import MailEngine
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity {
     throw URLError(.notConnectedToInternet)
   }
-  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
-  {
+  func verifyGmail(_ access: GoogleAccess) async throws -> GmailRegistrationReceipt {
     fatalError("Unexpected verification")
   }
   func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+    _ access: GoogleAccess, url: URL, body: Data?, contentType: String,
     method: String
   ) async throws -> (Int, Data) {
     fatalError("Unexpected provider request")

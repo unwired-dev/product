@@ -6,6 +6,8 @@ import PrivateInbox
 // Supply the initiating scene's window throughout a command, including both link prompts.
 @MainActor public final class AppleSession: SessionOperations {
   let vault: SessionVault
+  public var unfinishedRemovals = [ConfirmedRemoval]()
+  public var removalsUnread = false
 
   public init(_ vault: SessionVault) { self.vault = vault }
 
@@ -130,6 +132,7 @@ import PrivateInbox
       guard let removal = Removal(rawValue: operation) else { throw SessionFailure.unavailable }
       return .removing(removal, acknowledged: acknowledged)
     case .account(let value):
+      // A Pending Device lists no mailboxes, but can still have removals to finish.
       let mailboxes = try value.mailboxes.map { mailbox in
         let access: SessionMailbox.Access
         if mailbox.authorizationNeeded {
@@ -143,18 +146,28 @@ import PrivateInbox
         }
         return SessionMailbox(
           id: try Self.connection(mailbox.id),
-          consent: ConsentProvider(rawValue: mailbox.provider.rawValue), access: access)
+          consent: ConsentProvider(rawValue: mailbox.provider.rawValue), access: access,
+          epoch: mailbox.epoch)
       }
       return .account(
         AccountSession(
           id: value.id, provider: product(value.provider),
           providers: Set(value.providers.map(product)), pendingDevice: value.pending,
           mailboxes: mailboxes, lastMailboxRemoved: value.lastMailboxRemoved,
+          mailboxRemovalPending: value.mailboxRemovalPending
+            || unfinishedRemovals.contains {
+              value.pending || mailboxes.contains(where: $0.names)
+            },
+          mailboxRemovalsUnread: removalsUnread && (value.pending || !mailboxes.isEmpty),
           setupReason: value.setupReason))
     }
   }
 
   public func beginRestoration() async { await vault.beginRestoration() }
+  public func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value
+  {
+    try await vault.interruptingProviders(work)
+  }
   public func beginCommand() throws {
     do { try vault.beginCommand() } catch { throw SessionFailure.busy }
   }
@@ -194,7 +207,9 @@ import PrivateInbox
     return (id, granted.sends)
   }
   public func verify(_ mailbox: SessionMailbox) async throws {
-    try await run { try await vault.verify(mailbox.id.rawValue) }
+    try await run {
+      try await vault.verify(mailbox.id.rawValue, bounded: mailbox.access != .unverified)
+    }
   }
   public func mark(_ mailbox: SessionMailbox, offline: Bool) throws {
     try read {
@@ -204,12 +219,15 @@ import PrivateInbox
     }
   }
   public func pauseSetup(_ reason: String) throws { try read { try vault.pauseSetup(reason) } }
+  public func removeMailbox(_ id: MailboxScope.Connection.ID, pending: Bool) async throws {
+    try await run { try await vault.removeMailbox(id.rawValue, pending: pending) }
+  }
 
   public func removalIdentity() throws -> (
-    provider: ProductProvider, appleLinked: Bool, pending: Bool
+    provider: ProductProvider, appleLinked: Bool, pending: Bool, unpublished: Bool
   ) {
-    let (provider, linked, pending) = try read(vault.removalIdentity)
-    return (product(provider), linked, pending)
+    let (provider, linked, pending, unpublished) = try read(vault.removalIdentity)
+    return (product(provider), linked, pending, unpublished)
   }
 
   public func prepareSignOut() async throws {

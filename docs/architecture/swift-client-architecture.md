@@ -174,10 +174,19 @@ Build both schemes as above. Check each app's Info.plist for the configured
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
-another command waits for it to finish. A command that changes the mailboxes during
-an activation [starts it again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
-once the messages being sent have their answers. The [mobile host](#iphone-and-ipad-interactions)
-and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
+another command waits for it to finish. A mailbox's removal waits for an activation
+too, but [ends its provider requests](../outbox.md) as if offline. The other mailboxes
+then open from their saved access, before their providers are asked again. A mailbox that
+already opens and whose provider takes over ten seconds to confirm its access, then or
+before a message is sent, counts as offline until the next attempt, so that it does not
+hold up the others. Renewing a Google Product Sign-In without a prompt has the same limit.
+A command that
+changes the mailboxes during an activation [starts it
+again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
+once the messages being sent have their answers, or after five seconds without them,
+when its [Outbox](../outbox.md) takes over those still to come. The [mobile
+host](#iphone-and-ipad-interactions) and [Mac host](../../apps/apple/macOS/MacSetup.swift) present
+registration.
 
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
 uses the saved registration independently of Inbox workers. Only an empty
@@ -673,8 +682,9 @@ and refuses a revision bound to another owner before projecting its queue.
 
 The [Outbox](#gmail-outbox) freezes the Message-ID and all recipients.
 Admission can use the cached listing offline. A verified sender needs a
-unique selectable Sent folder at handoff. Removing the connection retires
-an accepted copy and leaves unsent mail editable.
+unique selectable Sent folder at handoff. When another device removes the connection, its
+accepted copy is retired and unsent mail stays editable. [Removing it on this
+device](../outbox.md) discards both after asking.
 SMTP receives To, Cc and Bcc in the envelope and no Bcc header.
 Acceptance commits `filing` before a Sent lookup and optional APPEND of the
 original MIME. If APPEND loses its reply, the next pass searches first.
@@ -755,7 +765,8 @@ it. The private-inbox package tells of it where it finds it
 the operation was cancelled or its caller learns only that it failed, and the worker then drops the
 text. Each request to a provider goes through `asking` or `mailReply`, which tell of a refusal before
 the request waits for the registration gate, because a sign-in can hold that for as long as it stays
-open, and from the status alone when the answer's text is cut off. An answer that names another
+open, and from the status alone when the answer's text is cut off. A refusal that arrives after the
+operation stopped waiting for it still counts. An answer that names another
 account and a renewed grant without the mail count as refusals. Each use of the registration's
 Keychain goes through `RegistrationKeychain`, because a write can be the first to find the lock. A
 caller must not drop the text itself. A lock or a removed device concerns every mailbox, and a provider's refusal only its own. A
@@ -1127,7 +1138,8 @@ A quarantined connection, whose Mail Profile is missing or being removed, keeps 
 worker that syncs, sends and takes push wakes, as the
 [ADR](../adr/profiles.md#replacement-connection-bound-routing-amendment--2026-10-17)
 requires. Its scope has no Profile, and the coordinator's public `workers` leave it
-out, so windows, badges and alerts never show its mail. Its queued changes keep the
+out, so windows, badges and alerts never show its mail. Settings still lists it, so that it can
+be removed. Its queued changes keep the
 assigned Profile, so they continue when the Profile returns. Each activation or poll
 restores the session until then. A push keeps the warm runtime. A registration that
 cannot be read still fails.
@@ -1203,7 +1215,12 @@ vault rechecks device trust, the Gmail grant and execution permission at
 submission. A lost claim reply repeats the claim. A durable handoff without a
 saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
 The same processor keeps a live answer in memory after a refused write and
-retries saving it without another submission. `SessionCoordinator.outbox`
+retries saving it without another submission. It knows the message of that answer only
+by a fingerprint, so an answer that arrives after a removal or a sign-out keeps no mail
+in memory. Why Try Again did not send a message is kept the same way. The repositories of one account share the Drafts and Outbox that they last saw, which
+answer when storage cannot be read after a lost reply. The commit that discards a removed mailbox's
+messages replaces them, and a sign-out drops them. A Sent check waits with only the identifiers that it looks for, and after a
+sign-out no late answer is kept. `SessionCoordinator.outbox`
 keeps this processor for the next runtime, also after a failed restoration.
 Adding, removing or moving a mailbox ends its access. Its replacement takes over
 the answers that it cannot save, also one that is still to come. Until that answer,
@@ -1409,12 +1426,13 @@ iPhone and iPad. It returns from Sign In to Welcome, then signs in and checks th
 Add This Device replaces Sign In. It launches with `-MobileFixture signin`, which
 opens the `signin` fixture below without another project. With `-MobileFixture password`
 it also enters a new password for a refused IMAP mailbox. The fixture contacts no server and
-always shows a refusal.
-The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
-150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
-On iPhone and iPad it ends the app while a message is on screen and checks that the message reopens.
-It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
-and the largest text size.
+always shows a refusal. With `-MobileFixture removal` it checks what **Remove…** asks for a
+mailbox with and without unsent messages, and that **Review Work** opens the Outbox. The
+fixture removes nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps
+the CPU busy with 150 threads and checks that the Inbox opens on iPhone within six seconds of the
+launch. On iPhone and iPad it ends the app while a message is on screen and checks that the
+message reopens. It also checks that the iPhone command hint keeps its close button 8pt inside its
+card, at the default and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks
@@ -1933,8 +1951,10 @@ Retry an interrupted attachment completion with the same descriptor and bytes.
 Explicit discard removes only the unchanged stored version. A repository that
 replaces another waits for an editor’s Discard still in progress before it
 offers unsaved edits. Repositories share the tokens of checkpoints that the
-recovery question discards, so none of them offers one back. A failed Discard
-still offers its last checkpoint.
+recovery question discards, so none of them offers one back. If that Discard
+fails, the question still offers the checkpoint. If storage can have kept a text without a
+reply, a Discard first looks for that record, and fails while storage cannot be read. A Restore waits for a retry that
+is storing the same text, so the retry cannot offer the text again afterwards.
 
 The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)
 on every transaction. Delivery transitions use the same revision check and
@@ -2023,7 +2043,22 @@ ownership from the SwiftUI pilot scene to AppKit. `UnwiredMac` owns Inbox window
 one Settings window and the independent editors. `MacRuntime` uses the process
 session’s workers and Outbox. Closing the last window ends its subscriptions
 while delivery continues. Dock reopen focuses the first Inbox or creates one.
-Quit checks each editor’s final native text before it retires the runtime.
+Quit checks each editor’s final native text before it retires the runtime. It also
+saves the text of composers that a mailbox removal closed. That save waits for the
+removal’s synchronization, whose requests give up after 30 seconds without an answer.
+If the text still cannot be saved, for example because the Outgoing Content Store is
+full or the Mac became a Pending Device, Quit asks before it drops the text. Saved text
+whose unsaved sender was removed goes back to its Draft’s saved sender and signature.
+Text whose Draft another window discarded or sent is still offered, and Save keeps it as a new Draft.
+Text that this Draft once had is not, whatever its sender: `DraftRepository` keeps a fingerprint of each
+saved text that a commit replaced or removed, until the account or the app’s process ends. A signature that
+nobody edited does not make a text different, nor does a shown Bcc field, an entered address, a recipient’s
+name or Keep Edited Signature. The commit that saves such a text or ends its Draft also consumes
+each recovery record that would offer it without the Draft, so a relaunch right after that commit cannot offer
+it. Restoring a text makes it new again. When a Draft ends while a window has other unsaved text, that window
+writes its recovery record again, which then offers the text without the Draft also after a relaunch.
+When storage does not answer a commit, only a read that starts after
+it tells what storage holds. An older read neither updates the windows nor ends the background time.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command
@@ -2197,8 +2232,9 @@ change still on its way returns as a conflicting copy, as after an empty Close
 the Mac runtime and closes every open composer. Their last text stays in memory
 until a runtime of the same account journals it, even if the device locks or further
 changes replace that runtime first, and the key Inbox offers it in the
-same way. If storing it fails for another reason, the last checkpoint on the device is
-offered instead. Signing out drops it, and a Draft being discarded is not offered again.
+same way. If storing it fails for another reason, it is offered from memory, and is lost if the
+app ends before a later write succeeds. Signing out drops it, and a Draft is not offered again
+once its Discard completes.
 Other windows observe the same committed
 changes without starting another delivery processor. Removing the Profile’s
 last mailbox leaves local Drafts and recovery available. The editor keeps
@@ -2239,7 +2275,8 @@ Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
 launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
 Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
-whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
+whose messages fail, stay unknown and wait, or `UNWIRED_MAC_DESIGN=removal` for the messages that
+the frames' Remove Mailbox question names. Use `UNWIRED_MAC_DESIGN=thread` to open
 Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
 leave Work without a mailbox and check Manage Profiles. `UNWIRED_MAC_DESIGN=invitation` opens the
 iPad invitation frames' Gmail mailbox, and `-DeviceCalendarFixture` picks the
@@ -2264,9 +2301,67 @@ composer. [MobileScenes](../../native/mail-client/Sources/MailPresentation/Mobil
 retires all windows together and keeps their last text in memory until a runtime of the
 same account journals it, even if the device locks or further changes replace that
 runtime first. Each window then offers the unsaved Drafts of
-its Profile. Of two windows on one Draft, the newest text is offered. If storing it fails
-for another reason, the last checkpoint on the device is offered instead. Signing out
-drops the text.
+its Profile. Of two windows on one Draft, the newest text is offered, but text that the
+Draft has or had gives way to text that it never had. An open window with only such text,
+for example after its signature was deleted or Bcc was shown, also leaves the record to
+another window with new text, and writes its own once that window saves, closes, undoes it
+or has stored it under its conflict copy. Text that a window undid before it closed is not
+offered, unless its editor held input that it could not report. The older recovery records of
+the closed windows, also those of a Draft that a window moved from, are removed only once the
+last text of these windows is stored. That includes the record of another window with a text that
+one of them had recorded or tried to record. It counts as the same text when only the sender, a shown
+Bcc field or an address that became a recipient differs. Until then, text that the original Draft has or had leaves
+such a record alone too. A window that moved to a conflict copy needs the record of the
+original only until the copy has one. Until then, another window that no longer needs that record
+leaves it to the moved window. A window whose record was replaced by newer text of another window
+writes its own again once that one saves, closes, undoes it or leaves the record to it, and so does a
+window whose write storage refused. If storage refused newer text of two windows that recorded the same text, the newest
+one replaces that record at the next retry. The newest text also goes first when a relaunch would
+offer no record of the Draft, and the older one waits until it is stored. A Save, Discard or write
+that is still running when a removal closes the windows leaves the other ones the record that they
+need, and a text that it saved or discarded is not offered. A Save or Discard consumes every record of its window that no other window needs, in the same commit, also one
+that storage kept without a reply. It first asks the other editors for text that they did not report
+yet, and leaves its last record to a window whose editor cannot report its text, for example while an
+input method composes. An autosave of a window without text that the Draft never had, also of that
+window itself, leaves such a record alone too. That holds too for input that starts
+while the autosave reads what storage kept. It asks again every two seconds until the editor can
+report its text. If the Draft ends meanwhile, the text of the record that storage has is stored again
+as text without its Draft, also when another window wrote that record. Against newer or older text
+of another window, the newest record of such an editor counts as its text, also one that storage kept
+without a reply or input that starts while the retry of the other window reads. When a removal closes
+such a window, the last text that it gave to storage is stored and ranked like the text of any other
+closed window, with the time at which this window typed it, also if storage refused it or did not
+reply. Older text that the window replaced is then not offered, also after a move to a conflict copy
+or when another window saved the last text. A Discard that fails during the removal offers the text
+that the window still has, and none if the person had undone it. Text that a window gives back only
+after the removal does not replace newer text that is already stored, and waits while storage cannot
+be read to compare them, or while an open window of that Draft is storing its own. An editor that opened too
+late for its window leaves newer text of an open window alone, also when storage fails meanwhile,
+and offers nothing without unsaved text
+of its own. If the person has undone that newer text, its own text is kept, also
+when the removal has closed that window and its text is still to be stored. If the open window moved to
+a conflict copy, that window stores its text with the copy first, and both texts are kept. Once the person discards an
+offered text, an open window of that Draft stores its own again, also the same text. A text that the person undoes before such input, while its own write still reads, is not stored,
+also when the person goes back to an older unsaved text. After a move to a conflict copy, the next
+retry stores the recorded text with the copy, because the original can end. An edit is never dated before the last one of its Draft, also when the clock was set back, so
+the newest text is the one typed last. If storage cannot be read
+then, Quit counts that text as not saved, and the next retry of an autosave or look at the recovered Drafts tries again. If storage refuses to remove a record of a closed window, nothing
+offers it while the app runs, and the next change of a Draft or retry of an autosave removes it,
+unless an open window needs it. If storing the last text fails for another reason than a
+lock or a registration change, it is offered from memory. If the app then ends before a later
+write succeeds, that text is lost and the next launch offers the older record. Signing out
+drops the text, and text that its Draft already had goes when that Draft does.
+
+A mailbox's removal deletes its credential and its mail from the device's storage, and does
+not wait for a provider that does not answer. Work that waits for such an answer keeps what
+it was working on in memory until the request ends: a refresh its saved mail, a delivery
+check or a submission its message, and each request the credential it was sent with. For
+Gmail and Graph, a renewal of access is sent with the saved credential, and every other
+request with an access token only. The removal cancels refreshes, which ends their HTTP
+requests at once. Any other HTTP request ends after 30 seconds without data, and an IMAP
+command at its own timeout. A renewal of Gmail access is the exception: Google's SDK sends
+it, does not pass the cancellation on, and ends it after 60 seconds without data. The result
+is dropped.
 
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2322,7 +2417,25 @@ it. A vanished device
 or a Cancel from an outdated window refreshes the list without removing
 another device or discarding a newer proposal.
 Email Accounts shows mailbox access, verified sending addresses and
-consent actions. The native picker checks the active Profile, mailbox
+consent actions. **Remove…** [removes a mailbox](../gmail-inbox.md#gmail-mailboxes):
+[SessionCoordinator](../../native/mail-client/Sources/MailEngine/Session/SessionCoordinator.swift)
+discards its Outbox messages, removes it from the vault, then synchronizes when it can. It changes
+nothing when those messages are not the ones that the person was told of, and the app asks again.
+When another device removed the mailbox meanwhile, it discards only the messages the person was told
+of. The write that discards them also saves a `ConfirmedRemoval`, which names the connection and its
+epoch. While it is there, that connection admits no message, and restoration finishes the removal.
+A removal that fails while the app runs deletes it again, because the person is told that the
+mailbox stays. When it cannot be deleted, or restoration cannot finish the removal,
+`AccountSession.mailboxRemovalPending` is true, and **Try Again** or a sign-out finishes it. **Try
+Again** also renews an expired Product Sign-In. While the saved removals cannot be read,
+`mailboxRemovalsUnread` is true: Settings says that it could not check, and sign-out waits, unless
+the record is damaged, because that never reads again. An unsupported Draft beside them does not
+hide them. Before the vault removes a verified mailbox, it tries to delete their Outlook
+drafts. A failure does not stop the removal, as [Outbox](../outbox.md) says.
+`mailboxRemovalPending` also stays true until the saved mail is deleted, the other devices can learn
+of the removal and the server has dropped the mailbox's push registration.
+[MailboxRemoval](../../native/mail-client/Sources/MailPresentation/MailboxRemoval.swift)
+holds the question that every device asks. The native picker checks the active Profile, mailbox
 incarnation, primary address, access and prior choice before committing
 the encrypted default. A conflicting choice is read back for review.
 The Swift alias service reads accepted Gmail Send As addresses. For

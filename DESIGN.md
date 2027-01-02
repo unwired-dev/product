@@ -1185,6 +1185,13 @@ decides for what cannot be customized in a provided control:
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
+- **Swift Remove Mailbox alert:** the system's alert holds only text, so the messages that the
+  frames (macOS 1367:129823; iPadOS 1367:298583, 1367:298962; iOS 3097:579, 3097:610) list in a
+  card are lines of its message. The lines use the Mac and iPad wording on every device. Removing
+  starts from the mailbox's row in Email Accounts, because the Swift apps have no page for one
+  mailbox. The frames' rows for changes that are not on Gmail yet and for Scheduled Sends wait for
+  [#1298](https://github.com/unwired-dev/product/issues/1298); the message says that waiting
+  changes are deleted ([#4914](https://github.com/unwired-dev/product/issues/4914)).
 - **Swift suspicious link alert and link menu:** both follow the system's card and menu above. The
   frames (macOS 90:19457, 91:36587; iPadOS 98:57344, 98:57734; iOS 134:91465, 134:91743) center the
   text and the shield. On the Mac the app's text and the shield in its tile are leading, and iPhone

@@ -2618,6 +2618,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await vault.run() == nil && vault.submissions.count == 1)
   vault.quarantined = []
   #expect(try await vault.run()?.unsubscribe?.sentAt == vault.time)
+  #expect(
+    try await outbox.repository.unsent(of: entry.draft.connection).messages.map(\.outcome)
+      == [.unfiled])
   let later = Letters(header: mailto)
   await later.newerMessage()
   let fresh = try await outbox.unsubscribe(later.open()) { _, _ in true }
@@ -3017,6 +3020,13 @@ func anIMAPAnswersOrganizerIsReadFromItsMessage(failure: MailboxFailure?, folder
   let reads = await source.reads
   #expect(reads.count == (failure == .unavailable && !gone ? 2 : 1))
   #expect(reads.first?.folder == folder && reads.first?.uid == 3)
+
+  // The mailbox was removed before its server answered.
+  let removed = DeliveryFixture()
+  removed.removed = true
+  let late = removed.reopen()
+  #expect(try await late.organizer(of: answer, in: source) == "pat@example.org")
+  #expect(late.live.organizers.isEmpty)
 }
 
 // A change of the device's calendars can ask during the download. The message can be large.
@@ -4537,6 +4547,26 @@ func anEventIsNotShownUntilItsCopyIsRecorded() async throws {
     return
   }
   #expect(await store.invitationEvents(beside: try #require(copy.context).scope).count == 2)
+}
+
+@Test(.hangLimit) @MainActor func aRemovedMailboxLeavesNoEventToRecord() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(ScenarioDeviceCalendars(.allowed), store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  await store.refuse(after: 0)
+  await #expect(throws: MailboxFailure.self) { try await calendar.place(of: copy) }
+  func keeps() -> Bool {
+    // The store has the event of the other mailbox.
+    var kept = ""
+    dump(Mirror(reflecting: calendar).descendant("pending") as Any, to: &kept)
+    return kept.contains("event-1")
+  }
+  #expect(keeps())
+  await calendar.forget(try #require(copy.context).scope.connection.id)
+  #expect(!keeps())
 }
 
 /// The record would stay with the mailbox when the other one is removed.
