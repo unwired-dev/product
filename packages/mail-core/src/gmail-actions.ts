@@ -217,22 +217,25 @@ const placeOf = (labels: readonly string[], provider: MailProvider) => {
 };
 
 // Undo of an action that took a message out of the Inbox. A Microsoft message is in one folder, so
-// it returns to that one.
+// it returns to that one, or to the Inbox when Graph did not name it.
 export const restoreAfter = (
   action: GmailAction,
   before: readonly string[] = ['INBOX'],
   provider: MailProvider = 'gmail',
-): GmailAction | undefined =>
-  inInbox(relabel(['INBOX'], action))
-    ? undefined
-    : {
-        kind: 'restore',
-        add:
-          provider === 'microsoft-graph'
-            ? [placeOf(before, provider)]
-            : action.remove.filter((label) => before.includes(label)),
-        remove: action.add.filter((label) => !before.includes(label)),
-      };
+): GmailAction | undefined => {
+  if (inInbox(relabel(['INBOX'], action))) {
+    return undefined;
+  }
+  const place = placeOf(before, provider);
+  return {
+    kind: 'restore',
+    add:
+      provider === 'microsoft-graph'
+        ? [place === allMail ? 'INBOX' : place]
+        : action.remove.filter((label) => before.includes(label)),
+    remove: action.add.filter((label) => !before.includes(label)),
+  };
+};
 
 // The change that reverses a notice's: Not Spam moves back to Spam, and a removal from the Inbox
 // back to where it was. An Undo is final, and Move to Inbox from Trash offers none.

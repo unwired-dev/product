@@ -89,7 +89,8 @@ export const RuleRunSchema = Schema.Record(Schema.String, Schema.Unknown);
 // Only the Swift apps can tell whether the person changed a message after a Mail Rule took it. This
 // client never sends a rule's waiting changes, so the message stays where the person last saw it.
 // For the same reason no message waits for the rules any longer. Without `began`, the Swift apps
-// take the mail saved here for mail from before Mail Rules, which is never new.
+// take the mail saved here for mail from before Mail Rules, which is never new. A new listing that
+// was under way ends too, since it would take that mail for new.
 export const withoutRuleChanges = <
   Document extends {
     readonly pending?: ReadonlyArray<{ readonly rule?: unknown }>;
@@ -104,5 +105,10 @@ export const withoutRuleChanges = <
     : { pending: document.pending.filter(({ rule }) => rule === undefined) }),
   ...(document.rules === undefined
     ? {}
-    : { rules: { ...Struct.omit(document.rules, ['began']), waiting: [] } }),
+    : {
+        rules: {
+          ...Struct.omit(document.rules, ['began', 'relisting', 'listed']),
+          waiting: [],
+        },
+      }),
 });

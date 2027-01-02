@@ -774,6 +774,13 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(held()?.labels).toStrictEqual(['ARCHIVE']);
   });
 
+  it('returns mail to the Inbox when Graph did not name its folder', () => {
+    expect.hasAssertions();
+    expect(
+      restoreAfter(gmailAction.trash, ['UNREAD'], 'microsoft-graph'),
+    ).toMatchObject({ add: ['INBOX'], remove: ['TRASH'] });
+  });
+
   it('keeps a result deleted here in Deleted Items when an older search answer arrives afterwards', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

@@ -63,6 +63,8 @@ const savedBySwift = async (
         ...swiftFields.rules,
         waiting: [{ message: { id: 'm2' } }],
         began: '2026-01-01T00:00:00Z',
+        relisting: 'default',
+        listed: { m2: '1' },
       },
       pending: pending.map((item) => ({ ...item, ...change })),
     }),

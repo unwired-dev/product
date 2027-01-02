@@ -281,7 +281,7 @@ path, such as **Inbox / Projects**, so folders with equal names stay apart. A ma
 lists up to 250 folders, stopping at each folder's first provider page and
 leaving out a folder listed again, and says when some folders were left out,
 counting a folder listed again as one. **Undo** moves a message back to
-the Inbox, or to Junk Email after **Not Spam**. Opening an unread message, as its Mail Profile's **Mark as Read** setting says, sets its `isRead`, as
+the folder it was in, or to the Inbox when that folder is not known, and to Junk Email after **Not Spam**. Opening an unread message, as its Mail Profile's **Mark as Read** setting says, sets its `isRead`, as
 [Organizing mail](gmail-inbox.md#organizing-mail) describes for every provider. A Microsoft message lives in one folder, so Gmail's labels and star are
 not offered for it. The row and reader [context menus](gmail-inbox.md#organizing-mail)
 offer their supported actions in the documented order; Archive is row-only and Move to Spam remains outside those menus. Archive, Trash and Spam actions are offered only after their
