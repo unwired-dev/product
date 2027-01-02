@@ -648,12 +648,13 @@ extension GmailReader {
     return copies
   }
 
-  /// Whether the message was put into the Inbox or marked as unread after `start`, or Gmail no longer
-  /// keeps that history.
+  /// Whether the message was put into the Inbox, marked as unread or had a label taken off after
+  /// `start`, or Gmail no longer keeps that history.
   func mayHaveReturned(_ id: String, after start: String) async throws -> Bool {
-    try await !readHistory(
-      after: start,
-      while: { $0.labelsAdded?.contains { $0.message.id == id && $0.renews } != true })
+    try await !readHistory(after: start) { record in
+      record.labelsAdded?.contains { $0.message.id == id && $0.renews } != true
+        && record.labelsRemoved?.contains { $0.message.id == id && $0.hasCustom } != true
+    }
   }
 
   /// Returns whether Gmail still keeps its history after `start` and `proceed` took all of it.

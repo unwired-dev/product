@@ -1708,6 +1708,8 @@ public actor MailboxWorker {
 
   /// Undo took a change out of the queue before its first attempt.
   struct Withdrawn: Error {}
+  /// The person made the rule's read theirs before the rest of the rule was sent.
+  private struct ReadClaimed: Error {}
 
   // A claim can be saved while its read is being sent.
   private nonisolated func requireHead(_ head: Pending, _ state: InboxState) throws {
@@ -1938,6 +1940,13 @@ public actor MailboxWorker {
               continue
             }
           }
+          // The person made the rule's read theirs meanwhile, so the next pass leaves the message.
+          if let first = published?.pending?.first, first.id == head.id,
+            first.rule?.read != head.rule?.read
+          {
+            try await removeUnsentAttempt(of: head)
+            continue
+          }
           observed = prepared
           let written = try await membership(head, write: true)
           labels = written?.labels
@@ -2108,8 +2117,8 @@ public actor MailboxWorker {
       || state.rules?.listed?[head.message.id] != nil
   }
 
-  /// Whether someone may have put the message back in the Inbox, or marked it as unread, around this
-  /// device's last attempt.
+  /// Whether someone may have put the message back in the Inbox, marked it as unread or, in Gmail, taken
+  /// a label off around this device's last attempt.
   /// Gmail's history tells. Microsoft names the version that a change made, but after a lost reply only
   /// the time of the last change, which is this device's own if it is close to the attempt.
   private func mayHaveReturned(_ head: Pending, confirmed: Bool) async throws -> Bool {
@@ -3617,9 +3626,16 @@ extension MailboxWorker {
           outcome = try await imap.apply(head) {
             try await self.changeIMAP { current in
               try requireHead(head, current)
+              guard current.pending?.first?.rule?.read == head.rule?.read else {
+                throw ReadClaimed()
+              }
               current.pending?[0].attempts = 1
             }
           }
+        } catch is ReadClaimed {
+          // The next pass leaves the message.
+          sending = nil
+          continue
         } catch is IMAPFailure {
           outcome = try await imap.refusal(head)
         }

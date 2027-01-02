@@ -1175,6 +1175,24 @@ func aRuleLeavesLabelledMailThatThePersonTookBack(lost: Bool, returned: Bool) as
   #expect(try await worker.read().1.pending?.isEmpty != false)
 }
 
+// The reply to the first label was lost. Another device applied the second, and the person took it off.
+@Test func aRuleLeavesLabelledMailWhoseNextLabelWasTakenOff() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .label("Travel"), .label("Work"))]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.loseReply()
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  let first = await gmail.state("10")
+  #expect(first.count == 3)
+  await gmail.change(["10"], to: first + ["Label_2"], event: "labelsAdded")
+  await gmail.change(["10"], to: first, event: "labelsRemoved")
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == first)
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
 // The iPhone applied the label and the person took it off, both before the Mac saw the message. Gmail
 // says so on the page of its history that names the message or on the next.
 @Test(arguments: [false, true])
@@ -1476,6 +1494,59 @@ func markAsReadOutlastsARuleThatTakesItsReadBack(sending: Bool) async throws {
   if !sending {
     #expect(try await worker.claimRead("10", in: inbox, shown: shown) == .refused)
   }
+}
+
+// The person makes the rule's read theirs while the queue prepares the move, as it reads the labels or
+// checks the message a last time. The message then stays, as when they did so before.
+@Test(arguments: [false, true])
+func aReadClaimedBeforeTheMoveIsSentKeepsTheMessage(checking: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .read, .move(to: "Work"))]).worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  let claimed = Mutex(false)
+  @Sendable func claim() async {
+    let claim = try? await worker.claimRead("10", in: inbox)
+    claimed.withLock { $0 = claim == .claimed }
+  }
+  await gmail.beforeReply {
+    await gmail.beforeLabels {
+      if checking { await gmail.duringMetadata { await claim() } } else { await claim() }
+    }
+  }
+  try await worker.reconnect()
+  #expect(claimed.withLock { $0 })
+  #expect(await gmail.state("10") == ["INBOX"])
+  #expect(try await snapshot(inbox).pending == 0)
+}
+
+@Test func imapReadClaimedBeforeTheMoveIsSentKeepsTheMessage() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (base, saved) = try await worker.read()
+  var state = saved
+  let message = try #require(state.messages.first)
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive, .read)], on: [message],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  _ = try await store.commit(
+    document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
+  let marked = Mutex(false), claimed = Mutex(false)
+  await store.beforeRequest {
+    if case .mark(_, .seen, _) = $0 { marked.withLock { $0 = true } }
+    guard case .flags = $0, marked.withLock({ $0 }), !claimed.withLock({ $0 }) else { return }
+    let claim = try? await worker.claimRead(message.id, in: inbox)
+    claimed.withLock { $0 = claim == .claimed }
+  }
+  try await worker.reconnect()
+  #expect(claimed.withLock { $0 })
+  #expect(await store.moved.isEmpty)
+  #expect(try await snapshot(inbox).pending == 0)
 }
 
 @Test(arguments: [false, true])
