@@ -2392,13 +2392,14 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
 }
 
 /// The message as the server gives it another UID.
-private func copy(_ message: IMAPState.Message, uid: UInt32, folder: String = "INBOX") throws
-  -> IMAPState.Message
-{
+private func copy(
+  _ message: IMAPState.Message, uid: UInt32, folder: String = "INBOX", receivedAt: String? = nil
+) throws -> IMAPState.Message {
   var row = try #require(
     JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? [String: Any])
   row["uid"] = uid
   row["folder"] = folder
+  row["receivedAt"] = receivedAt ?? message.receivedAt
   row["id"] = "\(message.uidValidity).\(uid).\(folder)"
   return try JSONDecoder().decode(
     IMAPState.Message.self, from: JSONSerialization.data(withJSONObject: row))
@@ -2501,6 +2502,53 @@ func imapRuleLeavesMailThatThePersonFiledFromASearch(named: Bool) async throws {
   _ = state.run(
     [rule("Status", from: "pat@example.org", .archive)], on: [returned.row], owner: owner,
     roles: [], choices: [:])
+  #expect(state.imap?.pending == nil)
+}
+
+// The person moved new mail from Junk into the Inbox. The reply was lost, and they gave up the move before
+// a refresh showed that it had worked.
+@Test func imapRuleLeavesMailWhoseMoveIntoTheInboxWasDiscarded() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let moved = try #require(state.imap?.cache("INBOX")?.messages.first)
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  state.imap?.rules = nil
+  state.imap?.pending = [
+    .init(
+      id: UUID().uuidString, action: .init(kind: .move, destination: "INBOX"),
+      message: try copy(moved, uid: 90, folder: "Junk"), attempts: 1, owner: owner)
+  ]
+  state.settleChanged()
+  state.imap?.pending = nil
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [moved.row], owner: owner, roles: [],
+    choices: [:])
+  #expect(state.imap?.pending == nil)
+}
+
+// The person moved mail here from another account. Before a refresh shows the copy, another app moves it
+// away and back, which gives it another UID.
+@Test func imapRuleLeavesAnImportThatReturns() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let first = try #require(state.imap?.cache("INBOX")?.messages.first)
+  var returned = try copy(first, uid: 91, receivedAt: "2026-12-14T10:00:05.000Z")
+  returned.messageID = "<trip@example.org>"
+  let original = try copy(first, uid: 1, receivedAt: "2026-12-14T10:00:05.678Z")
+  try await worker.settleImport(
+    UUID(), .uid(90), of: original.row, messageID: "trip@example.org",
+    mark: .init(uidValidity: 7, uidNext: 90), in: "INBOX")
+  state = try IMAPState.decode(await store.read().document).snapshot()
+  state.imap?.mailboxes[0].cache.messages = [returned]
+  state = try #require(state.imap).snapshot()
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive)], on: [returned.row],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
   #expect(state.imap?.pending == nil)
 }
 

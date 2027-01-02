@@ -244,6 +244,23 @@ func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String, older: Bool) 
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// As above, but the server left that folder out of its list when the copy was made.
+@Test func aFolderThatWasNotListedStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.skipShared()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  await icloud.skipShared(false)
+  await icloud.markSaved(as: ["\\Sent"])
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // As above, and then another move brings the same message into the Inbox. That copy is not this move's,
 // also when the server confirmed the APPEND but did not name its UID.
 @Test(arguments: [true, false])
@@ -920,7 +937,8 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   let (lost, done) = (UUID(), UUID())
   for id in [lost, done] { try await target.expectImport(id, of: message) }
   try await target.settleImport(
-    done, .gmail(.init(id: "900", thread: "900")), mark: .init(history: "1"), in: "INBOX")
+    done, .gmail(.init(id: "900", thread: "900")), of: message, messageID: "s@example.org",
+    mark: .init(history: "1"), in: "INBOX")
   await gmail.deliver("901", from: "pat@example.org", subject: "Status")
   try await target.refresh(allowBackfill: { false })
   try await target.reconnect()

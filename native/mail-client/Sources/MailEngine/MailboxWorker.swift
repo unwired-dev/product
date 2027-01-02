@@ -2068,11 +2068,13 @@ public actor MailboxWorker {
   static func arrivalCutoff(_ refreshed: String) -> String { date(refreshed, after: -300) }
 
   private static func date(_ text: String, after seconds: TimeInterval) -> String {
-    let date =
-      (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
-      ?? (try? Date.ISO8601FormatStyle().parse(text))
-    return date?.addingTimeInterval(seconds)
+    instant(text)?.addingTimeInterval(seconds)
       .ISO8601Format(.init(includingFractionalSeconds: true)) ?? text
+  }
+
+  static func instant(_ text: String) -> Date? {
+    (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+      ?? (try? Date.ISO8601FormatStyle().parse(text))
   }
 
   /// A message moved here from another mailbox is not new, though the provider reports it so. Saved
@@ -2108,17 +2110,27 @@ public actor MailboxWorker {
   }
 
   func settleImport(
-    _ move: UUID, _ copy: Transfer.Copy, mark: Transfer.Mark, in folder: String
+    _ move: UUID, _ copy: Transfer.Copy, of message: InboxMessage, messageID: String,
+    mark: Transfer.Mark, in folder: String
   ) async throws {
     guard rules != nil else { return }
-    let id =
-      switch copy {
-      case .gmail(let copy): copy.id
-      case .graph(let id): id
-      case .uid(let uid): "\(mark.uidValidity ?? 0).\(uid).\(folder)"
+    let ids: [String]
+    switch copy {
+    case .gmail(let copy): ids = [copy.id]
+    case .graph(let id): ids = [id]
+    case .uid(let uid):
+      // The copy can leave and return with another UID before a refresh shows it. IMAP keeps no
+      // fraction of a second.
+      let received = Self.instant(message.receivedAt).map {
+        Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down))
+          .ISO8601Format(.init(includingFractionalSeconds: true))
       }
+      ids =
+        ["\(mark.uidValidity ?? 0).\(uid).\(folder)"]
+        + (received.map { [RuleRun.key("<\(messageID)>", received: $0)] } ?? [])
+    }
     try await update {
-      $0.settle([id], recent: "~")
+      $0.settle(ids, recent: "~")
       $0.ruleRun?.imports.removeAll { $0.id == move }
     }
   }

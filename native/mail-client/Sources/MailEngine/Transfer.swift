@@ -177,19 +177,25 @@ extension MailboxWorker {
         return .init(history: history)
       }
     }
-    let (selection, folders): (IMAPReader.Selection, [IMAPState.Folder]) = try await imap.session {
+    let (selection, usable): (IMAPReader.Selection, [String]?) = try await imap.session {
       // A folder the server no longer lists is a definite refusal, not a retry.
-      let folders = try await $0.listing().folders
-      guard folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) })
+      let listing = try await $0.listing()
+      guard
+        listing.folders.contains(where: {
+          $0.selectable && $0.name.utf8.elementsEqual(folder.utf8)
+        })
       else { throw IMAPFailure.missingFolder }
-      return try await ($0.read(.examine(folder)), folders)
+      // A rule could also use a folder that the server did not list.
+      let all = folder == "INBOX" && listing.skippable.isEmpty
+      return try await (
+        $0.read(.examine(folder)), all ? listing.folders.filter(\.takesRules).map(\.name) : nil
+      )
     }
     guard selection.uidValidity > 0, selection.uidNext > 0 else {
       throw MailboxFailure.unavailable
     }
     return .init(
-      uidValidity: selection.uidValidity, uidNext: selection.uidNext,
-      folders: folder == "INBOX" ? folders.filter(\.takesRules).map(\.name) : nil)
+      uidValidity: selection.uidValidity, uidNext: selection.uidNext, folders: usable)
   }
 
   // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
@@ -246,8 +252,8 @@ extension MailboxWorker {
 
   // As for Microsoft's Inbox. This searches every folder that a rule can use. The copy can also be
   // in one that the server did not list, or in one that a rule could use when the copy was made and
-  // that has since gone or become Sent, Drafts or All Mail. A mark from before Mail Rules does not
-  // tell which folders those were.
+  // that has since gone or become Sent, Drafts or All Mail. A mark from before Mail Rules, or
+  // from a list that was not complete, does not tell which folders those were.
   private func mayHoldElsewhere(
     _ messageID: String, _ mark: Transfer.Mark, _ imap: IMAPReader
   ) async throws -> Bool {
@@ -305,9 +311,7 @@ extension MailboxWorker {
     var flags = [IMAPRequest.Flag]()
     if !message.unread { flags.append(.seen) }
     if message.labels.contains("STARRED") { flags.append(.flagged) }
-    let date =
-      (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(message.receivedAt))
-      ?? (try? Date.ISO8601FormatStyle().parse(message.receivedAt))
+    let date = Self.instant(message.receivedAt)
     struct Receipt: Decodable { let uid, uidValidity: UInt32? }
     let reply: Receipt = try await imap.session {
       try await $0.read(.append(folder, message: bytes, flags: flags, date: date))
@@ -674,7 +678,8 @@ extension MailboxWorker {
     }
     guard let copy, let mark = item.mark else { throw MailboxFailure.unavailable }
     try await target.settleCopy(copy, of: item.message)
-    try await target.settleImport(item.id, copy, mark: mark, in: folder)
+    try await target.settleImport(
+      item.id, copy, of: item.message, messageID: messageID, mark: mark, in: folder)
     let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {

@@ -65,9 +65,11 @@ struct RuleRun: Codable, Equatable {
 
   // A server gives a returning IMAP message another ID, but keeps when it was received.
   static func key(_ message: IMAPState.Message) -> String {
-    message.messageID.map { $0 + " " + message.receivedAt }
+    message.messageID.map { key($0, received: message.receivedAt) }
       ?? look(message) + (message.nameless == true ? " nameless" : "")
   }
+
+  static func key(_ messageID: String, received: String) -> String { messageID + " " + received }
 
   // An Undo or a search result restores a message without its Message-ID. One that surely has none is
   // never taken for one that has.
@@ -245,9 +247,9 @@ extension InboxState {
         $0.rule == nil
           && !Set($0.action.add + $0.action.remove).isDisjoint(with: ["INBOX", "UNREAD"])
       }.map(\.message) + (transfers ?? []).map(\.message)
-    // Mail from other folders is recorded when it arrives in the Inbox.
+    // A move into the Inbox can have worked though its reply was lost, also if the person gives it up.
     let originals = (imap?.pending ?? []).filter {
-      $0.rule == nil && $0.message.folder == "INBOX"
+      $0.rule == nil && ($0.message.folder == "INBOX" || $0.action.destination == "INBOX")
         && ($0.action.destination != nil || [.read, .unread].contains($0.action.kind))
     }.map(\.message)
     guard !changed.isEmpty || !originals.isEmpty else { return }
