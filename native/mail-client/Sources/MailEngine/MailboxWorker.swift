@@ -910,6 +910,18 @@ public actor MailboxWorker {
     commits += 1
     defer { endCommit() }
     var state = state
+    if rules != nil {
+      let before: InboxState
+      if let published, latest.revision == base.revision.number {
+        before = published
+      } else if imap != nil {
+        before = try IMAPState.decode(base.document).snapshot()
+      } else {
+        before = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
+      }
+      let since = before.inboxRefreshed ?? before.ruleRun?.began
+      state.settle(leaving: before, recent: since.map(Self.arrivalCutoff) ?? "")
+    }
     let cached = state.cachedIDs
     let adopted = previews
     let known = unsavedPreviews.merging(state.previews ?? [:]) { $1 }.merging(adopted) { $1 }
@@ -964,8 +976,6 @@ public actor MailboxWorker {
           throw MailboxFailure.invalidated
         }
         try check(base)
-        // The change can take mail out of the saved Inbox.
-        settleSaved(&state)
         let result = try change(&state)
         var files: [String: String]?
         if let settling, let store = mailbox as? any GmailHistoryStore {
@@ -1941,10 +1951,11 @@ public actor MailboxWorker {
           let more = rules != nil && !step.done
           versions.merge(step.versions) { first, _ in first }
           if rules != nil { state.settle(moved: step.moved) }
-          // What left while the Inbox was first listed is not new when it returns.
-          if rules != nil, since == nil { state.settle(moved: step.left) }
-          // Gmail forgot what changed since the first listing. What that found is not new.
-          if step.expired, since == nil, let began = state.ruleRun?.began {
+          // Gmail forgot what changed since the first listing. What that found is not new, but what a
+          // later one found can be.
+          if step.expired, since == nil, let run = state.ruleRun, run.relisting == nil,
+            let began = run.began
+          {
             state.settle([], recent: Self.arrivalCutoff(began))
           }
           let arrivals = try await runRules(
@@ -2027,10 +2038,14 @@ public actor MailboxWorker {
     guard rules != nil, state.ruleRun?.began == nil else { return }
     // The list that follows can leave out saved mail that returns later, so remember it here.
     guard !state.unlisted else { return state.settle([]) }
-    let refreshed =
-      state.imap.map { $0.cache("INBOX")?.synchronizedAt } ?? state.synchronizedAt
-    guard let since = refreshed ?? state.savedInbox.map(\.receivedAt).max() else { return }
-    state.settle([], recent: Self.arrivalCutoff(since))
+    // What that app moved into or out of the Inbox, until a refresh of the destination forgets it.
+    let moved = (state.imap?.arrivals ?? []).filter {
+      $0.folder == "INBOX" || $0.message.folder == "INBOX"
+    }.map { RuleRun.key($0.message) }
+    guard let since = state.inboxRefreshed ?? state.savedInbox.map(\.receivedAt).max() else {
+      return state.settle(moved)
+    }
+    state.settle(moved, recent: Self.arrivalCutoff(since))
     var run = state.ruleRun ?? RuleRun()
     run.began = since
     state.ruleRun = run
@@ -2156,7 +2171,7 @@ public actor MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-        // The server can say that saved mail is gone.
+        // This can forget what an older app moved.
         settleSaved(&state)
         let changed = state.changed
         func finished() -> Bool {

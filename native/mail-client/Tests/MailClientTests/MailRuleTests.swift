@@ -170,6 +170,55 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("11") == ["UNREAD"])
 }
 
+// The app quits during the first refresh. The person archives a listed message, then takes it back on
+// another device, and Gmail forgets its history.
+@Test func aRuleLeavesMailThatWasFiledAfterAnInterruptedFirstListing() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  let rules = Rules([rule("Receipts", .archive)])
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "10" })
+  try await worker.organize(.archive, row, in: inbox)
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["UNREAD"])
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
+// The app quits during the first refresh, and again during the one that lists the Inbox anew.
+@Test func aRuleTakesMailThatCameBeforeTheFirstHistoryExpiredTwice() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  let rules = Rules([rule("Receipts", .archive)])
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  await gmail.beforeCommitReply { await gmail.beforeHistory { await gmail.failCommit() } }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  let worker = rules.worker(gmail)
+  #expect(try await worker.read().1.messages.contains { $0.id == "11" })
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
 // Before the next launch the full Inbox loses a message, so it is listed again before the history names
 // the new one.
 @Test func aRuleTakesMailThatASecondListingShowsFirst() async throws {
@@ -233,6 +282,9 @@ private enum Departure: CaseIterable {
   case history
   /// As `elsewhere`, after another app saved it there as a draft.
   case draft
+  /// The older app moved it, but never read the destination. With `downloaded`, the download of older
+  /// mail does before a refresh.
+  case moved, downloaded
 }
 
 // An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
@@ -261,6 +313,12 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
       uidValidity: cache.uidValidity, uidNext: cache.uidNext, messages: cache.messages,
       whole: cache.whole, synchronizedAt: nil)
   }
+  if departure == .moved || departure == .downloaded {
+    let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+    let message = try #require(state.mailboxes[index].cache.messages.first)
+    state.mailboxes[index].cache.messages = []
+    state.arrivals = [.init(folder: "Saved", message: message, id: nil)]
+  }
   if departure == .history {
     let index = try #require(state.history?.firstIndex { $0.folder == "INBOX" })
     state.history?[index].checking = 0
@@ -270,7 +328,11 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
   let worker = Rules([rule("Status", from: "pat@example.org", .archive)])
     .worker(store, now: Date(timeIntervalSince1970: 2))
   let inbox = try await worker.open(profile: "personal")
-  if departure != .elsewhere && departure != .draft {
+  if departure == .downloaded {
+    while try await worker.backfillStep() {}
+    #expect(try await worker.read().1.imap?.arrivals?.isEmpty != false)
+  }
+  if [.queued, .undated, .history].contains(departure) {
     if departure == .history {
       await store.expungeSource()
       try await worker.backfillStep()
@@ -1240,6 +1302,27 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     let settled = try await snapshot(inbox)
     #expect(settled.pending == 0)
     #expect(settled.rows.contains { $0.message.subject == "Arrival" })
+  }
+
+  // Microsoft forgot what changed. Another device files a message between the two lists that follow.
+  @Test(.hangLimit) func graphRuleLeavesMailThatLeftDuringANewListing() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .archive)
+    arrival.conditions = [.init(field: .subject, value: "Arrival")]
+    let worker = Rules([arrival]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("expire")
+    await store.raceCommit { try await store.command("fileArrival") }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await !snapshot(inbox).rows.contains { $0.message.subject == "Arrival" })
+    try await store.command("returnArrival")
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.pending == 0)
+    #expect(saved.rows.contains { $0.message.subject == "Arrival" && $0.message.unread })
   }
 
   // Microsoft marked the message as read, but the reply was lost. Another device can have moved it, and

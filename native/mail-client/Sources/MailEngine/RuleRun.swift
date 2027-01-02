@@ -84,6 +84,10 @@ extension InboxState {
   /// IMAP's `messages` leave out mail that a queued change moves away.
   var savedInbox: [InboxMessage] { imap?.cache("INBOX")?.messages.map(\.row) ?? messages }
 
+  var inboxRefreshed: String? {
+    imap.map { $0.cache("INBOX")?.synchronizedAt } ?? synchronizedAt
+  }
+
   /// Mail that the first listing of the Inbox found, or that the person moved here from another
   /// mailbox. It is not new, but a provider can later report it as if it were. `recent` leaves out
   /// what is too old to be taken for an arrival. Arrivals that wait for the rules are still new.
@@ -96,6 +100,16 @@ extension InboxState {
     var run = ruleRun ?? RuleRun()
     run.handle(ids + keys)
     ruleRun = run
+  }
+
+  /// Mail that leaves the saved Inbox is not new when it returns, whatever took it out. Without this,
+  /// only the end of a refresh records what the Inbox holds.
+  mutating func settle(leaving before: InboxState, recent: String) {
+    let kept = Set((savedInbox + (ruleRun?.waiting ?? []).map(\.message)).map(\.id))
+    settle(
+      moved: Set(
+        before.savedInbox.filter { $0.receivedAt >= recent && !kept.contains($0.id) }
+          .map(before.ruleKey)))
   }
 
   /// Queues what `rules` do with `arrivals`, and with mail that waited for the rules. Nil rules
