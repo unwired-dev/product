@@ -34,14 +34,19 @@ struct RuleRun: Codable, Equatable {
     init(
       _ id: UUID, of message: InboxMessage, messageID: String?, until: String, copy: String? = nil
     ) {
-      (self.id, key, received) = (id, Self.key(message), message.receivedAt)
+      (self.id, key, received) = (id, Self.keys(message)[0], message.receivedAt)
       (self.messageID, self.until, self.copy) = (messageID, until, copy)
     }
 
-    // Each provider names several senders in its own way.
-    private static func key(_ message: InboxMessage) -> String {
-      (message.severalSenders == true ? "" : message.address.lowercased()) + " "
-        + message.subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    // Each provider names several senders in its own way. An earlier app took other addresses for one
+    // sender, and its saved key can still wait for the copy.
+    private static func keys(_ message: InboxMessage) -> [String] {
+      let address = message.address.lowercased()
+      var senders = [message.severalSenders == true ? "" : address]
+      let earlier = address.wholeMatch(of: #/[^\s,;:<>"@]+@[^\s,;:<>"@]+/#) != nil
+      if earlier != MailRule.isAddress(address) { senders += ["", address] }
+      let subject = message.subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+      return senders.map { $0 + " " + subject }
     }
 
     // IMAP drops the fraction of a second.
@@ -52,7 +57,7 @@ struct RuleRun: Codable, Equatable {
     /// The server need not give a Message-ID that this device can read. Then the looks tell.
     func matches(_ message: InboxMessage, messageID other: String?) -> Bool {
       let same =
-        if let messageID, let other { messageID == other } else { key == Self.key(message) }
+        if let messageID, let other { messageID == other } else { Self.keys(message).contains(key) }
       return same && (copy == nil || Self.second(received) == Self.second(message.receivedAt))
     }
   }
