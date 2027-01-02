@@ -246,8 +246,8 @@
     /// Brings Mailboxes back. Nil while they show.
     let showSidebar: (() -> Void)?
     @State private var choosing = false
-    /// The side that the next days come from.
-    @State private var edge = Edge.trailing
+    /// The side that the next days come from. Nil fades them in.
+    @State private var edge: Edge?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
@@ -295,7 +295,7 @@
           .layoutPriority(-1)
           layouts(colors)
           Button {
-            page.day = page.today
+            change(from: nil) { page.day = page.today }
           } label: {
             Text(catalog.text("calendar.today")).font(.subheadline)
               .padding(.horizontal, MailSpacing.xl).frame(minHeight: 41).touchTarget(height: 41)
@@ -306,8 +306,8 @@
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         ZStack {
           CalendarDay(page: page, scale: MailScale.ipadList) { choosing = true }
-            .id(page.shownDays.first)
-            .transition(reduceMotion ? .opacity : .push(from: edge))
+            .id(page.shownDays)
+            .transition(edge.flatMap { reduceMotion ? nil : .push(from: $0) } ?? .opacity)
         }
         .clipped()
         .gesture(StepGesture { step(direction == .rightToLeft ? -$0 : $0) })
@@ -337,8 +337,13 @@
 
     private func step(_ direction: Int) {
       guard page.content == .events else { return }
-      edge = direction > 0 ? .trailing : .leading
-      withAnimation(.snappy) { page.step(direction) }
+      change(from: direction > 0 ? .trailing : .leading) { page.step(direction) }
+    }
+
+    private func change(from edge: Edge?, _ body: @escaping () -> Void) {
+      self.edge = edge
+      // The days on screen leave by the transition that they were last drawn with.
+      Task { withAnimation(.snappy) { body() } }
     }
 
     private func title(_ text: String) -> some View {
@@ -354,7 +359,7 @@
         ForEach([CalendarPage.Layout.day, .week], id: \.self) { layout in
           let chosen = page.layout == layout
           Button {
-            page.layout = layout
+            change(from: nil) { page.layout = layout }
           } label: {
             Text(page.catalog.text(layout == .day ? "calendar.day" : "calendar.week"))
               .font(.subheadline.weight(chosen ? .semibold : .regular)).lineLimit(1)

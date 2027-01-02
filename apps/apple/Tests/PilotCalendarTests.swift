@@ -74,9 +74,11 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(app.buttons["Show Calendars"].firstMatch.isHittable)
     XCTAssertTrue(app.buttons["Today"].firstMatch.isHittable)
     capture("week-portrait")
+    assertSelected(7, in: app)
     XCUIDevice.shared.orientation = .landscapeLeft
     app.buttons["Today"].firstMatch.tap()
     XCTAssertTrue(date(0, in: app).waitForExistence(timeout: 5))
+    assertSelected(0, in: app)
     let friday = app.buttons.matching(
       NSPredicate(format: "label BEGINSWITH 'Q4 roadmap review, Friday'")
     ).firstMatch
@@ -202,6 +204,17 @@ final class PilotCalendarTests: XCTestCase {
     return app.descendants(matching: .any).matching(
       NSPredicate(format: "label ENDSWITH %@", name)
     ).firstMatch
+  }
+
+  /// Looks at the one day that iPad's Day shows, and returns to the week.
+  @MainActor private func assertSelected(_ days: Int, in app: XCUIApplication) {
+    app.buttons["Day"].firstMatch.tap()
+    for beside in [days - 1, days + 1] {
+      XCTAssertTrue(date(beside, in: app).waitForNonExistence(timeout: 5))
+    }
+    XCTAssertTrue(date(days, in: app).exists)
+    app.buttons["Week"].firstMatch.tap()
+    XCTAssertTrue(date(days, in: app).waitForExistence(timeout: 5))
   }
 
   /// Moves iPad's hours to the next week with -1, and to the one before with 1.
