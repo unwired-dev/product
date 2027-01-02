@@ -8,7 +8,7 @@ import { createInboxStore } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
-import { first, ready } from './expectations.ts';
+import { first, present, ready } from './expectations.ts';
 
 const Fields = Schema.Record(Schema.String, Schema.Unknown);
 const decodeFields = Schema.decodeUnknownSync(Fields);
@@ -136,8 +136,18 @@ describe('a mailbox that a Swift app saved', () => {
       destination: 'Projects',
     });
     inbox.forget();
-    // The Swift app was interrupted in the move, so it waits for the person.
-    const interrupted = { ...swiftChange, attempts: 1, folderRole: 'junk' };
+    const waiting = decodeCache(await imap.native.openMailbox()).document;
+    // The Swift app was interrupted in the move, so it waits for the person. The message moved
+    // before, and no Message-ID names its Thread.
+    const interrupted = {
+      ...swiftChange,
+      attempts: 1,
+      folderRole: 'junk',
+      message: {
+        ...decodeFields(present(waiting.pending, 'the move')[0]?.message),
+        thread: '1.3.INBOX',
+      },
+    };
     const saved = await savedBySwift(imap.native, interrupted);
 
     imap.server.failure = undefined;

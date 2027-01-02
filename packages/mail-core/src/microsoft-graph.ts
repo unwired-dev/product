@@ -408,12 +408,11 @@ export const changedCategories = (
 export type GraphChange = Readonly<
   { read: boolean } | { folder: string } | { categories: readonly string[] }
 >;
-// The well-known folder each removal from the Inbox, or Undo, moves a message to.
+// The well-known folder each removal from the Inbox moves a message to.
 const folderMoves: Partial<Record<GmailAction['kind'], WellKnownFolder>> = {
   archive: 'archive',
   trash: 'deleteditems',
   spam: 'junkemail',
-  restore: 'inbox',
 };
 export const graphUnavailableActions = (
   roles: FolderRoles | undefined,
@@ -428,7 +427,10 @@ export const graphChange = (action: GmailAction): GraphChange | undefined => {
     return { read: action.kind === 'read' };
   }
   const [chosen] = action.add;
-  const folder = action.kind === 'move' ? chosen : folderMoves[action.kind];
+  const moved = action.kind === 'move' ? chosen : folderMoves[action.kind];
+  // An Undo saved before it named its folder returns to the Inbox.
+  const folder =
+    action.kind === 'restore' ? graphFolder(chosen ?? 'INBOX') : moved;
   // A category is never a folder to move to.
   return folder === undefined || folder.startsWith(categoryPrefix)
     ? undefined

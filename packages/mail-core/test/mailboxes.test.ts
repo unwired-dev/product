@@ -1231,6 +1231,39 @@ describe('mailbox connections and the unified Inbox', () => {
     stop();
   });
 
+  it('saves each change with the Mail Profile its connection was in when it was made', async () => {
+    expect.hasAssertions();
+    const { gmail, registration, mailboxes } = await twoMailboxes();
+    const read = gmail.other.deliver({ subject: 'Read', at: at(2) });
+    const star = gmail.other.deliver({ subject: 'Star', at: at(1) });
+    await mailboxes.load();
+    const { inbox } = mailbox(mailboxes.getSnapshot(), other);
+    gmail.other.failModify(
+      ...Array.from({ length: 9 }, () => ({ code: 'unavailable' })),
+    );
+    const listed = (id: string) =>
+      present(
+        ready(inbox.getSnapshot()).messages.find(
+          (message) => message.id === id,
+        ),
+        'a message',
+      );
+    await inbox.organize(listed(read), gmailAction.read);
+    const work = present(await registration.createProfile('Work'), 'Work');
+    await registration.moveMailbox(other, work);
+    await inbox.organize(listed(star), gmailAction.star);
+
+    const { document } = await gmail.other.native.openMailbox();
+    expect(
+      Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(document),
+    ).toMatchObject({
+      pending: [
+        { owner: { profile: defaultProfile } },
+        { owner: { profile: work }, attempts: [] },
+      ],
+    });
+  });
+
   it('reconciles a lost Move to Inbox reply from unified Trash only on the chosen connection', async () => {
     expect.hasAssertions();
     const { gmail, registration, mailboxes, base } = await twoMailboxes();

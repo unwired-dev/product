@@ -27,7 +27,7 @@ export const SynchronizationTime = Schema.String.check(
 // header line's 998 characters.
 const atom = "[\\w!#$%&'*+/=?^`{|}~-]+";
 const dotAtom = `${atom}(?:\\.${atom})*`;
-export const MessageIdSchema = Schema.String.check(
+const MessageIdSchema = Schema.String.check(
   Schema.isMaxLength(998),
   Schema.isPattern(
     new RegExp(`^<${dotAtom}@(?:${dotAtom}|\\[[!-Z^-~]*\\])>$`, 'u'),

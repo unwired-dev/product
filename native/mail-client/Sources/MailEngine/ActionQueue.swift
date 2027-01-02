@@ -73,10 +73,10 @@ struct Pending: Codable, Equatable, Sendable {
       case .unlabel: return custom.count == 1 && remove.count == 1 && add.isEmpty
       case .move:
         return add.count == 1 && custom.contains(add[0]) && remove.count <= 1
-          && remove.allSatisfy { custom.contains($0) || $0 == "INBOX" }
+          && remove.allSatisfy { custom.contains($0) || ["INBOX", "SPAM", "TRASH"].contains($0) }
       case .restore:
-        if add.isEmpty && remove == ["SPAM"] { return true }
-        return add == ["INBOX"] && remove.count <= 1
+        // Undo leaves mail that was not in the Inbox out of it.
+        return (add.isEmpty || add == ["INBOX"]) && remove.count <= 1
           && remove.allSatisfy { custom.contains($0) || ["SPAM", "TRASH"].contains($0) }
       default:
         let fixed: [GmailAction] = [.read, .unread, .star, .unstar, .archive, .trash, .spam]

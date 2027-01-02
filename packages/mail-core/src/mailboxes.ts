@@ -795,6 +795,11 @@ export function createMailboxes(
           )
         );
       };
+      // The connection's Mail Profile now, which it can move out of while its Inbox is open.
+      const profile = () =>
+        openMailboxes(registration.getSnapshot().snapshot).find(
+          (mailbox) => mailbox.id === id && mailbox.owner === owner,
+        )?.profile;
       // Mail from a Blocked Sender of the connection's current Mail Profile posts no notification,
       // whether or not notifications are on, and moves to Trash through the reader's queued change.
       // `trashing` is how the connection takes a message to Trash now, or undefined without one.
@@ -806,10 +811,6 @@ export function createMailboxes(
         async (listed: readonly M[], earlier: readonly M[] = []) => {
           const arrivals = [...listed, ...earlier];
           const trash = trashing();
-          const profile = () =>
-            openMailboxes(registration.getSnapshot().snapshot).find(
-              (mailbox) => mailbox.id === id && mailbox.owner === owner,
-            )?.profile;
           const screenedFor = profile();
           const result =
             screenedFor === undefined
@@ -923,7 +924,10 @@ export function createMailboxes(
                 }),
                 shared,
                 connection: id,
-                queueOwner,
+                queueOwner: () => ({
+                  ...queueOwner,
+                  profile: profile() ?? queueOwner.profile,
+                }),
                 provider,
                 ...kept,
                 ...(refreshInbox === undefined

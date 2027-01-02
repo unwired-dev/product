@@ -767,6 +767,11 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(held()?.labels).toStrictEqual(['ARCHIVE']);
     await inbox.organize(present(held(), 'the read result'), gmailAction.trash);
     expect(held()?.labels).toContain('TRASH');
+
+    // Undo returns it to its folder, not to the Inbox.
+    await inbox.undo();
+    expect(graph.folderOf(archived)).toBe('archive');
+    expect(held()?.labels).toStrictEqual(['ARCHIVE']);
   });
 
   it('keeps a result deleted here in Deleted Items when an older search answer arrives afterwards', async () => {

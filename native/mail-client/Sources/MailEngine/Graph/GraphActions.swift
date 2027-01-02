@@ -64,12 +64,9 @@ extension Pending.Change {
       return (kind == .label ? add : remove).count == 1 && (add + remove).count == 1
         && (add + remove).allSatisfy { GraphCategory.name($0) != nil }
     case .move, .restore:
-      if kind == .restore, remove == ["SPAM"], add.count == 1 {
-        return GraphReader.valid(add[0]) && !["DRAFT", "SPAM", "TRASH"].contains(add[0])
-          && !add[0].hasPrefix("CATEGORY_")
-      }
+      // Undo returns the message to any folder that it was in.
       return add.count == 1 && remove.count <= 1 && add != remove
-        && (kind == .restore ? add == ["INBOX"] : GraphReader.roles[add[0]] == nil)
+        && (kind == .restore || GraphReader.roles[add[0]] == nil)
         && (add + remove).allSatisfy { GraphReader.valid($0) && !$0.hasPrefix("CATEGORY_") }
     case .star, .unstar: return false
     default: return valid

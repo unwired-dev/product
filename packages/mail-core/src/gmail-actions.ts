@@ -201,16 +201,36 @@ export const relabel = (labels: readonly string[], action: GmailAction) => [
   ...action.add.filter((label) => !labels.includes(label)),
 ];
 
-// Undo of an action that took a message out of the Inbox.
+// See `resultView`.
+const placeOf = (labels: readonly string[], provider: MailProvider) => {
+  const place = ['INBOX', 'SPAM', 'TRASH'].find((label) =>
+    labels.includes(label),
+  );
+  if (place !== undefined || provider === 'gmail') {
+    return place ?? allMail;
+  }
+  return (
+    labels.find(
+      (label) => label !== 'UNREAD' && !label.startsWith('CATEGORY_'),
+    ) ?? allMail
+  );
+};
+
+// Undo of an action that took a message out of the Inbox. A Microsoft message is in one folder, so
+// it returns to that one.
 export const restoreAfter = (
   action: GmailAction,
   before: readonly string[] = ['INBOX'],
+  provider: MailProvider = 'gmail',
 ): GmailAction | undefined =>
   inInbox(relabel(['INBOX'], action))
     ? undefined
     : {
         kind: 'restore',
-        add: action.remove.filter((label) => before.includes(label)),
+        add:
+          provider === 'microsoft-graph'
+            ? [placeOf(before, provider)]
+            : action.remove.filter((label) => before.includes(label)),
         remove: action.add.filter((label) => !before.includes(label)),
       };
 
@@ -221,18 +241,20 @@ export const undoOf = ({
   action,
   message,
   undoing,
+  provider,
 }: Readonly<{
   kind: string;
   action: GmailAction;
   message: Readonly<{ labels?: readonly string[] }>;
   undoing?: true;
+  provider?: MailProvider;
 }>) => {
   if (kind !== 'done' || undoing === true) {
     return undefined;
   }
   return action.kind === 'restore' && action.remove.includes('SPAM')
     ? gmailAction.spam
-    : restoreAfter(action, message.labels);
+    : restoreAfter(action, message.labels, provider);
 };
 
 // What the Inbox says about an organizing action's outcome at `provider`, the mail provider's
@@ -282,20 +304,7 @@ export const canOrganize = (message: GmailMessage) =>
 export const resultView = (
   message: GmailMessage,
   provider: MailProvider = 'gmail',
-) => {
-  const labels = labelsOf(message);
-  const place = ['INBOX', 'SPAM', 'TRASH'].find((label) =>
-    labels.includes(label),
-  );
-  if (place !== undefined || provider === 'gmail') {
-    return place ?? allMail;
-  }
-  return (
-    labels.find(
-      (label) => label !== 'UNREAD' && !label.startsWith('CATEGORY_'),
-    ) ?? allMail
-  );
-};
+) => placeOf(labelsOf(message), provider);
 
 // Whether an action takes a message shown in `view` out of it.
 export const leavesView = (

@@ -1599,8 +1599,8 @@ export function createInboxStore(
     // this Inbox shows its saved mail and asks Gmail nothing, and then it verifies again, at once
     // when the time already passed.
     keptPause?: GmailPause | undefined;
-    // Saved with each change, which the Swift apps cannot read without it.
-    queueOwner?: PendingAction['owner'];
+    // Who makes a change now, saved with it. The Swift apps cannot read a change without that.
+    queueOwner?: () => PendingAction['owner'];
   }> = {},
 ) {
   // Set when the open Inbox closes, until the next synchronization starts; synchronizations run one
@@ -5002,12 +5002,15 @@ export function createInboxStore(
     }
     const requestedFor = ownership;
     const { scope } = shown;
+    const madeBy = queueOwner?.();
     const requests = changes.map(({ message, action }) => ({
       scope,
       pending: {
-        ...(queueOwner === undefined ? {} : { owner: queueOwner }),
+        ...(madeBy === undefined ? {} : { owner: madeBy }),
         action,
         message,
+        // The Swift apps cannot read a change without this either.
+        attempts: [],
         ...(quiet ? { quiet: true as const } : {}),
       },
       ...(label === undefined ? {} : { label }),
@@ -5245,7 +5248,7 @@ export function createInboxStore(
       }
       const changes = [];
       for (const message of done.batch ?? [done.message]) {
-        const action = undoOf({ ...done, message });
+        const action = undoOf({ ...done, message, provider });
         if (action === undefined) {
           return;
         }

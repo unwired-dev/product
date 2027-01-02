@@ -9,7 +9,6 @@ import { InvitationResponseSchema } from './invitation-record.ts';
 import {
   isMessageId,
   MailboxOwnerSchema,
-  MessageIdSchema,
   newMailSince,
   RuleRunSchema,
   SynchronizationTime,
@@ -72,8 +71,9 @@ const ImapMessageSchema = Schema.Struct({
   // The \Draft flag; absent from rows saved before it was kept.
   draft: Schema.optionalKey(Schema.Literal(true)),
   // The Thread it belongs to, as an RFC Message-ID (`threadOf`); absent where its envelope names
-  // none and from rows saved before it was kept, which stay Threads of their own.
-  thread: Schema.optionalKey(MessageIdSchema),
+  // none and from rows saved before it was kept, which stay Threads of their own. The Swift apps
+  // keep such a Thread through a move, named by the ID the message had before.
+  thread: Schema.optionalKey(Schema.NonEmptyString),
   // Its top-level Content-Type is `multipart/mixed` (`mixedContent`), the sign the Inbox shows as an
   // attachment; absent otherwise and from rows saved before it was kept.
   attachment: Schema.optionalKey(Schema.Literal(true)),

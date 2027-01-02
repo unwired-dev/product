@@ -2730,13 +2730,14 @@ and of a queued change when they save it again ([#4962](https://github.com/unwir
 An unfinished [move to another connection](../command-palette.md) therefore waits while a maintained
 client runs, which still lists the message, and the Swift client resumes it later. If it cannot tell
 which message is its copy, it stops for the person to decide. It can make a second copy only if it was
-interrupted before it saved that the first one arrived, and the person then moved that copy out of the
-destination folder.
+interrupted before it saved that the first one arrived, and that copy has since left a destination
+folder other than the Inbox. The person, or a rule of another client or of the server, can have moved it.
 
 A change that a maintained client queues carries the owner and the IDs that the Swift client reads, so
 it can finish that change too. Maintained clients from before #4962 queued Gmail and Microsoft changes
-without them. The Swift client cannot open a mailbox that still holds such a change, until a maintained
-client has sent it.
+without them. The Swift client cannot open a mailbox that still holds such a change. It opens once a
+maintained client has settled the change: sent it, found it done or refused, or discarded it for the
+person.
 
 What the maintained clients keep has three limits:
 

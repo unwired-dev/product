@@ -1250,9 +1250,10 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   }
 
   // The person goes back to the React Native app, which archives a message but cannot send that, even
-  // when it tries again. The Swift client then finishes both that and the move from before.
-  @Test(.hangLimit) func aChangeQueuedDuringARollbackLeavesTheMoveReadable() async throws {
-    let (gmail, source, icloud, target) = try await connections(count: 2)
+  // when it tries again. More changes wait behind that one. The Swift client then finishes them all,
+  // and the move from before.
+  @Test(.hangLimit) func changesQueuedDuringARollbackLeaveTheMoveReadable() async throws {
+    let (gmail, source, icloud, target) = try await connections(count: 5)
     await icloud.loseAppend()
     let inbox = try await source.open(profile: "personal")
     var snapshots = inbox.snapshots.makeAsyncIterator()
@@ -1262,7 +1263,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
     let saved = try await gmail.read()
     let queued = try await reactNative(
       """
-      import {gmailAction} from './src/gmail-actions.ts'
+      import {gmailAction, restoreAfter} from './src/gmail-actions.ts'
       import {createInboxStore} from './src/inbox-store.ts'
       import {createSyntheticGmail} from './src/testing/gmail-mailbox.ts'
       const gmail = createSyntheticGmail()
@@ -1271,32 +1272,84 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
       const [message] = messages.filter(({id}) => id !== '1')
       const unavailable = () =>
         Promise.reject(Object.assign(new Error('Offline'), {code: 'unavailable'}))
-      // Only the labels of the message can be read, which tell that the change was not made.
+      // At first, only the labels of the message can be read, which tell that the change was not made.
+      let offline = false
       const labels = JSON.stringify(
         {id: message.id, threadId: message.threadId, labelIds: message.labels, historyId: '1'})
       const native = {
         ...gmail.native,
         gmailModify: unavailable,
         gmailRequest: async (path) =>
-          path === `messages/${message.id}` ? {status: 200, body: labels} : unavailable(),
+          !offline && path === `messages/${message.id}` ? {status: 200, body: labels} : unavailable(),
       }
-      const open = () => createInboxStore(native, {queueOwner: owner})
+      const open = () => createInboxStore(native, {queueOwner: () => owner})
       const inbox = open()
       await inbox.load()
       const shown = inbox.getSnapshot().messages.find(({id}) => id === message.id)
       await inbox.organize(shown, gmailAction.archive)
-      await open().load()
+      const again = open()
+      await again.load()
+      const [moved, restored, read] =
+        again.getSnapshot().messages.filter(({id}) => id !== '1')
+      offline = true
+      await again.organize(moved, gmailAction.move('Label_1', 'TRASH'))
+      await again.organize(restored, gmailAction.trash)
+      // As for mail that was not in the Inbox.
+      await again.organize(restored, restoreAfter(gmailAction.trash, ['SENT']))
+      await again.organize(read, gmailAction.read)
       const {document} = await gmail.native.openMailbox()
-      const [{attempts}] = JSON.parse(document).pending
-      if (attempts.length < 2) throw new Error('not tried again')
+      const {pending} = JSON.parse(document)
+      if (pending.length !== 5 || pending[0].attempts.length < 2) throw new Error('not queued')
       process.stdout.write(document)
       """, input: saved.document)
     _ = try await gmail.commit(document: queued, expectedRevision: saved.revision)
-    let message = try #require(try await gmail.worker().read().1.pending?.first?.message.id)
+    let pending = try #require(try await gmail.worker().read().1.pending)
+    let messages = pending.map(\.message.id)
     try await gmail.worker().reconnect()
-    #expect(await !gmail.state(message).contains("INBOX"))
+    #expect(try await gmail.worker().read().1.pending?.isEmpty == true)
+    #expect(await !gmail.state(messages[0]).contains("INBOX"))
+    #expect(await gmail.state(messages[1]).contains("Label_1"))
+    let restored = await gmail.state(messages[2])
+    #expect(!restored.contains("INBOX") && !restored.contains("TRASH"))
+    #expect(await !gmail.state(messages[4]).contains("UNREAD"))
     #expect(await icloud.appended.count == 1)
     #expect(await gmail.state("1").contains("TRASH"))
+  }
+
+  // Undo in the React Native app returns Microsoft mail to the folder that it was in.
+  @Test(.hangLimit) func anUndoQueuedForMicrosoftDuringARollbackStaysReadable() async throws {
+    let scope = MailboxScope(
+      account: "test", connection: "outlook", epoch: "1", generation: UUID().uuidString)
+    let queued = try await reactNative(
+      """
+      import {gmailAction} from './src/gmail-actions.ts'
+      import {createInboxStore} from './src/inbox-store.ts'
+      import {createSyntheticGraph} from './src/testing/graph-mailbox.ts'
+      const graph = createSyntheticGraph({messages: 1})
+      const travel = graph.createFolder('Travel')
+      graph.deliver({subject: 'Trip', folder: travel})
+      const inbox = createInboxStore(graph.native, {
+        provider: 'microsoft-graph',
+        queueOwner: () => JSON.parse(input),
+      })
+      await inbox.load()
+      await inbox.openView(travel)
+      const [trip] = (await inbox.searchGmail('trip')).messages
+      for (let i = 0; i < 9; i++) graph.failModify({code: 'unavailable'})
+      await inbox.organize(trip, gmailAction.trash)
+      await inbox.undo()
+      const {document} = await graph.native.openMailbox()
+      process.stdout.write(document)
+      """,
+      input: String(
+        decoding: JSONEncoder().encode(MailboxOwner(scope, profile: "personal")), as: UTF8.self))
+    let pending = try #require(
+      try InboxState.decode(
+        queued, owner: MailboxOwner(scope, profile: "personal"), graph: true
+      ).pending)
+    let travel = try #require(pending.first?.message.labels.first)
+    #expect(pending.map(\.action.destination) == ["TRASH", travel])
+    #expect(travel != "INBOX")
   }
 
   // The copy lands but its reply is lost. The person goes back to the React Native app, which saves
