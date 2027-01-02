@@ -211,7 +211,8 @@
         .allowsHitTesting(false).accessibilityHidden(true)
         ForEach(days.indices.filter { list.more[$0] > 0 }, id: \.self) { index in
           Text(page.catalog.text("calendar.more", count: list.more[index])).font(.caption)
-            .foregroundStyle(colors.secondary).lineLimit(1).frame(height: line)
+            .foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.5)
+            .frame(width: max(0, column - MailSpacing.s), height: line, alignment: .leading)
             .padding(.leading, x(index) + MailSpacing.s)
             .padding(.top, top + CGFloat(rows - 1) * line)
         }

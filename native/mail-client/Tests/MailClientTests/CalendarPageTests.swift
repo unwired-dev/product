@@ -853,9 +853,26 @@ extension CalendarConnection {
     }
     // No other account is there to be shown.
     #expect(page.loading(on: page.shownDays) == expected.joined(separator: " "))
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
     release.finish()
     await read.value
-    #expect(page.loading(on: page.shownDays) == nil && page.gaps.isEmpty)
+    // A failed read names them too.
+    #expect(page.loading(on: page.shownDays) == nil && page.gaps.count == 2)
+    let missing = page.gaps.map { run in
+      page.catalog.text(
+        run.count == 1 ? "calendar.gapDay" : "calendar.gapDays",
+        values: [
+          "first": page.format(run.first!) { $0.month(.wide).day() },
+          "last": page.format(run.last!) { $0.month(.wide).day() },
+        ])
+    }
+    #expect(
+      page.notices(on: page.shownDays).first?.detail
+        == (["Showing its events from \(clock(now, on: page))."] + missing)
+        .joined(separator: " "))
+    google.state.withLock { $0.failures = [:] }
+    await page.refresh()
+    #expect(page.gaps.isEmpty && page.notices.isEmpty)
   }
 
   @Test func aMonthCountsTheEventsThatItHasNoLineFor() {

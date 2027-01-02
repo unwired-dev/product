@@ -137,8 +137,9 @@ shows the month before or after, on the same day of it or the last one of a shor
   with their start. A day with more than fits says how many more it has. A tap anywhere in a day lists its
   events, where one opens its details and Show Day opens the day.
 - **Incomplete months:** the days that an account has not read are shaded. iPad names the account and
-  the dates in the week with the most room, and iPhone above the list. Google is read for all of the
-  month's weeks at once.
+  the dates in the week with the most room, and iPhone above the list. Where none of an account's
+  days were read, its notice says so without dates. Google is read for all of the month's weeks at
+  once.
 - **VoiceOver:** each day is a button that says its events, that it has none or that it is not
   loaded.
 

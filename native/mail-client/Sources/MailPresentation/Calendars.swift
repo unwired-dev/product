@@ -788,8 +788,9 @@ public typealias CalendarSignIn =
         let missing = incomplete(on: days).contains { $0.id == connection.id }
         let gaps = extent == .day ? [] : gaps(of: connection, in: days)
         let detail =
-          if let updated, gaps.count == 1, gaps[0].count < days.count {
-            naming(gaps[0], "calendar.showing", ["time": updated])
+          if let updated, !gaps.isEmpty, gaps.joined().count < days.count {
+            ([catalog.text("calendar.showing", values: ["time": updated])]
+              + gaps.map { naming($0, "calendar.gap", [:]) }).joined(separator: " ")
           } else if let updated {
             catalog.text(
               missing ? "calendar.showingPartly" : "calendar.showing", values: ["time": updated])
