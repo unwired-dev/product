@@ -246,6 +246,28 @@ extension CalendarSnapshot {
     #expect(google.state.withLock { $0.document?.contains("trip") } == false)
   }
 
+  /// Its days can be far from those that were read, and the connection can end before they are.
+  @Test func anAddedEventShowsInDaysThatWereNeverRead() async throws {
+    let library = library()
+    let id = try await connect(library)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    let day = CalendarDate(year: 2027, month: 6, day: 4)
+    let days = try #require(day.interval(in: prague))
+    try await library.add(
+      NewCalendarEvent(
+        id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
+        title: "trip", time: .allDay(start: day, end: .init(year: 2027, month: 6, day: 5)),
+        zone: prague), confirming: false)
+    google.state.withLock { $0.failures[id] = SessionFailure.offline }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
+    for library in [library, self.library()] {
+      let snapshot = try await library.cached(profile: "default", days: days)
+      #expect(snapshot.events.map(\.title) == ["trip"])
+      // The rest of the day is still unknown.
+      #expect(snapshot.parts.values.allSatisfy { $0.allSatisfy { $0.read == nil } })
+    }
+  }
+
   @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {
     let first = library()
     _ = try await connect(first)
@@ -577,6 +599,7 @@ extension CalendarSnapshot {
     #expect(try await library.refresh(profile: "default", days: days) == [id])
     var snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.sources.first?.calendars.map(\.name) == ["Mara", "Family"])
+    #expect(snapshot.sources.first?.calendars.last?.isWritable == false)
     #expect(snapshot.events.count == 3)
     try await library.select(["mara@example.invalid"], connection: id)
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)

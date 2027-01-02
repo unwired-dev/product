@@ -199,6 +199,14 @@ import Testing
         return answer(url, body)
       }
       await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: false) }
+      // The calendar was withdrawn with the event in it.
+      google.gmailReply = { _, _ in (404, self.refusal("notFound")) }
+      await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: true) }
+      // The calendar can still be read, and the event is not there.
+      google.gmailReply = { _, body in
+        body == nil ? (404, Data()) : (403, self.refusal("requiredAccessLevel"))
+      }
+      await #expect(throws: CalendarAccess.Failure.refused) { try await add(confirming: true) }
     }
   }
 

@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MailEngine
 
 #if os(iOS)
   import UIKit
@@ -39,7 +40,14 @@ import MailDomain
     }
   }
   var end: Date
-  var calendar: PersonalCalendar.ID?
+  var calendar: PersonalCalendar.ID? {
+    didSet {
+      // What went wrong is about the other calendar.
+      guard calendar != oldValue else { return }
+      failure = nil
+      refusal = nil
+    }
+  }
   private(set) var isSaving = false
   private(set) var failure: Failure?
   /// Why the last sign-in did not give the permission.
@@ -77,8 +85,19 @@ import MailDomain
 
   var isLocked: Bool { isSaving || isUnconfirmed }
 
+  private var source: CalendarSnapshot.Source? {
+    page.sources.first { $0.id == calendar?.connection }
+  }
+
+  /// Whether the chosen calendar's account needs its permission again, also when another read of it
+  /// was refused.
+  var needsSignIn: Bool { failure == .signIn || source?.connection.needsSignIn == true }
+
+  private var takesEvents: Bool { page.writable.contains { $0.id == calendar } }
+
   var isValid: Bool {
-    guard page.writable.contains(where: { $0.id == calendar }) else { return false }
+    // An event that can be there already is looked for first, also in a calendar that takes no more.
+    guard isUnconfirmed || takesEvents else { return false }
     return allDay ? day(start) <= day(end) : start <= end
   }
 
@@ -94,14 +113,14 @@ import MailDomain
   /// Why the event is not added, and what helps.
   var message: String? {
     if let refusal { return refusal }
+    if needsSignIn { return page.catalog.text("calendar.newEvent.signIn") }
     let key: String? =
       switch failure {
       case .offline: Self.offline
       case .unsaved: "calendar.newEvent.unsaved"
       case .refused: "calendar.newEvent.refused"
       case .unconfirmed: "calendar.newEvent.unconfirmed"
-      case .signIn: "calendar.newEvent.signIn"
-      case nil: nil
+      case .signIn, nil: takesEvents || isSaving ? nil : "calendar.newEvent.refused"
       }
     return key.map { page.catalog.text($0) }
   }
@@ -145,7 +164,8 @@ import MailDomain
           title: title.trimmingCharacters(in: .whitespacesAndNewlines), time: time,
           zone: clock.timeZone),
         confirming: isUnconfirmed)
-      page.day = day(start)
+      // The device can show its times in another zone by now.
+      page.day = allDay ? day(start) : CalendarDate(start, in: page.calendar.timeZone)
       return true
     } catch CalendarFailure.unconfirmed {
       isUnconfirmed = true
@@ -165,12 +185,15 @@ import MailDomain
 
   /// Asks Google for the permission again. What was entered stays.
   func signIn() async {
-    guard !isSaving, let source = page.sources.first(where: { $0.id == calendar?.connection })
-    else { return }
+    guard !isSaving, let source else { return }
     isSaving = true
     defer { isSaving = false }
     let request = page.renewal(of: source.connection)
-    if await request.ask() { failure = isUnconfirmed ? .unconfirmed : nil }
+    if await request.ask() {
+      failure = isUnconfirmed ? .unconfirmed : nil
+      // The account's calendars take events again.
+      await page.reload()
+    }
     refusal = request.message(page.catalog)
   }
 }

@@ -95,7 +95,8 @@ enum GoogleCalendarPages {
     case .timed(let start, let end):
       func moment(_ time: Date) -> Moment {
         Moment(
-          dateTime: time.formatted(Date.ISO8601FormatStyle(timeZone: event.zone)),
+          dateTime: time.formatted(
+            Date.ISO8601FormatStyle(timeZoneSeparator: .colon, timeZone: event.zone)),
           timeZone: event.zone.identifier)
       }
       moments = (moment(start), moment(end))

@@ -169,7 +169,10 @@ public actor CalendarLibrary {
       (try? await requireCurrent(calendar.connection, selecting: calendar.calendar)) != nil,
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar]
     else { return }
-    for index in blocks.keys where Self.holds(Self.span(index), added) {
+    // Days that were never read keep it with the newest read of others, until they are.
+    let holding = blocks.keys.filter { Self.holds(Self.span($0), added) }
+    let newest = blocks.max { $0.value.order < $1.value.order }.map { [$0.key] } ?? []
+    for index in holding.isEmpty ? newest : holding {
       blocks[index]?.events.removeAll { $0.id == added.id }
       blocks[index]?.events.append(added)
       seen[added.id] = max(seen[added.id] ?? .distantPast, blocks[index]?.order ?? .distantPast)
@@ -295,14 +298,15 @@ public actor CalendarLibrary {
     settle(failed: false)
     guard request > listed[connection.id] ?? 0 else { return }
     listed[connection.id] = request
-    // A selected calendar that the account stopped listing stays, so that it can be unselected.
+    // A selected calendar that the account stopped listing stays, so that it can be unselected, but
+    // takes no more events.
     let known = document?.accounts[connection.id]?.calendars
     let current = Set(calendars.map(\.id))
     let kept =
       calendars
       + (known ?? []).filter {
         connection.selected.contains($0.id.calendar) && !current.contains($0.id)
-      }
+      }.map { PersonalCalendar(id: $0.id, name: $0.name, account: $0.account, color: $0.color) }
     guard known != kept else { return }
     document?.accounts[connection.id, default: Account(calendars: [])].calendars = kept
     unsaved = true

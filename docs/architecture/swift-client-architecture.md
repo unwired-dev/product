@@ -1874,8 +1874,10 @@ its reader as covered, as for the Outbox.
 A new event is a write without an Outbox: the person waits for Google's answer in the form.
 `NewEvent` makes the event's ID once, and `CalendarAccess.add` sends it with every try. After
 a failure that can follow a save, it throws `unconfirmed`, and the next try reads that ID
-before it sends the event again. Google refuses a second event with the same ID, so a late
-first request adds none either.
+before it sends the event again. Google answers a repeated ID with `duplicate`, which counts
+as added once the event can be read. Google does not guarantee that it notices two requests
+with one ID at the same moment, so the form sends one at a time. A `404` after a lost answer can
+also mean that the calendar was withdrawn, so the event stays unconfirmed.
 
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed

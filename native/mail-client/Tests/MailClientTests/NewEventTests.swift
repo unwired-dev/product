@@ -82,6 +82,12 @@ import Testing
     #expect(start["timeZone"] == TimeZone.current.identifier)
     #expect(try Date(#require(start["dateTime"]), strategy: .iso8601) == event.start)
     #expect(page.calendar.component(.hour, from: event.start) == 9)
+    // Google takes RFC 3339, whose offset has a colon.
+    let sent = try GoogleCalendarPages.body(
+      NewCalendarEvent(
+        id: .init(calendar: .init(connection: "c", calendar: own), event: "e"), title: "",
+        time: .timed(start: now, end: now), zone: #require(TimeZone(identifier: "Asia/Kolkata"))))
+    #expect(String(decoding: sent, as: UTF8.self).contains(#""2026-11-06T15:35:00+05:30""#))
   }
 
   @Test func movingTheStartKeepsTheLength() async throws {
@@ -138,6 +144,33 @@ import Testing
     let tries = google.state.withLock { $0.tries }
     #expect(Set(tries.map(\.id)).count == 1)
     #expect(tries.map(\.confirming) == [false, true, true])
+  }
+
+  /// What helps depends on the chosen calendar, also when another read found the problem.
+  @Test func theChosenCalendarTellsWhatHelps() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    google.state.withLock { $0.failures["add"] = CalendarFailure.signInRequired }
+    #expect(!(await event.add()))
+    #expect(event.needsSignIn)
+    event.calendar = page.writable.first?.id
+    #expect(!event.needsSignIn && event.message == nil && event.isValid)
+    func change(_ needsSignIn: Bool, _ calendars: [String]) async {
+      google.state.withLock {
+        $0.connections = $0.connections.map {
+          CalendarConnection(
+            id: $0.id, profile: $0.profile, address: $0.address, selected: $0.selected,
+            needsSignIn: needsSignIn)
+        }
+        for id in $0.lists.keys { $0.lists[id] = calendars }
+      }
+      await page.refresh()
+    }
+    await change(true, [])
+    #expect(event.needsSignIn && event.message != nil)
+    await change(false, [])
+    #expect(!event.needsSignIn && event.message == page.catalog.text("calendar.newEvent.refused"))
+    #expect(!event.isValid)
   }
 
   @Test func aSecondPressSendsNothing() async throws {

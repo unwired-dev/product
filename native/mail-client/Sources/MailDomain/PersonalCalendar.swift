@@ -130,8 +130,7 @@ extension Sequence where Element == CalendarEvent {
   }
 }
 
-/// An event that the person is about to add. Its ID stays the same however often it is sent, so a
-/// calendar never gets it twice.
+/// An event that the person is about to add. Its ID stays the same however often it is sent.
 public struct NewCalendarEvent: Sendable {
   public let id: CalendarEvent.ID
   public let title: String

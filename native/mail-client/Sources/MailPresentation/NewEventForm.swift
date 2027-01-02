@@ -30,11 +30,7 @@ struct NewEventForm: View {
   }
 
   private var main: Main {
-    switch event.failure {
-    case .unconfirmed: .tryAgain
-    case .signIn: .signIn
-    default: .add
-    }
+    event.needsSignIn ? .signIn : event.isUnconfirmed ? .tryAgain : .add
   }
 
   var body: some View {
@@ -83,7 +79,8 @@ struct NewEventForm: View {
     }
     .padding(MailSpacing.xxl * scale)
     #if os(iOS)
-      .frame(width: 552)
+      // A narrow window leaves it less.
+      .frame(idealWidth: 552, maxWidth: 552)
     #endif
   }
 
@@ -233,7 +230,11 @@ struct NewEventForm: View {
           if !event.allDay { capsule(format(date.wrappedValue, .init(time: .shortened))) }
         #endif
       }
-      .accessibilityElement(children: .combine).accessibilityLabel(text(key))
+      .accessibilityElement(children: .ignore).accessibilityLabel(text(key))
+      .accessibilityValue(
+        format(
+          date.wrappedValue,
+          .init(date: .abbreviated, time: event.allDay ? .omitted : .shortened)))
     } else {
       #if os(macOS)
         MacDateField(
@@ -279,9 +280,8 @@ struct NewEventForm: View {
       let size: CGFloat = phone ? 22 : 16 * scale
       Image(systemName: "chevron.up.chevron.down")
         .font(.system(size: phone ? 12.3 : 10 * scale, weight: phone ? .light : .bold))
-        .foregroundStyle(colors.primary).opacity(event.isLocked ? 0.5 : 1)
-        .frame(width: size, height: size)
-        .background(colors.control, in: .circle)
+        .foregroundStyle(colors.primary).frame(width: size, height: size)
+        .background(colors.control, in: .circle).opacity(event.isLocked ? 0.5 : 1)
         .accessibilityHidden(true)
     }
     #if os(iOS)

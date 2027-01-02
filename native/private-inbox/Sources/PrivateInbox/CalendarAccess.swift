@@ -177,7 +177,7 @@ struct CalendarGrant: Codable {
   }
 
   /// Adds an event to a selected calendar and returns it as Google saved it. The event names its own
-  /// `event` ID, so that a repeated request never adds a second one. After an unconfirmed answer
+  /// `event` ID, so that a repeated request is the same event. After an unconfirmed answer
   /// `confirming` first looks whether it is there.
   public func add(
     _ body: Data, event: String, to calendar: String, connection id: String, confirming: Bool
@@ -201,7 +201,6 @@ struct CalendarGrant: Codable {
           let (status, data) = try await send(events + "/" + event)
           if status == 200 { return data }
           guard status == 404 else { throw Self.failure(status, data) }
-          mayExist = false
         }
         let status: Int, data: Data
         do { (status, data) = try await send(events, body) } catch RegistrationError.unavailable {
@@ -219,8 +218,9 @@ struct CalendarGrant: Codable {
           guard status == 200 else { throw Failure.unconfirmed }
           return data
         }
-        // A server error can come after the event was saved.
-        mayExist = status >= 500
+        // A server error can come after the event was saved. Google also answers 404 for a calendar
+        // that was withdrawn, which says nothing about an earlier request.
+        mayExist = status >= 500 || (confirming && status == 404)
         throw Self.refusesEvents(status, data) ? Failure.refused : Self.failure(status, data)
       }
     } catch Failure.authorizationRequired {
