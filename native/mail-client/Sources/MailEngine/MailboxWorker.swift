@@ -2020,7 +2020,7 @@ public actor MailboxWorker {
   /// An app from before Mail Rules saved this Inbox, so none of its mail is new, also if it is listed
   /// again. If that app never finished a refresh, its newest message tells when it listed the Inbox.
   private func settleSaved(_ state: inout InboxState, since: String?) {
-    guard rules != nil, state.ruleRun?.began == nil,
+    guard rules != nil, state.ruleRun?.began == nil, !state.unlisted,
       let since = since ?? state.messages.map(\.receivedAt).max()
     else { return }
     state.settle([], recent: Self.arrivalCutoff(since))

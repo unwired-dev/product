@@ -14,6 +14,13 @@ extension InboxState.Checkpoint {
   }
 }
 
+extension InboxState {
+  /// Opening a folder or moving a message in first saves an Inbox that Microsoft never listed.
+  var unlisted: Bool {
+    checkpoint.kind == "graph-listing" && checkpoint.lists != true && synchronizedAt == nil
+  }
+}
+
 extension GraphReader {
   struct Step {
     let done, expired: Bool
@@ -32,9 +39,7 @@ extension GraphReader {
     let previous = index.flatMap { state.views?[$0] }
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
     let checkpoint = view == "INBOX" ? state.checkpoint : previous?.checkpoint
-    // Opening another folder first saves an Inbox that was never listed.
-    let hasList = checkpoint?.lists == true || !before.isEmpty
-    let unlisted = view == "INBOX" && checkpoint?.kind == "graph-listing" && !hasList
+    let unlisted = view == "INBOX" && state.unlisted
     let page =
       unlisted || checkpoint == nil
       ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
@@ -82,7 +87,7 @@ extension GraphReader {
       if let page {
         next = .init(kind: "graph-current", link: page.link, lists: next.lists)
         // No later change names what came since the first of the two lists.
-        if view == "INBOX" && hasList { arrivals = arrived(rows) }
+        if view == "INBOX" { arrivals = arrived(rows) }
       }
     }
     if !listed.isEmpty,

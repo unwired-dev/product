@@ -116,6 +116,24 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("11") == ["UNREAD"])
 }
 
+// The person restored an old message before the first refresh, so the Inbox has mail but was never listed.
+@Test func rulesLeaveMailFromBeforeTheFirstRefreshAfterARestore() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.change(["1"], to: ["TRASH"], event: "labelsAdded")
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  let rules = Rules([rule("Receipts", .archive)])
+  let worker = rules.worker(gmail)
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("TRASH", in: inbox).first)
+  try await worker.organize(.restore(from: "TRASH"), row, in: inbox)
+  try await worker.reconnect()
+  #expect(await gmail.state("1").contains("INBOX"))
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(rules.announced.withLock { $0 }.isEmpty)
+}
+
 // Gmail forgets its history before the next launch, so only a new list shows what came.
 @Test func aRuleTakesMailThatCameBeforeTheFirstHistoryExpired() async throws {
   let gmail = Gmail(count: 1)
@@ -956,6 +974,31 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     let saved = try await snapshot(inbox)
     #expect(saved.pending == 0)
     #expect(saved.rows.contains { $0.message.unread })
+    #expect(rules.announced.withLock { $0 }.isEmpty)
+  }
+
+  // As `rulesLeaveMailFromBeforeTheFirstRefreshAfterARestore`, for Microsoft.
+  @Test(.hangLimit) func graphRulesLeaveMailFromBeforeTheFirstRefreshAfterARestore() async throws {
+    let store = try Outlook(messages: 4, pageSize: 1)
+    defer { Task { await store.close() } }
+    try await store.command("move")
+    try await store.command("picture")
+    var picture = rule("Pictures", .archive)
+    picture.conditions = [.init(field: .subject, value: "Picture")]
+    let rules = Rules([picture])
+    let worker = rules.worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.folder("ARCHIVE", in: inbox).first { $0.message.subject == "Itinerary" })
+    try await worker.organize(.restore(from: "ARCHIVE"), row, in: inbox)
+    try await worker.reconnect()
+    let (_, restored) = try await worker.read()
+    #expect(restored.messages.map(\.subject) == ["Itinerary"] && restored.synchronizedAt == nil)
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.pending == 0)
+    #expect(saved.rows.contains { $0.message.subject == "Picture" && $0.message.unread })
     #expect(rules.announced.withLock { $0 }.isEmpty)
   }
 
