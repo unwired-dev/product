@@ -15,7 +15,8 @@ import MailEngine
     case unconfirmed
   }
 
-  let page: CalendarPage
+  /// Another one once the account's mailboxes changed, which replaces what every window shows.
+  var page: CalendarPage
   /// The device can move to another zone while the person enters hours of this one.
   let clock: Calendar
   var title = ""
@@ -188,8 +189,9 @@ import MailEngine
     return .allDay(start: day(start), end: day(end).next)
   }
 
-  /// Adds the event once, however often it is asked. Returns whether the provider has it.
-  func add() async -> Bool {
+  /// Adds the event once, however often it is asked. Closes the form and returns true when the
+  /// provider has it.
+  @discardableResult func add() async -> Bool {
     guard !isSaving, isValid, let calendar else { return false }
     isSaving = true
     failure = nil
@@ -208,6 +210,7 @@ import MailEngine
         case .allDay(let start, _): start
         case .timed(let start, _): CalendarDate(start, in: page.calendar.timeZone)
         }
+      if page.newEvent === self { page.newEvent = nil }
       return true
     } catch CalendarFailure.unconfirmed {
       isUnconfirmed = true

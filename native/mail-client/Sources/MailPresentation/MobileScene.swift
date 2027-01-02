@@ -806,7 +806,8 @@ struct InboxFilter: Equatable {
     let id = activeProfile
     calendar = CalendarPage(
       calendars, profile: id, name: { [weak self] in self?.profile(id).name ?? "" },
-      suggesting: calendarAddress(in: id), catalog: catalog, present: calendarSignIn)
+      suggesting: calendarAddress(in: id), catalog: catalog, window: window,
+      present: calendarSignIn)
     #if os(iOS)
       if UIDevice.current.userInterfaceIdiom == .pad { calendar?.layout = .week }
     #endif

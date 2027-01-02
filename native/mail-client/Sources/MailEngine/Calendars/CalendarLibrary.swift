@@ -46,7 +46,7 @@ public struct CalendarSnapshot: Sendable, Equatable {
 ///
 /// An account's cache has one library at a time: one process owns the store (`writer.lock` on the Mac,
 /// the only process on iOS), and it keeps one library for each account. A save that conflicts is from
-/// an older library that still finishes its work after the account changed.
+/// an older library that still finishes its work after the account closed and opened again.
 public actor CalendarLibrary {
   private struct Block: Codable {
     var read: Date
@@ -488,7 +488,15 @@ public actor CalendarLibrary {
       }
       for (calendar, blocks) in theirs.events {
         mine.events[calendar] = reconciled(
-          blocks.merging(mine.events[calendar] ?? [:]) { $0.order > $1.order ? $0 : $1 })
+          blocks.merging(mine.events[calendar] ?? [:]) { theirs, mine in
+            guard theirs.order == mine.order else {
+              return theirs.order > mine.order ? theirs : mine
+            }
+            // Both are the same read. What one of them dropped since is gone.
+            var both = mine
+            both.events.removeAll { event in !theirs.events.contains { $0.id == event.id } }
+            return both
+          })
       }
       let known = Set((mine.added ?? []).flatMap(\.events).map(\.id))
       mine.added =

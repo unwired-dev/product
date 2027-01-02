@@ -19,7 +19,7 @@ import Testing
 
   private func page(
     _ day: CalendarDate = CalendarDate(year: 2026, month: 11, day: 27),
-    catalog: InterfaceCatalog = InterfaceCatalog()
+    catalog: InterfaceCatalog = InterfaceCatalog(), window: String? = nil
   ) async throws -> CalendarPage {
     let calendars = Calendars(google)
     let id = try await calendars.connect(profile: "default", suggesting: nil)
@@ -35,7 +35,7 @@ import Testing
     let now = now
     let page = CalendarPage(
       calendars, profile: "default", name: { "Personal" }, suggesting: nil,
-      catalog: catalog, present: { try await $0() }, now: { now })
+      catalog: catalog, window: window, present: { try await $0() }, now: { now })
     page.day = day
     await page.refresh()
     return page
@@ -93,6 +93,37 @@ import Testing
     #expect(
       days.map { page.events(on: $0).map(\.title) }
         == [[], ["Weekend in Brno"], ["Weekend in Brno"], ["Weekend in Brno"], []])
+  }
+
+  /// A mailbox that is added or removed, also on another device, replaces what every window shows.
+  @Test func anOpenEventOutlivesTheAccountsMailboxes() async throws {
+    let first = try await page(window: "one")
+    let now = now
+    func replaced(_ profile: String = "default", window: String = "one") -> CalendarPage {
+      CalendarPage(
+        first.calendars, profile: profile, name: { "Personal" }, suggesting: nil,
+        catalog: InterfaceCatalog(), window: window, present: { try await $0() }, now: { now })
+    }
+    first.compose()
+    let event = try #require(first.newEvent)
+    event.title = "Dentist"
+    google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
+    #expect(await !event.add())
+    google.state.withLock { $0.failures["add"] = nil }
+    #expect(replaced("work").newEvent == nil && replaced(window: "two").newEvent == nil)
+    let page = replaced()
+    #expect(page.newEvent === event && event.isUnconfirmed && event.isValid)
+    #expect(page.day == first.day)
+    // The view of the page before can still close its form.
+    first.newEvent = nil
+    #expect(await event.add())
+    #expect(page.newEvent == nil && replaced().newEvent == nil)
+    let tries = google.state.withLock { $0.tries }
+    #expect(tries.map(\.confirming) == [false, true] && tries[0].id == tries[1].id)
+    // A form that the person closed stays closed.
+    page.compose()
+    page.newEvent = nil
+    #expect(replaced().newEvent == nil)
   }
 
   @Test func aTimedEventNamesTheZoneOfItsHours() async throws {

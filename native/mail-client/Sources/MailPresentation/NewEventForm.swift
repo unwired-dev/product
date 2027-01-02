@@ -125,11 +125,7 @@ struct NewEventForm: View {
     let main = main
     return Button {
       Task {
-        if main == .signIn {
-          await event.signIn()
-        } else if await event.add() {
-          dismiss()
-        }
+        if main == .signIn { await event.signIn() } else { await event.add() }
       }
     } label: {
       switch main {

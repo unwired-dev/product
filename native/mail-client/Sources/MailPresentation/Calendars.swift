@@ -53,6 +53,9 @@ public typealias CalendarSignIn =
   /// The choice that last left each calendar out. Its events are gone, also from what a window showed
   /// before, even when it is chosen again.
   private(set) var dropped: [PersonalCalendar.ID: Int] = [:]
+  /// The event that each window is entering. Every window starts over when the account's mailboxes
+  /// change, and an event that the provider may have must be sent again with the same ID.
+  @ObservationIgnored var entering: [String: NewEvent] = [:]
 
   public init(
     _ operations: any CalendarOperations, invitations: InvitationCalendar? = nil,
@@ -293,6 +296,7 @@ public typealias CalendarSignIn =
   var profileName: String { name() }
   /// The Google address that sign-in suggests.
   let suggested: String?
+  private let window: String?
   private let present: CalendarSignIn
   private let showsEvents: Bool
   private let now: () -> Date
@@ -348,17 +352,24 @@ public typealias CalendarSignIn =
   /// Without an event, a month lists the day's events there.
   var openDay: CalendarDate?
   var request: CalendarRequest?
-  var newEvent: NewEvent?
+  var newEvent: NewEvent? {
+    // A page that was replaced has no say any more.
+    didSet {
+      guard let window, (newEvent ?? oldValue)?.page === self else { return }
+      calendars.entering[window] = newEvent
+    }
+  }
   /// What an alert says about a change that failed.
   var refusal: String?
   /// The account that the person is asked about before it is disconnected.
   public var disconnecting: CalendarConnection?
 
-  /// Without events, as in Settings, the page reads only which calendars there are.
+  /// Without events, as in Settings, the page reads only which calendars there are. A page goes
+  /// on with the event that its `window` was entering for the Profile.
   public init(
     _ calendars: Calendars, profile: String, name: @escaping () -> String,
     suggesting address: String?, catalog: InterfaceCatalog, showsEvents: Bool = true,
-    present: @escaping CalendarSignIn, now: @escaping () -> Date = { .now }
+    window: String? = nil, present: @escaping CalendarSignIn, now: @escaping () -> Date = { .now }
   ) {
     self.calendars = calendars
     self.profile = profile
@@ -368,6 +379,12 @@ public typealias CalendarSignIn =
     self.showsEvents = showsEvents
     self.present = present
     self.now = now
+    self.window = window
+    guard let window, let event = calendars.entering[window], event.page.profile == profile
+    else { return }
+    (chosen, snapshot, held) = (event.page.chosen, event.page.snapshot, event.page.held)
+    event.page = self
+    newEvent = event
   }
 
   // MARK: Dates

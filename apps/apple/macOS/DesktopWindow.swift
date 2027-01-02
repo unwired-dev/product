@@ -225,7 +225,7 @@ import SwiftUI
         profile: id, connections: connections, senders: mail.senders, outgoing: outgoing,
         calendar: CalendarPage(
           mail.calendars, profile: id, name: { [weak mail] in mail?.profiles.name(id) ?? "" },
-          suggesting: mail.calendarAddress(in: id), catalog: catalog,
+          suggesting: mail.calendarAddress(in: id), catalog: catalog, window: token.uuidString,
           present: { [weak self] in
             guard let self else { throw SessionFailure.cancelled }
             try await signInCalendar($0)

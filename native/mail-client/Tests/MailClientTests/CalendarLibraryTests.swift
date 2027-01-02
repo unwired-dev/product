@@ -387,6 +387,33 @@ extension CalendarSnapshot {
     #expect(try await isKept(library))
   }
 
+  /// The account opened again while the library from before still waited for Google's answer.
+  @Test func anEventThatAnEarlierLibraryDroppedDoesNotComeBack() async throws {
+    let earlier = library()
+    let id = try await connect(earlier)
+    let new = NewCalendarEvent(
+      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
+      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
+      zone: prague)
+    google.state.withLock {
+      $0.events["mara@example.invalid"]?.append(event("trip", "2026-11-06", "2026-11-08"))
+    }
+    #expect(try await earlier.refresh(profile: "default", days: days).isEmpty)
+    let current = library()
+    #expect(try await !current.cached(profile: "default", days: days).events.isEmpty)
+    google.state.withLock {
+      $0.answer = Data(#"{"id":"trip","status":"cancelled"}"#.utf8)
+      _ = $0.events["mara@example.invalid"]?.removeLast()
+    }
+    await #expect(throws: CalendarFailure.deleted) { try await earlier.add(new, confirming: true) }
+    let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
+    #expect(try await current.refresh(profile: "default", days: later).isEmpty)
+    for library in [current, library()] {
+      let events = try await library.cached(profile: "default", days: days).events
+      #expect(!events.isEmpty && !events.contains { $0.id == new.id })
+    }
+  }
+
   // The clock can also be set back meanwhile.
   @Test(arguments: [3600, -120])
   func offlineShowsSavedEventsWithTheTimeTheyWereRead(after change: Double) async throws {
