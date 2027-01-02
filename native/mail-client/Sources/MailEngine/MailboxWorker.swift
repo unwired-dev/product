@@ -1078,6 +1078,12 @@ public actor MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
     defer { endCommit() }
+    let aside = Set(state.imap?.aside.map(\.id) ?? [])
+    var downloaded = Set<String>()
+    if !aside.isEmpty, let imap = state.imap, let store = mailbox as? any GmailHistoryStore {
+      // History can have read past a message that came below what it had read.
+      downloaded = await imap.named(aside, files: files ?? [:], store: store)
+    }
     // A Snooze that is being saved still reads the mail it was chosen for, and this could bring its
     // answer. Saving one asks no server.
     while !snoozeChanges.isEmpty {
@@ -1092,8 +1098,7 @@ public actor MailboxWorker {
     if latest.revision <= base.revision.number { unsavedPreviews = known }
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
-    let aside = Set(state.imap?.aside.map(\.id) ?? [])
-    try keepSnoozed(in: &state, over: base)
+    try keepSnoozed(in: &state, over: base, downloaded: downloaded)
     answerSnoozes(in: &state, files: files ?? [:])
     let compared = snoozes.revision
     defer {

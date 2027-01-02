@@ -144,13 +144,21 @@ extension IMAPState {
     return ids.subtracting(listed).union(expunged)
   }
 
-  /// Those of `ids` that a folder's list, its history or `aside` names. A part of a history that cannot be
-  /// read names none: a body that goes too early is downloaded again, but one that nothing names
-  /// would stay.
+  /// Those of `ids` that `named` finds, or that are `aside`.
   func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
     -> Set<String>
   {
-    var named = ids.intersection((mailboxes.flatMap(\.cache.messages) + aside).map(\.id))
+    let beside = ids.intersection(aside.map(\.id))
+    return beside.union(await named(ids.subtracting(beside), files: files, store: store))
+  }
+
+  /// Those of `ids` that a folder's list or its history names. A part of a history that cannot be
+  /// read names none: a body that goes too early is downloaded again, but one that nothing names
+  /// would stay.
+  func named(_ ids: Set<String>, files: [String: String], store: any GmailHistoryStore) async
+    -> Set<String>
+  {
+    var named = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
     let places = Dictionary(grouping: ids.subtracting(named).compactMap { Self.place(of: $0) }) {
       History.place($0.folder, $0.validity)
     }
@@ -375,6 +383,11 @@ extension IMAPReader {
     state.mailboxes.removeAll {
       $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity != page.uidValidity
     }
+    // The message of a move is there under a UID that is not known now.
+    state.arrivals = state.arrivals?.map { arrival in
+      arrival.folder.utf8.elementsEqual(folder.utf8) && arrival.uid(at: page.uidValidity) == nil
+        ? .init(folder: folder, message: arrival.message, id: nil) : arrival
+    }
     let unread = IMAPState.History(
       folder: folder, uidValidity: page.uidValidity,
       top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
@@ -407,6 +420,8 @@ extension IMAPReader {
         state.mailboxes[box].cache.remember(removed)
         state.mailboxes[box].cache.messages.removeAll { removedIDs.contains($0.id) }
       }
+      state.snoozedMail?.removeAll { removedIDs.contains($0.id) }
+      state.leavingMail?.removeAll { removedIDs.contains($0.id) }
       history.bodies?.removeAll { removedIDs.contains($0) }
       if kept.isEmpty {
         history.segments.remove(at: index)

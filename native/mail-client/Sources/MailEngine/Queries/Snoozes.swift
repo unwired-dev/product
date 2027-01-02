@@ -322,7 +322,10 @@ extension MailboxWorker {
 
   /// Of the mail that left the newest Inbox mail, keeps what was snoozed until older mail was read.
   /// A Snooze can end while the app is closed, before newer mail takes the place of its Thread.
-  func keepSnoozed(in state: inout InboxState, over base: MailboxDocument) throws {
+  /// `downloaded` is the mail that the Inbox's history has.
+  func keepSnoozed(
+    in state: inout InboxState, over base: MailboxDocument, downloaded: Set<String>
+  ) throws {
     state = claimingSnoozed(state)
     // Snoozes that were not read yet could be about any of it.
     let waiting = snoozes.revision < 0 ? state : nil
@@ -341,7 +344,7 @@ extension MailboxWorker {
         .snoozedMail?.map(\.id)
     let kept = Set(saved ?? [])
     if let imap = state.imap {
-      messages.removeAll(where: imap.hasRead)
+      messages.removeAll { downloaded.contains($0.id) || imap.inboxHas($0) }
       let rest = messages.partition {
         !kept.contains($0.id) && !snoozed.contains($0.row.conversation)
       }
@@ -527,11 +530,10 @@ extension IMAPState {
     (relocations ?? []).reduce(thread) { $1.from == $0 ? $1.to ?? $0 : $0 }
   }
 
-  /// Whether the Inbox's window lists this message, or its history has read this far.
-  fileprivate func hasRead(_ message: Message) -> Bool {
+  /// Whether the Inbox's window lists this message, or the Inbox was numbered anew.
+  fileprivate func inboxHas(_ message: Message) -> Bool {
     guard let cache = cache("INBOX"), cache.uidValidity == message.uidValidity else { return true }
-    if cache.messages.contains(where: { $0.uid == message.uid }) { return true }
-    return pass("INBOX")?.lists(message.uid) == true
+    return cache.messages.contains { $0.uid == message.uid }
   }
 
   /// The mail that waits to move to these folders, or moved there since they were read, as its new

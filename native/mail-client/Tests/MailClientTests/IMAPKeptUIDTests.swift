@@ -275,7 +275,8 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
       }
       selected[try #require(session)] = folder
       return try json([
-        "uidValidity": 7, "uidNext": next, "messages": open.count + unlisted,
+        "uidValidity": validities[folder] ?? 7, "uidNext": next,
+        "messages": open.count + unlisted,
       ])
     case .mark: return try json([:])
     // It has no record of a move that was lost.
@@ -297,7 +298,8 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
         !nameless.contains($0) && "\(originals[$0] ?? $0)@example.org" == id
       }
       return try json([
-        "uidValidity": 7, "uids": Array(found.sorted(by: >).prefix(2)), "total": found.count,
+        "uidValidity": validities[folder] ?? 7, "uids": Array(found.sorted(by: >).prefix(2)),
+        "total": found.count,
       ])
     case .move(let uid, let destination, _):
       if uid == lost { throw MailboxFailure.unavailable }
@@ -773,9 +775,62 @@ private func imapBodySavedAfterAMoveLeavesWithItsMessage(uid: UInt32) async thro
   _ = try await worker.presentation(moved.source, in: inbox) { NoImages() }
   await server.hold(nil)
   gate.open()
+  // The folder's list alone tells that it is gone.
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
+  #expect(await server.bodies.isEmpty)
+}
+
+@Test(.hangLimit) @MainActor
+private func imapSnoozedOpensAMovedMessageWhoseFolderIsNumberedAnew() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": []])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh()
   while try await worker.backfillStep() {}
-  #expect(await server.bodies.isEmpty)
+  let inbox = try await worker.open(profile: "personal")
+  let vault = Collections(server.scope)
+  let row = try await worker.row(4, .inboxes, in: inbox)
+  try await MailCollections(vault, profile: "personal", workers: [worker]).snooze(row, .reply)
+  let gate = Gate()
+  await server.hold(gate, of: "Archive")
+  defer { gate.open() }
+  try await worker.organize(.archive, row.source, in: inbox)
+  try await worker.reconnect()
+  let moved = try await worker.row(4, .snoozed, in: inbox)
+  _ = try await worker.presentation(moved.source, in: inbox) { NoImages() }
+  #expect(await server.bodies.keys.elementsEqual(["7.4.Archive"]))
+
+  await server.renumber("Archive")
+  let relaunched = MailboxWorker(mailbox: server, profile: "personal")
+  await relaunched.adopt(snoozes: vault.open(.snoozes))
+  let window = try await relaunched.open(profile: "personal")
+  while try await relaunched.backfillStep() {
+    let listed = try await relaunched.row(4, .snoozed, in: window)
+    let reader = try await relaunched.presentation(listed.source, in: window) { NoImages() }
+    #expect(reader.body.plainText == "Text 4")
+  }
+  #expect(await server.bodies.keys.elementsEqual(["8.4.Archive"]))
+}
+
+// The server keeps a message's UID when another client moves it here, so history had read past it.
+@Test(.hangLimit) @MainActor
+private func imapSnoozedKeepsMailThatCameBelowWhatHistoryHadRead() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": Set(2...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  await server.move(1, from: "", to: "INBOX")
+  try await worker.refresh(allowBackfill: { false })
+  let row = try await worker.row(1, .inboxes, in: inbox)
+  _ = try await worker.presentation(row.source, in: inbox) { NoImages() }
+  try await store.snooze(row, .reply)
+  await server.deliver(201...201, answering: 201)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+  #expect(await server.bodies.keys.elementsEqual(["7.1.INBOX"]))
+  while try await worker.backfillStep() {
+    #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+  }
+  #expect(await server.bodies.keys.elementsEqual(["7.1.INBOX"]))
 }
 
 @Test(.hangLimit) @MainActor
