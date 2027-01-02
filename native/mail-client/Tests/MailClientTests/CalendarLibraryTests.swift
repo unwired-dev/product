@@ -246,7 +246,9 @@ extension CalendarSnapshot {
     // Google is the authority: once a read lacks it, it was deleted there.
     clock.withLock { $0 += 60 }
     #expect(try await self.library().refresh(profile: "default", days: days).isEmpty)
-    #expect(google.state.withLock { $0.document?.contains("trip") } == false)
+    #expect(
+      try await self.library().cached(profile: "default", days: days).events
+        .events(on: friday, in: prague).map(\.title) == ["standup", "review"])
   }
 
   /// Its days can be far from those that were read, and the connection can end before they are.
@@ -388,12 +390,21 @@ extension CalendarSnapshot {
     google.state.withLock { $0.events["mara@example.invalid"]?.append(trip) }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     #expect(try await isKept(library))
-    // A read that Google answers from before the deletion does not bring it back.
-    google.state.withLock {
-      $0.beforeEvents = { _ = try? await library.add(new, confirming: true) }
+    // A read that Google answers from before the deletion does not bring it back, whichever process
+    // it is in.
+    for reading in [library, self.library()] {
+      clock.withLock { $0 += 60 }
+      let deleting = self.library()
+      #expect(try await reading.refresh(profile: "default", days: days).isEmpty)
+      #expect(try await isKept(reading))
+      google.state.withLock {
+        $0.beforeEvents = { _ = try? await deleting.add(new, confirming: true) }
+      }
+      #expect(try await reading.refresh(profile: "default", days: days).isEmpty)
+      for library in [reading, deleting, self.library()] {
+        #expect(try await !isKept(library))
+      }
     }
-    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
-    for library in [library, self.library()] { #expect(try await !isKept(library)) }
   }
 
   // The clock can also be set back meanwhile.

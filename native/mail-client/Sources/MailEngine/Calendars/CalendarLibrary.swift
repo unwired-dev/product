@@ -63,6 +63,10 @@ public actor CalendarLibrary {
     /// Events that were added here, one in each, until a later read covers their days. Nil in a cache
     /// from before the apps added events.
     var added: [Block]?
+    /// The order of the provider's newest answer to adding each event, also that it was deleted. Another
+    /// process can save an older copy at any time later. Nil in a cache from before the apps added
+    /// events.
+    var answered: [CalendarEvent.ID: Date]?
 
     /// Drops the added events that a later read has, or lacks on their days: they were deleted.
     mutating func settle() {
@@ -251,6 +255,7 @@ public actor CalendarLibrary {
     var account = document?.accounts[calendar.connection] ?? Account(calendars: [])
     account.events[calendar.calendar] = account.events[calendar.calendar].map(reconciled)
     account.added?.removeAll { $0.events.contains { $0.id == id } }
+    account.answered = (account.answered ?? [:]).merging([id: latest]) { max($0, $1) }
     if let event {
       account.added =
         (account.added ?? []) + [
@@ -259,6 +264,8 @@ public actor CalendarLibrary {
     }
     document?.accounts[calendar.connection] = account
     unsaved = true
+    // The calendar can have been removed meanwhile.
+    _ = try? await connections()
     await save()
   }
 
@@ -319,13 +326,16 @@ public actor CalendarLibrary {
       unsaved = true
       return
     }
-    let added = (account.added ?? []).flatMap(\.events).map(\.id.calendar.calendar)
-    let gone = Set(account.events.keys).union(added).subtracting(selected)
+    let answered = (account.answered ?? [:]).keys.map(\.calendar.calendar)
+    let gone = Set(account.events.keys).union(answered).subtracting(selected)
     guard !gone.isEmpty else { return }
     undeleted.formUnion(gone.map { .init(connection: connection, calendar: $0) })
     document?.accounts[connection]?.events = account.events.filter { selected.contains($0.key) }
     document?.accounts[connection]?.added?.removeAll {
       $0.events.contains { gone.contains($0.id.calendar.calendar) }
+    }
+    document?.accounts[connection]?.answered = account.answered?.filter {
+      selected.contains($0.key.calendar.calendar)
     }
     unsaved = true
   }
@@ -364,7 +374,11 @@ public actor CalendarLibrary {
     document.accounts = document.accounts.mapValues {
       Account(
         calendars: $0.calendars, events: $0.events.mapValues { $0.mapValues(restored) },
-        added: $0.added?.map(restored))
+        added: $0.added?.map(restored), answered: $0.answered)
+    }
+    for (event, order) in document.accounts.values.flatMap({ $0.answered ?? [:] }) {
+      latest = max(latest, order)
+      seen[event] = max(order, seen[event] ?? order)
     }
     return document
   }
@@ -482,24 +496,21 @@ public actor CalendarLibrary {
         document?.accounts[id] = theirs
         continue
       }
-      // Older copies go before an addition does, which a later read can have settled.
-      for added in theirs.added ?? [] {
-        for event in added.events {
-          seen[event.id] = max(added.order, seen[event.id] ?? added.order)
+      for (calendar, blocks) in theirs.events {
+        mine.events[calendar] = blocks.merging(mine.events[calendar] ?? [:]) { theirs, mine in
+          guard theirs.order == mine.order else {
+            return theirs.order > mine.order ? theirs : mine
+          }
+          // Both are the same read. What one of them dropped since is gone.
+          var both = mine
+          let kept = Set(theirs.events.map(\.id))
+          both.events.removeAll { !kept.contains($0.id) }
+          return both
         }
       }
-      for (calendar, blocks) in theirs.events {
-        mine.events[calendar] = reconciled(
-          blocks.merging(mine.events[calendar] ?? [:]) { theirs, mine in
-            guard theirs.order == mine.order else {
-              return theirs.order > mine.order ? theirs : mine
-            }
-            // Both are the same read. What one of them dropped since is gone.
-            var both = mine
-            let kept = Set(theirs.events.map(\.id))
-            both.events.removeAll { !kept.contains($0.id) }
-            return both
-          })
+      mine.events = mine.events.mapValues(reconciled)
+      if let answered = theirs.answered {
+        mine.answered = (mine.answered ?? [:]).merging(answered) { max($0, $1) }
       }
       var known: Set<CalendarEvent.ID> = []
       mine.added = ((mine.added ?? []) + (theirs.added ?? [])).filter { added in
@@ -552,7 +563,8 @@ public actor CalendarLibrary {
       undeleted = []
       document.accounts = document.accounts.mapValues {
         Account(
-          calendars: $0.calendars, events: $0.events.mapValues(Self.newest), added: $0.added)
+          calendars: $0.calendars, events: $0.events.mapValues(Self.newest), added: $0.added,
+          answered: $0.answered)
       }
       do {
         let data = try JSONEncoder().encode(document)
