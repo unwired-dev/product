@@ -74,3 +74,19 @@ export const newMailSince = (synchronizedAt: string) =>
   DateTime.formatIso(
     DateTime.subtract(DateTime.makeUnsafe(synchronizedAt), { minutes: 5 }),
   );
+
+// Only the Swift apps can tell whether the person changed a message after a Mail Rule took it. This
+// client never sends a rule's waiting changes, so the message stays where the person last saw it.
+export const withoutRuleChanges = <
+  Document extends {
+    readonly pending?: ReadonlyArray<{ readonly rule?: unknown }>;
+  },
+>(
+  document: Document,
+): Document =>
+  document.pending === undefined
+    ? document
+    : {
+        ...document,
+        pending: document.pending.filter(({ rule }) => rule === undefined),
+      };

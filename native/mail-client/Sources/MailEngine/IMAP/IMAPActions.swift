@@ -63,6 +63,8 @@ extension IMAPState {
     var folderRole: String?
     var copied: Copy?
     var owner: MailboxOwner?
+    // As for Gmail's queued changes.
+    var rule: RuleRun.Origin?
 
     var silent: Bool { quiet == true || claimed == true }
     var blocked: Bool { action.destination != nil && attempts > 0 && copied == nil }
@@ -88,7 +90,7 @@ extension IMAPState {
   mutating func enqueue(
     _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
     choices: [String: String] = [:], protectingDraft: Bool = false, folderRole: String? = nil,
-    quiet: Bool = false
+    quiet: Bool = false, rule: RuleRun.Origin? = nil
   ) throws {
     let kind = Pending.Change(action).kind
     if (kind == .spam || protectingDraft)
@@ -109,7 +111,7 @@ extension IMAPState {
       id: id.uuidString, action: .init(kind: kind, destination: destination),
       message: message, attempts: 0, quiet: quiet ? true : nil,
       spamUndo: protectingDraft ? true : nil, folderRole: folderRole,
-      owner: owner)
+      owner: owner, rule: rule)
     guard item.valid,
       pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
         != true
@@ -156,6 +158,11 @@ extension IMAPState {
       relocations?.removeAll { $0.from == id }
     }
     arrivals = (arrivals ?? []) + [.init(folder: folder, message: message, id: id)]
+    if folder == "INBOX" {
+      var run = rules ?? RuleRun()
+      run.handle([RuleRun.key(message)] + (id.map { [$0] } ?? []))
+      rules = run
+    }
   }
 
   mutating func finish(_ settlement: Settlement) {
@@ -192,6 +199,10 @@ extension IMAPReader {
     case absent(unsure: Bool)
     // Refused because the message is now a Draft. `partial` when a verified copy remains.
     case draft(partial: Bool)
+    // A rule's Mark as Read whose reply was lost: the message is read, by the rule or the person.
+    case uncertain
+    // A rule leaves the message: someone else read it, or marked it as unread after it was read.
+    case left(read: Bool)
   }
   private struct Selected: Decodable { let uidValidity: UInt32 }
   private struct Receipt: Decodable {
@@ -316,6 +327,10 @@ extension IMAPReader {
         let resolved = listing.folders.resolving(transport.imapChoices)
         destinationValid =
           listing.folders.lists(message.folder) && listing.folders.lists(destination)
+          && (item.rule == nil
+            || resolved.contains {
+              $0.takesRules && $0.name.utf8.elementsEqual(destination.utf8)
+            })
           && !(protectDrafts
             && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {
@@ -356,7 +371,25 @@ extension IMAPReader {
         if draft { return .draft(partial: live != false) }
         return live == false ? .refused : .partial
       }
+      // Another app is deleting it.
+      if item.rule != nil, source.contains(where: { $0.lowercased() == "\\deleted" }) {
+        return .refused
+      }
+      // The person read it, unless an earlier Mark as Read lost its reply.
+      if let rule = item.rule, rule.read == .no,
+        source.contains(where: { $0.lowercased() == "\\seen" })
+      {
+        return item.action.kind == .read && item.attempts > 0 ? .uncertain : .left(read: true)
+      }
+      // Someone marked it as unread. Also after a lost reply, it was seen as read before.
+      if [.yes, .maybe].contains(item.rule?.read), item.action.kind != .unread,
+        !source.contains(where: { $0.lowercased() == "\\seen" })
+      {
+        return .left(read: false)
+      }
       if let flag = item.action.flag {
+        // After a lost reply, the rule's own mark then does not look like the person's.
+        if item.rule != nil, item.action.kind == .read, item.attempts == 0 { try await prepare() }
         let _: Empty = try await session.read(.mark(message.uid, flag: flag, set: item.action.set))
         return .applied(nil)
       }
@@ -371,6 +404,7 @@ extension IMAPReader {
         }
         return .partial
       }
+      if item.rule != nil && !capabilities.contains("MOVE") { return .refused }
       try await prepare()
       if capabilities.contains("MOVE") {
         let reply: Receipt = try await session.read(

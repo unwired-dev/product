@@ -921,6 +921,10 @@ extension PrivateInboxTests {
         } == [true])
       let plain = try #require(try await reading.envelopes(.uids([12])).first)
       #expect(plain.contentTypes == ["text/plain; charset=utf-8"])
+      // Its address is only the first of two, which a Mail Rule must know.
+      #expect(plain.address == "sender@example.invalid" && plain.severalSenders)
+      #expect(newest.map(\.severalSenders) == [false])
+      #expect(RegistrationStore.envelopeReply(plain)["severalSenders"] as? Bool == true)
       #expect(
         RegistrationStore.envelopeReply(plain)["references"] as? [String] == [
           "<.bad@example.invalid>", "<root@example.invalid>", "<parent@example.invalid>",

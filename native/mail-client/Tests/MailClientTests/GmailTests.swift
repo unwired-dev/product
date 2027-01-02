@@ -19,7 +19,7 @@ extension CachedBodyStore {
   }
 }
 
-actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource,
+actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, MailExportSource,
   RevocationSource, AccessLossSource
 {
   private let losses = Mutex([@Sendable () -> Void]())
@@ -234,10 +234,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var threads = [String: String]()
   /// Delivers a described message as a new Gmail history event.
   func deliver(
-    _ id: String, from: String, subject: String, list: String? = nil, thread: String? = nil,
-    labels: [String] = ["INBOX", "UNREAD"]
+    _ id: String, from: String, andFrom second: String? = nil, subject: String,
+    list: String? = nil, thread: String? = nil, labels: [String] = ["INBOX", "UNREAD"]
   ) {
     headers[id] = ["From": from, "Subject": subject, "List-Id": list ?? ""]
+    headers[id]?["from"] = second
     threads[id] = thread
     change([id], to: labels, event: "messagesAdded")
   }
@@ -406,6 +407,21 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return next
   }
 
+  // The app's store takes saved bodies with a commit for every provider.
+  func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing bodies: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    let next =
+      if let history {
+        try await commit(
+          document: document, expectedRevision: expectedRevision, segments: history.segments,
+          keep: history.keep)
+      } else { try await commit(document: document, expectedRevision: expectedRevision) }
+    for id in bodies { savedBodies[id] = nil }
+    return next
+  }
+
   // Something else saves just before each of the next history commits.
   private var overtaking = 0
   func overtakeHistory(_ count: Int) { overtaking = count }
@@ -426,8 +442,24 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func state(_ id: String) -> [String] { labels[id] ?? [] }
   func change(_ ids: [String], to value: [String]?, event: String) {
     head += 1
-    for id in ids { labels[id] = value }
-    history[head] = ["id": String(head), event: ids.map { ["message": ["id": $0]] }]
+    let entries = ids.map { id -> [String: Any] in
+      let old = labels[id] ?? [], new = value ?? []
+      let (from, to) = event == "labelsRemoved" ? (new, old) : (old, new)
+      return ["message": ["id": id], "labelIds": to.filter { !from.contains($0) }]
+    }
+    for id in ids {
+      labels[id] = value
+      versions[id] = head
+    }
+    history[head] = ["id": String(head), event: entries]
+  }
+  // The history ID of each message's last change, which Gmail tells with its metadata.
+  private var versions = [String: Int]()
+  /// Gmail then names the last two changes on one page.
+  func joinHistory() {
+    let last = history.removeValue(forKey: head) ?? [:]
+    head -= 1
+    history[head]?.merge(last) { first, _ in first }
   }
 
   func deleteAlongsideChange(_ id: String) {
@@ -485,11 +517,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let seconds = if let time = tied[id] { time } else { try number(id) }
       var reply: [String: Any] = [
         "id": id, "threadId": sharedThread ?? threads[id] ?? id, "labelIds": labels,
+        "historyId": String(versions[id] ?? 0),
         "internalDate": String(1_797_242_400_000 + seconds * 1000),
       ]
       reply["snippet"] = snippets[id]
       if let headers = headers[id] {
-        reply["payload"] = ["headers": headers.map { ["name": $0.key, "value": $0.value] }]
+        // A second From field is saved as `from`.
+        let fields = headers.sorted { $0.key < $1.key }
+        reply["payload"] = ["headers": fields.map { ["name": $0.key, "value": $0.value] }]
       } else if let messageID = messageIDs[id] {
         reply["payload"] = ["headers": [["name": "Message-Id", "value": "<\(messageID)>"]]]
       }
@@ -507,6 +542,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       labels[id] = added
       let header = String(decoding: bytes, as: UTF8.self).firstMatch(of: #/Message-ID: <(.+?)>/#)
       messageIDs[id] = header.map { String($0.1) }
+      if let subject = String(decoding: bytes, as: UTF8.self).firstMatch(of: #/Subject: (.+)/#) {
+        let from = String(decoding: bytes, as: UTF8.self).firstMatch(of: #/From: (.+)/#)
+        headers[id] = [
+          "From": String(from?.1 ?? ""), "Subject": String(subject.1),
+          "Message-Id": "<\(messageIDs[id] ?? "")>",
+        ]
+      }
       head += 1
       history[head] = ["id": String(head), "messagesAdded": [["message": ["id": id]]]]
       if loseImportReply {
@@ -642,9 +684,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let start = try number(id)
       if start <= expired { return GmailReply(status: 404, body: "") }
       var result: [String: Any] = ["historyId": String(head)]
-      if let next = history[start + 1] {
+      let later = history.keys.filter { $0 > start }.sorted()
+      if let next = later.first.flatMap({ history[$0] }) {
         result["history"] = [next]
-        if start + 1 < head { result["nextPageToken"] = "more" }
+        if later.count > 1 { result["nextPageToken"] = "more" }
       }
       return json(result)
     case .metadata(let target):
@@ -661,10 +704,18 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       if failures > 0 { failures -= 1; throw .unavailable }
       guard let old = labels[target.id] else { return GmailReply(status: 404, body: "") }
       let new = old.filter { !remove.contains($0) } + add.filter { !old.contains($0) }
-      if old != new { effects += 1 }
+      if old != new {
+        effects += 1
+        head += 1
+        versions[target.id] = head
+      }
       labels[target.id] = new
       if lost { lost = false; throw .unavailable }
-      let reply = try metadata(target.id)
+      // Gmail's reply does not name the history ID.
+      let reply = json([
+        "id": target.id, "threadId": sharedThread ?? threads[target.id] ?? target.id,
+        "labelIds": new,
+      ])
       let delayed = onReply
       onReply = nil
       await delayed?()
