@@ -212,12 +212,14 @@ public actor InvitationCalendar {
     }
     mails.sort { rank($0.mail, $0.message) < rank($1.mail, $1.message) }
     // Also those that a later version replaces, because what waits is made before that one.
-    _ = try? await inTurn { [self, mails] in
-      var saved = try await read(scope)
-      for (mail, _) in mails { Self.holdBack(mail, in: &saved) }
-      try await settle(&saved, at: scope)
-      return .nowhere
-    }
+    do {
+      _ = try await inTurn { [self, mails] in
+        var saved = try await read(scope)
+        for (mail, _) in mails { Self.holdBack(mail, in: &saved) }
+        try await settle(&saved, at: scope)
+        return .nowhere
+      }
+    } catch { return }
     var last: [Meeting: Int] = [:]
     for (index, (mail, _)) in mails.enumerated() { last[Meeting(mail.invitation)] = index }
     for index in last.values.sorted() {
@@ -229,6 +231,10 @@ public actor InvitationCalendar {
       }
       guard others.isEmpty else {
         for (_, message) in others + [mails[index]] { wait(for: message) }
+        _ = try? await inTurn { [self] in
+          try await holdBack(others.map(\.mail) + [mail], at: scope)
+          return .nowhere
+        }
         continue
       }
       do {
@@ -269,8 +275,7 @@ public actor InvitationCalendar {
       let waiting = saved.sorted { $0.key < $1.key }.flatMap(\.value.records).filter(concerns)
         .flatMap { record in
           (record.changes ?? []).filter {
-            $0.pending == true && $0.unclear != true
-              && ($0.meeting == nil || record.change(nil)?.pending != true)
+            $0.waits && ($0.meeting == nil || record.change(nil)?.waits != true)
           }
           .sorted { $0.meeting ?? 0 < $1.meeting ?? 0 }.map { (record, $0) }
         }
@@ -323,7 +328,7 @@ public actor InvitationCalendar {
       recorded = try await read(scope)
       let known = Self.known(invitation, in: recorded)
       let blocked = known.records.filter {
-        known.live && $0.meeting(for: invitation) != nil && $0.change(nil)?.pending == true
+        known.live && $0.meeting(for: invitation) != nil && $0.change(nil)?.waits == true
       }
       if !blocked.isEmpty {
         // This one waits for its series, and its message can have left the Inbox by then.
@@ -426,7 +431,9 @@ public actor InvitationCalendar {
     for record in records {
       let meeting = record.meeting(for: invitation)
       // The organizer cancelled this one earlier, so the person deleted nothing.
-      if (record.change(meeting) ?? record.change(nil)).map({ $0.event == nil }) == true {
+      if (record.change(meeting) ?? record.change(nil)).map({
+        $0.event == nil && $0.unclear != true
+      }) == true {
         return .nowhere
       }
       let was = record.current(meeting)
@@ -467,6 +474,25 @@ public actor InvitationCalendar {
       each(record.event, in: &saved) { $0.holdBack(record.meeting(for: invitation)) }
     }
     return !records.isEmpty
+  }
+
+  /// Records that nothing tells which of these versions of a meeting is the last one, so that opening
+  /// one of them does not make it either.
+  private func holdBack(_ mails: [Mail], at scope: MailboxScope) async throws {
+    guard let mail = mails.first(where: { !$0.invitation.cancelled }) ?? mails.first else { return }
+    let invitation = mail.invitation
+    try await finish(at: scope) { $0.shares(invitation) }
+    var saved = try await read(scope)
+    for record in saved.values.flatMap(\.records)
+    where record.concerns(invitation) && record.has(invitation)
+      && mails.allSatisfy({ record.age(of: $0.invitation) == .newer })
+    {
+      var change = Self.change(of: record, by: mail)
+      guard change.meeting == nil || change.was != nil else { continue }
+      change.unclear = true
+      Self.each(record.event, in: &saved) { $0.record(change) }
+    }
+    try await settle(&saved, at: scope)
   }
 
   private static func removal(of invitation: Invitation, in records: [InvitationEvent]) -> Place {

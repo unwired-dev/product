@@ -170,13 +170,18 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   ) throws(DeviceCalendarFailure) -> DeviceEvent.Found? {
     guard let (id, saved, calendar) = try changeable(event, meeting: meeting) else { return nil }
     let now = meeting.map { meetings[id]?[$0] ?? old ?? new } ?? saved
-    let known = (old.map { [$0] } ?? []) + tried
-    let moves = old == nil || known.contains { !$0.sameTime(as: new) }
+    // As in `AppleDeviceCalendars`, what was tried counts only where the event has it.
+    let moves = old?.sameTime(as: new) != true || tried.contains { $0.sameTime(as: now) }
+    let title =
+      old.map { $0.title != new.title } == true || tried.contains { $0.title == now.title }
+    let location =
+      old.map { $0.location != new.location } == true
+      || tried.contains { $0.location == now.location }
     let series = (tried + [new]).last { $0.sameTime(as: saved) } ?? old ?? saved
     let time = moves ? new : now
     let merged = DeviceEvent(
-      title: known.contains { $0.title != new.title } ? new.title : now.title,
-      location: known.contains { $0.location != new.location } ? new.location : now.location,
+      title: title ? new.title : now.title,
+      location: location ? new.location : now.location,
       start: time.start, end: time.end, timeZone: time.timeZone, lastStart: time.lastStart,
       skipped: moves
         ? new.skipped.union(saved.skipped.compactMap { new.start(of: $0, in: series) })

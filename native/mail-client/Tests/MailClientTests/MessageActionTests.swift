@@ -6839,6 +6839,61 @@ func aContradictedCancellationIsNotMadeWhenItIsOpenedAgain() async throws {
   #expect(try await calendar.place(of: cancellation) == .cancelled)
 }
 
+/// The app saw both versions before the person opens one of them.
+@Test(.hangLimit) @MainActor
+func openingOneOfTwoVersionsThatArrivedTogetherMakesNeither() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let worker = try #require(reader.context).worker
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let versions = [cancelled(invitation), revised(invitation)].map { stamped($0, 1) }
+  for (index, version) in versions.enumerated() {
+    await letters.receive(version, day: 2 + index, from: "pat@example.org")
+  }
+  await letters.commitUnrelated()
+  _ = try await worker.open(profile: "personal")
+  await calendar.catchUp(worker, offline: false)
+  let mail = OpenedInvitations()
+  for version in versions {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.place(of: mail.open(version))
+    }
+  }
+  #expect(await device.saves == 0)
+  _ = try await calendar.place(of: mail.open(revised(invitation, sequence: 3)))
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 27 * hour)
+}
+
+/// The organizer's last version has the title that was added, and only another one was never made.
+@Test(.hangLimit) @MainActor
+func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  await device.edit(
+    event,
+    to: DeviceEvent(
+      title: "Mine", location: before.event.location, start: before.event.start,
+      end: before.event.end, timeZone: before.event.timeZone))
+  await device.set(.off)
+  for title in ["Retro", "Planning"] {
+    _ = try? await calendar.place(
+      of: mail.open(
+        stamped(revised(invitation), 1)
+          .replacing("SUMMARY:Project review", with: "SUMMARY:\(title)")))
+  }
+  await device.set(.on)
+  _ = try await calendar.place(of: mail.open(revised(invitation, sequence: 3)))
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.title == "Mine")
+  #expect(now.start.at == before.event.start.at + 27 * hour)
+}
+
 /// A copy of a waiting change that was written earlier does not let an older cancellation pass.
 @Test(.hangLimit) @MainActor
 func aWaitingChangeKeepsItsTimeWhenAnEarlierCopyIsOpened() async throws {

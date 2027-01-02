@@ -164,18 +164,26 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     to new: DeviceEvent
   ) throws(DeviceCalendarFailure) -> DeviceEvent.Found? {
     guard let (event, calendar) = try changeable(id, meeting: meeting) else { return nil }
-    let known = (old.map { [$0] } ?? []) + tried
     // A change that was made but not recorded is at its times already.
     let made = (tried + [new]).last { has(event, timesOf: $0) }
     let series = meeting == nil ? made ?? old ?? Self.series(event) : nil
     // The person gave it another recurrence, which this would replace.
     guard series != nil || meeting != nil || !event.hasRecurrenceRules else { throw .unknownPlace }
+    // What was tried counts only where the event has it, because it may never have been made.
+    let moved = tried.contains {
+      !$0.sameTime(as: new)
+        && (meeting == nil ? has(event, timesOf: $0) : has(event, hoursOf: $0))
+    }
     let moves =
-      (meeting != nil || !has(event, timesOf: new))
-      && (old == nil || known.contains { !$0.sameTime(as: new) })
+      (meeting != nil || !has(event, timesOf: new)) && (old?.sameTime(as: new) != true || moved)
     // Nothing tells what the person edited in an event of an older version of the app.
-    let title = known.contains { $0.title != new.title } && !new.title.isEmpty
-    let location = known.contains { $0.location != new.location }
+    let title =
+      !new.title.isEmpty && event.title != new.title
+      && (old.map { $0.title != new.title } == true || tried.contains { $0.title == event.title })
+    let location =
+      event.location != new.location
+      && (old.map { $0.location != new.location } == true
+        || tried.contains { $0.location == event.location })
     var deleted: [Double] = []
     var kept: [(start: Double, details: Details)] = []
     do {

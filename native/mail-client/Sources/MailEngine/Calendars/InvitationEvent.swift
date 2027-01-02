@@ -65,6 +65,9 @@ struct InvitationChange: Codable, Equatable {
   /// Whether it was found when the mailbox could be reached again.
   let offline: Bool?
 
+  /// Whether a calendar is still to get it.
+  var waits: Bool { pending == true && unclear != true }
+
   /// Whether the organizer made this after `other`, or for one meeting in the same version.
   func follows(_ other: InvitationChange) -> Bool {
     guard sequence == other.sequence else { return sequence > other.sequence }
