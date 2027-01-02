@@ -495,8 +495,8 @@ extension GmailReader {
   /// The addresses in a To or Cc header, with the members of each group. None when any part of it is
   /// malformed, because text that only looks like an address could then be taken for one.
   static func addresses(_ header: String) -> [String] {
-    let brokenLine = #/\r(?!\n)|\n(?![ \t])/#.matchingSemantics(.unicodeScalar)
-    guard !header.contains(brokenLine), let text = MIMEHeaders.unfolded(header) else { return [] }
+    let broken = #/\r(?!\n)|\n(?![ \t])|[\p{Cc}&&[^\t\r\n]]/#.matchingSemantics(.unicodeScalar)
+    guard !header.contains(broken), let text = MIMEHeaders.unfolded(header) else { return [] }
     // A comment beside the @ leaves a space there.
     let address =
       #/((?:"(?:\\.|[^"\\])*+"|[^\s"<>,;:@()\[\]\\]++))\s*+@\s*+(\[[^\[\]\\]*+\]|[^\s"<>,;:@()\[\]\\.]++(?:\.[^\s"<>,;:@()\[\]\\.]++)*+)/#

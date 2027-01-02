@@ -491,9 +491,10 @@ no address; a row without it is other mail, or Sent mail saved before
 not listed again for them. In the Swift apps, a message in the Inbox also keeps `addressees`: the
 addresses in its To and Cc, which only
 [Mail Rules](architecture/product/organization.md#mail-rules) read. Downloaded history and queued
-changes leave them out, and they go when the app finds that the message left the Inbox. They are
-saved beside the rows, because an older build refuses a row with a field it does not know. Such a
-build keeps them until this one saves the mailbox again. A To or Cc line that is
+changes leave them out. They stay as long as the saved row, or its copy that waits for the rules,
+which an interrupted refresh can keep until a later one finishes. They are saved beside the rows,
+because an older build refuses a row with a field it does not know, and such a build keeps them until
+this one saves the mailbox again. A To or Cc line that is
 malformed anywhere gives none. Both are kept as the rest of the row is: in the encrypted device-local
 cache, or only in memory for an online search result outside it. Rows are grouped under Today, Yesterday, Last Week and month dividers by
 the day they arrived in the device's time zone; a row shows the time today,

@@ -1831,6 +1831,9 @@ private func addressed(_ value: String, _ match: MailRule.Condition.Match = .con
   (["To": "Pat] <pat@example.org>, mara+receipts@example.org"], false),
   (["To": "Pat\\ <pat@example.org>, mara+receipts@example.org"], false),
   (["To": "Team]: mara+receipts@example.org;"], false),
+  (["To": "pat@bad\u{0}domain, mara+receipts@example.org"], false),
+  // Many apps repeat the address as the name.
+  (["To": "mara+receipts@example.org <mara+receipts@example.org>"], true),
   (["To": "\"[Team]\" <mara+receipts@example.org>"], true),
   (["To": "\"mara\\+receipts\"@example.org"], true),
   (["To": "\"mara+receipts@example.org\\\"\"@example.net"], false),
