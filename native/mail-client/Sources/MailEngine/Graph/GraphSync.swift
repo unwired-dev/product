@@ -106,8 +106,8 @@ extension GraphReader {
     if !listed.isEmpty,
       let history = state.graphHistory?.folders.first(where: { $0.folder == view })?.history
     {
-      // A delta that expired did not bring what only the new list has.
-      let cached = Set((relisted ? before : rows).map(\.id))
+      // A delta that expired did not bring what only a list has.
+      let cached = Set(before.map(\.id))
       let removed = Set(history.changes.filter { $0.message == nil }.map(\.id))
       let restored = listed.filter { removed.contains($0.id) || !cached.contains($0.id) }
       state.graphHistory?.record(view, ids: Set(restored.map(\.id)), rows: restored)

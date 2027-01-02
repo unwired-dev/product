@@ -1841,9 +1841,10 @@
     #expect(try await subjects(.snoozed) == ["Itinerary"])
   }
 
-  // The downloaded mail is from before the delta expired, and only the new list has the message.
-  @Test(.hangLimit) @MainActor
-  func graphSnoozedKeepsWhatOnlyTheNewListOfTheInboxHad() async throws {
+  // The downloaded mail is from before the delta expired, and only the new list has the message, or
+  // the one that fills a gap in it.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedKeepsWhatOnlyTheNewListOfTheInboxHad(refilled: Bool) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1852,6 +1853,10 @@
     let inbox = try await worker.open(profile: "personal")
     for command in ["crowd", "expire"] { try await store.command(command) }
     try await worker.refresh(allowBackfill: { false })
+    if refilled {
+      try await store.command("thin")
+      try await worker.refresh(allowBackfill: { false })
+    }
     let oldest = try #require(try await worker.read().1.messages.last)
     let row = try #require(
       try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: .max).rows

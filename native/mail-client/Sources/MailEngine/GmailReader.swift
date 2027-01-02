@@ -526,7 +526,8 @@ extension GmailReader {
   }
 
   private func list(
-    _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing
+    _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing,
+    history: inout GmailHistory?
   ) async throws -> (restart: Bool, versions: [String: String]) {
     let filter = ["ALL_MAIL", "ARCHIVED"].contains(label) ? nil : label
     guard let page = try await page(label: filter, token: listing.pageToken) else {
@@ -534,6 +535,9 @@ extension GmailReader {
       listing.seen = []
       return (true, [:])
     }
+    // What was noted before history expired can say that a message left that is back.
+    let noted = Set(history?.changes.map(\.id) ?? [])
+    history?.record(noted.intersection(page.rows.map(\.id)), rows: page.rows)
     let merged =
       (messages.filter { !page.ids.contains($0.id) } + page.rows.filter { $0.inView(label) })
       .sorted(by: InboxMessage.newer)
@@ -601,7 +605,8 @@ extension GmailReader {
       var listing = InboxState.View.Listing(
         historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
       var rows = state.messages
-      let (restart, versions) = try await list("INBOX", messages: &rows, listing: &listing)
+      let (restart, versions) = try await list(
+        "INBOX", messages: &rows, listing: &listing, history: &state.history)
       let kept = Set(rows.map(\.id)), dropped = state.messages.filter { !kept.contains($0.id) }
       state.replaceInbox(rows)
       // It can be snoozed until this is saved, and the next step then asks about it.
@@ -623,7 +628,9 @@ extension GmailReader {
     {
       let restart: Bool, before = view.messages
       do {
-        restart = try await list(view.label, messages: &view.messages, listing: &listing).restart
+        restart = try await list(
+          view.label, messages: &view.messages, listing: &listing, history: &state.history
+        ).restart
         let kept = Set(view.messages.map(\.id)), dropped = before.filter { !kept.contains($0.id) }
         view.listing = restart || listing.pageToken != nil ? listing : nil
         state.views?[index] = view

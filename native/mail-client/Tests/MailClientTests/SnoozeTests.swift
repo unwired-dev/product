@@ -969,6 +969,30 @@ private func snoozedMailThatGmailCannotReadDoesNotHoldUpTheInbox(
   await mac.close()
 }
 
+/// The downloaded mail still notes that it left, and only the new list says that it is back.
+@Test(.hangLimit, arguments: [["TRASH"], nil]) @MainActor
+func snoozedListsWhatReturnedBeforeGmailsHistoryExpired(left: [String]?) async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  while try await mac.worker.backfillStep() {}
+  await gmail.change(["2"], to: left, event: left == nil ? "messagesDeleted" : "labelsAdded")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await gmail.change(["2"], to: ["INBOX"], event: "labelsAdded")
+  await gmail.expire()
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["2", "1"])
+  try await mac.store.snooze(mac.row("2"), .reply)
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  await mac.close()
+}
+
 /// Another device trashes it, it is snoozed while this device saves the new list, and Gmail does not
 /// say what became of it.
 @Test(.hangLimit, arguments: [false, true]) @MainActor
