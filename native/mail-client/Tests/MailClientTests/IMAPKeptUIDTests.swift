@@ -138,6 +138,12 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
   func failHistory(of folder: String, after gate: Gate, with failure: any Error) {
     unread = (folder, gate, failure)
   }
+  /// The history of a folder fails at once. Opening the folder waits for a history read under way.
+  func failHistory(of folder: String) {
+    let gate = Gate()
+    gate.open()
+    failHistory(of: folder, after: gate, with: MailboxFailure.unavailable)
+  }
   func readHistory() { unread = nil }
   private var heldMove: (uid: UInt32, gate: Gate)?
   func hold(_ gate: Gate, moving uid: UInt32) { heldMove = (uid, gate) }
@@ -897,19 +903,22 @@ private func imapSnoozedKeepsMailThatIsBackBeforeHistoryKnows(stays: Bool) async
   try await worker.reconnect()
 }
 
-@Test(.hangLimit) @MainActor
-private func imapSnoozedTellsAMovedMessageFromAnotherOneWithItsName() async throws {
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+private func imapSnoozedTellsAMovedMessageFromAnotherOneWithItsName(downloaded: Bool) async throws {
   let server = KeptUIDServer(
     ["INBOX": [1], "Archive": Set(2...300), "Spam": [], "Trash": []], names: false)
   for uid: UInt32 in 5...6 { await server.share(uid, with: 1) }
+  if !downloaded { await server.failHistory(of: "Archive") }
   let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
   let store = MailCollections(
     Collections(server.scope), profile: "personal", workers: [worker])
   try await archiveSnoozed(1, with: worker, in: inbox, store: store)
+  if downloaded { while try await worker.backfillStep() {} }
   _ = try await worker.folder("Archive", in: inbox)
-  #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+  // All three are one Thread. Once it is downloaded, its newest message stands for it.
+  #expect(try await worker.uids(.snoozed, in: inbox) == [downloaded ? 6 : 1])
 }
 
 @Test(.hangLimit) @MainActor
@@ -933,6 +942,8 @@ private func imapSnoozedShowsThatAMovedMessageWasRead() async throws {
   let server = KeptUIDServer([
     "INBOX": [1], "Archive": Set(2...201), "Spam": [], "Trash": [],
   ])
+  // No later read brings downloaded mail up to date.
+  await server.failHistory(of: "Archive")
   let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
