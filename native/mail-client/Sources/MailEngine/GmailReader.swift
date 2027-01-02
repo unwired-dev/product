@@ -425,8 +425,9 @@ struct GmailReader: Sendable {
       changed.formUnion(arrivals)
       changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
       moved.formUnion(
-        (record.labelsAdded ?? []).filter { $0.labelIds?.contains("INBOX") == true }
-          .map(\.message.id))
+        (record.labelsAdded ?? []).filter {
+          $0.labelIds?.contains { ["INBOX", "UNREAD"].contains($0) } == true
+        }.map(\.message.id))
       changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
       if id > boundary { added.formUnion(arrivals) }
     }
@@ -477,7 +478,7 @@ extension GmailReader {
     var changed = Set<String>()
     /// Gmail's version of each message that this step read for the Inbox.
     var versions = [String: String]()
-    /// What a page of Gmail's history says was put into the Inbox. Nil for a page of a list.
+    /// What a page of Gmail's history says was put into the Inbox or marked as unread.
     var moved = Set<String>()
     /// Mail that was read or has left the Inbox.
     var left = Set<String>()

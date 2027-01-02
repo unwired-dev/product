@@ -69,6 +69,20 @@ private final class Rules: Sendable {
   #expect(!rules.announced.withLock { $0 }.contains("Receipt"))
 }
 
+// Another device marked the message as read before the Mac saw it, and then the person marked it as
+// unread.
+@Test func aRuleLeavesMailThatThePersonMarkedAsUnread() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .read)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  await gmail.change(["10"], to: ["INBOX"], event: "labelsRemoved")
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+}
+
 // The Mac quits after the first listing of the Inbox is saved. Mail that comes before the next launch
 // is new, and mail that the listing found is not.
 @Test(arguments: [false, true])
@@ -1499,8 +1513,10 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     #expect(saved.pending == 0)
   }
 
-  // Another device filed the message before the Mac saw it, and then the person took it back.
-  @Test(.hangLimit) func graphRuleLeavesMailThatWasFiledBeforeItWasSeen() async throws {
+  // Another device filed the message before the Mac saw it, and then the person took it back. That can
+  // also happen while the Mac reads the change.
+  @Test(.hangLimit, arguments: [false, true])
+  func graphRuleLeavesMailThatWasFiledBeforeItWasSeen(racing: Bool) async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
     defer { Task { await store.close() } }
     var arrival = rule("Arrivals", .archive)
@@ -1510,9 +1526,12 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     try await store.command("refill")
-    await store.raceCommit { try await store.command("fileArrival") }
+    await store.raceCommit {
+      try await store.command("fileArrival")
+      if racing { await store.raceRead("delta") { try await store.command("returnArrival") } }
+    }
     try await worker.refresh(allowBackfill: { false })
-    try await store.command("returnArrival")
+    if !racing { try await store.command("returnArrival") }
     try await worker.refresh(allowBackfill: { false })
     let saved = try await snapshot(inbox)
     #expect(saved.rows.contains { $0.message.subject == "New arrival" && $0.message.unread })

@@ -82,6 +82,12 @@ struct GraphReader: Sendable {
   }
 
   struct ID: Decodable { let id: String }
+  struct Change: Decodable {
+    struct Removal: Decodable {}
+    let id: String
+    let removed: Removal?
+    enum CodingKeys: String, CodingKey { case id, removed = "@removed" }
+  }
   struct Folder: Decodable {
     let id, displayName: String
     let childFolderCount: Int?
@@ -235,6 +241,8 @@ struct GraphReader: Sendable {
   enum Missing: Error { case folder }
   struct Delta {
     let ids: Set<String>
+    /// Those that left the folder. They can be back by now.
+    let removed: Set<String>
     let link: String
     let final: Bool
   }
@@ -246,13 +254,16 @@ struct GraphReader: Sendable {
     let reply = try await request(.read(url))
     if reply.status == 404 { throw Missing.folder }
     if link != nil && [400, 410].contains(reply.status) { return nil }
-    let page: Page<ID> = try decode(reply)
+    let page: Page<Change> = try decode(reply)
     guard page.next != url, let continuation = page.next ?? page.delta,
       (page.next == nil) != (page.delta == nil),
       page.value.allSatisfy({ Self.valid($0.id) })
     else { throw MailboxFailure.unavailable }
     try Self.check(continuation, path: path, roles: roles)
-    return Delta(ids: Set(page.value.map(\.id)), link: continuation, final: page.next == nil)
+    return Delta(
+      ids: Set(page.value.map(\.id)),
+      removed: Set(page.value.filter { $0.removed != nil }.map(\.id)),
+      link: continuation, final: page.next == nil)
   }
 
   // A delta can repeat, partially describe or remove the same immutable ID.

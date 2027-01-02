@@ -28,6 +28,8 @@ extension GraphReader {
     var changed = Set<String>()
     /// Mail that was read or has left the Inbox.
     var left = Set<String>()
+    /// Mail that Microsoft says has left the Inbox. It can be back by now.
+    var removed = Set<String>()
     /// Microsoft's version of each message that this step read for the Inbox.
     var versions = [String: String]()
   }
@@ -107,6 +109,6 @@ extension GraphReader {
     }
     return Step(
       done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,
-      changed: ids, left: left, versions: versions)
+      changed: ids, left: left, removed: page?.removed ?? [], versions: versions)
   }
 }

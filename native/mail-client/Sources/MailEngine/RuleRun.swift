@@ -209,7 +209,8 @@ extension InboxState {
       .filter { !taken.contains($0.id) }
   }
 
-  /// Gmail says which mail was put into the Inbox after it came. The saved Inbox need not hold it yet.
+  /// Mail that the provider says was put into the Inbox or marked as unread after it came, or has left.
+  /// The saved Inbox need not hold it.
   mutating func settle(moved: Set<String>) {
     guard !moved.isEmpty else { return }
     var run = ruleRun ?? RuleRun()
