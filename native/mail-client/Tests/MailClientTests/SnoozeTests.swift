@@ -213,13 +213,47 @@ func replyArchivedElsewhereBeforeARefreshEndsTheSnooze(inOnePart: Bool) async th
   } else {
     await gmail.change(["4"], to: ["UNREAD"], event: "labelsRemoved")
   }
-  // An own reply loses other labels, and was never in the Inbox.
+  // Mail that a filter archived loses other labels, and was never in the Inbox.
   await gmail.deliver(
-    "5", from: "me@example.org", subject: "3", thread: "thread3", labels: ["SENT", "STARRED"])
-  await gmail.change(["5"], to: ["SENT"], event: "labelsRemoved")
+    "5", from: "ana@example.org", subject: "3", thread: "thread3", labels: ["UNREAD"])
+  await gmail.change(["5"], to: [], event: "labelsRemoved")
   try await mac.worker.refresh(allowBackfill: { false })
   #expect(try await mac.ids(.inboxes) == ["2", "1"])
   #expect(try await mac.ids(.snoozed) == ["3"])
+  await mac.close()
+}
+
+@Test @MainActor func replyArchivedElsewhereWhileItIsReadEndsTheSnooze() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("2", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  await gmail.deliver("3", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  await gmail.duringMetadata {
+    await gmail.change(["3"], to: ["UNREAD"], event: "labelsRemoved")
+  }
+  for _ in 0...1 { try await mac.worker.refresh(allowBackfill: { false }) }
+  #expect(try await mac.ids(.inboxes) == ["2", "1"])
+  #expect(try await mac.ids(.snoozed).isEmpty)
+  await mac.close()
+}
+
+@Test @MainActor func ownReplyInTheInboxDoesNotEndTheSnooze() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("2", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  // The person sent themselves a copy, and archives it.
+  await gmail.deliver(
+    "3", from: "me@example.org", subject: "Lisbon", thread: "trip", labels: ["SENT", "INBOX"])
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await gmail.change(["3"], to: ["SENT"], event: "labelsRemoved")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  #expect(try await mac.ids(.snoozed) == ["2"])
   await mac.close()
 }
 

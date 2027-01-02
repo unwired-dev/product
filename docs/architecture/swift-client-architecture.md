@@ -890,11 +890,12 @@ keeps the history ID of the last message that Gmail added to each Thread in the 
 1,000 Threads, and not for messages that the first listing or the recovery of an expired history
 found, because that message can leave the Inbox before the Snooze arrives, or have an earlier date.
 A message that another client archived before this device read it counts when Gmail's history says
-that it left the Inbox, which an own reply never does. Other providers give no such order, so there,
-and for a Gmail Thread beyond those 1,000, a Snooze that arrives after its reply has left the Inbox
-stays. Older mail that returns to the Inbox does not end a Snooze. The mail provider never learns of
-a Snooze, and nothing notifies the person when one is due yet
-([#851](https://github.com/unwired-dev/product/issues/851)).
+that it left the Inbox. A message that Gmail lists as sent never ends a Snooze, also when the person
+addressed it to themselves. The Inbox copy that other providers keep of such a message does. Other
+providers give no such order, so there, and for a Gmail Thread beyond those 1,000, a Snooze that
+arrives after its reply has left the Inbox stays. Older mail that returns to the Inbox does not end
+a Snooze. The mail provider never learns of a Snooze, and nothing notifies the person when one is
+due yet ([#851](https://github.com/unwired-dev/product/issues/851)).
 
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
 per connection. Each worker saves its intents together before reporting success.

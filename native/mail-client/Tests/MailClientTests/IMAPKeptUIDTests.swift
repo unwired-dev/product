@@ -309,11 +309,12 @@ extension MailboxWorker {
   private func rows(_ view: MailboxSelection, in inbox: Inbox, pages: Int = 0) async throws
     -> [MailboxProjection.Row]
   {
-    while true {
+    for _ in 0..<100 {
       do {
         return try await saved(view, in: inbox, query: nil, pins: [], pages: pages).rows
       } catch MailboxFailure.conflict { await Task.yield() }
     }
+    throw MailboxFailure.conflict
   }
 
   fileprivate func row(_ uid: UInt32, _ view: MailboxSelection, in inbox: Inbox) async throws

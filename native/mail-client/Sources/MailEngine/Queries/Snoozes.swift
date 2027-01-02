@@ -48,9 +48,11 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
 
   /// A provider can date messages to the second, so one of the same moment can be new. Older mail
   /// that returns to the Inbox is not, nor is the snoozed message itself, to which IMAP then gives
-  /// another ID. `listed` is whether the Inbox still has it under its own.
+  /// another ID. `listed` is whether the Inbox still has it under its own. Gmail lists the person's
+  /// own message as sent and in the Inbox when it is also addressed to them.
   func isAnswered(by other: InboxMessage, listed: Bool) -> Bool {
-    other.receivedAt > receivedAt
+    guard !other.labels.contains("SENT") else { return false }
+    return other.receivedAt > receivedAt
       || listed && other.receivedAt == receivedAt && other.id != message
         && beside?.contains(other.id) != true
   }
@@ -76,7 +78,7 @@ struct GmailArrival: Codable, Equatable, Sendable {
   let message, thread: String
   let history: UInt64
   /// The Inbox did not have it when it was read. Until history says that it left the Inbox, nothing
-  /// tells that it was ever there, as an own reply was not.
+  /// tells that it was ever there, as mail that a filter archives was not.
   var elsewhere: Bool?
 }
 
@@ -84,15 +86,16 @@ extension InboxState {
   /// Keeps the latest arrival of each Thread. The message can leave the Inbox before a Snooze that
   /// it ends comes from another device, and its date alone does not tell that it was new.
   /// `left` are the messages that left it in the same part of history, and `more` is whether
-  /// another part follows, which can have that of a message added in this one.
+  /// another part follows, which can have that of a message added in this one. The next history has
+  /// it when the message left after the last part was read.
   mutating func note(_ added: [GmailArrival], left: Set<String>, more: Bool) {
     let noted = (gmailArrivals ?? []) + added
     guard !noted.isEmpty else { return }
     var latest = [String: GmailArrival](), elsewhere = [GmailArrival]()
-    for var arrival in noted {
+    for (index, var arrival) in noted.enumerated() {
       if left.contains(arrival.message) { arrival.elsewhere = nil }
       if arrival.elsewhere == true {
-        if more { elsewhere.append(arrival) }
+        if more || index >= noted.count - added.count { elsewhere.append(arrival) }
       } else if latest[arrival.thread].map({ $0.history <= arrival.history }) != false {
         latest[arrival.thread] = arrival
       }

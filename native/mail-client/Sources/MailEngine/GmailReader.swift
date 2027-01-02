@@ -56,7 +56,7 @@ struct GmailReader: Sendable {
     let id: String
     let ids: Set<String>
     let rows, arrivals: [InboxMessage]
-    /// The messages Gmail added since `observed`, in the order it did.
+    /// The messages from others that Gmail added since `observed`, in the order it did.
     let added: [GmailArrival]
     /// The messages that left the Inbox.
     let left: Set<String>
@@ -432,7 +432,9 @@ struct GmailReader: Sendable {
         added[$0.id].map { $0 > boundary } == true && $0.unread && $0.inView("INBOX")
       },
       added: rows.compactMap { row in
-        guard let history = added[row.id], history > boundary else { return nil }
+        guard let history = added[row.id], history > boundary, !row.labels.contains("SENT") else {
+          return nil
+        }
         return GmailArrival(
           message: row.id, thread: row.conversation, history: history,
           elsewhere: row.inView("INBOX") ? nil : true)
