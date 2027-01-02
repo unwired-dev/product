@@ -24,7 +24,8 @@ public actor MailboxWorker {
       // A message moving to another connection has left every view of this one.
       if state.moving(message.id) { return nil }
       if let imap {
-        guard let state = state.imap, !state.visible([imap]).isEmpty else { return nil }
+        guard let state = state.imap, !state.outdates(imap), !state.visible([imap]).isEmpty
+        else { return nil }
         if searchRevision != nil { return message }
         return state.cache(imap.folder)?.messages.first(where: { $0.id == message.id })?.row
       }

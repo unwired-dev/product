@@ -3663,36 +3663,55 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   await #expect(throws: MailboxFailure.unavailable) { try await source.segment(part) }
 }
 
-// #4936: the server's search can find a message just before its folder is renumbered. Its body can
-// outlast a history that could not be read.
-@Test(.hangLimit) func aMatchFromBeforeARenumberingDoesNotOpenItsSavedBody() async throws {
+// #4936: a body can outlast a history that could not be read. The server's search can still find its
+// message, and a reader can show it or be about to.
+@Test(.hangLimit) func aSavedIMAPBodyIsNotShownForMailThatIsNoLongerSaved() async throws {
   let server = IMAPFixture(account: UUID().uuidString)
   let source = ICloudSource(server)
   let worker = MailboxWorker(mailbox: source, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
-  let (row, first) = try await inboxRow(worker)
-  _ = try await worker.presentation(row, in: first) { Letters() }
-  await worker.close(first)
-  let base = await source.read()
-  var state = try IMAPState.decode(base.document)
-  state.mailboxes = []
-  state.history = [
-    .init(folder: "INBOX", uidValidity: 8, top: 4, above: 1, below: 1, total: 0)
-  ]
-  _ = try await source.commit(
-    document: state.encoded(over: base.document), expectedRevision: base.revision)
-  let reopened = MailboxWorker(mailbox: source, profile: "personal")
-  let inbox = try await reopened.open(profile: "personal")
+  let inbox = try await worker.open(profile: "personal")
   await server.find(1, newest: 3)
-  let found = try await reopened.search("status", in: inbox)
-  let match = try #require(found.first { $0.message.id == row.message.id })
-  await source.disconnect()
-  #expect(await source.saved.keys.elementsEqual([row.message.id]))
-  await #expect(throws: MailboxFailure.unavailable) {
-    try await reopened.presentation(match, in: inbox) { Letters() }
+  func match() async throws -> MailboxWorker.Row {
+    try #require(
+      try await worker.search("status", in: inbox).first { $0.message.id == "7.3.INBOX" })
   }
-  #expect(await source.reads.count == 2)
-  await reopened.close(inbox)
+  // Another writer replaces the folder's list with this history.
+  let save: @Sendable (UInt32?) async throws -> Void = { validity in
+    let base = await source.read()
+    var state = try IMAPState.decode(base.document)
+    state.mailboxes = []
+    state.history = validity.map {
+      [.init(folder: "INBOX", uidValidity: $0, top: 4, above: 1, below: 1, total: 0)]
+    }
+    _ = try await source.commit(
+      document: state.encoded(over: base.document), expectedRevision: base.revision)
+  }
+  var row = try await match()
+  _ = try await worker.presentation(row, in: inbox) { Letters() }
+  await source.disconnect()
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  #expect(await source.saved.keys.elementsEqual(["7.3.INBOX"]))
+
+  await source.duringBody { try await save(8) }
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  await source.duringBody(nil)
+  try await worker.reconnect()
+  // The reader that is open does not follow its message into the renumbered folder.
+  row.searchRevision = await source.read().revision.number
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.follow(row, in: inbox) }
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+  #expect(try await worker.search("status", in: inbox).isEmpty)
+
+  try await save(nil)
+  try await worker.reconnect()
+  row = try await match()
+  await #expect(throws: MailboxFailure.unavailable) {
+    try await worker.presentation(row, in: inbox) { Letters() }
+  }
+  await worker.close(inbox)
 }
 
 // #4936: nothing would remove the body of a message that only the server's search names.

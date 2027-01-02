@@ -91,6 +91,12 @@ extension IMAPState {
     return pass
   }
 
+  /// Whether the folder was renumbered since, so that the message's UID can name another one.
+  func outdates(_ message: Message) -> Bool {
+    (cache(message.folder)?.uidValidity ?? pass(message.folder)?.uidValidity ?? 0)
+      > message.uidValidity
+  }
+
   /// Whether the folder was not renumbered since.
   func isCurrent(_ pass: History) -> Bool {
     cache(pass.folder).map { $0.uidValidity == pass.uidValidity } != false

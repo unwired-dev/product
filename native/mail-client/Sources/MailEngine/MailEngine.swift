@@ -442,11 +442,6 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
-    // A match of the server's search can be from before its folder was renumbered. Its copy on this
-    // device does not open.
-    if imap != nil, copy == nil, try await bodyAccess(row, in: inbox).admission == nil {
-      throw MailboxFailure.unavailable
-    }
     opening[id, default: 0] += 1
     defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
     var ahead: BodyAhead?
@@ -494,6 +489,10 @@ extension MailboxWorker {
       }
       let fallback = cached.flatMap { cache in
         saved.map { content($0.body, cache, keepsCalendar: !$0.complete) }
+      }
+      // The saved mail can have changed meanwhile, and need not name what the server's search found.
+      if imap != nil, try await bodyAccess(row, in: inbox).admission == nil {
+        throw MailboxFailure.unavailable
       }
       // Text-only entries can be read offline. Retry missing parts on newer
       // entries, and refresh legacy addressing before enabling responses.

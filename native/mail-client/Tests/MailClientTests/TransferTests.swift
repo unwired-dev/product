@@ -644,7 +644,13 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
   IMAPBodyCache, MailExportSource
 {
   private(set) var saved = [String: String]()
-  func body(id: String, readOnly: Bool) -> String? { saved[id] }
+  private var onBody: (@Sendable () async throws -> Void)?
+  func duringBody(_ action: (@Sendable () async throws -> Void)?) { onBody = action }
+  func body(id: String, readOnly: Bool) async throws -> String? {
+    let body = saved[id]
+    try await onBody?()
+    return body
+  }
   func exportSnapshot() async -> (address: String, snapshot: MailboxDocument) {
     ("sam@example.org", await server.read())
   }
