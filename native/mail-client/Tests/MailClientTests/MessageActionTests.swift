@@ -6434,6 +6434,104 @@ func aNewerVersionReplacesAnInterruptedOne() async throws {
   await device.setWritable(true)
   _ = try await relaunched.place(of: back)
   #expect(await device.events[event]?.event == before.event)
+  // In one step, so that nothing is left between two versions.
+  #expect(await device.saves == 2)
+}
+
+/// The organizer takes back a name that the calendar got without a record of it.
+@Test(.hangLimit) @MainActor
+func aChangeKnowsEveryVersionThatWasTried() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  let renamed = try await mail.open(
+    revised(invitation, sequence: 3).replacing("SUMMARY:Project review", with: "SUMMARY:Retro"))
+  await device.set(.off)
+  _ = try await calendar.place(of: mail.open(revised(invitation)))
+  _ = try await calendar.place(of: renamed)
+  await device.set(.on)
+  await store.saved.refuse(after: 0)
+  await store.fail(after: 2)
+  _ = try? await calendar.place(of: renamed)
+  #expect(await device.events[event]?.event.title == "Retro")
+
+  let relaunched = InvitationCalendar(device, store: store)
+  let last = try await mail.open(revised(invitation, sequence: 4))
+  await device.set(.off)
+  _ = try await relaunched.place(of: last)
+  await device.set(.on)
+  _ = try await relaunched.place(of: last)
+  #expect(await device.events[event]?.event.title == "Project review")
+}
+
+/// The mailbox is removed between the two changes that wait for access.
+@Test(.hangLimit) @MainActor
+func aWaitingChangeOfAMeetingOutlivesThatOfItsSeries() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let second = before.event.start.at + 168 * hour
+  let meeting = try await mail.open(movedMeeting.replacing("SEQUENCE:2", with: "SEQUENCE:3"))
+  await device.set(.off)
+  _ = try await calendar.place(
+    of: mail.open(
+      weekly.replacing("DURATION:PT1H", with: "DURATION:PT2H")
+        .replacing("SEQUENCE:1", with: "SEQUENCE:2")))
+  _ = try await calendar.place(of: meeting)
+  await device.set(.on)
+  await store.fail(after: 2)
+  await #expect(throws: MailboxFailure.invalidated) { try await calendar.place(of: meeting) }
+  #expect(await device.saves == 1)
+  #expect(await device.meetings[event] == nil)
+
+  _ = try await calendar.place(of: meeting)
+  #expect(await device.events[event]?.event.end?.at == before.event.start.at + 2 * hour)
+  #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second + 3 * hour])
+}
+
+/// The meetings of a series that only gets longer are the same ones.
+@Test(.hangLimit) @MainActor
+func aLongerSeriesKeepsTheMeetingThatMoved() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let second = before.event.start.at + 168 * hour
+  _ = try await calendar.place(of: mail.open(movedMeeting))
+  _ = try await calendar.place(
+    of: mail.open(
+      weekly.replacing("COUNT=3", with: "COUNT=4").replacing("SEQUENCE:1", with: "SEQUENCE:3")))
+  #expect(await device.events[event]?.event.starts?.count == 4)
+  #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second + 3 * hour])
+  let back = movedMeeting.replacing("T150000", with: "T120000")
+    .replacing("SEQUENCE:2", with: "SEQUENCE:4")
+  _ = try await calendar.place(of: mail.open(back))
+  #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second])
+}
+
+/// The cancellation has left the Inbox by the time the calendar account is turned on again.
+@Test(.hangLimit) @MainActor
+func aCancellationWaitsForTheCalendarAccount() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let original = try await mail.open(invitation)
+  _ = try await calendar.add(original, titled: "Project review", to: "work")
+  let event = try #require(await device.events.keys.first)
+  await device.lose(event)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.place(of: mail.open(cancelled(invitation)))
+  }
+  await device.find(event)
+  #expect(try await calendar.place(of: original) == .cancelled)
+  #expect(await device.events.isEmpty)
 }
 
 /// Nothing tells two versions apart that have one number and time stamp, or two time stamps.
@@ -6447,6 +6545,7 @@ func aVersionThatCannotBeToldApartChangesNothing() async throws {
   _ = try await calendar.place(of: mail.open(changed))
   for refused in [
     revised(invitation, to: "20261105T120000"),
+    stamped(stamped(changed, 1), 2),
     stamped(stamped(cancelled(invitation, sequence: 3), 1), 2),
   ] {
     await #expect(throws: DeviceCalendarFailure.unknownPlace) {
@@ -6465,15 +6564,16 @@ func aVersionThatCannotBeToldApartChangesNothing() async throws {
   #expect(await device.saves == 1)
 }
 
-@Test(.hangLimit) @MainActor
-func aMeetingSentAgainUnchangedKeepsOutItsEarlierVersions() async throws {
+@Test(.hangLimit, arguments: [(1, 3), (3, 1)]) @MainActor
+func aMeetingSentAgainUnchangedKeepsOutItsEarlierVersions(series: Int, meeting: Int) async throws {
   let mail = OpenedInvitations()
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
-  _ = try await calendar.add(mail.open(stamped(weekly, 1)), titled: "Project review", to: "work")
+  _ = try await calendar.add(
+    mail.open(stamped(weekly, series)), titled: "Project review", to: "work")
   let moved = movedMeeting.replacing("SEQUENCE:2", with: "SEQUENCE:1")
   let same = moved.replacing("T150000", with: "T120000")
-  _ = try await calendar.place(of: mail.open(stamped(same, 3)))
+  _ = try await calendar.place(of: mail.open(stamped(same, meeting)))
   guard case .update(.older) = try await calendar.place(of: mail.open(stamped(moved, 2))) else {
     Issue.record("The earlier version was not told apart")
     return
@@ -6576,6 +6676,29 @@ func catchingUpAppliesOnlyTheLastVersion() async throws {
   }
 }
 
+/// The calendar keeps its time until the organizer sends a version that is the last one.
+@Test(.hangLimit) @MainActor
+func catchingUpAppliesNoneOfTwoVersionsThatNothingTellsApart() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let worker = try #require(reader.context).worker
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  func receive(_ calendar: String, day: Int) async throws {
+    await letters.receive(stamped(calendar, 1), day: day, from: "pat@example.org")
+    await letters.commitUnrelated()
+    _ = try await worker.open(profile: "personal")
+  }
+  try await receive(revised(invitation), day: 2)
+  try await receive(revised(invitation, to: "20261105T120000"), day: 3)
+  for _ in 0..<2 { await calendar.catchUp(worker, offline: false) }
+  #expect(await device.saves == 0)
+  try await receive(revised(invitation, sequence: 3), day: 4)
+  await calendar.catchUp(worker, offline: false)
+  #expect(await device.saves == 1)
+}
+
 /// Without access the change waits for a later synchronization, also once its message is archived.
 @Test(.hangLimit) @MainActor
 func catchingUpTriesAgainWhatFailed() async throws {
@@ -6614,23 +6737,23 @@ func theCardTellsWhatBecameOfAChange() async throws {
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
   _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
-  func notice(_ reader: MessageReader, _ scene: MobileScene) async -> InvitationNotice? {
+  func notice(_ reader: MessageReader, _ scene: MobileScene) async throws -> InvitationNotice? {
     let addition = InvitationAddition { _ in }
     await addition.refresh(reader, in: calendar, for: scene)
     return addition.notice(
-      for: reader.invitation!, mailbox: "from@example.org", catalog: catalog)
+      for: try #require(reader.invitation), mailbox: "from@example.org", catalog: catalog)
   }
   let (moved, scene, _, observing) = try await openInvitation(movedMeeting)
   defer { observing.cancel() }
   #expect(
-    await notice(moved, scene)
+    try await notice(moved, scene)
       == .init(
         "calendar", .accent, "One meeting moved in your Work calendar",
         "The rest of the series is unchanged."))
   let (gone, other, _, watching) = try await openInvitation(cancelled(weekly, sequence: 3))
   defer { watching.cancel() }
   #expect(
-    await notice(gone, other)
+    try await notice(gone, other)
       == .init(
         "minus.circle", .quiet, "Removed from your Work calendar",
         "Unwired applied Pat’s cancellation."))

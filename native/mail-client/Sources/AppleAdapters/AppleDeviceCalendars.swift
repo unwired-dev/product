@@ -160,29 +160,42 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
   }
 
   public func update(
-    _ id: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, to new: DeviceEvent
+    _ id: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, tried: [DeviceEvent],
+    to new: DeviceEvent
   ) throws(DeviceCalendarFailure) -> DeviceEvent.Found? {
     guard let (event, calendar) = try changeable(id, meeting: meeting) else { return nil }
-    // Nothing tells what the person edited in an event of an older version of the app.
-    let edits = old != nil
-    let old = old ?? (meeting == nil ? Self.series(event) : nil)
+    let known = (old.map { [$0] } ?? []) + tried
+    // A change that was made but not recorded is at its times already.
+    let made = (tried + [new]).last { has(event, timesOf: $0) }
+    let series = meeting == nil ? made ?? old ?? Self.series(event) : nil
     // The person gave it another recurrence, which this would replace.
-    guard old != nil || meeting != nil || !event.hasRecurrenceRules else { throw .unknownPlace }
-    let moves = old?.sameTime(as: new) != true
+    guard series != nil || meeting != nil || !event.hasRecurrenceRules else { throw .unknownPlace }
+    let moves =
+      (meeting != nil || !has(event, timesOf: new))
+      && (old == nil || known.contains { !$0.sameTime(as: new) })
+    // Nothing tells what the person edited in an event of an older version of the app.
+    let title = known.contains { $0.title != new.title } && !new.title.isEmpty
+    let location = known.contains { $0.location != new.location }
     var deleted: [Double] = []
+    var kept: [(start: Double, details: Details)] = []
     do {
-      if moves, meeting == nil, let old, old.lastStart != nil {
-        // A change that was made but not recorded is at the new times already.
-        let made = old.start != new.start && event.startDate == Self.start(new.start)
-        let series = made ? new : old
-        let changed: [EKEvent]
-        (deleted, changed) = gaps(of: event, in: series)
-        deleted = deleted.compactMap { new.start(of: $0, in: series) }
-        // A meeting that was changed on its own would stay at its time.
-        for meeting in changed { try store.remove(meeting, span: .thisEvent, commit: false) }
+      if moves, let series, series.lastStart != nil {
+        let (gone, changed) = gaps(of: event, in: series)
+        deleted = gone.compactMap { new.start(of: $0, in: series) }
+        // A meeting that was changed on its own would stay at its time, so it starts over with what
+        // the person added to it.
+        let stays = has(event, hoursOf: new)
+        for (start, meeting) in changed {
+          if let start = start.flatMap({ new.start(of: $0, in: series) }) {
+            // Nothing would bring it back to a series that only got more or fewer meetings.
+            guard !stays else { continue }
+            kept.append((start, Details(meeting, in: event)))
+          }
+          try store.remove(meeting, span: .thisEvent, commit: false)
+        }
       }
-      if edits, old?.title != new.title, !new.title.isEmpty { event.title = new.title }
-      if edits, old?.location != new.location { event.location = new.location }
+      if title { event.title = new.title }
+      if location { event.location = new.location }
       if moves {
         Self.set(event, at: new)
         if meeting == nil { event.recurrenceRules = Self.rules(new) }
@@ -192,6 +205,11 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       for start in deleted {
         guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
         try store.remove(meeting, span: .thisEvent, commit: false)
+      }
+      for (start, details) in kept {
+        guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
+        details.add(to: meeting, title: !title, location: !location)
+        try store.save(meeting, span: .thisEvent, commit: false)
       }
       try store.commit()
     } catch {
@@ -214,10 +232,45 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     return true
   }
 
-  /// A weekly series as the calendar has it.
+  /// What one meeting of a series has of its own, other than its time.
+  private struct Details {
+    let title, location, notes: String?
+    let url: URL?
+    let alarms: [EKAlarm]?
+    let availability: EKEventAvailability
+
+    init(_ meeting: EKEvent, in series: EKEvent) {
+      title = meeting.title == series.title ? nil : meeting.title
+      location = meeting.location == series.location ? nil : meeting.location
+      (notes, url, availability) = (meeting.notes, meeting.url, meeting.availability)
+      alarms = meeting.alarms?.compactMap { $0.copy() as? EKAlarm }
+    }
+
+    func add(to meeting: EKEvent, title own: Bool, location other: Bool) {
+      if own, let title { meeting.title = title }
+      if other, let location { meeting.location = location }
+      (meeting.notes, meeting.url, meeting.alarms) = (notes, url, alarms)
+      if availability != .notSupported { meeting.availability = availability }
+    }
+  }
+
+  private func has(_ event: EKEvent, timesOf version: DeviceEvent) -> Bool {
+    has(event, hoursOf: version)
+      && event.recurrenceRules?.first?.recurrenceEnd?.endDate == version.lastStart.map(Self.date)
+  }
+
+  private func has(_ event: EKEvent, hoursOf version: DeviceEvent) -> Bool {
+    let times = EKEvent(eventStore: store)
+    Self.set(times, at: version)
+    return event.isAllDay == times.isAllDay && event.startDate == times.startDate
+      && event.endDate == times.endDate && event.timeZone == times.timeZone
+  }
+
+  /// A weekly series as the calendar has it. Nil when it also repeats otherwise.
   private static func series(_ event: EKEvent) -> DeviceEvent? {
-    guard let rule = event.recurrenceRules?.first, rule.frequency == .weekly, rule.interval == 1,
-      let end = rule.recurrenceEnd?.endDate, !event.isAllDay
+    guard let rules = event.recurrenceRules, rules.count == 1, let rule = rules.first,
+      rule.frequency == .weekly, rule.interval == 1, let end = rule.recurrenceEnd?.endDate,
+      !event.isAllDay, repeatsOnce(rule, as: event)
     else { return nil }
     func at(_ date: Date) -> Double { date.timeIntervalSince1970 * 1000 }
     return DeviceEvent(
@@ -227,8 +280,20 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       timeZone: event.timeZone?.identifier, lastStart: at(end))
   }
 
-  /// Which meetings of the series the person deleted, and those that were changed on their own.
-  private func gaps(of event: EKEvent, in series: DeviceEvent) -> ([Double], [EKEvent]) {
+  /// Whether a weekly rule has only the weekday that the event starts on.
+  private static func repeatsOnce(_ rule: EKRecurrenceRule, as event: EKEvent) -> Bool {
+    guard let days = rule.daysOfTheWeek, !days.isEmpty else { return true }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = event.timeZone ?? .current
+    return days.map(\.dayOfTheWeek.rawValue)
+      == [calendar.component(.weekday, from: event.startDate)]
+  }
+
+  /// Which meetings of the series the person deleted, and those that were changed on their own with
+  /// the start they have in `series`.
+  private func gaps(of event: EKEvent, in series: DeviceEvent)
+    -> ([Double], [(start: Double?, meeting: EKEvent)])
+  {
     let starts = series.starts ?? []
     let rule = event.recurrenceRules?.first
     // The person can have moved the whole series.
@@ -239,7 +304,10 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       timeZone: event.timeZone?.identifier ?? series.timeZone,
       // A day more, for a clock change.
       lastStart: series.lastStart.map { $0 + shift + 86_400_000 })
-    let (found, changed) = meetings(of: event, in: now)
+    let (found, alone) = meetings(of: event, in: now)
+    let names = Dictionary(
+      zip((now.starts ?? []).map(Self.date), starts), uniquingKeysWith: { first, _ in first })
+    let changed = alone.map { (start: names[$0.occurrenceDate], meeting: $0) }
     // Nothing tells which meetings are gone from a series that also repeats otherwise.
     guard shift == 0 || rule?.frequency == .weekly && rule?.interval == 1 else {
       return ([], changed)

@@ -165,24 +165,27 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   }
 
   public func update(
-    _ event: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, to new: DeviceEvent
+    _ event: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, tried: [DeviceEvent],
+    to new: DeviceEvent
   ) throws(DeviceCalendarFailure) -> DeviceEvent.Found? {
     guard let (id, saved, calendar) = try changeable(event, meeting: meeting) else { return nil }
     let now = meeting.map { meetings[id]?[$0] ?? old ?? new } ?? saved
-    let moves = old?.sameTime(as: new) != true
+    let known = (old.map { [$0] } ?? []) + tried
+    let moves = old == nil || known.contains { !$0.sameTime(as: new) }
+    let series = (tried + [new]).last { $0.sameTime(as: saved) } ?? old ?? saved
     let time = moves ? new : now
     let merged = DeviceEvent(
-      title: old == nil || old?.title == new.title ? now.title : new.title,
-      location: old == nil || old?.location == new.location ? now.location : new.location,
+      title: known.contains { $0.title != new.title } ? new.title : now.title,
+      location: known.contains { $0.location != new.location } ? new.location : now.location,
       start: time.start, end: time.end, timeZone: time.timeZone, lastStart: time.lastStart,
       skipped: moves
-        ? Set(saved.skipped.compactMap { new.start(of: $0, in: old ?? saved) })
+        ? Set(saved.skipped.compactMap { new.start(of: $0, in: series) })
         : now.skipped)
     if let meeting {
       meetings[id, default: [:]][meeting] = merged
     } else {
       events[id] = (merged, calendar)
-      if moves { meetings[id] = nil }
+      if !saved.sameHours(as: new) { meetings[id] = nil }
     }
     changed()
     return try find(id, meeting: nil)

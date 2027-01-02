@@ -108,8 +108,13 @@ extension DeviceEvent {
 
   /// Whether both are at the same times, each meeting of a series included.
   public func sameTime(as other: DeviceEvent) -> Bool {
+    sameHours(as: other) && lastStart == other.lastStart
+  }
+
+  /// Whether a series only got more or fewer meetings, so that those of both are the same.
+  public func sameHours(as other: DeviceEvent) -> Bool {
     start == other.start && end == other.end && timeZone == other.timeZone
-      && lastStart == other.lastStart
+      && (lastStart == nil) == (other.lastStart == nil)
   }
 }
 
@@ -144,10 +149,12 @@ public protocol DeviceCalendarOperations: Sendable {
     confirm: @Sendable (DeviceEventSearch) throws -> Void
   ) async throws -> (event: DeviceEvent.ID, record: Record)
   /// Gives the event, or one meeting of it, what its organizer changed from `old` to `new`. Without
-  /// `old` it gets all of `new`. What the person changed meanwhile stays, and so do the gaps of the
-  /// meetings that they deleted from a series. Nil once the event or the meeting is gone.
+  /// `old` it gets only the time of `new`. The event can also have one of the versions that were
+  /// `tried` in between. What the person changed meanwhile stays, and so do the gaps of the meetings
+  /// that they deleted from a series. Nil once the event or the meeting is gone.
   func update(
-    _ event: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, to new: DeviceEvent
+    _ event: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, tried: [DeviceEvent],
+    to new: DeviceEvent
   ) async throws(DeviceCalendarFailure) -> DeviceEvent.Found?
   /// Removes what its organizer cancelled: the event, or one meeting of it. False if it was gone.
   func cancel(_ event: DeviceEvent.ID, meeting: Double?) async throws(DeviceCalendarFailure) -> Bool

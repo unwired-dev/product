@@ -52,14 +52,22 @@ struct InvitationChange: Codable, Equatable {
   /// What the calendar is to have. Nil once the organizer cancelled it.
   let event: DeviceEvent?
   /// What the calendar had before, if that is known.
-  let was: DeviceEvent?
+  var was: DeviceEvent?
   /// Recorded before the calendar saves the change, so that one that was interrupted is known and
   /// made once more.
   var pending: Bool?
-  /// What an earlier change that is not known to be made may have put in the calendar instead of `was`.
-  var tried: DeviceEvent?
+  /// What earlier changes that are not known to be made may have put in the calendar instead of
+  /// `was`, in order.
+  var tried: [DeviceEvent]?
   /// Whether it was found when the mailbox could be reached again.
   let offline: Bool?
+
+  /// Whether the organizer made this after `other`, or for one meeting in the same version.
+  func follows(_ other: InvitationChange) -> Bool {
+    guard sequence == other.sequence else { return sequence > other.sequence }
+    guard let stamp, let earlier = other.stamp else { return true }
+    return stamp >= earlier
+  }
 }
 
 extension InvitationEvent {
@@ -82,11 +90,15 @@ extension InvitationEvent {
     changes?.first { $0.meeting == meeting }
   }
 
-  /// What the calendar has of the event, or of one meeting of it, unless the person changed it.
+  /// What the calendar has of the event, or of one meeting of it, unless the person changed it. A
+  /// meeting that only comes with a waiting change of its series is as that one makes it.
   func current(_ meeting: Double?) -> DeviceEvent? {
     if let change = change(meeting) { return change.pending == true ? change.was : change.event }
     guard let meeting else { return added }
-    guard let series = current(nil), series.starts?.contains(meeting) == true else { return nil }
+    guard
+      let series = [current(nil), change(nil)?.event].lazy.compactMap(\.self)
+        .first(where: { $0.starts?.contains(meeting) == true })
+    else { return nil }
     return DeviceEvent(
       title: series.title, location: series.location,
       start: MeetingTime(at: meeting, allDay: series.start.allDay),
@@ -148,23 +160,39 @@ extension InvitationEvent {
     } else if meeting == nil {
       self.stamp = max(self.stamp ?? stamp, stamp)
     } else if let event = current(meeting) {
+      // What was sent about its series later also tells of this meeting.
+      let known = change(nil).map(\.stamp) ?? self.stamp
       record(
         InvitationChange(
-          meeting: meeting, sequence: invitation.sequence, stamp: stamp, event: event, was: nil,
-          offline: nil))
+          meeting: meeting, sequence: invitation.sequence, stamp: max(known ?? stamp, stamp),
+          event: event, was: nil, offline: nil))
     }
   }
 
   mutating func record(_ change: InvitationChange) {
     var others = (changes ?? []).filter { $0.meeting != change.meeting }
-    if change.meeting == nil, change.pending != true {
-      let moved = change.event.flatMap { event in change.was.map { !event.sameTime(as: $0) } }
-      if moved != false {
-        // The meetings of a series that moved have other names, and none is on its own.
-        others = []
-        missing = nil
-      }
+    guard change.meeting == nil, change.pending != true else {
+      changes = others + [change]
+      return
+    }
+    let stays = change.event.flatMap { event in change.was.map(event.sameHours(as:)) } == true
+    let later = others.filter { $0.pending == true && $0.follows(change) }
+    others.removeAll(where: later.contains)
+    if !stays {
+      // The meetings of a series that moved have other names, and none is on its own.
+      others = []
+      missing = nil
     }
     changes = others + [change]
+    for var next in later {
+      // Its meeting is as the series makes it now, or the series does not have it anymore.
+      guard let now = current(next.meeting) else { continue }
+      if !stays {
+        (next.was, next.tried) = (now, nil)
+      } else if next.was != now {
+        next.tried = (next.tried ?? []) + [now]
+      }
+      changes?.append(next)
+    }
   }
 }
