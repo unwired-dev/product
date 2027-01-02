@@ -1105,7 +1105,8 @@ decides for what cannot be customized in a provided control:
   Profile, so each Profile has its own group with its name, footer and New Rule,
   where the frames draw one group named Rules. A rule's summary names all of its
   conditions and actions. It says Label where the frames say Category, because the
-  action applies a Gmail label. Apply Rules to Inbox Now and Test on Recent Mail
+  action applies a Gmail label. The iPad editor opens without focus in Description,
+  because focus would raise the keyboard. Apply Rules to Inbox Now and Test on Recent Mail
   are not built yet ([#852](https://github.com/unwired-dev/product/issues/852)).
 - **Filter in iPad portrait:** the frames of
   [Search in iPad portrait](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)

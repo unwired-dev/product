@@ -226,6 +226,23 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// As above, but the server lists the folder and then does not open it.
+@Test func aFolderThatCannotBeSearchedStopsTheMove() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.fileCopies(in: "Saved")
+  await icloud.beforeRequest {
+    if case .sent("Saved", _) = $0 { throw IMAPFailure.missingFolder }
+  }
+  for _ in 0..<5 { try await source.reconnect() }
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // Sent and All Mail can hold a message that is also elsewhere, so a move cannot tell a rule's copy
 // there. No rule can name them, and every folder that a rule can use is searched.
 @Test func rulesUseOnlyFoldersThatAMoveSearches() async throws {
@@ -869,7 +886,8 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   #expect(await gmail.state("901").contains("INBOX"))
 }
 
-// The person gives up a move that never reached Gmail. Later mail that looks the same is new.
+// The person gives up a move that never reached Gmail. Mail that looks the same is new once a
+// refresh has shown that no copy came, also within the minutes allowed for a provider's clock.
 @Test func aDiscardedImportLeavesNoExclusion() async throws {
   let account = UUID().uuidString
   let (_, _, source) = try await icloudSource(account: account)
@@ -879,7 +897,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   rule.conditions = [.init(value: "@")]
   rule.actions = [.archive]
   let rules = [rule]
-  let clock = Mutex<Int64>(1_797_241_500_000)
+  let clock = Mutex<Int64>(1_797_242_280_000)
   let target = MailboxWorker(
     mailbox: gmail, profile: "personal", rules: { rules }, now: { clock.withLock { $0 } })
   try await target.refresh(allowBackfill: { false })
@@ -890,8 +908,9 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   for _ in 0..<5 { try await source.reconnect() }
   await gmail.failRequests(nil)
   try await source.recover(id, .discard)
-  clock.withLock { $0 = 1_797_242_400_000 }
+  clock.withLock { $0 += 60_000 }
   try await target.refresh(allowBackfill: { false })
+  clock.withLock { $0 += 60_000 }
   await gmail.deliver("901", from: row.message.address, subject: row.message.subject)
   try await target.refresh(allowBackfill: { false })
   try await target.reconnect()
@@ -1238,8 +1257,18 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     await #expect(throws: (any Error).self) {
       try await target.findCopy("INBOX", messageID: "trip@example.org", mark: older)
     }
+    // Another move's copy in the Inbox does not stand for the one that a rule filed.
+    let other = Data("From: pat@example.org\r\nMessage-ID: <trip@example.org>\r\n\r\nTrip\r\n".utf8)
+    let second = try #require(try await graph.importCopy(other, into: "INBOX"))
+    #expect(try await graph.copies("trip@example.org", in: "INBOX") == [second])
+    await #expect(throws: (any Error).self) {
+      try await target.findCopy("INBOX", messageID: "trip@example.org", mark: older)
+    }
+    #expect(
+      try await target.findCopy(
+        "INBOX", messageID: "trip@example.org", mark: .init(held: [copy])) == .graph(second))
     let mark = try await target.copyMark("INBOX", messageID: "trip@example.org")
-    #expect(mark.held == [copy])
+    #expect(Set(mark.held ?? []) == [copy, second])
     #expect(
       try await target.findCopy("INBOX", messageID: "trip@example.org", mark: mark) == nil)
   }

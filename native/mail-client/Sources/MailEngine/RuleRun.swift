@@ -91,13 +91,16 @@ extension InboxState {
     }
     run.profile = owner.profile
     let arriving = Set(arrivals.map(\.id))
-    let imports = Set(run.imports.filter { $0.until > cutoff }.map(\.key))
+    let imports = Set(run.imports.map(\.key))
     let (imported, received) = arrivals.reduce(into: ([InboxMessage](), [InboxMessage]())) {
       if imports.contains(RuleRun.Import.key($1)) { $0.0.append($1) } else { $0.1.append($1) }
     }
     // What the person is moving into the Inbox is not new either.
-    let restored = (pending ?? []).filter { $0.rule == nil && $0.action.add.contains("INBOX") }
-    run.handle(imported.map(ruleKey) + restored.map(\.message.id))
+    let restored =
+      (pending ?? []).filter { $0.rule == nil && $0.action.add.contains("INBOX") }.map(\.message.id)
+      + (imap?.pending ?? []).filter { $0.rule == nil && $0.action.destination == "INBOX" }
+      .map { RuleRun.key($0.message) }
+    run.handle(imported.map(ruleKey) + restored)
     let new = received.filter { $0.receivedAt >= cutoff && $0.draft != true }
       .map { RuleRun.Arrival(message: $0, original: inboxMessage($0.id)) }
     guard let rules else {

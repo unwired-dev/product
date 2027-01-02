@@ -1878,10 +1878,12 @@ public actor MailboxWorker {
   ) async throws -> [InboxMessage] {
     guard let rules, !quarantined else { return arrivals }
     // A provider lists mail that was moved in like new mail.
-    guard let cutoff = since.map(Self.arrivalCutoff) else {
+    guard let since else {
       state.settle([], recent: Self.arrivalCutoff(started))
       return arrivals
     }
+    let cutoff = Self.arrivalCutoff(since)
+    state.ruleRun?.imports.removeAll { $0.until < since }
     if relists {
       var run = state.ruleRun ?? RuleRun()
       run.relisting = run.relisting ?? owner.profile

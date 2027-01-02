@@ -313,8 +313,11 @@
       for connection in connections {
         if let mailbox = await RuleSettings.Mailbox(connection) { found.append(mailbox) }
       }
+      guard !Task.isCancelled else { return }
+      // The page and the sheet each load the same editor when the window changes between them.
+      let first = mailboxes.isEmpty
       mailboxes = found
-      if isNew, !offers(.move), actions.map(\.value) == [.move(to: "")] {
+      if isNew, first, !offers(.move), actions.map(\.value) == [.move(to: "")] {
         actions[0].value = .read
       }
     }
@@ -376,9 +379,12 @@
     #if os(iOS)
       private let scale = MailScale.ipadList
       private let font = Font.subheadline
+      private let stepperSize = 26 * MailScale.ipadList
+      @State private var footerHeight: CGFloat = 39
     #else
       private let scale: CGFloat = 1
       private let font = Font.body
+      private let stepperSize: CGFloat = 28
     #endif
     private var colors: MailColors { MailColors(scheme: scheme) }
     private var large: Bool { typeSize.isAccessibilitySize }
@@ -404,8 +410,42 @@
           }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: height.map { min($0, 440 * scale) })
+        #if os(iOS)
+          // The keyboard leaves less room.
+          .frame(idealHeight: fieldsHeight, maxHeight: fieldsHeight)
+        #else
+          .frame(height: fieldsHeight)
+        #endif
         .disabled(editor.saving)
+        #if os(iOS)
+          footer.onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            footerHeight = $0
+          }
+        #else
+          footer
+        #endif
+      }
+      .font(font).foregroundStyle(colors.primary)
+      .padding(24 * scale).frame(width: 600 * scale)
+      .defaultFocus($focus, .name)
+      .task { await editor.load(profile?.connections ?? []) }
+      .interactiveDismissDisabled(editor.saving)
+      #if os(macOS)
+        .presentationBackground { colors.panel.overlay(colors.sheetGlassShade) }
+      #else
+        .modifier(
+          FormPresentation(
+            regular: true, width: 600 * scale,
+            height: (fieldsHeight ?? 292) + footerHeight + 60 * scale))
+      #endif
+    }
+
+    private var fieldsHeight: CGFloat? { height.map { min($0, 440 * scale) } }
+
+    private var footer: some View {
+      VStack(alignment: .leading, spacing: 12 * scale) {
         if editor.failed {
           Text(catalog.text("rules.saveFailed")).foregroundStyle(colors.destructive)
             .fixedSize(horizontal: false, vertical: true)
@@ -423,16 +463,6 @@
           .opacity(editor.valid ? 1 : 0.4)
         }.padding(.top, 6 * scale)
       }
-      .font(font).foregroundStyle(colors.primary)
-      .padding(24 * scale).frame(width: 600 * scale)
-      .defaultFocus($focus, .name)
-      .task { await editor.load(profile?.connections ?? []) }
-      .interactiveDismissDisabled(editor.saving)
-      #if os(macOS)
-        .presentationBackground { colors.panel.overlay(colors.sheetGlassShade) }
-      #else
-        .presentationSizing(.fitted)
-      #endif
     }
 
     private var fields: some View {
@@ -538,7 +568,7 @@
         Button(catalog.text(remove), systemImage: "minus", action: removing).disabled(only)
           .accessibilityValue(clause)
         Button(catalog.text(add), systemImage: "plus", action: adding)
-      }.buttonStyle(StepperButton(size: 26 * scale, colors: colors))
+      }.buttonStyle(StepperButton(size: stepperSize, colors: colors))
     }
 
     private func field(_ label: String, text: Binding<String>, _ field: Field) -> some View {
@@ -626,8 +656,6 @@
         .opacity(configuration.isPressed ? 0.6 : 1)
         #if os(iOS)
           .touchTarget(width: size, height: size)
-        #else
-          .contentShape(.circle.inset(by: -1))
         #endif
     }
   }

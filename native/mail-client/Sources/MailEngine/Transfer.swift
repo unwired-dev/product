@@ -198,20 +198,19 @@ extension MailboxWorker {
   {
     if let graph {
       guard let held = mark.held else { throw TransferFailure.renumbered }
-      guard let found = try await graph.copies(messageID, in: folder) else {
+      let inbox = folder == "INBOX"
+      guard let found = try await graph.copies(messageID, in: inbox ? nil : folder) else {
         throw MailboxFailure.unavailable
       }
       let ours = found.filter { !held.contains($0) }
       guard ours.count <= 1 else { throw TransferFailure.renumbered }
-      if let copy = ours.first { return .graph(copy) }
+      guard let copy = ours.first else { return nil }
       // A Mail Rule of another device can move the copy out of the Inbox. Nothing links it to the
       // import there, so the person decides, instead of a second copy or the loss of the source.
-      if folder == "INBOX",
-        try await graph.copies(messageID, in: nil)?.allSatisfy(held.contains) != true
-      {
+      if inbox, try await graph.copies(messageID, in: folder)?.contains(copy) != true {
         throw TransferFailure.renumbered
       }
-      return nil
+      return .graph(copy)
     }
     guard let imap else {
       guard let history = mark.history,
@@ -252,9 +251,7 @@ extension MailboxWorker {
           let found: IMAPReader.Matches = try await session.read(
             .sent(folder.name, messageID: messageID))
           if found.total > 0 { return true }
-        } catch IMAPFailure.missingFolder {
-          continue
-        } catch IMAPFailure.rejected {
+        } catch IMAPFailure.rejected, IMAPFailure.missingFolder {
           // As above, a refused search proves nothing.
           throw MailboxFailure.unavailable
         }

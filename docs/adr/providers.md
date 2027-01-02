@@ -74,7 +74,7 @@ transaction.
   server's `APPENDUID` names it. A Mail Rule on another device can take a copy
   out of the Inbox before its lost reply is reconciled. If the Inbox lacks the
   copy but another folder, other than Sent, Drafts and All Mail, holds the
-  `Message-ID`, or the server did not list every folder, the move stops as
+  `Message-ID`, or the server did not list and search every folder, the move stops as
   user-action-required. A rule moves no mail to those three. A copy the
   destination already held, such as the same message delivered to both accounts,
   is never mistaken for it.

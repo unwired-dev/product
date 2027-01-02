@@ -49,8 +49,9 @@ camera or microphone permission and contain no advertising SDK, advertising
 identifier or App Tracking Transparency prompt.
 
 [Private Sync](private-product-sync.md#keys-and-envelopes) stores mailbox
-descriptions (provider and address), Drafts and their files and photos
-([Draft Assets](drafts.md#continuing-on-another-device)) in Convex as end-to-end
+descriptions (provider and address), Drafts with their files and photos
+([Draft Assets](drafts.md#continuing-on-another-device)), and
+[Mail Rules](architecture/product/organization.md#mail-rules) in Convex as end-to-end
 encrypted records (`encryptedProductSyncPayloads`, `productSyncKeyEnvelopes`). Scheduled
 sends keep only the encrypted Draft's identifier and timing; a Trusted Device
 sends the mail.
@@ -160,7 +161,7 @@ type.
 | Other Data   | Other Data Types        | App Functionality, Analytics | Retained Apple revocation material; Google SDK                          |
 | User Content | Emails or Text Messages | App Functionality            | Synchronized Draft subject, sender, recipients and body                 |
 | User Content | Photos or Videos        | App Functionality            | Synchronized Draft photos and images                                    |
-| User Content | Other User Content      | App Functionality            | Synchronized Draft files and mailbox descriptions                       |
+| User Content | Other User Content      | App Functionality            | Synchronized Draft files, mailbox descriptions and Mail Rules           |
 | Diagnostics  | Crash Data              | App Functionality            | Consented exceptions, codes and stack frames                            |
 | Diagnostics  | Performance Data        | App Functionality            | Elapsed operation timings attached to failures                          |
 | Diagnostics  | Other Diagnostic Data   | App Functionality            | Allowlisted stages, HTTP status and build/OS/channel metadata           |

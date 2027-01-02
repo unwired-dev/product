@@ -153,27 +153,43 @@ private final class Rules: Sendable {
 }
 
 // The server lists what the person just moved into the Inbox like new mail, such as a message that
-// was delivered to Junk. It never was in the Inbox before.
-@Test func imapRuleLeavesMailMovedIntoTheInbox() async throws {
+// was delivered to Junk. It never was in the Inbox before, and a refresh can find it there before the
+// move is settled.
+@Test(arguments: [nil, false, true])
+func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
   try await Rules([]).worker(store).refresh(allowBackfill: { false })
   var state = try IMAPState.decode(await store.read().document).snapshot()
   let message = try #require(state.imap?.cache("INBOX")?.messages.first)
+  let junk = try JSONDecoder().decode(
+    IMAPState.Message.self,
+    from: Data(
+      String(decoding: JSONEncoder().encode(message), as: UTF8.self)
+        .replacing("INBOX", with: "Junk").utf8))
+  #expect(junk.valid)
   let owner = MailboxOwner(store.scope, profile: "personal")
   let item = IMAPState.Intent(
-    id: UUID().uuidString, action: .init(kind: .restore, destination: "INBOX"), message: message,
+    id: UUID().uuidString, action: .init(kind: .restore, destination: "INBOX"), message: junk,
     attempts: 1, owner: owner)
   state.imap?.rules = nil
-  state.imap?.pending = [item]
-  state.imap?.finish(
-    .init(item: item, absent: false, moved: .init(uidValidity: message.uidValidity, uid: 90)))
+  if let settled {
+    state.imap?.pending = [item]
+    if settled {
+      state.imap?.finish(
+        .init(
+          item: item, absent: false,
+          moved: .init(uidValidity: message.uidValidity, uid: message.uid)
+        ))
+    }
+  }
   let text = try #require(try state.imap?.encoded(over: nil))
   state = try IMAPState.decode(text).snapshot()
   _ = state.run(
     [rule("Status", from: "pat@example.org", .archive)], on: [message.row], owner: owner, roles: [],
     choices: [:])
-  #expect(state.imap?.pending?.isEmpty != false)
+  // A rule takes the same message when nobody moved it.
+  #expect(state.imap?.pending?.contains { $0.rule != nil } ?? false == (settled == nil))
 }
 
 // Without MOVE, each of two devices would leave its own copy.
