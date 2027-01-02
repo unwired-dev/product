@@ -106,7 +106,8 @@ extension GraphReader {
     if !listed.isEmpty,
       let history = state.graphHistory?.folders.first(where: { $0.folder == view })?.history
     {
-      let cached = Set(rows.map(\.id))
+      // A delta that expired did not bring what only the new list has.
+      let cached = Set((relisted ? before : rows).map(\.id))
       let removed = Set(history.changes.filter { $0.message == nil }.map(\.id))
       let restored = listed.filter { removed.contains($0.id) || !cached.contains($0.id) }
       state.graphHistory?.record(view, ids: Set(restored.map(\.id)), rows: restored)
@@ -157,8 +158,14 @@ extension GraphReader {
       snoozed?.contains($0.conversation) == true
     }
     let known = state.cachedIDs.union(asked.map(\.id))
-    // It can be snoozed until this is saved, and the next step then asks about it.
-    state.keepAside(gone.filter { !known.contains($0.id) })
+    // It can be snoozed until this is saved, and the next step then asks about it. Snoozed and the
+    // Inbox leave out what left this folder until Microsoft says where it is.
+    state.keepAside(
+      gone.filter { !known.contains($0.id) }.map { row in
+        var row = row
+        if ids.contains(row.id) || departed.contains(row.id) { row.left = true }
+        return row
+      })
     try await locate(asked, in: &state, roles: roles)
     return Step(
       done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,

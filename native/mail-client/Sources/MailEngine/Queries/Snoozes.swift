@@ -365,9 +365,10 @@ extension MailboxWorker {
       state.imap?.leavingMail = leaving.isEmpty ? nil : leaving
       return
     }
+    // Downloaded mail from before history expired can lack what a new list brought since.
     let complete =
       state.graphHistory?.progress(limited: state.labelsLimited == true).complete
-      ?? state.history?.displayed.complete
+      ?? state.history?.current.complete
     let listed = Set(state.messages.map(\.id))
     // Microsoft's folders are read one after another, and Gmail's lists anew when its history
     // expired, so the Inbox can still list what moved. The downloaded mail has the rest, and the next

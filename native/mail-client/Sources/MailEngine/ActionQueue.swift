@@ -304,6 +304,22 @@ struct InboxState: Codable, Sendable {
     setAside(displaced.filter { !known.contains($0.id) && $0.inView("ALL_MAIL") })
   }
 
+  /// Takes a Gmail label from the kept mail that lost it. What is not in All Mail is gone.
+  mutating func take(_ label: String, where lost: (InboxMessage) -> Bool) {
+    func take(from rows: inout [InboxMessage]?) {
+      for index in rows?.indices ?? 0..<0 {
+        guard let row = rows?[index], row.inView(label), lost(row) else { continue }
+        if label == "ALL_MAIL" {
+          rows?[index].left = true
+        } else {
+          rows?[index] = row.withLabels(row.labels.filter { $0 != label })
+        }
+      }
+    }
+    take(from: &snoozedMail)
+    take(from: &leavingMail)
+  }
+
   /// Drops what was kept of folders that are gone.
   mutating func dropAside(where gone: (InboxMessage) -> Bool) {
     snoozedMail?.removeAll(where: gone)

@@ -551,6 +551,18 @@ extension GmailReader {
     return (false, page.versions)
   }
 
+  /// Keeps what the new listing of `label` has no place for. Once all of it was read, what it leaves
+  /// out although it has older mail is known to have lost that label.
+  private func keepAside(
+    _ dropped: [InboxMessage], of label: String, listing rows: [InboxMessage], listed: Bool,
+    in state: inout InboxState
+  ) {
+    state.keepAside(dropped)
+    guard listed else { return }
+    let here = Set(rows.map(\.id)), oldest = rows.count == 200 ? rows.last?.receivedAt ?? "" : ""
+    state.take(label) { !here.contains($0.id) && $0.receivedAt > oldest }
+  }
+
   /// A new listing does not say what became of the mail that it leaves out. Asks Gmail about what
   /// is of these Threads. New mail does not wait for the answer, so a later step asks again when
   /// Gmail does not give it.
@@ -593,7 +605,9 @@ extension GmailReader {
       let kept = Set(rows.map(\.id)), dropped = state.messages.filter { !kept.contains($0.id) }
       state.replaceInbox(rows)
       // It can be snoozed until this is saved, and the next step then asks about it.
-      state.keepAside(dropped)
+      keepAside(
+        dropped, of: "INBOX", listing: rows, listed: !restart && listing.pageToken == nil,
+        in: &state)
       try await check(dropped, of: snoozed, in: &state)
       state.notificationHistoryId = state.notificationHistoryId ?? id
       state.checkpoint =
@@ -613,7 +627,8 @@ extension GmailReader {
         let kept = Set(view.messages.map(\.id)), dropped = before.filter { !kept.contains($0.id) }
         view.listing = restart || listing.pageToken != nil ? listing : nil
         state.views?[index] = view
-        state.keepAside(dropped)
+        keepAside(
+          dropped, of: view.label, listing: view.messages, listed: view.listing == nil, in: &state)
         try await check(dropped, of: snoozed, in: &state)
       } catch MailboxFailure.unavailable {
         return Step(failed: view.label)

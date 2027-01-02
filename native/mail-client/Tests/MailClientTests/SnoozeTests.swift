@@ -947,6 +947,60 @@ private func snoozedMailThatGmailCannotReadDoesNotHoldUpTheInbox(
   await mac.close()
 }
 
+/// The downloaded mail is from before Gmail's history expired, and only the new list has the message.
+@Test(.hangLimit) @MainActor func snoozedKeepsWhatOnlyGmailsNewListHad() async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  while try await mac.worker.backfillStep() {}
+  for id in 300..<500 {
+    await gmail.deliver("\(id)", from: "jonas@example.org", subject: "Climbing")
+  }
+  await gmail.expire()
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("300"), .reply)
+  for id in ["500", "501", "502"] {
+    await gmail.deliver(id, from: "jonas@example.org", subject: "Ropes")
+    try await mac.worker.refresh(allowBackfill: { false })
+    #expect(try await mac.ids(.snoozed) == ["300"])
+  }
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == ["300"])
+  await mac.close()
+}
+
+/// Another device trashes it, it is snoozed while this device saves the new list, and Gmail does not
+/// say what became of it.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func trashedGmailSnoozedDuringANewListingStaysOutOfTheInbox(savingTheList: Bool) async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let row = try await mac.row("2"), save = Gate()
+  defer { save.open() }
+  await gmail.change(["2"], to: ["TRASH"], event: "labelsAdded")
+  await gmail.expire()
+  await gmail.failMetadata(of: "2")
+  if savingTheList {
+    await gmail.duringCommit { await gmail.duringCommit { try? await save.hold() } }
+  } else {
+    await gmail.duringCommit { try? await save.hold() }
+  }
+  let refreshing = Task { try await mac.worker.refresh(allowBackfill: { false }) }
+  await save.entered()
+  try await mac.store.snooze(row, .reply)
+  save.open()
+  try await refreshing.value
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(row, nil)
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  try await mac.store.snooze(row, .reply)
+  await gmail.failMetadata(of: nil)
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == [])
+  await mac.close()
+}
+
 /// The React Native apps save the mailbox again, and JavaScript rounds a large number.
 @Test func gmailArrivalsSaveTheirHistoryAsText() throws {
   var state = try InboxState.decode(
