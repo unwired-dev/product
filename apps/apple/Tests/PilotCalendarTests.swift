@@ -2,6 +2,9 @@ import XCTest
 
 /// #1703: a personal day beside mail. The fixture answers like Google and contacts no server.
 final class PilotCalendarTests: XCTestCase {
+  /// When the app was launched. The days of a journey stay the same when midnight passes.
+  private var launched = Date.now
+
   @MainActor func testCalendarOpensBesideMailAndLeavesItAsItWas() throws {
     let app = launch("connected")
     defer { app.terminate() }
@@ -97,7 +100,7 @@ final class PilotCalendarTests: XCTestCase {
     let month = app.buttons["Month"].firstMatch
     XCTAssertTrue(month.waitForExistence(timeout: 10))
     month.tap()
-    let today = dayButton(.now, in: app)
+    let today = dayButton(launched, in: app)
     XCTAssertTrue(today.waitForExistence(timeout: 10))
     XCTAssertTrue(today.isSelected && month.isSelected)
     // The day is there before its events are read.
@@ -115,7 +118,7 @@ final class PilotCalendarTests: XCTestCase {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.08)).tap()
     XCTAssertTrue(attendee.waitForNonExistence(timeout: 5))
     swipe(app, toward: -1)
-    let following = self.month(1, after: .now), next = dayButton(following, in: app)
+    let following = self.month(1, after: launched), next = dayButton(following, in: app)
     XCTAssertTrue(next.waitForExistence(timeout: 5))
     XCTAssertTrue(next.isSelected)
     swipe(app, toward: 1)
@@ -150,19 +153,19 @@ final class PilotCalendarTests: XCTestCase {
     let app = launch("connected")
     defer { app.terminate() }
     openCalendar(app)
-    let now = app.buttons[monthName(.now)].firstMatch
+    let now = app.buttons[monthName(launched)].firstMatch
     XCTAssertTrue(event(app).waitForExistence(timeout: 10))
     capture("week")
     XCTAssertEqual(now.value as? String, "Collapsed")
     now.tap()
-    let today = dayButton(.now, in: app)
+    let today = dayButton(launched, in: app)
     XCTAssertTrue(today.waitForExistence(timeout: 5))
     XCTAssertEqual(now.value as? String, "Expanded")
     XCTAssertTrue(today.isSelected)
     XCTAssertFalse(app.buttons["Today"].exists)
     capture("month")
     drag(today, by: -250)
-    let following = month(1, after: .now), next = dayButton(following, in: app)
+    let following = month(1, after: launched), next = dayButton(following, in: app)
     XCTAssertTrue(next.waitForExistence(timeout: 5))
     XCTAssertTrue(next.isSelected)
     // A swipe to the right shows the month before, and does not leave the calendar.
@@ -203,12 +206,12 @@ final class PilotCalendarTests: XCTestCase {
     defer { app.terminate() }
     openCalendar(app)
     let pad = UIDevice.current.userInterfaceIdiom == .pad
-    let month = pad ? app.buttons["Month"].firstMatch : app.buttons[monthName(.now)].firstMatch
+    let month = pad ? app.buttons["Month"].firstMatch : app.buttons[monthName(launched)].firstMatch
     XCTAssertTrue(month.waitForExistence(timeout: 10))
     XCTAssertTrue(event(app).waitForExistence(timeout: 10))
     month.tap()
-    XCTAssertTrue(dayButton(.now, in: app).waitForExistence(timeout: 5))
-    var shown = Date.now
+    XCTAssertTrue(dayButton(launched, in: app).waitForExistence(timeout: 5))
+    var shown = launched
     for _ in 0...1 {
       if pad { swipe(app, toward: -1) } else { drag(dayButton(shown, in: app), by: -250) }
       shown = self.month(1, after: shown)
@@ -234,7 +237,7 @@ final class PilotCalendarTests: XCTestCase {
     }
     openCalendar(app)
     XCTAssertTrue(event(app).waitForExistence(timeout: 10))
-    let month = app.buttons[monthName(.now)].firstMatch
+    let month = app.buttons[monthName(launched)].firstMatch
     month.tap()
     XCUIDevice.shared.orientation = .landscapeLeft
     XCTAssertTrue(event(app).waitForExistence(timeout: 5))
@@ -354,7 +357,7 @@ final class PilotCalendarTests: XCTestCase {
 
   /// The heading or the hours of the day that many days from now.
   @MainActor private func date(_ days: Int, in app: XCUIApplication) -> XCUIElement {
-    heading(Calendar.current.date(byAdding: .day, value: days, to: .now) ?? .now, in: app)
+    heading(Calendar.current.date(byAdding: .day, value: days, to: launched) ?? launched, in: app)
   }
 
   @MainActor private func heading(_ day: Date, in app: XCUIApplication) -> XCUIElement {
@@ -458,14 +461,14 @@ final class PilotCalendarTests: XCTestCase {
     _ calendars: String, over fixture: String = "inbox"
   ) -> XCUIApplication {
     continueAfterFailure = false
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      XCUIDevice.shared.orientation = .landscapeLeft
-    }
+    XCUIDevice.shared.orientation =
+      UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
     let app = XCUIApplication()
     app.launchArguments = [
       "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", fixture,
       "-CalendarFixture", calendars, "-dev.unwired.preference.command-palette-hint", "seen",
     ]
+    launched = .now
     app.launch()
     return app
   }
