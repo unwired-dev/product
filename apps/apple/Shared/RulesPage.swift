@@ -196,7 +196,7 @@
       for condition in conditions {
         let key = "rules.summary.\(condition.field.rawValue).\(condition.match.rawValue)"
         let value =
-          condition.field == .from
+          [.from, .to].contains(condition.field)
           ? condition.value
           : catalog.text("rules.summary.quoted", values: ["value": condition.value])
         if groups.last?.key == key {

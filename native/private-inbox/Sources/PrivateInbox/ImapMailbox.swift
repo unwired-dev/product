@@ -79,6 +79,8 @@ struct ImapEnvelope: Sendable, Equatable {
   let subject: String
   // The addresses in its To, Cc and Bcc, with each group's members.
   let recipients: [String]
+  // Those in its To and Cc only, which a Mail Rule matches.
+  var addressees: [String] = []
   // Keep References in order so mail-core can skip malformed IDs when choosing the Thread.
   var messageId: String?
   var inReplyTo: String?
@@ -532,6 +534,7 @@ protocol ImapProvider: Sendable {
         address: from?.address ?? "", subject: info.subject ?? "",
         recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(
           \.address),
+        addressees: (info.toAddresses + info.ccAddresses).mailboxes.map(\.address),
         messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
         references: info.references?.map(\.description) ?? [],
         contentTypes: named("Content-Type"), listIds: fields ? named("List-Id") : nil,
@@ -683,6 +686,7 @@ extension RegistrationStore {
       "uid": Double(envelope.uid), "flags": envelope.flags, "received": envelope.received,
       "size": Double(envelope.size), "sender": envelope.sender, "address": envelope.address,
       "subject": envelope.subject, "recipients": envelope.recipients,
+      "addressees": envelope.addressees,
     ]
     if let sent = envelope.sent { reply["sent"] = sent }
     if let messageId = envelope.messageId { reply["messageId"] = messageId }

@@ -134,6 +134,7 @@ struct IMAPReader: Sendable {
     let sent: Double?
     let sender, address, subject: String
     let recipients: [String]
+    let addressees: [String]?
     let messageId, inReplyTo: String?
     let references, contentTypes, listIds: [String]?
     let severalSenders: Bool?

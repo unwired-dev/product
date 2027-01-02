@@ -150,9 +150,10 @@ extension IMAPState {
 
   private mutating func arrive(_ message: Message, in folder: String, as id: String?) {
     var message = message
-    // Only Sent keeps these.
+    // Only Sent keeps the first two, and only mail that arrived in the Inbox the last.
     message.recipients = nil
     message.sentAt = nil
+    message.addressees = nil
     if let id {
       arrivals?.removeAll { $0.id == id }
       relocations?.removeAll { $0.from == id }

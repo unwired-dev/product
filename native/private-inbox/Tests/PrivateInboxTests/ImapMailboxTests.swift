@@ -907,6 +907,11 @@ extension PrivateInboxTests {
           "maya@example.invalid", "ben@example.invalid", "MAYA@example.invalid",
           "secret@example.invalid",
         ])
+      // A Mail Rule never sees the Bcc.
+      let addressees = ["maya@example.invalid", "ben@example.invalid", "MAYA@example.invalid"]
+      #expect(newest.first?.addressees == addressees)
+      let replies = newest.map(RegistrationStore.envelopeReply)
+      #expect(replies.map { $0["addressees"] as? [String] } == [addressees])
       // Both reads preserve the order of the IDs in the folded References field.
       #expect(newest.first?.messageId == "<controlled@example.invalid>")
       #expect(newest.first?.inReplyTo == "<parent@example.invalid>")

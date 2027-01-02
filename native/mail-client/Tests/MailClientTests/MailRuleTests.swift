@@ -1799,6 +1799,61 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   #expect(await gmail.effects == 0)
 }
 
+/// Archives mail whose To or Cc has this text.
+private func addressed(_ value: String, _ match: MailRule.Condition.Match = .contains) -> MailRule {
+  var rule = rule("Addressed", .archive)
+  rule.conditions = [.init(field: .to, match: match, value: value)]
+  return rule
+}
+
+@Test(arguments: [
+  (["To": "Mara+Receipts@example.org"], true),
+  (["To": "pat@example.org", "Cc": "Pat <pat@example.net>,\r\n <mara+receipts@example.org>"], true),
+  (["To": "\"Novak, Mara\" \"M\" <mara+receipts@example.org> (work)"], true),
+  (["To": "Team: pat@example.org, mara+receipts@example.org;"], true),
+  (["Bcc": "mara+receipts@example.org"], false),
+  (["To": "\"mara+receipts@example.org\" <pat@example.org>"], false),
+  (["To": "mara+receipts@example.org <pat@example.org>"], false),
+  (["To": "pat@example.org (mara+receipts@example.org)"], false),
+  (["To": "undisclosed-recipients:;"], false), ([:], false),
+])
+func aRuleMatchesTheAddressesInToAndCc(headers: [String: String], matches: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([addressed("mara+receipts@example.org", .equals)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt", addressed: headers)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == (matches ? ["UNREAD"] : ["INBOX", "UNREAD"]))
+}
+
+// The message waits in the saved mailbox, whose row must keep its To and Cc.
+@Test func aRuleMatchesTheRecipientsOfWaitingMail() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules(nil)
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", addressed: ["To": "mara+receipts@example.org"])
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  rules.current.withLock { $0 = [addressed("mara+receipts@")] }
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["UNREAD"])
+}
+
+@Test func imapRuleMatchesAnArrivalsRecipients() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([addressed("sam@example.org")])
+    .worker(store, now: Date(timeIntervalSince1970: 2))
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await store.present("<new@example.org>", uid: 90, received: 3_000)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).pending == 1)
+}
+
 #if os(macOS)
   // Microsoft's delta lists a message that comes back to the Inbox like a new one.
   @Test(.hangLimit) func graphRuleLeavesMailMovedIntoTheInbox() async throws {
@@ -2072,6 +2127,23 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     #expect(try await snapshot(inbox).pending == (several ? 0 : 1))
   }
 
+  // The synthetic provider names each person "Person" and their address.
+  @Test(
+    .hangLimit,
+    arguments: [("pat@example.org", 1), ("sam@example.org", 1), ("casey", 0), ("person", 0)])
+  func graphRuleMatchesTheAddressesInToAndCc(text: String, pending: Int) async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    let worker = Rules([addressed(text)]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("cc")
+    try await store.command("refill")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snapshot(inbox).pending == pending)
+  }
+
   // The message waited for the rules, and the Mac saw the person file it before they could be read, or
   // as they were.
   @Test(.hangLimit, arguments: [false, true])
@@ -2250,10 +2322,11 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
 #endif
 
 @Test func conditionsMatchWhatTheyName() {
-  let message = InboxMessage(
+  var message = InboxMessage(
     id: "1", thread: nil, sender: "Apple Support", address: "help@apple.com.example.org",
     subject: "Accepted: Lunch", preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil,
     attachment: nil, list: "team.example.org")
+  message.addressees = ["pat@example.org", "Mara+Receipts@example.net", "not an address"]
   func matches(_ conditions: MailRule.Condition..., all: Bool = false) -> Bool {
     var rule = rule("Receipts", .read)
     rule.conditions = conditions
@@ -2264,6 +2337,12 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   #expect(!matches(.init(value: "support")))
   #expect(matches(.init(value: "@apple.com")))
   #expect(!matches(.init(match: .equals, value: "help@apple.com")))
+  #expect(matches(.init(field: .to, match: .begins, value: "mara+receipts@")))
+  #expect(!matches(.init(field: .to, match: .equals, value: "receipts@example.net")))
+  #expect(!matches(.init(field: .to, value: "not an")))
+  // Each condition can match another recipient.
+  #expect(
+    matches(.init(field: .to, value: "pat@"), .init(field: .to, value: "mara+"), all: true))
   #expect(matches(.init(field: .subject, match: .begins, value: "accepted:")))
   #expect(!matches(.init(field: .subject, match: .begins, value: "lunch")))
   #expect(matches(.init(field: .list, value: "team.example")))

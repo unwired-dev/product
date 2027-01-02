@@ -1112,6 +1112,9 @@ decides for what cannot be customized in a provided control:
   where the frames draw one above each row and hide the last. The Mac's On and Off keep
   the contrast of `text/secondary` in Light, where the frame's 50% black is fainter. The
   system draws the editor sheet's corners, rim and shadow on Mac and iPad.
+  The editor's To or Cc choice follows its own frames
+  ([Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4240-181560), [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4240-183311) and
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4240-403442), approved 2027-01-02).
   Apply Rules to Inbox Now and Test on Recent Mail
   are not built yet ([#852](https://github.com/unwired-dev/product/issues/852)).
 - **Filter in iPad portrait:** the frames of

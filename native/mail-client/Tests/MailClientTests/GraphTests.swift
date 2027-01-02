@@ -93,7 +93,7 @@
         let purged = false
         let draft = false
         let unsent, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
-        let senders = []
+        let senders = [], recipients = {}
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
           try {
@@ -182,6 +182,7 @@
             if (command === 'junk') graph.move(item,'junkemail')
             if (command === 'several') senders = [{name:'From',
               value:'Pat <pat@example.org>, Casey <casey@example.org>'}]
+            if (command === 'cc') recipients = {to:['pat@example.org'], cc:['Sam@example.org'], bcc:['casey@example.org']}
             if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
             if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
@@ -241,7 +242,7 @@
             }
             if (deliverAfterDelta && url?.includes('$deltatoken')) {
               deliverAfterDelta = false
-              arrival = graph.deliver({subject:'New arrival', headers:senders,
+              arrival = graph.deliver({subject:'New arrival', headers:senders, recipients,
                 from:{name:'Pat',address:'pat@example.org'}})
               graph.deliver({subject:'Already read', isRead:true})
             }

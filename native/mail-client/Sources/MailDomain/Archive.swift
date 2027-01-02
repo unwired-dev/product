@@ -50,6 +50,8 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   public var left: Bool?
   /// Whether the message has more senders than `address`.
   package var severalSenders: Bool?
+  /// The addresses in the To and Cc of Inbox mail, for Mail Rules.
+  package var addressees: [String]?
 
   package init(
     id: String, thread: ProviderThread.ID?, sender: String, address: String, subject: String,

@@ -49,6 +49,8 @@ struct IMAPState: Codable, Sendable {
     var left: Bool?
     /// Whether `address` is only the first of several senders.
     var severalSenders: Bool?
+    /// The addresses in the To and Cc of Inbox mail.
+    var addressees: [String]?
 
     var valid: Bool {
       uidValidity > 0 && uid > 0 && !folder.isEmpty
@@ -131,6 +133,7 @@ struct IMAPState: Codable, Sendable {
         preview: preview, receivedAt: receivedAt, labels: labels, recipients: recipients,
         attachment: attachment, list: list, draft: draft, sentAt: sentAt)
       message.severalSenders = severalSenders
+      message.addressees = addressees
       return message
     }
   }
@@ -403,7 +406,7 @@ struct IMAPState: Codable, Sendable {
         draft: flags.contains("\\draft") ? true : nil,
         messageID: messageID, nameless: messageID == nil ? true : nil,
         thread: thread, attachment: mixed ? true : nil, list: list,
-        severalSenders: item.severalSenders)
+        severalSenders: item.severalSenders, addressees: folder == "INBOX" ? item.addressees : nil)
     }
   }
 }

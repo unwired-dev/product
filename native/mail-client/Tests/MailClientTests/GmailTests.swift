@@ -235,10 +235,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
   /// Delivers a described message as a new Gmail history event.
   func deliver(
     _ id: String, from: String, andFrom second: String? = nil, subject: String,
-    list: String? = nil, thread: String? = nil, labels: [String] = ["INBOX", "UNREAD"]
+    list: String? = nil, thread: String? = nil, labels: [String] = ["INBOX", "UNREAD"],
+    addressed: [String: String] = [:]
   ) {
     headers[id] = ["From": from, "Subject": subject, "List-Id": list ?? ""]
     headers[id]?["from"] = second
+    headers[id]?.merge(addressed) { $1 }
     threads[id] = thread
     change([id], to: labels, event: "messagesAdded")
   }
@@ -810,7 +812,7 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
     "real(" + filler + ")@localhost, Other <a@example.org>",
   ]
   for (index, from) in headers.enumerated() {
-    await gmail.deliver("\(index + 2)", from: from, subject: "")
+    await gmail.deliver("\(index + 2)", from: from, subject: "", addressed: ["To": from])
   }
   try await worker.refresh()
   #expect(try await snapshot(inbox).rows.count == headers.count + 1)

@@ -22,6 +22,7 @@ extension InboxMessage {
       row.recipients = nil
       row.sentAt = nil
     }
+    if !labels.contains("INBOX") { row.addressees = nil }
     row.labels = labels
     row.unread = labels.contains("UNREAD")
     return row
@@ -197,6 +198,10 @@ struct GmailReader: Sendable {
       let senders = headers.filter { $0.name.lowercased() == "from" }
       if senders.count > 1 || senders.contains(where: { GmailReader.namesSeveral($0.value) }) {
         message.severalSenders = true
+      }
+      if labels.contains("INBOX") {
+        message.addressees = headers.filter { ["to", "cc"].contains($0.name.lowercased()) }
+          .flatMap { GmailReader.addresses($0.value) }
       }
       return message
     }
@@ -481,6 +486,17 @@ extension GmailReader {
   /// Whether a From header names anything but one sender.
   static func namesSeveral(_ from: String) -> Bool {
     !MailRule.isAddress(Metadata.sender(from).address)
+  }
+
+  /// The addresses in a To or Cc header, with each group's members. A display name can look like one.
+  static func addresses(_ header: String) -> [String] {
+    guard let text = MIMEHeaders.unfolded(header) else { return [] }
+    return Draft.Recipient.split(text).compactMap { part in
+      let entry = part.trimmingCharacters(in: .whitespacesAndNewlines)
+      let found = entry.wholeMatch(of: #/.*<([^<>]*)>/#)?.1 ?? entry.split(separator: ":").last
+      let address = found?.trimmingCharacters(in: .whitespaces) ?? ""
+      return MailRule.isAddress(address) ? address : nil
+    }
   }
 
   struct Step {

@@ -146,7 +146,8 @@ struct GraphReader: Sendable {
   static let addressed = listed + ",toRecipients,ccRecipients,bccRecipients,sentDateTime"
   static func fields(_ view: String, history: Bool = false) -> String {
     if view == "SENT" { return addressed }
-    return view == "INBOX" && !history ? listed + ",internetMessageHeaders,changeKey" : listed
+    return view == "INBOX" && !history
+      ? listed + ",toRecipients,ccRecipients,internetMessageHeaders,changeKey" : listed
   }
 
   struct Message: Decodable {
@@ -197,6 +198,10 @@ struct GraphReader: Sendable {
       let from = (internetMessageHeaders ?? []).filter { $0.name.lowercased() == "from" }
       if from.count > 1 || from.contains(where: { GmailReader.namesSeveral($0.value) }) {
         message.severalSenders = true
+      }
+      if view == "INBOX", toRecipients != nil || ccRecipients != nil {
+        message.addressees = ((toRecipients ?? []) + (ccRecipients ?? []))
+          .compactMap(\.emailAddress.address)
       }
       return message
     }

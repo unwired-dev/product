@@ -78,7 +78,7 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   row, and the reader, names its mailbox (`In alex@example.com`), and VoiceOver
   reads it with the row. The Swift iPhone and iPad reader names only the message's
   recipients, as its approved frames do
-  ([#4695](https://github.com/unwired-dev/product/issues/4695)). Lists keep recipients
+  ([#4695](https://github.com/unwired-dev/product/issues/4695)). Lists show recipients
   only for Sent mail, so every Swift reader takes those of other messages from the To
   and Cc of the opened body
   ([#4465](https://github.com/unwired-dev/product/issues/4465)).
@@ -488,7 +488,9 @@ keeps `recipients`: the addresses in its To, Cc and Bcc, each once without regar
 without display names, read as Reply All reads them. The list is empty when the message names
 no address; a row without it is other mail, or Sent mail saved before
 [#3223](https://github.com/unwired-dev/product/issues/3223) whose recipients are unknown, and is
-not listed again for them. They are kept as the rest of the row is: in the encrypted device-local
+not listed again for them. In the Swift apps, a message in the Inbox also keeps `addressees`: the
+addresses in its To and Cc, which only
+[Mail Rules](architecture/product/organization.md#mail-rules) read. Both are kept as the rest of the row is: in the encrypted device-local
 cache, or only in memory for an online search result outside it. Rows are grouped under Today, Yesterday, Last Week and month dividers by
 the day they arrived in the device's time zone; a row shows the time today,
 Yesterday for the prior day, the weekday within the last week and the date before

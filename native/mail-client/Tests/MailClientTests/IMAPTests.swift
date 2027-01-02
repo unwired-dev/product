@@ -289,6 +289,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       "uid": uid, "flags": flags, "received": received,
       "sender": "Pat", "address": "pat@example.org",
       "subject": "status", "recipients": ["sam@example.org"],
+      "addressees": ["pat@example.org", "sam@example.org"],
     ]
     if threadHeaders {
       row["references"] = ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"]

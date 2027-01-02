@@ -5,7 +5,7 @@ import MailDomain
 /// An explicit rule of one Profile. Its devices run it on mail that arrives in the Inbox.
 public struct MailRule: Codable, Hashable, Identifiable, Sendable {
   public struct Condition: Codable, Hashable, Sendable {
-    public enum Field: String, CaseIterable, Codable, Sendable { case from, subject, list }
+    public enum Field: String, CaseIterable, Codable, Sendable { case from, to, subject, list }
     public enum Match: String, CaseIterable, Codable, Sendable { case contains, begins, equals }
     public var field: Field
     public var match: Match
@@ -19,19 +19,20 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
 
     var text: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// A sender matches by address only, because anyone can choose a display name. A reader keeps a
+    /// People match by address only, because anyone can choose a display name. A reader keeps a
     /// From header that it cannot split whole, so text with more than one address never matches.
     func accepts(_ message: InboxMessage, oneSender: Bool) -> Bool {
       guard !text.isEmpty else { return false }
-      let found =
-        switch field {
-        case .from:
-          oneSender && MailRule.isAddress(message.address)
-            ? message.address : ""
-        case .subject: message.subject
-        case .list: message.list ?? ""
-        }
-      return switch match {
+      return switch field {
+      case .from: oneSender && MailRule.isAddress(message.address) && matches(message.address)
+      case .to: message.addressees?.contains { MailRule.isAddress($0) && matches($0) } == true
+      case .subject: matches(message.subject)
+      case .list: matches(message.list ?? "")
+      }
+    }
+
+    private func matches(_ found: String) -> Bool {
+      switch match {
       case .contains: found.range(of: text, options: .caseInsensitive) != nil
       case .begins: found.range(of: text, options: [.caseInsensitive, .anchored]) != nil
       case .equals: found.compare(text, options: .caseInsensitive) == .orderedSame

@@ -24,7 +24,7 @@ import SwiftUI
     receipts.name = "Receipts"
     receipts.conditions = [
       .init(value: "@alza.cz"), .init(value: "@apple.com"),
-      .init(field: .subject, value: "Receipt"),
+      .init(field: .to, value: "mara+receipts@"),
     ]
     receipts.actions = [.move(to: "Receipts"), .read]
     var school = MailRule()

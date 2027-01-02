@@ -2601,6 +2601,7 @@
     "value": "Text",
     "fields": {
       "from": "From",
+      "to": "To or Cc",
       "subject": "Subject",
       "list": "Mailing List"
     },
@@ -2614,6 +2615,11 @@
         "contains": "From Contains",
         "begins": "From Begins With",
         "equals": "From Is"
+      },
+      "to": {
+        "contains": "To or Cc Contains",
+        "begins": "To or Cc Begins With",
+        "equals": "To or Cc Is"
       },
       "subject": {
         "contains": "Subject Contains",
@@ -2633,6 +2639,11 @@
         "contains": "From {{value}}",
         "begins": "From begins with {{value}}",
         "equals": "From is {{value}}"
+      },
+      "to": {
+        "contains": "To or Cc {{value}}",
+        "begins": "To or Cc begins with {{value}}",
+        "equals": "To or Cc is {{value}}"
       },
       "subject": {
         "contains": "Subject contains {{value}}",
