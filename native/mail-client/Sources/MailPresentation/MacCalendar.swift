@@ -78,6 +78,14 @@
               Text(page.catalog.text("calendar.today")).fontWeight(.regular).frame(minWidth: 58)
             }
           }
+          if page.offersNewEvent {
+            ToolbarSpacer(.fixed)
+            ToolbarItem {
+              Button(
+                page.catalog.text("calendar.newEvent.title"), systemImage: "plus",
+                action: page.compose)
+            }
+          }
         }
     }
   }

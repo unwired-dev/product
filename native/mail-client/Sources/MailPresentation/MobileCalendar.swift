@@ -16,6 +16,7 @@
     var body: some View {
       VStack(spacing: 0) {
         if page.content == .events {
+          month
           WeekStrip(page: page)
           agenda
         } else {
@@ -28,17 +29,20 @@
         ToolbarItem(placement: .principal) {
           MobileAccountTitle(catalog.text("calendar.title"))
         }
-        if page.content == .events, page.day != page.today {
-          ToolbarItem(placement: .primaryAction) {
-            Button(catalog.text("calendar.today")) { page.day = page.today }
-              .topBarGlass()
-          }
-        }
         if !page.sources.isEmpty {
           ToolbarItem(placement: .primaryAction) {
             Button(catalog.text("calendar.calendars"), systemImage: "checklist") {
               choosing = true
             }
+            .topBarGlass()
+          }
+        }
+        if page.offersNewEvent {
+          ToolbarSpacer(.fixed, placement: .primaryAction)
+          ToolbarItem(placement: .primaryAction) {
+            Button(
+              catalog.text("calendar.newEvent.title"), systemImage: "plus", action: page.compose
+            )
             .topBarGlass()
           }
         }
@@ -49,6 +53,23 @@
       ) {
         if let opened = page.opened { details(opened) }
       }
+    }
+
+    /// The shown month, and the way back to the present day.
+    private var month: some View {
+      HStack(spacing: MailSpacing.s) {
+        Text(page.monthTitle).font(.headline).accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 0)
+        if page.day != page.today {
+          Button {
+            page.day = page.today
+          } label: {
+            Text(catalog.text("calendar.today")).frame(minHeight: 44).contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .frame(minHeight: 44).padding(.horizontal, MailSpacing.l)
     }
 
     private var agenda: some View {
@@ -207,7 +228,7 @@
         .scrollTargetLayout()
       }
       .scrollTargetBehavior(.paging).scrollIndicators(.hidden).scrollPosition(id: $shown)
-      .frame(height: 54).padding(.top, MailSpacing.xs)
+      .frame(height: 54)
       .dynamicTypeSize(...DynamicTypeSize.xxLarge)
       .onChange(of: current, initial: true) {
         if shown != current { shown = current }
@@ -291,6 +312,14 @@
               .padding(.horizontal, MailSpacing.xl).frame(minHeight: 41).touchTarget(height: 41)
           }
           .glassEffect(.regular.interactive(), in: .capsule)
+          if page.offersNewEvent {
+            Button(action: page.compose) {
+              Label(catalog.text("calendar.newEvent.title"), systemImage: "plus")
+                .labelStyle(.iconOnly).frame(width: 46, height: 41)
+                .touchTarget(width: 46, height: 41)
+            }
+            .glassEffect(.regular.interactive(), in: .capsule)
+          }
         }
         .buttonStyle(.plain).padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.l)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

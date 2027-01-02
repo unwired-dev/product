@@ -1,6 +1,10 @@
 import Foundation
 import MailDomain
 
+#if os(iOS)
+  import UIKit
+#endif
+
 /// What the person enters for a new event, until the provider has it.
 @Observable final class NewEvent: Identifiable {
   enum Failure: Equatable {
@@ -36,12 +40,14 @@ import MailDomain
   }
   var end: Date
   var calendar: PersonalCalendar.ID?
-  private(set) var saving = false
+  private(set) var isSaving = false
   private(set) var failure: Failure?
   /// Why the last sign-in did not give the permission.
   private(set) var refusal: String?
   /// Whether the provider can have the event already. Nothing else can be entered then.
   private(set) var isUnconfirmed = false
+  /// The calendars that cannot be chosen, also while their account needs its permission again.
+  private let readOnly: [String]
   // Google takes lowercase hexadecimal digits.
   private let event = UUID().uuidString.lowercased().replacing("-", with: "")
 
@@ -49,6 +55,7 @@ import MailDomain
     self.page = page
     let clock = page.calendar
     self.clock = clock
+    readOnly = page.readOnly.map(\.name)
     let day = page.date(page.day)
     let first =
       (page.day == page.today
@@ -68,11 +75,52 @@ import MailDomain
     }
   }
 
-  var isLocked: Bool { saving || isUnconfirmed }
+  var isLocked: Bool { isSaving || isUnconfirmed }
 
   var isValid: Bool {
     guard page.writable.contains(where: { $0.id == calendar }) else { return false }
     return allDay ? day(start) <= day(end) : start <= end
+  }
+
+  #if os(macOS)
+    private static let offline = "calendar.newEvent.offline_mac"
+  #else
+    private static var offline: String {
+      UIDevice.current.userInterfaceIdiom == .phone
+        ? "calendar.newEvent.offline_iphone" : "calendar.newEvent.offline_ipad"
+    }
+  #endif
+
+  /// Why the event is not added, and what helps.
+  var message: String? {
+    if let refusal { return refusal }
+    let key: String? =
+      switch failure {
+      case .offline: Self.offline
+      case .unsaved: "calendar.newEvent.unsaved"
+      case .refused: "calendar.newEvent.refused"
+      case .unconfirmed: "calendar.newEvent.unconfirmed"
+      case .signIn: "calendar.newEvent.signIn"
+      case nil: nil
+      }
+    return key.map { page.catalog.text($0) }
+  }
+
+  /// Which zone the times are in, and which calendars cannot be chosen.
+  var note: String {
+    let catalog = page.catalog
+    let note =
+      allDay
+      ? catalog.text("calendar.newEvent.allDayNote")
+      : catalog.text(
+        "calendar.newEvent.timedNote",
+        values: ["zone": catalog.zoneTitle(clock.timeZone, at: start)])
+    if readOnly.isEmpty { return note }
+    return catalog.text(
+      readOnly.count == 1 ? "calendar.newEvent.readOnlyOne" : "calendar.newEvent.readOnlyMany",
+      values: [
+        "note": note, "calendars": readOnly.formatted(.list(type: .and).locale(catalog.locale)),
+      ])
   }
 
   private func day(_ date: Date) -> CalendarDate { CalendarDate(date, in: clock.timeZone) }
@@ -85,11 +133,11 @@ import MailDomain
 
   /// Adds the event once, however often it is asked. Returns whether the provider has it.
   func add() async -> Bool {
-    guard !saving, isValid, let calendar else { return false }
-    saving = true
+    guard !isSaving, isValid, let calendar else { return false }
+    isSaving = true
     failure = nil
     refusal = nil
-    defer { saving = false }
+    defer { isSaving = false }
     do {
       try await page.calendars.add(
         NewCalendarEvent(
@@ -117,10 +165,10 @@ import MailDomain
 
   /// Asks Google for the permission again. What was entered stays.
   func signIn() async {
-    guard !saving, let source = page.sources.first(where: { $0.id == calendar?.connection })
+    guard !isSaving, let source = page.sources.first(where: { $0.id == calendar?.connection })
     else { return }
-    saving = true
-    defer { saving = false }
+    isSaving = true
+    defer { isSaving = false }
     let request = page.renewal(of: source.connection)
     if await request.ask() { failure = isUnconfirmed ? .unconfirmed : nil }
     refusal = request.message(page.catalog)

@@ -1670,8 +1670,9 @@ app follows under the issue named:
   its anchor, where the frames draw 6 pt, and above Send in the Inbox window's
   composer, whose Send sits at the window's bottom. iPhone and iPad offer it
   (#2979).
-- **Swift Calendar:** the Swift apps read Google calendars only
-  ([#1703](https://github.com/unwired-dev/product/issues/1703)), so what the frames
+- **Swift Calendar:** the Swift apps read Google calendars
+  ([#1703](https://github.com/unwired-dev/product/issues/1703)) and add events to them
+  ([#1749](https://github.com/unwired-dev/product/issues/1749)), so what the frames
   (iPhone 3659:227562, 1167:26650 and 3659:227468, iPad 3659:228141, 3661:34295 and
   3661:33801, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
   - iPad shows one day, with Previous Day and Next Day where the frames draw Day, Week and
@@ -1692,10 +1693,14 @@ app follows under the issue named:
     The Mac's has `surface/panel` at 75% over the system's glass, so that events show through it as in
     the frames and secondary text stays legible in Dark.
   - iPhone's page adds Calendars, a button for the choice that iPad and Mac have beside the
-    month, and Today once another day shows. Today's heading says so.
-  - Consent and Settings name reading alone, until the app adds events (#1749). Settings
-    lists each Mail Profile's calendars with a switch, Disconnect and Connect Calendar.
-    Its Display group waits for #1754.
+    month, and +. Above the week it names the month, with Today beside it once another day
+    shows. Today's heading says so.
+  - Settings lists each Mail Profile's calendars with a switch, Disconnect and Connect
+    Calendar. Its Display group waits for #1754.
+  - New Event (Mac 4205:231, iPhone 4206:2, iPad 4207:2) offers Google's calendars only. Dates
+    and hours follow the region, and the Mac's fields are AppKit's, with digits and no weekday. The
+    system draws iPhone's and iPad's date capsules, which are darker than the frames', and the
+    track of a switch. The Mac sheet covers the events behind it, which the frames let through.
   - Apple Calendar, Show Invitation and Join Meeting are not offered. Ask About Calendar
     waits for #1756.
   - Hours and dates follow the region, such as 2 PM. The day opens at 8:00, as on the Mac, or

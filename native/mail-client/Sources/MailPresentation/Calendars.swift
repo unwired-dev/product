@@ -551,6 +551,9 @@ public typealias CalendarSignIn =
   var writable: [PersonalCalendar] { usable.filter(\.isWritable) }
   var readOnly: [PersonalCalendar] { usable.filter { !$0.isWritable } }
 
+  /// An open form keeps its button, also once its account needs the permission again.
+  var offersNewEvent: Bool { newEvent != nil || !writable.isEmpty }
+
   func compose() { newEvent = NewEvent(self, now: now()) }
 
   /// The event whose details are open, while its calendar shows.

@@ -80,13 +80,15 @@ struct CalendarButton: ButtonStyle {
   }
 }
 
-/// Everything a window presents over its calendar: Google's permission, failures and removal.
+/// Everything a window presents over its calendar: Google's permission, a new event, failures and
+/// removal.
 private struct CalendarPresentation: ViewModifier {
   @Bindable var page: CalendarPage
 
   func body(content: Content) -> some View {
     content
       .sheet(item: $page.request) { CalendarConsent(request: $0, page: page) }
+      .sheet(item: $page.newEvent) { NewEventForm(event: $0) }
       .alert(
         page.refusal ?? "",
         isPresented: Binding(get: { page.refusal != nil }, set: { if !$0 { page.refusal = nil } })

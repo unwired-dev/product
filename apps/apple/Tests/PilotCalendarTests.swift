@@ -100,6 +100,59 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(signIn.waitForNonExistence(timeout: 10))
   }
 
+  @MainActor func testANewEventShowsInItsDay() throws {
+    let app = launch("connected")
+    defer { app.terminate() }
+    openCalendar(app)
+    let title = openNewEvent(app)
+    title.typeText("Trip to Brno")
+    app.typeKey("\n", modifierFlags: [])
+    capture("new-event")
+    app.switches["All-day"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      .tap()
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'in every time zone'"))
+        .firstMatch.waitForExistence(timeout: 5))
+    capture("new-event-all-day")
+    app.buttons["Add"].firstMatch.tap()
+    XCTAssertTrue(title.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trip to Brno'")).firstMatch
+        .waitForExistence(timeout: 10))
+    capture("new-event-added")
+  }
+
+  @MainActor func testAFailedEventStaysAndCanBeAddedAgain() throws {
+    for (calendars, next) in [
+      ("unsaved", "Add"), ("unconfirmed", "Try Again"), ("revoked", "Sign In"),
+    ] {
+      let app = launch(calendars)
+      defer { app.terminate() }
+      openCalendar(app)
+      let title = openNewEvent(app)
+      title.typeText("Dinner with Petra")
+      app.typeKey("\n", modifierFlags: [])
+      app.buttons["Add"].firstMatch.tap()
+      let message = app.staticTexts.matching(
+        NSPredicate(format: "label BEGINSWITH 'The event wasn’t' OR label BEGINSWITH 'Google '")
+      ).firstMatch
+      XCTAssertTrue(message.waitForExistence(timeout: 10), calendars)
+      XCTAssertEqual(title.value as? String, "Dinner with Petra", calendars)
+      XCTAssertEqual(title.isEnabled, calendars != "unconfirmed", calendars)
+      XCTAssertEqual(app.buttons["Close"].firstMatch.exists, calendars == "unconfirmed", calendars)
+      capture("new-event-" + calendars)
+      app.buttons[next].firstMatch.tap()
+      if calendars == "revoked" {
+        XCTAssertTrue(message.waitForNonExistence(timeout: 10))
+        app.buttons["Add"].firstMatch.tap()
+      }
+      XCTAssertTrue(title.waitForNonExistence(timeout: 10), calendars)
+      let events = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Dinner with Petra'"))
+      XCTAssertTrue(events.firstMatch.waitForExistence(timeout: 10), calendars)
+      XCTAssertEqual(events.count, 1, calendars)
+    }
+  }
+
   @MainActor func testSettingsChoosesAndDisconnectsCalendars() throws {
     let app = launch("connected")
     defer { app.terminate() }
@@ -155,6 +208,20 @@ final class PilotCalendarTests: XCTestCase {
     let row = app.buttons["Calendar"].firstMatch
     reveal(row, in: app)
     row.tap()
+  }
+
+  /// Returns the field of its title.
+  @MainActor private func openNewEvent(_ app: XCUIApplication) -> XCUIElement {
+    let add = app.buttons["New Event"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    capture("new-event-entry")
+    add.tap()
+    // The system's hint covers the keyboard once.
+    let hint = app.buttons["Continue"].firstMatch
+    if hint.waitForExistence(timeout: 2) { hint.tap() }
+    let title = app.textFields["Title"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    return title
   }
 
   /// Opens the list of mailboxes where the window does not show it.
