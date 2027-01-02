@@ -227,8 +227,14 @@ public actor CalendarLibrary {
     -> CalendarEvent
   {
     let calendar = event.id.calendar
-    let answer = try await operations.add(
-      try GoogleCalendarPages.body(event), as: event.id, confirming: confirming)
+    let answer: Data
+    do {
+      answer = try await operations.add(
+        try GoogleCalendarPages.body(event), as: event.id, confirming: confirming)
+    } catch CalendarFailure.refused {
+      await close(calendar)
+      throw CalendarFailure.refused
+    }
     let found: CalendarEvent?
     do { found = try GoogleCalendarPages.event(answer, id: event.id) } catch {
       throw CalendarFailure.unconfirmed
@@ -243,6 +249,19 @@ public actor CalendarLibrary {
     else { return added }
     await replace(event.id, with: added)
     return added
+  }
+
+  /// A calendar that refused an event takes no more until a later read of its account lists it again.
+  private func close(_ calendar: PersonalCalendar.ID) async {
+    try? await open()
+    requests += 1
+    listed[calendar.connection] = requests
+    guard let known = document?.accounts[calendar.connection]?.calendars else { return }
+    document?.accounts[calendar.connection]?.calendars = known.map {
+      $0.id == calendar ? $0.readOnly : $0
+    }
+    unsaved = true
+    await save()
   }
 
   /// Keeps an event only as the provider has it now, or not at all once it was deleted. Copies from
@@ -402,7 +421,7 @@ public actor CalendarLibrary {
       calendars
       + (known ?? []).filter {
         connection.selected.contains($0.id.calendar) && !current.contains($0.id)
-      }.map { PersonalCalendar(id: $0.id, name: $0.name, account: $0.account, color: $0.color) }
+      }.map(\.readOnly)
     guard known != kept else { return }
     document?.accounts[connection.id, default: Account(calendars: [])].calendars = kept
     unsaved = true

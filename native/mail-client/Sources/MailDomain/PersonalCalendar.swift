@@ -30,6 +30,11 @@ public struct PersonalCalendar: Identifiable, Hashable, Codable, Sendable {
     self.color = color
     writable = isWritable
   }
+
+  /// The same calendar once it takes no events.
+  public var readOnly: PersonalCalendar {
+    PersonalCalendar(id: id, name: name, account: account, color: color)
+  }
 }
 
 /// A date without a time or a time zone, as providers give all-day events.

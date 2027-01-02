@@ -50,6 +50,7 @@ struct NewEventForm: View {
     #else
       .calendarSheet(colors)
       .presentationDragIndicator(phone ? .visible : .hidden)
+      .presentationCornerRadius(phone ? nil : 25.3)
       // A little lower than the largest sheet, it stays inset from the screen's edges.
       .presentationDetents(phone && !type.isAccessibilitySize ? [.fraction(0.985)] : [.large])
       // The panel does not reach the home indicator.

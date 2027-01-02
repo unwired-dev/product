@@ -298,6 +298,25 @@ import Testing
     #expect(!event.isValid)
   }
 
+  /// The refusal is known in every window, also while the account's calendars cannot be listed.
+  @Test func aCalendarThatRefusedIsNotOfferedAgainUntilItIsListed() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    let refused = try #require(event.calendar)
+    google.state.withLock {
+      $0.failures["add"] = CalendarFailure.refused
+      $0.failures[refused.connection] = SessionFailure.offline
+    }
+    #expect(!(await event.add()))
+    await page.refresh()
+    #expect(!event.isValid && event.message == page.catalog.text("calendar.newEvent.refused"))
+    event.calendar = page.writable.first?.id
+    #expect(event.isValid && event.calendars.map(\.name) == ["Family"])
+    google.state.withLock { $0.failures = [:] }
+    await page.refresh()
+    #expect(page.writable.map(\.name) == ["Family", "Mara"])
+  }
+
   /// Another window can disconnect the account while the form asks to sign in to it.
   @Test(arguments: [false, true])
   func aDisconnectedAccountOffersNoSignIn(unconfirmed: Bool) async throws {

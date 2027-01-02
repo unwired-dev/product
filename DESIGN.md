@@ -1700,8 +1700,8 @@ app follows under the issue named:
   - iPad offers Day, Week and Month, and the Mac Day and Week (#1745, #1746), because the Mac's
     Month has no approved frame of its own. iPad leaves out the time zone where the pane is
     too narrow for it.
-  - In the month frames (4203:4948 and 4203:18953), today is marked with a ring once another day is selected. In an iPad month, a day too
-    narrow for an event's title and time leaves out the time, and the list of a day near the
+  - In the month frames (4203:4948 and 4203:18953), today is marked with a ring once another day
+    is selected. In an iPad month, a day too narrow for an event's title and time leaves out the time, and the list of a day near the
     right edge moves left, to stay 10pt inside the window.
   - The Calendar row's context menu leaves out Remove from Favorites, which waits for
     #2106. An account whose refresh failed “hasn’t loaded” for its missing days, where the frame
@@ -1717,16 +1717,18 @@ app follows under the issue named:
     The Mac's has `surface/panel` at 75% over the system's glass, so that events show through it as in
     the frames and secondary text stays legible in Dark.
   - iPhone's heading for today says so, and a line below the list tells how old the events are.
-    The system's navigation bar places Calendar's title 4pt higher than the frames and draws the
-    Calendars symbol at its own size and color, about 24pt wide for 18pt and #0D0D0D and #F7F7F7
-    for the frames' #3A3D44 and #C8CBD2, whatever foreground style it gets.
+    The system's navigation bar places Calendar's title and buttons 4pt higher than the frames and
+    draws the symbols of Calendars and New Event at its own size and color, about 24pt wide for
+    18pt and 18pt for 12pt, and #0D0D0D and #F7F7F7 for the frames' #3A3D44 and #C8CBD2, whatever
+    foreground style they get.
   - The information button beside a calendar is left out, because no frame shows what it opens.
   - Settings lists each Mail Profile's calendars with a switch, Disconnect and Connect
     Calendar. Its Display group waits for #1754.
   - New Event (Mac 4205:231, iPhone 4206:2, iPad 4207:2) offers Google's calendars only. Dates
     and hours follow the region, and the Mac's fields are AppKit's, with digits and no weekday. The
     system draws iPhone's and iPad's date capsules, which are darker than the frames', and the
-    track of a switch. The Mac sheet covers the events behind it, which the frames let through.
+    track of a switch. The Mac and iPad sheets cover the events behind them, which the frames let
+    through.
   - Apple Calendar, Show Invitation and Join Meeting are not offered. Ask About Calendar
     waits for #1756.
   - Hours and dates follow the region, such as 2 PM. The day opens at 8:00, as on the Mac, or

@@ -92,7 +92,8 @@ form, choosing a calendar or a date and closing the form contact no one.
   for that ID, and sends the event only when Google does not have it. When the event was
   deleted or moved to another calendar since, the form says so and does not add it again.
 - **Refused:** nothing is added when the calendar is gone or became read-only, when the
-  device is offline, or when Google refuses. The form keeps what was entered. A permission
+  device is offline, or when Google refuses. The form keeps what was entered, and a
+  calendar that refused takes no more events until its account lists it again. A permission
   that Google withdrew asks the person to sign in again, also from the form.
 - **Disconnected meanwhile:** an account that is disconnected before the request starts
   receives nothing. Unselecting a calendar only hides it, so an event that was added just
