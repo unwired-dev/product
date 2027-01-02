@@ -345,7 +345,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .sent(let folder, let id) where folder != "Filed":
       let uids =
         copiesIn == nil || copiesIn == folder
-        ? (copies[id] ?? []).sorted(by: >) : [copyLeft].compactMap(\.self)
+        ? (copies[id] ?? []).sorted(by: >)
+        : folder == "INBOX" ? [copyLeft].compactMap(\.self) : []
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity,
         "uids": Array(uids.prefix(2)), "total": uids.count,

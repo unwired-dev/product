@@ -47,10 +47,11 @@ struct RuleRun: Codable, Equatable {
       MailboxWorker.instant(text)?.timeIntervalSince1970.rounded(.down)
     }
 
-    /// The server need not give a Message-ID that this device can read.
+    /// The server need not give a Message-ID that this device can read. Then the looks tell.
     func matches(_ message: InboxMessage, messageID other: String?) -> Bool {
-      key == Self.key(message) && (messageID == nil || other == nil || messageID == other)
-        && (copy == nil || Self.second(received) == Self.second(message.receivedAt))
+      let same =
+        if let messageID, let other { messageID == other } else { key == Self.key(message) }
+      return same && (copy == nil || Self.second(received) == Self.second(message.receivedAt))
     }
   }
 

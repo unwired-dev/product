@@ -331,11 +331,14 @@ func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throw
   let (inbox, row) = try await firstRow(source)
   _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
   try await source.reconnect()
-  await icloud.fileCopies(in: "Saved")
+  await icloud.fileCopies(in: "Saved", leaving: 50)
   await icloud.beforeRequest {
     if case .sent("Saved", _) = $0 { throw IMAPFailure.missingFolder }
   }
-  for _ in 0..<5 { try await source.reconnect() }
+  try await source.reconnect()
+  // The search can still work later, so it does not stop the move at once.
+  #expect(try await source.read().1.transfers?.first?.isBlocked == false)
+  for _ in 0..<4 { try await source.reconnect() }
   #expect(try await source.read().1.transfers?.first?.isBlocked == true)
   #expect(await icloud.appended.count == 1)
   #expect(await gmail.state("1").contains("INBOX"))

@@ -82,7 +82,11 @@ transaction.
   stops if none were recorded, because the server did not list every folder or
   the app was from before Mail Rules. If the Inbox holds no copy, it is appended
   again only while the Inbox still has the recorded `UIDNEXT`, which proves that
-  none was made. Any other new mail there since then also stops the move. A copy the
+  none was made. Any other new mail there since then also stops the move. No list
+  shows a folder that a rule could use only between two attempts. If a rule put
+  the copy there and another move then brought the same message into the Inbox,
+  this move takes that one for its own: no mail is lost, but its Undo moves the
+  other copy to Trash. A copy the
   destination already held, such as the same message delivered to both accounts,
   is never mistaken for it.
   The other destinations follow the same rule

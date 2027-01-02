@@ -2628,9 +2628,10 @@ func imapRuleLeavesAnImportThatReturnsAfterARefresh(confirmed: Bool) async throw
   #expect(await store.moved == ["92 INBOX -> Saved"])
 }
 
-// Mail from two senders is being moved here from Gmail, and the reply was lost. Gmail names both senders
-// and IMAP the first.
-@Test func imapRuleLeavesAnImportFromSeveralSenders() async throws {
+// Mail from two senders is being moved here, and the reply was lost. Gmail names both senders and IMAP the
+// first. With `searched`, it comes from a Microsoft search, which does not tell that there are two.
+@Test(arguments: [false, true])
+func imapRuleLeavesAnImportFromSeveralSenders(searched: Bool) async throws {
   let store = IMAPFixture()
   await store.allowMoves()
   let worker = Rules([]).worker(store)
@@ -2641,11 +2642,12 @@ func imapRuleLeavesAnImportThatReturnsAfterARefresh(confirmed: Bool) async throw
   await gmail.deliver("10", from: "pat@example.org, sam@example.org", subject: first.subject)
   let source = await gmail.worker()
   try await source.refresh(allowBackfill: { false })
-  let original = try #require(try await source.read().1.messages.first { $0.id == "10" })
+  let listed = try #require(try await source.read().1.messages.first { $0.id == "10" })
+  let original = searched ? first.row : listed
   try await worker.expectImport(UUID(), of: original, messageID: "trip@example.org")
   state = try IMAPState.decode(await store.read().document).snapshot()
   state.imap?.mailboxes[0].cache.messages[0].severalSenders = true
-  state.imap?.mailboxes[0].cache.messages[0].messageID = "<trip@example.org>"
+  state.imap?.mailboxes[0].cache.messages[0].messageID = searched ? "<trip@example.org>" : nil
   state.imap?.rules?.handled = []
   state = try #require(state.imap).snapshot()
   var subject = rule("Status", .archive)
