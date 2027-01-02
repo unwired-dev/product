@@ -1248,7 +1248,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               if snoozesFailed(snapshot) {
                 emptyList(
                   "exclamationmark.triangle", catalog.text("snooze.listFailed"),
-                  title: catalog.text("mailboxes.snoozed"))
+                  title: catalog.text("snooze.snoozed"))
               } else {
                 emptyList("clock", catalog.text("snooze.emptyDetail"))
               }
