@@ -202,7 +202,7 @@ extension MailboxWorker {
     snoozeChanges.removeAll { change in own.contains { $0.isSame(as: change.snooze) } }
     report(snoozes: nil)
     guard changed else { return }
-    if let published {
+    if let published = published.map(claimingSnoozed) {
       // The next commit can take such an answer out of the Inbox.
       snoozesEnded += active(in: published).filter(
         SnoozeMail(published.inboxMail([:]), published).answers)
@@ -298,23 +298,24 @@ extension MailboxWorker {
   }
 
   /// The mailbox with what was snoozed while the commit that took it from the newest Inbox mail was
-  /// saved. A Snooze that cannot be saved leaves that mail out again.
+  /// saved. It stays among the leaving mail too, so that a Snooze that cannot be saved takes nothing
+  /// into the Inbox.
   func claimingSnoozed(_ state: InboxState) -> InboxState {
     let leaving = state.imap?.leavingMail?.map(\.row) ?? state.leavingMail ?? []
     guard !leaving.isEmpty else { return state }
+    let ids = Set(leaving.map(\.id))
+    var state = state
+    state.imap?.snoozedMail?.removeAll { ids.contains($0.id) }
+    state.snoozedMail?.removeAll { ids.contains($0.id) }
     let mail = SnoozeMail(leaving + state.presentInbox, state)
     let snoozed = Set((snoozes.value + snoozeChanges.map(\.snooze)).map(mail.thread))
-    let claimed = leaving.filter { snoozed.contains($0.conversation) }
-    guard !claimed.isEmpty else { return state }
-    var state = state
     if var imap = state.imap {
-      var rows = imap.leavingMail ?? []
-      let first = rows.partition { snoozed.contains($0.row.conversation) }
-      imap.snoozedMail = (imap.snoozedMail ?? []) + rows[first...]
-      imap.leavingMail = Array(rows[..<first])
+      let rows = imap.leavingMail?.filter { snoozed.contains($0.row.conversation) } ?? []
+      imap.snoozedMail = (imap.snoozedMail ?? []) + rows
       state.imap = imap
     } else {
-      state.setAside(claimed)
+      let rows = leaving.filter { snoozed.contains($0.conversation) }
+      state.snoozedMail = (state.snoozedMail ?? []) + rows
     }
     return state
   }
@@ -322,13 +323,14 @@ extension MailboxWorker {
   /// Of the mail that left the newest Inbox mail, keeps what was snoozed until older mail was read.
   /// A Snooze can end while the app is closed, before newer mail takes the place of its Thread.
   func keepSnoozed(in state: inout InboxState, over base: MailboxDocument) throws {
-    // Snoozes that were not read yet could be about any of it.
-    guard snoozes.revision >= 0 else { return }
     state = claimingSnoozed(state)
+    // Snoozes that were not read yet could be about any of it.
+    let waiting = snoozes.revision < 0 ? state : nil
     state.imap?.leavingMail = nil
     state.leavingMail = nil
-    guard state.imap?.snoozedMail?.isEmpty == false || state.snoozedMail?.isEmpty == false
-    else { return }
+    var messages = (state.imap?.snoozedMail ?? []) + (waiting?.imap?.leavingMail ?? [])
+    var rows = (state.snoozedMail ?? []) + (waiting?.leavingMail ?? [])
+    guard !messages.isEmpty || !rows.isEmpty else { return }
     let mail = SnoozeMail(state.presentInbox, state)
     let snoozed = Set(snoozes.value.map(mail.thread))
     // The saved document has it also before this process published any.
@@ -339,9 +341,11 @@ extension MailboxWorker {
         .snoozedMail?.map(\.id)
     let kept = Set(saved ?? [])
     if let imap = state.imap {
-      var rows = (imap.snoozedMail ?? []).filter { !imap.hasRead($0) }
-      let rest = rows.partition { !kept.contains($0.id) && !snoozed.contains($0.row.conversation) }
-      let (held, leaving) = (Array(rows[..<rest]), Array(rows[rest...]))
+      messages.removeAll(where: imap.hasRead)
+      let rest = messages.partition {
+        !kept.contains($0.id) && !snoozed.contains($0.row.conversation)
+      }
+      let (held, leaving) = (Array(messages[..<rest]), Array(messages[rest...]))
       state.imap?.snoozedMail = held.isEmpty ? nil : held
       state.imap?.leavingMail = leaving.isEmpty ? nil : leaving
       return
@@ -350,7 +354,7 @@ extension MailboxWorker {
       state.graphHistory?.progress(limited: state.labelsLimited == true).complete
       ?? state.history?.displayed.complete
     let listed = Set(state.messages.map(\.id))
-    var rows = (state.snoozedMail ?? []).filter { complete != true && !listed.contains($0.id) }
+    rows.removeAll { complete == true || listed.contains($0.id) }
     let rest = rows.partition { !kept.contains($0.id) && !snoozed.contains($0.conversation) }
     let (held, leaving) = (Array(rows[..<rest]), Array(rows[rest...]))
     state.snoozedMail = held.isEmpty ? nil : held
@@ -376,7 +380,7 @@ extension MailboxWorker {
     guard !examiningSnoozes else { return }
     examiningSnoozes = true
     defer { examiningSnoozes = false }
-    while snoozesUnexamined, let state = published {
+    while snoozesUnexamined, let state = published.map(claimingSnoozed) {
       let read = latest.revision
       let active = active(in: state)
       // A request during the read asks for another one.
@@ -590,7 +594,8 @@ extension InboxState {
       let saved = historyRows(IMAPState.Message.self, in: files).filter {
         $0.folder == "INBOX" && !departed.contains($0.uid)
       }
-      return imap.visible(saved + (imap.cache("INBOX")?.messages ?? []))
+      return imap.visible(
+        saved + (imap.cache("INBOX")?.messages ?? []) + (imap.snoozedMail ?? []))
     }
     let history =
       isGraph ? graphHistory?.folders.first { $0.folder == "INBOX" }?.history : history

@@ -899,8 +899,8 @@ func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws 
   -> (Gmail, Device)
 {
   let gmail = Gmail(count: 200)
-  for id in [oldest, listed] {
-    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  for (id, subject) in [(oldest, "Tickets"), (listed, "Lisbon")] {
+    await gmail.deliver(id, from: "ana@example.org", subject: subject, thread: "trip")
   }
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
@@ -931,7 +931,8 @@ func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws 
   await mac.close()
 }
 
-@Test(.hangLimit) @MainActor func refusedSnoozeAddsNoMailToTheInbox() async throws {
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func refusedSnoozeAddsNoMailToTheInbox(openingAWindow: Bool) async throws {
   let (_, mac) = try await deviceWithoutAPlaceFor("1", of: "200")
   let row = try await mac.row("200"), save = Gate()
   let before = try await mac.ids(.inboxes)
@@ -942,11 +943,48 @@ func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws 
   let snooze = Task { try await mac.store.snooze(row, .reply) }
   await save.entered()
   await mac.next { !$0.rows.contains { $0.message.id == "200" } }
+  if openingAWindow { _ = try await mac.worker.open(profile: "personal") }
   save.open()
   await #expect(throws: MailboxFailure.locked) { try await snooze.value }
   let list = await mac.next { $0.rows.contains { $0.message.id == "200" } }
   #expect(list?.rows.map(\.message.id) == before)
   await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func openSearchFindsAllOfAThreadThatIsSnoozedNow() async throws {
+  let (_, mac) = try await deviceWithoutAPlaceFor("1", of: "200")
+  let row = try await mac.row("200")
+  mac.open(.snoozed, query: "Tickets")
+  await mac.next { $0.rows.isEmpty && $0.coverage.first?.searchPending == false }
+  try await mac.store.snooze(row, .reply)
+  await mac.next { $0.rows.map(\.message.id) == ["1"] }
+  await mac.close()
+}
+
+@Test(arguments: [false, true]) @MainActor
+func mailPushedOutWhileSnoozesAreUnreadableIsKeptOnlyForSnoozed(isSnoozed: Bool) async throws {
+  let gmail = Gmail(count: 200)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  if isSnoozed { try await mac.store.snooze(mac.row("1"), .reply) }
+  let saved = mac.vault.open(.snoozes)
+  await mac.close()
+
+  await gmail.failSnoozes(.locked)
+  let relaunched = try Device(gmail)
+  for id in ["300", "301"] {
+    await gmail.deliver(id, from: "jonas@example.org", subject: "Climbing")
+    try await relaunched.worker.refresh(allowBackfill: { false })
+    let inbox = try await relaunched.ids(.inboxes)
+    #expect(inbox.count == 200 && !inbox.contains("1"))
+  }
+  await gmail.failSnoozes(nil)
+  await gmail.keep(snoozes: saved)
+  await gmail.deliver("302", from: "jonas@example.org", subject: "Climbing")
+  try await relaunched.worker.refresh(allowBackfill: { false })
+  #expect(try await relaunched.ids(.snoozed) == (isSnoozed ? ["1"] : []))
+  #expect(try await relaunched.ids(.inboxes).count == 200)
+  await relaunched.close()
 }
 
 @Test @MainActor func earlierVersionsReadAMailboxWhoseHistoryIsStillRead() async throws {

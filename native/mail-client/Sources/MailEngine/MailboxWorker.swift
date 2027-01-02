@@ -846,7 +846,7 @@ public actor MailboxWorker {
     status: MailboxProjection.Coverage? = nil
   ) {
     guard revision.number >= latest.revision else { return }
-    let saved = state, state = claimingSnoozed(state)
+    let state = claimingSnoozed(state)
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     if isNewer { resumeAwaiting() }
@@ -856,7 +856,7 @@ public actor MailboxWorker {
     // Another process can have taken the message out of the cached views.
     unsavedPreviews.merge(published?.previews ?? [:]) { newer, _ in newer }
     if progress.failure == nil {
-      published = saved
+      published = state
       // The same document again can still lack what the commit under way takes from it.
       if isNewer { unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil } }
       if !changeOrigins.isEmpty {
@@ -1184,7 +1184,7 @@ public actor MailboxWorker {
     let listed = row.searchRevision ?? latest.revision
     guard row.window == inbox.id, windows[inbox.id] != nil,
       (listed...max(listed, acknowledged ?? listed)).contains(latest.revision),
-      let published, row.current(in: claimingSnoozed(published)) != nil
+      let published, row.current(in: published) != nil
     else { throw MailboxFailure.invalidated }
   }
 
@@ -1516,8 +1516,7 @@ public actor MailboxWorker {
     var unclaimed: ReadClaim {
       shown.map { refusedReads[message]?.contains($0) == true } == true ? .refused : .none
     }
-    guard var published = published.map(claimingSnoozed), !claim(&published).isEmpty
-    else { return unclaimed }
+    guard var published, !claim(&published).isEmpty else { return unclaimed }
     // The commit that settles the read sees the claim, or this one finds the read gone. That can be
     // before the reply to this one, so who hears of a refusal is known first.
     var asked = Set<String>()

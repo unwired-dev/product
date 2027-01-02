@@ -850,6 +850,32 @@ private func imapMailWithoutAPlaceInTheWindowIsReadWithOtherMail() async throws 
 }
 
 @Test(.hangLimit) @MainActor
+private func imapSnoozeThatArrivesAfterItsReplyLostItsPlaceEnds() async throws {
+  let mail: [String: Set<UInt32>] = [
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ]
+  let (device, mac, inbox, _) = try await keptUIDs(mail)
+  let vault = Collections(device.scope)
+  let server = KeptUIDServer(mail), phone = MailboxWorker(mailbox: server, profile: "personal")
+  try await phone.refresh(allowBackfill: { false })
+  await phone.adopt(snoozes: vault.open(.snoozes))
+  let window = try await phone.open(profile: "personal")
+  await server.deliver(201...201, answering: 200)
+  try await phone.refresh(allowBackfill: { false })
+  await server.deliver(202...401, answering: 202)
+  try await phone.refresh(allowBackfill: { false })
+  let leaving = await phone.published?.imap?.leavingMail?.map(\.uid)
+  try #require(leaving?.contains(201) == true)
+
+  // The other device has not read the reply yet.
+  try await MailCollections(vault, profile: "personal", workers: [mac])
+    .snooze(mac.row(200, .inboxes, in: inbox), .reply)
+  await phone.adopt(snoozes: vault.open(.snoozes))
+  try await waitUntil { await !phone.snoozesUnexamined }
+  #expect(try await phone.uids(.snoozed, in: window).isEmpty)
+}
+
+@Test(.hangLimit) @MainActor
 private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
   let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
   let (device, mac, inbox, _) = try await keptUIDs(mail)

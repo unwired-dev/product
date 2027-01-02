@@ -334,8 +334,10 @@ extension MailboxWorker {
     }
     var departed: String?
     var result = MailboxProjection()
+    let aside = Set(state.imap?.snoozedMail?.map(\.id) ?? state.snoozedMail?.map(\.id) ?? [])
     let earlier =
-      scan && query != nil ? previous?.scan.flatMap { $0.covers(coverage) ? $0 : nil } : nil
+      scan && query != nil
+      ? previous?.scan.flatMap { $0.covers(coverage, aside: aside) ? $0 : nil } : nil
     var candidates: [String: Row]
     if let earlier {
       candidates = earlier.rows
@@ -357,7 +359,7 @@ extension MailboxWorker {
     if scan && query != nil && !coverage.partial {
       result.scan = SavedScan(
         revision: coverage.revision, cacheOnly: coverage.cacheOnly, folders: coverage.folders,
-        rows: candidates, bodies: earlier?.bodies)
+        aside: aside, rows: candidates, bodies: earlier?.bodies)
     }
     if match != nil || byConversation {
       // Snoozed lists what moved before its new folder does, and opens and reports it from here.
@@ -958,11 +960,14 @@ struct SavedScan: Sendable {
   let revision: Int?
   let cacheOnly: Bool
   let folders: [String]
+  /// What was kept for Snoozed, which a Snooze can change without a new revision.
+  let aside: Set<String>
   let rows: [String: MailboxWorker.Row]
   /// Nil once another body may be saved, or one gone.
   var bodies: (asked: Set<String>, saved: Set<String>)?
 
-  func covers(_ coverage: MailboxProjection.Coverage) -> Bool {
+  func covers(_ coverage: MailboxProjection.Coverage, aside: Set<String>) -> Bool {
     revision == coverage.revision && cacheOnly == coverage.cacheOnly && folders == coverage.folders
+      && self.aside == aside
   }
 }
