@@ -36,6 +36,8 @@ struct RuleRun: Codable, Equatable {
     var original: IMAPState.Message?
     /// The provider's version of it when it came.
     var version: String?
+    /// Whether the person has yet to hear of it, because more of Gmail's history followed.
+    var unannounced: Bool?
   }
 
   /// Mail that the rules have seen. Mail that returns to the Inbox keeps its key, so a rule never
@@ -94,11 +96,11 @@ extension InboxState {
 
   /// Queues what `rules` do with `arrivals`, and with mail that waited for the rules. Nil rules
   /// could not be read, so the arrivals wait. Mail received before `cutoff` was only moved in, which
-  /// is the person's choice. `versions` are the provider's, by message. Returns the arrivals that are
-  /// still new to the person.
+  /// is the person's choice. `versions` are the provider's, by message. While `more` of the history
+  /// follows, arrivals wait without an announcement. Returns the mail to announce.
   mutating func run(
     _ rules: [MailRule]?, on arrivals: [InboxMessage], since cutoff: String = "",
-    versions: [String: String] = [:],
+    versions: [String: String] = [:], more: Bool = false,
     owner: MailboxOwner, roles: Set<String>, choices: [String: String]
   ) -> [InboxMessage] {
     var run = ruleRun ?? RuleRun()
@@ -125,12 +127,16 @@ extension InboxState {
       run.waiting.map { ($0.message.id, $0.version) }, uniquingKeysWith: { first, _ in first })
     let new = received.filter { $0.receivedAt >= cutoff && $0.draft != true }.map {
       RuleRun.Arrival(
-        message: $0, original: inboxMessage($0.id), version: came[$0.id] ?? versions[$0.id])
+        message: $0, original: inboxMessage($0.id), version: came[$0.id] ?? versions[$0.id],
+        unannounced: more ? true : nil)
     }
     guard let rules else {
-      run.waiting = Array(
-        (run.waiting.filter { !arriving.contains($0.message.id) } + new).suffix(RuleRun.limit))
-      return arrivals
+      var waiting = run.waiting.filter { !arriving.contains($0.message.id) }
+      let late = more ? [] : waiting.filter { $0.unannounced == true }.map(\.message)
+      if !more { for i in waiting.indices { waiting[i].unannounced = nil } }
+      run.waiting = Array((waiting + new).suffix(RuleRun.limit))
+      let held = Set(more ? new.map(\.message.id) : [])
+      return late + arrivals.filter { !held.contains($0.id) }
     }
     let late = stillNew(run.waiting.filter { !arriving.contains($0.message.id) })
     run.waiting = []
@@ -151,7 +157,8 @@ extension InboxState {
         taken.insert(message.id)
       }
     }
-    return arrivals.filter { !taken.contains($0.id) }
+    return (late.filter { $0.unannounced == true }.map(\.message) + arrivals)
+      .filter { !taken.contains($0.id) }
   }
 
   /// Gmail says which mail was put into the Inbox after it came. The saved Inbox need not hold it yet.
@@ -186,7 +193,9 @@ extension InboxState {
         return saved.count >= 200 && !saved.contains(id) ? arrival : nil
       }
       guard row.unread, row.inView("INBOX") else { return nil }
-      return .init(message: row, original: arrival.original, version: arrival.version)
+      var arrival = arrival
+      arrival.message = row
+      return arrival
     }
   }
 

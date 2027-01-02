@@ -19,6 +19,8 @@ extension GraphReader {
     let done, expired: Bool
     var arrivals = [InboxMessage]()
     var changed = Set<String>()
+    /// Whether this step read what changed after the whole folder was listed.
+    var current = false
     /// Microsoft's version of each message that this step read for the Inbox.
     var versions = [String: String]()
   }
@@ -91,6 +93,6 @@ extension GraphReader {
     }
     return Step(
       done: done, expired: page == nil && checkpoint?.kind == "graph-current", arrivals: arrivals,
-      changed: ids, versions: versions)
+      changed: ids, current: page != nil && checkpoint?.kind == "graph-current", versions: versions)
   }
 }

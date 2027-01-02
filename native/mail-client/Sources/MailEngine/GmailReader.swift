@@ -475,8 +475,8 @@ extension GmailReader {
     var changed = Set<String>()
     /// Gmail's version of each message that this step read for the Inbox.
     var versions = [String: String]()
-    /// What a page of Gmail's history says, and whether another follows. Nil for a page of a list.
-    var history: (moved: Set<String>, more: Bool)?
+    /// What a page of Gmail's history says was put into the Inbox. Nil for a page of a list.
+    var moved: Set<String>?
     // A view Gmail could not list now. It keeps its saved messages until the next synchronization.
     var failed: String?
   }
@@ -568,7 +568,7 @@ extension GmailReader {
     return Step(
       done: !delta.more && !refill,
       arrivals: delta.arrivals, changed: delta.ids, versions: delta.versions,
-      history: (delta.moved, delta.more))
+      moved: delta.moved)
   }
 }
 

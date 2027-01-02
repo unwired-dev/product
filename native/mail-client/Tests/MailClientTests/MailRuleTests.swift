@@ -98,6 +98,54 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("11") == ["UNREAD"])
 }
 
+// Before the next launch the full Inbox loses a message, so it is listed again before the history names
+// the new one.
+@Test func aRuleTakesMailThatASecondListingShowsFirst() async throws {
+  let gmail = Gmail(count: 201)
+  let rules = Rules([rule("Receipts", .archive)])
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  await gmail.change(["150"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.deliver("1000", from: "info@alza.cz", subject: "Receipt")
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("1000") == ["UNREAD"])
+}
+
+// An app from before Mail Rules saved the Inbox, and then the provider forgot what changed.
+@Test func rulesLeaveMailFromBeforeTheUpdate() async throws {
+  let gmail = Gmail(count: 2)
+  let now: @Sendable () -> Int64 = { 1_797_242_400_000 }
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await MailboxWorker(mailbox: gmail, profile: "personal", now: now)
+    .refresh(allowBackfill: { false })
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  await gmail.expire()
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
+// An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
+@Test(arguments: ["<reply@example.org>", "<new@example.org>"])
+func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+    .refresh(allowBackfill: { false })
+  await store.present(messageID, uid: 90)
+  let worker = Rules([rule("Status", from: "pat@example.org", .archive)])
+    .worker(store, now: Date(timeIntervalSince1970: 2))
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).pending == (messageID == "<new@example.org>" ? 1 : 0))
+}
+
 @Test func rulesRunInOrderAndTheFirstMoveWins() async throws {
   let gmail = Gmail(count: 1)
   var off = rule("Off", .read)
@@ -553,9 +601,10 @@ func aRuleLeavesLabelledMailThatThePersonTookBack(lost: Bool, returned: Bool) as
   #expect(await gmail.state("1001") == ["UNREAD"])
 }
 
-// The rules wait for the last page of the history. If it cannot be read, the mail is announced now and
-// the rules run on it later.
-@Test func mailIsAnnouncedOnceWhenTheHistoryIsCutShort() async throws {
+// The rules and the announcement wait for the last page of the history. The Mac can quit before it, and
+// the next launch may not be able to read the rules.
+@Test(arguments: [false, true])
+func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
   let gmail = Gmail(count: 1)
   let rules = Rules([rule("Receipts", .archive)])
   let worker = rules.worker(gmail)
@@ -566,10 +615,16 @@ func aRuleLeavesLabelledMailThatThePersonTookBack(lost: Bool, returned: Bool) as
   await #expect(throws: (any Error).self) {
     try await worker.refresh(allowBackfill: { false })
   }
-  #expect(rules.announced.withLock { $0 } == ["Receipt"])
-  try await worker.refresh(allowBackfill: { false })
-  try await worker.reconnect()
-  #expect(rules.announced.withLock { $0 } == ["Receipt", "Lunch"])
+  #expect(rules.announced.withLock { $0 }.isEmpty)
+  let saved = rules.current.withLock { $0 }
+  if !readable { rules.current.withLock { $0 = nil } }
+  let next = rules.worker(gmail)
+  try await next.refresh(allowBackfill: { false })
+  #expect(rules.announced.withLock { $0 } == (readable ? ["Lunch"] : ["Receipt", "Lunch"]))
+  rules.current.withLock { $0 = saved }
+  try await next.refresh(allowBackfill: { false })
+  try await next.reconnect()
+  #expect(rules.announced.withLock { $0 } == (readable ? ["Lunch"] : ["Receipt", "Lunch"]))
   #expect(await gmail.state("10") == ["UNREAD"])
   #expect(await gmail.state("11") == ["INBOX", "UNREAD"])
 }
@@ -762,6 +817,55 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     let saved = try await snapshot(inbox)
     #expect(saved.rows.contains { $0.message.subject == "Arrival" && !$0.message.unread })
     #expect(saved.pending == 1)
+  }
+
+  // The Mac quit once its first listing was saved, before it read what came after that.
+  @Test(.hangLimit) func graphRuleTakesMailThatCameAfterTheFirstListing() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .archive)
+    arrival.conditions = [.init(field: .subject, value: "e")]
+    let rules = Rules([arrival])
+    let now = try Date("2026-09-01T00:05:00Z", strategy: .iso8601)
+    await store.raceCommit {
+      await store.raceCommit {
+        await store.raceCommit { throw MailboxFailure.unavailable }
+      }
+    }
+    await #expect(throws: (any Error).self) {
+      try await rules.worker(store, now: now).refresh(allowBackfill: { false })
+    }
+    let worker = rules.worker(store, now: now)
+    let (_, state) = try await worker.read()
+    #expect(state.checkpoint.kind == "graph-current" && state.synchronizedAt == nil)
+    try await store.command("refill")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    // The first listing also has unread mail whose subject matches.
+    let saved = try await snapshot(inbox)
+    #expect(saved.pending == 1)
+    #expect(!saved.rows.contains { $0.message.subject == "New arrival" })
+  }
+
+  // An app from before Mail Rules saved the Inbox, and then Microsoft forgot what changed.
+  @Test(.hangLimit) func graphRulesLeaveMailFromBeforeTheUpdate() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var found = rule("Found", .archive)
+    found.conditions = [
+      .init(field: .subject, value: "Itinerary"), .init(field: .subject, value: "Arrival"),
+    ]
+    let now = try Date("2026-09-01T00:05:00Z", strategy: .iso8601)
+    try await MailboxWorker(
+      mailbox: store, profile: "personal", now: { Int64(now.timeIntervalSince1970 * 1000) }
+    ).refresh(allowBackfill: { false })
+    try await store.command("expire")
+    let worker = Rules([found]).worker(store, now: now)
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.pending == 1)
+    #expect(saved.rows.contains { $0.message.subject == "Itinerary" && $0.message.unread })
   }
 
   // Microsoft names only the first sender. The From header names them all.

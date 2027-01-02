@@ -1901,16 +1901,10 @@ public actor MailboxWorker {
       return
     }
     failedFolders.removeAll()
-    // Arrivals on earlier pages of the history. A later page can say that the person moved one in, so
-    // the rules wait for the last page, and so does the announcement.
-    var held = [InboxMessage]()
-    do { try await synchronizeGmail(started: started, holding: &held) } catch {
-      await report(held)
-      throw error
-    }
+    try await synchronizeGmail(started: started)
   }
 
-  private func synchronizeGmail(started: String, holding held: inout [InboxMessage]) async throws {
+  private func synchronizeGmail(started: String) async throws {
     var restarts = 0
     var catalog: [GmailLabel]?
     var versions = [String: String]()
@@ -1923,6 +1917,7 @@ public actor MailboxWorker {
           if catalog == nil { catalog = try await gmail.labels() }
           if let catalog { state.adopt(catalog) }
           let since = state.synchronizedAt
+          settleSaved(&state, since: since)
           let step = try await gmail.advance(
             &state, initial: base.document == nil, skipping: failedFolders)
           if let failed = step.failed {
@@ -1938,31 +1933,23 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
-          // A list of the Inbox can come between two pages or follow the last, so it does not end the
-          // wait. The last step of every synchronization reads the history.
+          // A later page of the history can say that the person moved an arrival in, so the rules and
+          // the announcement wait for the last one. A list of the Inbox can come between two pages or
+          // follow the last, and history always ends a synchronization.
           let more = rules != nil && !step.done
           versions.merge(step.versions) { first, _ in first }
-          if rules != nil, let moved = step.history?.moved {
-            state.settle(moved: moved)
-          }
-          let earlier =
-            more ? [] : state.stillNew(held.map { .init(message: $0) }).map(\.message)
+          if rules != nil, let moved = step.moved { state.settle(moved: moved) }
           let arrivals = try await runRules(
-            on: earlier + step.arrivals,
+            on: step.arrivals,
             // History names mail that came after a first listing that was cut short.
-            since: since ?? (step.history == nil ? nil : state.ruleRun?.began),
+            since: since ?? (step.moved == nil ? nil : state.ruleRun?.began),
             started: started, versions: versions, relists: step.restart, more: more,
             done: step.done, in: &state)
           try await commit(state, over: base)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
-          if more {
-            held += arrivals
-          } else {
-            held = []
-            await report(arrivals)
-          }
+          await report(arrivals)
           if step.done { return }
           break
         } catch MailboxFailure.conflict where attempt < 2 { catalog = nil }
@@ -1979,9 +1966,10 @@ public actor MailboxWorker {
     done: Bool = false, in state: inout InboxState
   ) async throws -> [InboxMessage] {
     guard let rules, !quarantined else { return arrivals }
-    // A provider lists mail that was moved in like new mail.
+    // A provider lists mail that was moved in like new mail. Gmail's history names what came since its
+    // first listing, which can be listed again before that history is read.
     guard let since else {
-      state.settle([], recent: Self.arrivalCutoff(started))
+      if !more { state.settle([], recent: Self.arrivalCutoff(started)) }
       var run = state.ruleRun ?? RuleRun()
       run.began = run.began ?? started
       state.ruleRun = run
@@ -2002,7 +1990,7 @@ public actor MailboxWorker {
       if !more, state.ruleRun?.relisting == nil { state.settle([], recent: cutoff) }
     }
     let versions = run.listed ?? versions
-    let known = Set(arrivals.map(\.id))
+    let known = Set((arrivals + (state.ruleRun?.waiting ?? []).map(\.message)).map(\.id))
     let found =
       done
       ? state.relisted(since: cutoff, profile: owner.profile).filter { !known.contains($0.id) } : []
@@ -2015,9 +2003,16 @@ public actor MailboxWorker {
       current = nil
     }
     let new = state.run(
-      current, on: arrivals + found, since: cutoff, versions: versions, owner: owner,
+      current, on: arrivals + found, since: cutoff, versions: versions, more: more, owner: owner,
       roles: Set(roles.values), choices: imap?.transport.imapChoices ?? [:])
     return new.filter { known.contains($0.id) }
+  }
+
+  /// An app from before Mail Rules saved this Inbox, so none of its mail is new, also if it is listed
+  /// again.
+  private func settleSaved(_ state: inout InboxState, since: String?) {
+    guard rules != nil, state.ruleRun == nil, let since else { return }
+    state.settle([], recent: Self.arrivalCutoff(since))
   }
 
   /// Mail received before the last refresh is not new. Five minutes allow for a provider's clock.
@@ -2583,6 +2578,8 @@ extension MailboxWorker {
           if views.isEmpty { return }
           continue
         }
+        let since = state.synchronizedAt
+        settleSaved(&state, since: since)
         let step: GraphReader.Step
         do {
           step = try await graph.advance(
@@ -2600,7 +2597,6 @@ extension MailboxWorker {
           if views.isEmpty { return }
           continue
         }
-        let since = state.synchronizedAt
         if step.done && view == "INBOX" {
           state.synchronizedAt = max(started, state.synchronizedAt ?? "")
         }
@@ -2608,7 +2604,8 @@ extension MailboxWorker {
         trimViews(&state)
         versions.merge(step.versions) { first, _ in first }
         let arrivals = try await runRules(
-          on: step.arrivals, since: since, started: started, versions: versions,
+          on: step.arrivals, since: since ?? (step.current ? state.ruleRun?.began : nil),
+          started: started, versions: versions,
           relists: view == "INBOX" && step.expired, done: view == "INBOX" && step.done, in: &state)
         try await commit(state, over: base)
         // Nothing names the mail that went with a removed folder.
@@ -3132,8 +3129,10 @@ extension MailboxWorker {
   {
     for attempt in 0...2 {
       do {
-        let (base, state) = try await read()
-        guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
+        var (base, state) = try await read()
+        guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        settleSaved(&state, since: state.imap?.cache("INBOX")?.synchronizedAt)
+        guard let current = state.imap else { throw MailboxFailure.unavailable }
         var (next, arrivals, changes) = try await imap.synchronize(
           current, folder: folder, started: started)
         var files: [String: String]?
