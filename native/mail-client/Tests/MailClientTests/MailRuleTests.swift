@@ -236,6 +236,39 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("1000") == ["UNREAD"])
 }
 
+// As above, but the app quits during that list, and so much mail follows that the full Inbox no longer
+// shows the new message when the history names it.
+@Test func aRuleTakesMailThatNewerMailPushedOutOfAListing() async throws {
+  let gmail = Gmail(count: 201)
+  let rules = Rules([rule("Receipts", .archive)])
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  await gmail.change(["150"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.deliver("1000", from: "info@alza.cz", subject: "Receipt")
+  await gmail.beforeCommitReply { await gmail.beforeCommitReply { await gmail.failCommit() } }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  let worker = rules.worker(gmail)
+  #expect(try await worker.read().1.messages.contains { $0.id == "1000" })
+  await gmail.change(
+    (1001..<1201).map(String.init), to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  await gmail.expireToken()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("1000") == ["UNREAD"])
+}
+
+// The server names the copy of each message that the person moves into the Inbox.
+@Test func rulesRemember500MessagesOfAnIMAPInbox() {
+  var run = RuleRun()
+  run.handle(["first"])
+  for number in 1..<500 { run.handle(["message \(number)", "7.\(number).INBOX"]) }
+  #expect(run.handled.contains("first"))
+}
+
 // An app from before Mail Rules saved the Inbox, and then the provider forgot what changed. A move from
 // another mailbox can come before the first refresh.
 @Test(arguments: [false, true])
@@ -285,6 +318,8 @@ private enum Departure: CaseIterable {
   /// The older app moved it, but never read the destination. With `downloaded`, the download of older
   /// mail does before a refresh.
   case moved, downloaded
+  /// As `elsewhere`, and the older app saw it leave.
+  case departed
 }
 
 // An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
@@ -304,6 +339,10 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
     try await older.organize(.archive, row, in: inbox)
   }
   if departure == .history { try await older.backfillStep() }
+  if departure == .departed {
+    await store.expungeSource()
+    try await older.refresh(allowBackfill: { false })
+  }
   let base = await store.read()
   var state = try IMAPState.decode(base.document)
   if departure == .undated {
@@ -834,23 +873,39 @@ func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
   #expect(await gmail.state("11") == ["INBOX", "UNREAD"])
 }
 
-// The Mac saved a new message and quit. Before the next launch the person filed it, and older mail took
-// its place in the full Inbox.
+// The Mac saved two of three new messages and quit. Before the next launch the person filed one, and
+// older mail took its place in the full Inbox.
 @Test(arguments: [false, true]) func mailThatWasFiledIsNotAnnounced(expired: Bool) async throws {
   let gmail = Gmail(count: 250)
   let rules = Rules([rule("Receipts", .archive)])
   try await rules.worker(gmail).refresh(allowBackfill: { false })
   await gmail.deliver("1000", from: "pat@example.org", subject: "Lunch")
   await gmail.deliver("1001", from: "pat@example.org", subject: "Dinner")
-  await gmail.beforeCommitReply { await gmail.failCommit() }
+  await gmail.deliver("1002", from: "pat@example.org", subject: "Supper")
+  await gmail.beforeCommitReply { await gmail.beforeCommitReply { await gmail.failCommit() } }
   await #expect(throws: (any Error).self) {
     try await rules.worker(gmail).refresh(allowBackfill: { false })
   }
   await gmail.change(["1000"], to: ["UNREAD"], event: "labelsRemoved")
-  // Then nothing tells it from mail that the window has no room for, so neither is announced.
+  // Gmail's list does not say that mail is new, so only what the Mac had saved is announced.
   if expired { await gmail.expire() }
   try await rules.worker(gmail).refresh(allowBackfill: { false })
-  #expect(rules.announced.withLock { $0 } == (expired ? [] : ["Dinner"]))
+  #expect(rules.announced.withLock { $0 } == (expired ? ["Dinner"] : ["Dinner", "Supper"]))
+}
+
+// More mail comes at once than can wait for the rules.
+@Test func allMailIsAnnouncedWhenMoreComesThanTheRulesKeep() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules([])
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  for page in 10..<17 {
+    await gmail.change(
+      (page * 100..<(page + 1) * 100).map(String.init), to: ["INBOX", "UNREAD"],
+      event: "messagesAdded")
+  }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(rules.announced.withLock { $0 }.count == 700)
 }
 
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.

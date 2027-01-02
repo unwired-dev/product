@@ -70,8 +70,9 @@ struct RuleRun: Codable, Equatable {
     message.address + " " + message.subject + " " + message.receivedAt
   }
 
+  // IMAP mail that the person moved in has two keys.
   mutating func handle(_ keys: [String]) {
-    handled = Array((handled.filter { !keys.contains($0) } + keys).suffix(Self.limit))
+    handled = Array((handled.filter { !keys.contains($0) } + keys).suffix(2 * Self.limit))
   }
 }
 
@@ -106,9 +107,11 @@ extension InboxState {
   /// only the end of a refresh records what the Inbox holds.
   mutating func settle(leaving before: InboxState, recent: String) {
     let kept = Set((savedInbox + (ruleRun?.waiting ?? []).map(\.message)).map(\.id))
+    // Newer mail pushes the oldest out of a full window, but not out of the Inbox.
+    let edge = savedInbox.count >= 200 ? savedInbox.map(\.receivedAt).min() ?? "" : ""
     settle(
       moved: Set(
-        before.savedInbox.filter { $0.receivedAt >= recent && !kept.contains($0.id) }
+        before.savedInbox.filter { $0.receivedAt >= max(recent, edge) && !kept.contains($0.id) }
           .map(before.ruleKey)))
   }
 
@@ -152,9 +155,12 @@ extension InboxState {
       var waiting = run.waiting.filter { !arriving.contains($0.message.id) }
       let late = more ? [] : waiting.filter { $0.unannounced == true }.map(\.message)
       if !more { for i in waiting.indices { waiting[i].unannounced = nil } }
-      run.waiting = Array((waiting + new).suffix(RuleRun.limit))
+      waiting += new
+      run.waiting = waiting.suffix(RuleRun.limit)
+      // The rules miss what is beyond the limit, but the person still hears of it.
+      let missed = waiting.dropLast(RuleRun.limit).filter { $0.unannounced == true }.map(\.message)
       let held = Set(more ? new.map(\.message.id) : [])
-      return late + arrivals.filter { !held.contains($0.id) }
+      return missed + late + arrivals.filter { !held.contains($0.id) }
     }
     let late = stillNew(run.waiting.filter { !arriving.contains($0.message.id) })
     run.waiting = []
@@ -163,7 +169,9 @@ extension InboxState {
     for arrival in late + new {
       let message = arrival.message
       let key = Self.ruleKey(message, arrival.original)
-      let keys = [key, message.id] + (arrival.original.map { [RuleRun.look($0)] } ?? [])
+      let keys =
+        [key, message.id]
+        + (arrival.original.map { [RuleRun.look($0), $0.messageID].compactMap(\.self) } ?? [])
       guard !keys.contains(where: run.handled.contains) else { continue }
       run.handle([key])
       let actions = rules.filter {

@@ -108,7 +108,8 @@ are messages that Gmail's history reports as added to the Inbox after the mailbo
 finished its first listing. They are reported once, after the commit of the last page of
 the history, because [Mail Rules](architecture/product/organization.md#mail-rules) run
 then and can file them. If a synchronization is cut short, the next one reports them,
-except those read or filed elsewhere meanwhile. Resuming an
+except those read or filed elsewhere meanwhile. If Gmail has expired the history by then,
+it reports those that this device had saved and the new listing still shows. Resuming an
 interrupted label listing preserves which arrivals were already considered.
 A failed or repeated synchronization therefore reports nothing twice. Listing,
 interrupted backfill, listing again after Gmail expired the history, messages moved

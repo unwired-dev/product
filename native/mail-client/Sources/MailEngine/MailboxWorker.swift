@@ -1998,12 +1998,15 @@ public actor MailboxWorker {
     let cutoff = Self.arrivalCutoff(since)
     state.ruleRun?.imports.removeAll { $0.until < since }
     var run = state.ruleRun ?? RuleRun()
-    if relists {
-      run.relisting = run.relisting ?? owner.profile
-      // Nothing tells whether waiting mail that the new list leaves out was filed meanwhile.
-      for index in run.waiting.indices { run.waiting[index].unannounced = nil }
-    }
+    if relists { run.relisting = run.relisting ?? owner.profile }
     if run.relisting != nil {
+      if !more {
+        // Nothing tells whether waiting mail that the new list leaves out was filed meanwhile.
+        let listed = Set(state.savedInbox.map(\.id))
+        for i in run.waiting.indices where !listed.contains(run.waiting[i].message.id) {
+          run.waiting[i].unannounced = nil
+        }
+      }
       run.listed = (run.listed ?? [:]).merging(versions) { first, _ in first }
       state.ruleRun = run
     }
@@ -2038,10 +2041,13 @@ public actor MailboxWorker {
     guard rules != nil, state.ruleRun?.began == nil else { return }
     // The list that follows can leave out saved mail that returns later, so remember it here.
     guard !state.unlisted else { return state.settle([]) }
-    // What that app moved into or out of the Inbox, until a refresh of the destination forgets it.
-    let moved = (state.imap?.arrivals ?? []).filter {
-      $0.folder == "INBOX" || $0.message.folder == "INBOX"
-    }.map { RuleRun.key($0.message) }
+    // What that app saw leave, and what it moved into or out of the Inbox, until a refresh of the
+    // destination forgets it.
+    let moved =
+      (state.imap?.cache("INBOX")?.departures ?? []).reversed().compactMap(\.messageID)
+      + (state.imap?.arrivals ?? []).filter {
+        $0.folder == "INBOX" || $0.message.folder == "INBOX"
+      }.map { RuleRun.key($0.message) }
     guard let since = state.inboxRefreshed ?? state.savedInbox.map(\.receivedAt).max() else {
       return state.settle(moved)
     }
