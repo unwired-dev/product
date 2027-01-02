@@ -55,6 +55,12 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(date(6, in: app).waitForNonExistence(timeout: 5))
     XCTAssertTrue(date(7, in: app).exists && day.isSelected)
     capture("day")
+    let attendee = app.staticTexts["Lena Fischer (organizer)"]
+    event(app).tap()
+    XCTAssertTrue(attendee.waitForExistence(timeout: 5))
+    capture("day-event")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.12)).tap()
+    XCTAssertTrue(attendee.waitForNonExistence(timeout: 5))
     swipe(app, toward: -1)
     XCTAssertTrue(date(8, in: app).waitForExistence(timeout: 5))
     swipe(app, toward: 1)
@@ -76,7 +82,7 @@ final class PilotCalendarTests: XCTestCase {
     ).firstMatch
     XCTAssertTrue(friday.waitForExistence(timeout: 5))
     friday.tap()
-    XCTAssertTrue(app.staticTexts["Lena Fischer (organizer)"].waitForExistence(timeout: 5))
+    XCTAssertTrue(attendee.waitForExistence(timeout: 5))
     capture("week-event")
   }
 

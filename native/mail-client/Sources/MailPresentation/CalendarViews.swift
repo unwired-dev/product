@@ -764,7 +764,7 @@ struct EventChip: View {
       }
     #endif
     .accessibilityLabel(page.spoken(event, on: day))
-    .popover(isPresented: $isOpen, arrowEdge: narrow ? .trailing : .top) {
+    .popover(isPresented: $isOpen, arrowEdge: arrowEdge) {
       // Many attendees scroll.
       ViewThatFits(in: .vertical) {
         details
@@ -781,6 +781,15 @@ struct EventChip: View {
         }
       #endif
     }
+  }
+
+  private var arrowEdge: Edge {
+    #if os(macOS)
+      narrow ? .trailing : .top
+    #else
+      // Without an arrow at its top or bottom, ArrowlessPopover leaves no room for the last line.
+      .trailing
+    #endif
   }
 
   private var details: some View {

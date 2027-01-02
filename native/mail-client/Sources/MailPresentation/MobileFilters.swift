@@ -212,6 +212,13 @@
         popover.permittedArrowDirections = []
         popover.sourceRect = rect
         placed = popover.sourceRect
+        // UIKit then leaves the content as narrow as it was beside an arrow at its left or right.
+        let content = popover.presentedViewController.view
+        DispatchQueue.main.async {
+          guard let content, let width = content.superview?.bounds.width else { return }
+          content.frame = CGRect(
+            x: 0, y: content.frame.minY, width: width, height: content.frame.height)
+        }
       }
     }
   }
