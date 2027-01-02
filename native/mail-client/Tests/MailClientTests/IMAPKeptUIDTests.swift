@@ -820,6 +820,36 @@ private func imapMessageSnoozedWhileASaveTakesItsPlaceStaysInSnoozed() async thr
 }
 
 @Test(.hangLimit) @MainActor
+private func imapMailWithoutAPlaceInTheWindowIsReadWithOtherMail() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let window = try await worker.open(profile: "personal")
+  let store = MailCollections(Collections(server.scope), profile: "personal", workers: [worker])
+  try await store.snooze(worker.row(1, .inboxes, in: window), .reply)
+  await server.deliver(201...201, answering: 201)
+  try await worker.refresh(allowBackfill: { false })
+  try await store.snooze(worker.row(1, .snoozed, in: window), nil)
+
+  let list = try SearchCoordinator(
+    account: server.scope.account, profile: "personal", workers: [worker])
+  let (shown, show) = AsyncStream.makeStream(of: [MailboxProjection.Row].self)
+  let watch = Task {
+    try await list.observe(.inboxes, pins: { [] }, query: "", openResult: { nil }) { next, _ in
+      show.yield(next.rows.filter { [1, 201].contains($0.source.imap?.uid) })
+    }
+  }
+  defer { watch.cancel() }
+  var rows = [MailboxProjection.Row]()
+  for await next in shown where next.count == 2 { rows = next; break }
+  let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
+  #expect(outcome.changed == 2 && outcome.failures.isEmpty)
+  await list.close()
+}
+
+@Test(.hangLimit) @MainActor
 private func imapSnoozeThatArrivesWhileItsReplyIsSavedEnds() async throws {
   let mail: [String: Set<UInt32>] = ["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []]
   let (device, mac, inbox, _) = try await keptUIDs(mail)

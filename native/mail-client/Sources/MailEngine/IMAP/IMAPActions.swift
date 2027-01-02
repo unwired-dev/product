@@ -169,13 +169,17 @@ extension IMAPState {
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
       arrive(item.message, in: folder, as: target)
     }
-    if settlement.departed { snoozedMail?.removeAll { $0.id == id } }
+    if settlement.departed {
+      snoozedMail?.removeAll { $0.id == id }
+      leavingMail?.removeAll { $0.id == id }
+    }
     func settled(_ message: Message) -> Message {
       var message = message
       if settlement.draft { message.draft = true } else { item.action.apply(to: &message) }
       return message
     }
     snoozedMail = snoozedMail?.map { $0.id == id ? settled($0) : $0 }
+    leavingMail = leavingMail?.map { $0.id == id ? settled($0) : $0 }
     arrivals = arrivals?.map { arrival in
       var arrival = arrival
       if arrival.id == id { arrival.message = settled(arrival.message) }

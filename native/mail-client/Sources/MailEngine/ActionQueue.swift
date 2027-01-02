@@ -148,6 +148,9 @@ struct InboxState: Codable, Sendable {
   var labels: [GmailLabel]?
   var views: [View]?
   var history: GmailHistory?
+  /// Whether Gmail's history can have mail that Gmail still reports as added. Earlier versions of the
+  /// app cannot read a history with a field that they do not know.
+  var historyAhead: Bool?
   var labelsLimited: Bool?
   var graphHistory: GraphHistory?
   var imap: IMAPState?
@@ -203,6 +206,7 @@ struct InboxState: Codable, Sendable {
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
             "transfers", "previews", "snoozesAnswered", "snoozedMail", "leavingMail",
+            "historyAhead",
             "gmailArrivals", "endings",
           ].contains($0.key)
         })
@@ -242,6 +246,7 @@ struct InboxState: Codable, Sendable {
     document["snoozesAnswered"] = nil
     document["snoozedMail"] = nil
     document["leavingMail"] = nil
+    document["historyAhead"] = nil
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }
@@ -274,6 +279,7 @@ struct InboxState: Codable, Sendable {
   mutating func setAside(_ rows: [InboxMessage], replacing ids: Set<String> = []) {
     let known = ids.union(rows.map(\.id))
     snoozedMail = (snoozedMail ?? []).filter { !known.contains($0.id) } + rows
+    leavingMail?.removeAll { known.contains($0.id) }
   }
 
   mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {

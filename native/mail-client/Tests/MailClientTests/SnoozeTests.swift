@@ -894,6 +894,78 @@ func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws 
   await mac.close()
 }
 
+/// A mailbox whose oldest message has just lost its place to newer mail. Its Thread is still listed.
+@MainActor private func deviceWithoutAPlaceFor(_ oldest: String, of listed: String) async throws
+  -> (Gmail, Device)
+{
+  let gmail = Gmail(count: 200)
+  for id in [oldest, listed] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  // Before it has read the Snoozes, a commit keeps all mail.
+  await mac.worker.adopt(snoozes: mac.vault.open(.snoozes))
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  try await mac.worker.refresh(allowBackfill: { false })
+  let leaving = await mac.worker.published?.leavingMail?.map(\.id)
+  try #require(leaving == [oldest])
+  return (gmail, mac)
+}
+
+@Test(.hangLimit) @MainActor func messageDeletedWhileItsThreadIsSnoozedStaysDeleted() async throws {
+  let (gmail, mac) = try await deviceWithoutAPlaceFor("1", of: "200")
+  let row = try await mac.row("200"), server = Gate()
+  defer { server.open() }
+  await gmail.change(["1"], to: nil, event: "messagesDeleted")
+  await gmail.beforeHistory { try? await server.hold() }
+  let refresh = Task { try await mac.worker.refresh(allowBackfill: { false }) }
+  await server.entered()
+  try await mac.store.snooze(row, .reply)
+  server.open()
+  try await refresh.value
+  #expect(try await mac.ids(.snoozed) == ["200"])
+  try await mac.store.snooze(mac.row("200", in: .snoozed), nil)
+  let inbox = try await mac.ids(.inboxes)
+  #expect(inbox.contains("200") && !inbox.contains("1"))
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func refusedSnoozeAddsNoMailToTheInbox() async throws {
+  let (_, mac) = try await deviceWithoutAPlaceFor("1", of: "200")
+  let row = try await mac.row("200"), save = Gate()
+  let before = try await mac.ids(.inboxes)
+  #expect(!before.contains("1"))
+  mac.open()
+  await mac.next { $0.rows.contains { $0.message.id == "200" } }
+  mac.vault.nextSave = (save, .locked)
+  let snooze = Task { try await mac.store.snooze(row, .reply) }
+  await save.entered()
+  await mac.next { !$0.rows.contains { $0.message.id == "200" } }
+  save.open()
+  await #expect(throws: MailboxFailure.locked) { try await snooze.value }
+  let list = await mac.next { $0.rows.contains { $0.message.id == "200" } }
+  #expect(list?.rows.map(\.message.id) == before)
+  await mac.close()
+}
+
+@Test @MainActor func earlierVersionsReadAMailboxWhoseHistoryIsStillRead() async throws {
+  let gmail = Gmail(count: 700)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.worker.backfillStep())
+  let text = try #require(try await gmail.read().document)
+  let document = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+  let history = try #require(document?["history"] as? [String: Any])
+  // They refuse a mailbox whose history has a field that they do not know.
+  let known: Set = [
+    "total", "current", "previous", "changes", "reconcilingThrough", "held", "folding", "bodies",
+    "reconciling",
+  ]
+  #expect(known.isSuperset(of: history.keys))
+  await mac.close()
+}
+
 @Test @MainActor func snoozedThreadWithoutAPlaceInTheWindowReturnsAndStays() async throws {
   let gmail = Gmail(count: 200)
   let mac = try Device(gmail)

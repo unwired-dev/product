@@ -297,23 +297,26 @@ extension MailboxWorker {
     return snoozed.isEmpty ? inbox : inbox.filter { snoozed[$0.conversation] == nil }
   }
 
-  /// Keeps what was snoozed while the commit that took it from the newest Inbox mail was saved.
-  func claimSnoozed(in state: inout InboxState) {
+  /// The mailbox with what was snoozed while the commit that took it from the newest Inbox mail was
+  /// saved. A Snooze that cannot be saved leaves that mail out again.
+  func claimingSnoozed(_ state: InboxState) -> InboxState {
     let leaving = state.imap?.leavingMail?.map(\.row) ?? state.leavingMail ?? []
-    guard !leaving.isEmpty else { return }
+    guard !leaving.isEmpty else { return state }
     let mail = SnoozeMail(leaving + state.presentInbox, state)
     let snoozed = Set((snoozes.value + snoozeChanges.map(\.snooze)).map(mail.thread))
-    let ids = Set(leaving.filter { snoozed.contains($0.conversation) }.map(\.id))
-    guard !ids.isEmpty else { return }
-    if let imap = state.imap {
-      let claimed = imap.leavingMail?.filter { ids.contains($0.id) } ?? []
-      state.imap?.snoozedMail =
-        (imap.snoozedMail ?? []).filter { !ids.contains($0.id) } + claimed
-      state.imap?.leavingMail?.removeAll { ids.contains($0.id) }
+    let claimed = leaving.filter { snoozed.contains($0.conversation) }
+    guard !claimed.isEmpty else { return state }
+    var state = state
+    if var imap = state.imap {
+      var rows = imap.leavingMail ?? []
+      let first = rows.partition { snoozed.contains($0.row.conversation) }
+      imap.snoozedMail = (imap.snoozedMail ?? []) + rows[first...]
+      imap.leavingMail = Array(rows[..<first])
+      state.imap = imap
     } else {
-      state.setAside(leaving.filter { ids.contains($0.id) })
-      state.leavingMail?.removeAll { ids.contains($0.id) }
+      state.setAside(claimed)
     }
+    return state
   }
 
   /// Of the mail that left the newest Inbox mail, keeps what was snoozed until older mail was read.
@@ -321,7 +324,7 @@ extension MailboxWorker {
   func keepSnoozed(in state: inout InboxState, over base: MailboxDocument) throws {
     // Snoozes that were not read yet could be about any of it.
     guard snoozes.revision >= 0 else { return }
-    claimSnoozed(in: &state)
+    state = claimingSnoozed(state)
     state.imap?.leavingMail = nil
     state.leavingMail = nil
     guard state.imap?.snoozedMail?.isEmpty == false || state.snoozedMail?.isEmpty == false
@@ -461,7 +464,7 @@ extension MailboxWorker {
     }
     // Later mail cannot tell what was new then, so this fails once that mail is gone.
     let mail = try await inboxMail(
-      of: state, since: state.history?.ahead == true ? nil : message.receivedAt)
+      of: state, since: state.historyAhead == true ? nil : message.receivedAt)
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
     let thread = mail.filter { $0.message.conversation == message.conversation }
     guard let newest = thread.first?.message else { return (message, nil, history) }

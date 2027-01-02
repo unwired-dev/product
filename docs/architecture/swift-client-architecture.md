@@ -877,7 +877,8 @@ Trash folder does not stand for the Thread there, nor does its copy in a server'
 Until older mail is read, the mailbox's own document keeps the snoozed mail that newer mail pushes
 out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
 it later. Other mail that a commit pushes out is kept until the next commit, because it can be
-snoozed while the first one is being saved. That includes mail whose Snooze ended before newer mail
+snoozed while the first one is being saved. Lists leave it out unless it is snoozed, also when a
+Snooze of it cannot be saved. The snoozed mail includes mail whose Snooze ended before newer mail
 took its place, such as while the app was closed. Every view and search reads it as saved mail, and
 the Inbox lists and counts it once its Snooze ends. Snoozed lists IMAP mail that waits to move to
 another folder, but offers no change of it until it moved, nor of its copy in the `\All` folder. It

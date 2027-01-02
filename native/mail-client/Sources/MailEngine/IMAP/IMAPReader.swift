@@ -295,15 +295,18 @@ struct IMAPReader: Sendable {
       state.returned(messages)
       if folder == "INBOX", let previous, previous.uidValidity == selected.uidValidity {
         // No window lists what was kept for Snoozed, and history can be still to come.
-        let aside = (state.snoozedMail ?? []).filter { $0.uidValidity == selected.uidValidity }
+        let leaving = Set((state.leavingMail ?? []).map(\.id))
+        let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
+          .filter { $0.uidValidity == selected.uidValidity }
         let kept = try await present(aside.filter { merged[$0.uid] == nil })
         cache.departures = previous.departures
         cache.remember(
           departures + aside.filter { merged[$0.uid] == nil && kept[$0.uid] == nil })
         cache.departures?.removeAll { merged[$0.uid] != nil }
         let listed = Set(messages.map(\.uid))
+        state.leavingMail = kept.values.filter { leaving.contains($0.id) }
         state.snoozedMail =
-          Array(kept.values)
+          kept.values.filter { !leaving.contains($0.id) }
           + previous.messages.compactMap { merged[$0.uid] ?? observed[$0.uid] }
           .filter { !listed.contains($0.uid) }
       }

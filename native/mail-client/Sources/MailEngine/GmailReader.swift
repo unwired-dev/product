@@ -556,7 +556,7 @@ extension GmailReader {
     state.checkpoint = .init(historyId: delta.id)
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
     state.note(delta.added, left: delta.left, more: delta.more)
-    if !delta.more { state.history?.ahead = nil }
+    if !delta.more { state.historyAhead = nil }
     state.apply(delta.ids, rows: delta.rows)
     let refill =
       state.checkpoint.kind == "backfill"

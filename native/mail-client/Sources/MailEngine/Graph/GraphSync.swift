@@ -78,7 +78,8 @@ extension GraphReader {
       state.replaceInbox(rows)
       // Microsoft does not say where a message went that left the Inbox.
       let inbox = Set(rows.map(\.id))
-      let aside = (state.snoozedMail ?? []).filter { $0.inView("INBOX") }.map(\.id)
+      let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
+        .filter { $0.inView("INBOX") }.map(\.id)
       state.setAside(
         updated.filter { !inbox.contains($0.id) }, replacing: ids.intersection(aside))
       state.checkpoint = next

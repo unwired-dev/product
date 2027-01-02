@@ -24,8 +24,8 @@ public actor MailboxWorker {
     /// Whether the message of a row without a revision is unread once the queued changes are made.
     func unread(in state: InboxState) -> Bool? {
       guard let imap, let folders = state.imap else { return current(in: state)?.unread }
-      return folders.cache(imap.folder)?.messages.first { $0.id == message.id }
-        .flatMap { folders.visible([$0]).first?.unread }
+      return ((folders.cache(imap.folder)?.messages ?? []) + (folders.snoozedMail ?? []))
+        .first { $0.id == message.id }.flatMap { folders.visible([$0]).first?.unread }
     }
 
     func current(in state: InboxState) -> InboxMessage? {
@@ -846,8 +846,7 @@ public actor MailboxWorker {
     status: MailboxProjection.Coverage? = nil
   ) {
     guard revision.number >= latest.revision else { return }
-    var state = state
-    claimSnoozed(in: &state)
+    let saved = state, state = claimingSnoozed(state)
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     if isNewer { resumeAwaiting() }
@@ -857,7 +856,7 @@ public actor MailboxWorker {
     // Another process can have taken the message out of the cached views.
     unsavedPreviews.merge(published?.previews ?? [:]) { newer, _ in newer }
     if progress.failure == nil {
-      published = state
+      published = saved
       // The same document again can still lack what the commit under way takes from it.
       if isNewer { unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil } }
       if !changeOrigins.isEmpty {
@@ -956,8 +955,7 @@ public actor MailboxWorker {
             state.snapshot()
           )
         }
-        var saved = state.snapshot()
-        claimSnoozed(in: &saved)
+        let saved = claimingSnoozed(state.snapshot())
         settleUnanswered(document, saved)
         return (document, saved)
       }
@@ -972,7 +970,7 @@ public actor MailboxWorker {
         state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
-      claimSnoozed(in: &state)
+      state = claimingSnoozed(state)
       settleUnanswered(document, state)
       return (document, state)
     }
@@ -1186,7 +1184,7 @@ public actor MailboxWorker {
     let listed = row.searchRevision ?? latest.revision
     guard row.window == inbox.id, windows[inbox.id] != nil,
       (listed...max(listed, acknowledged ?? listed)).contains(latest.revision),
-      let published, row.current(in: published) != nil
+      let published, row.current(in: claimingSnoozed(published)) != nil
     else { throw MailboxFailure.invalidated }
   }
 
@@ -1518,7 +1516,8 @@ public actor MailboxWorker {
     var unclaimed: ReadClaim {
       shown.map { refusedReads[message]?.contains($0) == true } == true ? .refused : .none
     }
-    guard var published, !claim(&published).isEmpty else { return unclaimed }
+    guard var published = published.map(claimingSnoozed), !claim(&published).isEmpty
+    else { return unclaimed }
     // The commit that settles the read sees the claim, or this one finds the read gone. That can be
     // before the reply to this one, so who hears of a refusal is known first.
     var asked = Set<String>()
@@ -2375,6 +2374,7 @@ public actor MailboxWorker {
           if history.total == nil { history.total = try await gmail.profile().messagesTotal }
           if let page = try await gmail.page(label: nil, token: history.current.pageToken) {
             files = try await history.append(page, from: store)
+            state.historyAhead = true
           } else {
             history.restart()
             paused = true
