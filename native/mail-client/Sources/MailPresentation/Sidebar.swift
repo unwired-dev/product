@@ -233,7 +233,9 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   @ViewBuilder let outbox: Outbox
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
-  @FocusState private var focused: String?
+  #if os(macOS)
+    @FocusState private var focused: String?
+  #endif
   @State private var position = ScrollPosition(edge: .top)
 
   private var colors: MailColors { MailColors(scheme: scheme) }
@@ -297,13 +299,19 @@ struct SidebarList<Profile: View, Outbox: View>: View {
       .padding(.horizontal, MailSpacing.s + MailSpacing.s * scale)
     }
     .scrollPosition($position)
-    // Moving the focus does not scroll by itself.
-    .onChange(of: focused) { if let focused { position.scrollTo(id: focused) } }
+    #if os(macOS)
+      // Moving the focus does not scroll by itself.
+      .onChange(of: focused) { if let focused { position.scrollTo(id: focused) } }
+    #endif
   }
 
-  /// A part of the list that scrolls into view when it takes the focus.
+  /// A part of the list that scrolls into view, on the Mac also when it takes the focus.
   private func item(_ id: String, _ content: some View) -> some View {
-    content.id(id).focused($focused, equals: id)
+    content.id(id)
+      #if os(macOS)
+        // On iPad this made SwiftUI redraw the list for seconds at launch (#4961).
+        .focused($focused, equals: id)
+      #endif
   }
 
   @ViewBuilder private func section<Rows: View>(

@@ -127,6 +127,41 @@ final class PilotLaunchTests: XCTestCase {
       app.terminate()
     }
   }
+
+  /// #4961: a focus binding on each sidebar row made SwiftUI redraw the sidebar over and over in one
+  /// layout pass, which froze the launch, sometimes for over 30 seconds.
+  @MainActor func testTheIPadSidebarOpensOnABusyCPU() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+      "-MobileFixture", "inbox",
+    ]
+    let settings = app.buttons["Settings"].firstMatch
+    // The first launch also seeds the mailboxes.
+    app.launch()
+    defer { app.terminate() }
+    // A narrower window opens without the sidebar.
+    try XCTSkipIf(app.windows.firstMatch.frame.width < 1100)
+    XCTAssertTrue(settings.waitForExistence(timeout: 60))
+
+    let busy = Busy()
+    busy.start()
+    defer { busy.stop() }
+    for _ in 0..<5 {
+      app.terminate()
+      let start = ContinuousClock.now
+      app.launch()
+      XCTAssertTrue(settings.waitForExistence(timeout: 60))
+      let elapsed = ContinuousClock.now - start
+      print("LAUNCH busy sidebar \(elapsed)")
+      XCTAssertLessThan(elapsed, .seconds(10))
+    }
+  }
 }
 
 /// Takes the CPU with 150 threads, as the measurements in #4724 did.

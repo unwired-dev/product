@@ -1430,7 +1430,7 @@ always shows a refusal. With `-MobileFixture removal` it checks what **Remove…
 mailbox with and without unsent messages, and that **Review Work** opens the Outbox. The
 fixture removes nothing. The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps
 the CPU busy with 150 threads and checks that the Inbox opens on iPhone within six seconds of the
-launch. On iPhone and iPad it ends the app while a message is on screen and checks that the
+launch, and that the iPad sidebar opens within ten in five launches. On iPhone and iPad it ends the app while a message is on screen and checks that the
 message reopens. It also checks that the iPhone command hint keeps its close button 8pt inside its
 card, at the default and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
@@ -2189,7 +2189,9 @@ Archive; Saved Searches follow. Each section collapses per window. On the Mac th
 scrolls above Drafts and Settings, which stay below it at every window height. A row that
 takes the keyboard focus or becomes the window's view scrolls into sight, and choosing one
 replaces only the list and the reader
-([#4479](https://github.com/unwired-dev/product/issues/4479)). The engine counts
+([#4479](https://github.com/unwired-dev/product/issues/4479)). Only the Mac's rows carry a
+focus binding: on iPad it made SwiftUI redraw the list without end at launch
+([#4961](https://github.com/unwired-dev/product/issues/4961)). The engine counts
 each mailbox's unread mail in its coverage, and a window follows the mailboxes it does
 not list too, so every count stays current: each Inbox counts its saved mail, and a
 Gmail label or Microsoft folder its saved view, as the React Native sidebar does; All
