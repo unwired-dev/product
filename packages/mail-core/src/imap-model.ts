@@ -208,11 +208,6 @@ const DocumentSchema = Schema.Struct({
   ),
   // Applied moves the Inbox's `relocated` has not kept yet, oldest first, repeated after relaunch.
   relocations: Schema.optionalKey(Schema.Array(RelocationSchema)),
-  // Historical Metadata Backfill of each folder that began one; kept apart from the cached folders,
-  // so evicting a folder's newest messages never discards its downloaded history.
-  history: Schema.optionalKey(Schema.Array(FolderHistorySchema)),
-  // Invitation Responses sent from this mailbox, as for Gmail.
-  responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
   rules: Schema.optionalKey(RuleRunSchema),
   // Parts of earlier histories that the Swift apps still have to read, so their segments stay.
   unopened: Schema.optionalKey(
@@ -230,6 +225,11 @@ const DocumentSchema = Schema.Struct({
       ),
     ),
   ),
+  // Historical Metadata Backfill of each folder that began one; kept apart from the cached folders,
+  // so evicting a folder's newest messages never discards its downloaded history.
+  history: Schema.optionalKey(Schema.Array(FolderHistorySchema)),
+  // Invitation Responses sent from this mailbox, as for Gmail.
+  responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
 });
 export type ImapDocument = typeof DocumentSchema.Type;
 const SavedSchema = Schema.fromJsonString(

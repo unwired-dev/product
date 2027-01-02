@@ -5,7 +5,6 @@ import * as Effect from 'effect/Effect';
 import * as Latch from 'effect/Latch';
 import * as Option from 'effect/Option';
 import * as Order from 'effect/Order';
-import * as Random from 'effect/Random';
 import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
@@ -166,6 +165,7 @@ import { savedBodyTexts } from './saved-body-search.ts';
 import { answerFromSaved } from './saved-mail.ts';
 import { latestSentTo, savedSent } from './sent-history.ts';
 import { savedThreads, threadMail, withHeldThreads } from './thread-mail.ts';
+import { uuid } from './uuid.ts';
 
 export type { GmailMessage } from './mailbox-document.ts';
 export type { RemoteResource } from './remote-content-loader.ts';
@@ -1057,6 +1057,9 @@ const backoff = (count: number) =>
         ),
       );
 
+// The ID of a change or an attempt, in the form the Swift apps write. They read no other (#4962).
+const savedId = uuid.pipe(Effect.map((id) => id.toUpperCase()));
+
 // The change with one more dispatch attempt recorded.
 const withAttempt = (
   head: PendingAction,
@@ -1575,6 +1578,7 @@ export function createInboxStore(
     provider = 'gmail',
     verify = (load) => load(),
     keptPause,
+    queueOwner,
   }: Readonly<{
     // Called after native code purged this device because another device removed it; the account
     // page, not the Inbox, explains what happened.
@@ -1595,6 +1599,8 @@ export function createInboxStore(
     // this Inbox shows its saved mail and asks Gmail nothing, and then it verifies again, at once
     // when the time already passed.
     keptPause?: GmailPause | undefined;
+    // Saved with each change, which the Swift apps cannot read without it.
+    queueOwner?: PendingAction['owner'];
   }> = {},
 ) {
   // Set when the open Inbox closes, until the next synchronization starts; synchronizations run one
@@ -3692,7 +3698,7 @@ export function createInboxStore(
       if (item.pending.id === undefined && sameMailbox(item.scope, cache)) {
         item.pending = {
           ...item.pending,
-          id: `${yield* Random.nextInt}:${yield* Random.nextInt}`,
+          id: yield* savedId,
         };
       }
     }
@@ -4034,7 +4040,7 @@ export function createInboxStore(
     head: PendingAction,
   ) {
     yield* backoff(attemptCount(head));
-    const attemptId = `${yield* Random.nextInt}:${yield* Random.nextInt}`;
+    const attemptId = yield* savedId;
     sendingAttempts.add(attemptId);
     return yield* Effect.gen(function* () {
       const attempted = withAttempt(
@@ -4998,7 +5004,12 @@ export function createInboxStore(
     const { scope } = shown;
     const requests = changes.map(({ message, action }) => ({
       scope,
-      pending: { action, message, ...(quiet ? { quiet: true as const } : {}) },
+      pending: {
+        ...(queueOwner === undefined ? {} : { owner: queueOwner }),
+        action,
+        message,
+        ...(quiet ? { quiet: true as const } : {}),
+      },
       ...(label === undefined ? {} : { label }),
     }));
     queued.push(...requests);

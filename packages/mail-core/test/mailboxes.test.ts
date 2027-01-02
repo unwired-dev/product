@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { ImapInboxState } from '../src/imap-inbox.ts';
 import type { GmailInboxState } from '../src/inbox-store.ts';
@@ -1263,6 +1264,26 @@ describe('mailbox connections and the unified Inbox', () => {
       gmailAction.restore(row.folder),
     );
     expect(gmail.other.labelsOf(shared)).toContain('INBOX');
+    // The Swift apps read a saved change only with its owner and such IDs (#4962).
+    const swiftId: unknown = expect.stringMatching(
+      /^[\dA-F]{8}(?:-[\dA-F]{4}){3}-[\dA-F]{12}$/u,
+    );
+    const { document } = await gmail.other.native.openMailbox();
+    expect(
+      Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(document),
+    ).toMatchObject({
+      pending: [
+        {
+          id: swiftId,
+          attempts: [{ id: swiftId }],
+          owner: {
+            account: 'account-synthetic-product-subject',
+            connection: other,
+            profile: 'default',
+          },
+        },
+      ],
+    });
 
     const relaunched = createMailboxes(base, registration);
     const pending = (id: string) =>

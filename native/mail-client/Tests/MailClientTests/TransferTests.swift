@@ -20,11 +20,11 @@ private let original =
     """.utf8) + Data([0xE9, 0x0D, 0x0A])
 
 // Each test has its own Product Account: queued moves find their destination by connection.
-private func connections() async throws -> (
+private func connections(count: Int = 1) async throws -> (
   gmail: Gmail, source: MailboxWorker, icloud: IMAPFixture, target: MailboxWorker
 ) {
   let account = UUID().uuidString
-  let gmail = Gmail(count: 1, account: account)
+  let gmail = Gmail(count: count, account: account)
   await gmail.supplyRaw("1", original)
   let source = await gmail.worker()
   try await source.refresh()
@@ -1220,6 +1220,17 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
 #if os(macOS)
   /// What the React Native app saves after it opened what the Swift client saved.
   func documentSavedByReactNative(_ document: String?, model: String) async throws -> String {
+    try await reactNative(
+      """
+      import * as Effect from 'effect/Effect'
+      import {decodeDocument, encodeDocument} from './src/\(model).ts'
+      const document = Effect.runSync(decodeDocument(input))
+      process.stdout.write(Effect.runSync(encodeDocument(document)))
+      """, input: document)
+  }
+
+  /// What a script in the React Native app's mail package writes.
+  private func reactNative(_ script: String, input: String?) async throws -> String {
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/env")
     process.currentDirectoryURL =
@@ -1229,15 +1240,63 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
       "node", "--input-type=module", "-e",
       """
       import {readFileSync} from 'node:fs'
-      import * as Effect from 'effect/Effect'
-      import {decodeDocument, encodeDocument} from './src/\(model).ts'
-      const document = Effect.runSync(decodeDocument(readFileSync(0, 'utf8')))
-      process.stdout.write(Effect.runSync(encodeDocument(document)))
+      const input = readFileSync(0, 'utf8')
+      \(script)
       """,
     ]
-    let (status, output) = try await process.finish(input: Data(try #require(document).utf8))
+    let (status, output) = try await process.finish(input: Data(try #require(input).utf8))
     try #require(status == 0)
     return String(decoding: output, as: UTF8.self)
+  }
+
+  // The person goes back to the React Native app, which archives a message but cannot send that, even
+  // when it tries again. The Swift client then finishes both that and the move from before.
+  @Test(.hangLimit) func aChangeQueuedDuringARollbackLeavesTheMoveReadable() async throws {
+    let (gmail, source, icloud, target) = try await connections(count: 2)
+    await icloud.loseAppend()
+    let inbox = try await source.open(profile: "personal")
+    var snapshots = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await snapshots.next()?.rows.first { $0.message.id == "1" })
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+    try await source.reconnect()
+    let saved = try await gmail.read()
+    let queued = try await reactNative(
+      """
+      import {gmailAction} from './src/gmail-actions.ts'
+      import {createInboxStore} from './src/inbox-store.ts'
+      import {createSyntheticGmail} from './src/testing/gmail-mailbox.ts'
+      const gmail = createSyntheticGmail()
+      await gmail.native.commitMailbox(await gmail.native.openMailbox(), 0, input)
+      const {messages, transfers: [{owner}]} = JSON.parse(input)
+      const [message] = messages.filter(({id}) => id !== '1')
+      const unavailable = () =>
+        Promise.reject(Object.assign(new Error('Offline'), {code: 'unavailable'}))
+      // Only the labels of the message can be read, which tell that the change was not made.
+      const labels = JSON.stringify(
+        {id: message.id, threadId: message.threadId, labelIds: message.labels, historyId: '1'})
+      const native = {
+        ...gmail.native,
+        gmailModify: unavailable,
+        gmailRequest: async (path) =>
+          path === `messages/${message.id}` ? {status: 200, body: labels} : unavailable(),
+      }
+      const open = () => createInboxStore(native, {queueOwner: owner})
+      const inbox = open()
+      await inbox.load()
+      const shown = inbox.getSnapshot().messages.find(({id}) => id === message.id)
+      await inbox.organize(shown, gmailAction.archive)
+      await open().load()
+      const {document} = await gmail.native.openMailbox()
+      const [{attempts}] = JSON.parse(document).pending
+      if (attempts.length < 2) throw new Error('not tried again')
+      process.stdout.write(document)
+      """, input: saved.document)
+    _ = try await gmail.commit(document: queued, expectedRevision: saved.revision)
+    let message = try #require(try await gmail.worker().read().1.pending?.first?.message.id)
+    try await gmail.worker().reconnect()
+    #expect(await !gmail.state(message).contains("INBOX"))
+    #expect(await icloud.appended.count == 1)
+    #expect(await gmail.state("1").contains("TRASH"))
   }
 
   // The copy lands but its reply is lost. The person goes back to the React Native app, which saves

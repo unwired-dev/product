@@ -860,18 +860,19 @@ export function createMailboxes(
         const entry = inboxes.get(id);
         return entry?.owner === owner ? entry : undefined;
       };
+      const queueOwner = {
+        account: productAccount,
+        connection: id,
+        profile: opening.profile,
+        ...(epoch === 'legacy' ? {} : { epoch }),
+      };
       const opened =
         provider === 'imap'
           ? {
               provider,
               inbox: createImapInbox(boundImap(native, id), {
                 removed,
-                queueOwner: {
-                  account: productAccount,
-                  connection: id,
-                  profile: opening.profile,
-                  ...(epoch === 'legacy' ? {} : { epoch }),
-                },
+                queueOwner,
                 // Only a server that moves messages, to the Trash folder it declares or the
                 // person chose.
                 arrived: report<ImapMessage>(() => {
@@ -922,6 +923,7 @@ export function createMailboxes(
                 }),
                 shared,
                 connection: id,
+                queueOwner,
                 provider,
                 ...kept,
                 ...(refreshInbox === undefined

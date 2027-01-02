@@ -2728,9 +2728,17 @@ The Swift clients save fields in the mailbox document that the maintained client
 and [IMAP](../../packages/mail-core/src/imap-model.ts) codecs keep every unknown field of the document
 and of a queued change when they save it again ([#4962](https://github.com/unwired-dev/product/issues/4962)).
 An unfinished [move to another connection](../command-palette.md) therefore waits while a maintained
-client runs, which still lists the message, and the Swift client finishes it later. It makes no second
-copy, unless the reply to the first one was lost and the person then moved that copy out of the
-destination folder. This has three limits:
+client runs, which still lists the message, and the Swift client resumes it later. If it cannot tell
+which message is its copy, it stops for the person to decide. It can make a second copy only if it was
+interrupted before it saved that the first one arrived, and the person then moved that copy out of the
+destination folder.
+
+A change that a maintained client queues carries the owner and the IDs that the Swift client reads, so
+it can finish that change too. Maintained clients from before #4962 queued Gmail and Microsoft changes
+without them. The Swift client cannot open a mailbox that still holds such a change, until a maintained
+client has sent it.
+
+What the maintained clients keep has three limits:
 
 - Unknown fields inside a saved message, folder or history are dropped, as before. The Swift client
   treats such mail as saved by an older app.

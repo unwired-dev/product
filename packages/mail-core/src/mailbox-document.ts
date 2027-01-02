@@ -255,6 +255,7 @@ const MailboxDocumentSchema = Schema.Struct({
   ),
   // Gmail's Historical Metadata Backfill, absent until the Inbox is current.
   history: Schema.optionalKey(MailboxHistorySchema),
+  rules: Schema.optionalKey(RuleRunSchema),
   // A Microsoft mailbox's, one entry per folder, absent until the Inbox is current. Each folder's
   // view reveals its own segments.
   graphHistory: Schema.optionalKey(GraphHistorySchema),
@@ -263,7 +264,6 @@ const MailboxDocumentSchema = Schema.Struct({
   synchronizedAt: Schema.optionalKey(SynchronizationTime),
   // Invitation Responses, most recent first.
   responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
-  rules: Schema.optionalKey(RuleRunSchema),
   checkpoint: Schema.Union([
     // Listing the Inbox from the history ID read before the first page; `seen` survives an
     // interruption so a replacement listing can drop messages that left the Inbox.
