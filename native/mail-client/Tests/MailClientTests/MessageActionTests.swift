@@ -6407,11 +6407,17 @@ func aChangeKeepsWhatWasEditedInAnEventOfAnOlderVersion() async throws {
   let record =
     #"[{"uid":"event-1","organizer":"pat@example.org","sequence":1,"message":["m"],"event":{"local":"\#(event.local)","calendar":"work","account":""}}]"#
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents(["old": (1, record)]))
-  _ = try await calendar.place(of: mail.open(revised(weekly, to: "20261104T120000")))
+  let changed = try await mail.open(revised(weekly, to: "20261104T120000"))
+  _ = try await calendar.place(of: changed)
   let now = try #require(await device.events[event]?.event)
   #expect(now.title == "With Pat" && now.location == "Desk")
   #expect(now.start.at == before.event.start.at + 24 * hour)
   #expect(now.skipped == [third + 24 * hour])
+  try await device.remove(event)
+  guard case .update(.deleted) = try await calendar.place(of: changed) else {
+    Issue.record("The card does not tell that the event was deleted")
+    return
+  }
 }
 
 /// The calendar has the interrupted version, which its record does not tell.
@@ -6509,6 +6515,12 @@ func aLongerSeriesKeepsTheMeetingThatMoved() async throws {
     of: mail.open(
       weekly.replacing("COUNT=3", with: "COUNT=4").replacing("SEQUENCE:1", with: "SEQUENCE:3")))
   #expect(await device.events[event]?.event.starts?.count == 4)
+  // Sent before the series got longer, with the number of the change that was made.
+  guard case .update(.older) = try await calendar.place(of: mail.open(cancelled(movedMeeting)))
+  else {
+    Issue.record("The earlier cancellation was not told apart")
+    return
+  }
   #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second + 3 * hour])
   let back = movedMeeting.replacing("T150000", with: "T120000")
     .replacing("SEQUENCE:2", with: "SEQUENCE:4")
@@ -6778,6 +6790,74 @@ func catchingUpAppliesNoneOfTwoVersionsThatNothingTellsApart(other: String) asyn
   try await receive(revised(invitation, sequence: 3), day: 4)
   await calendar.catchUp(worker, offline: false)
   #expect(await device.saves == 1)
+}
+
+/// A cancellation waits when a change that contradicts it and a newer one arrive together.
+@Test(.hangLimit) @MainActor
+func catchingUpMakesNoCancellationThatAnEarlierVersionContradicts() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let worker = try #require(reader.context).worker
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  await device.setWritable(false)
+  for (day, changes) in [
+    [cancelled(invitation)], [revised(invitation), revised(invitation, sequence: 3)],
+  ]
+  .enumerated() {
+    for (index, change) in changes.enumerated() {
+      await letters.receive(
+        stamped(change, 1), day: 2 + day + index, from: "pat@example.org")
+    }
+    await letters.commitUnrelated()
+    _ = try await worker.open(profile: "personal")
+    if day == 1 { await device.setWritable(true) }
+    await calendar.catchUp(worker, offline: false)
+  }
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 27 * hour)
+}
+
+/// Opening a cancellation again does not decide between it and the change that contradicts it.
+@Test(.hangLimit) @MainActor
+func aContradictedCancellationIsNotMadeWhenItIsOpenedAgain() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  let cancellation = try await mail.open(stamped(cancelled(invitation), 1))
+  await device.setWritable(false)
+  _ = try await calendar.place(of: cancellation)
+  _ = try? await calendar.place(of: mail.open(stamped(revised(invitation), 1)))
+  await device.setWritable(true)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.place(of: cancellation)
+  }
+  #expect(await device.events.count == 1)
+  await device.set(.off)
+  #expect(try await calendar.place(of: cancellation) == .cancelled)
+}
+
+/// A copy of a waiting change that was written earlier does not let an older cancellation pass.
+@Test(.hangLimit) @MainActor
+func aWaitingChangeKeepsItsTimeWhenAnEarlierCopyIsOpened() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let changed = try await mail.open(stamped(revised(invitation), 3))
+  await device.set(.off)
+  for version in [
+    changed, try await mail.open(stamped(revised(invitation), 1)),
+    try await mail.open(stamped(cancelled(invitation), 2)),
+  ] {
+    _ = try await calendar.place(of: version)
+  }
+  await device.set(.on)
+  _ = try await calendar.place(of: changed)
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 27 * hour)
 }
 
 /// Without access the change waits for a later synchronization, also once its message is archived.

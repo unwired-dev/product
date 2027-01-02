@@ -211,6 +211,13 @@ public actor InvitationCalendar {
       )
     }
     mails.sort { rank($0.mail, $0.message) < rank($1.mail, $1.message) }
+    // Also those that a later version replaces, because what waits is made before that one.
+    _ = try? await inTurn { [self, mails] in
+      var saved = try await read(scope)
+      for (mail, _) in mails { Self.holdBack(mail, in: &saved) }
+      try await settle(&saved, at: scope)
+      return .nowhere
+    }
     var last: [Meeting: Int] = [:]
     for (index, (mail, _)) in mails.enumerated() { last[Meeting(mail.invitation)] = index }
     for index in last.values.sorted() {
@@ -222,13 +229,6 @@ public actor InvitationCalendar {
       }
       guard others.isEmpty else {
         for (_, message) in others + [mails[index]] { wait(for: message) }
-        let unclear = others.map(\.mail) + [mail]
-        _ = try? await inTurn { [self] in
-          var saved = try await read(scope)
-          for mail in unclear { Self.holdBack(mail, in: &saved) }
-          try await settle(&saved, at: scope)
-          return .nowhere
-        }
         continue
       }
       do {
@@ -385,7 +385,11 @@ public actor InvitationCalendar {
       for record in known.records { Self.each(record.event, in: &saved) { $0.renew(invitation) } }
       try await settle(&saved, at: scope)
       if invitation.cancelled { return Self.removal(of: invitation, in: known.records) }
-      let changed = known.records.filter { $0.change($0.meeting(for: invitation))?.was != nil }
+      // An older version of the app did not record what the calendar had.
+      let changed = known.records.filter { record in
+        record.change(record.meeting(for: invitation)).map { $0.was != nil || record.added == nil }
+          == true
+      }
       if !known.live, !changed.isEmpty { return await deletion(of: invitation, in: changed) }
       guard let event,
         let change = known.records.lazy.compactMap({
@@ -468,7 +472,7 @@ public actor InvitationCalendar {
   private static func removal(of invitation: Invitation, in records: [InvitationEvent]) -> Place {
     for record in records {
       guard let change = record.change(record.meeting(for: invitation)), change.event == nil,
-        let calendar = record.calendar
+        change.unclear != true, let calendar = record.calendar
       else { continue }
       return .update(.removed(calendar: calendar))
     }
@@ -479,8 +483,9 @@ public actor InvitationCalendar {
     let invitation = mail.invitation, meeting = record.meeting(for: invitation)
     let event = invitation.cancelled ? nil : record.wanted(invitation)
     let earlier = record.change(meeting).flatMap { $0.pending == true ? $0 : nil }
+    // Also for a copy that was written before it.
     if let earlier, earlier.event == event, earlier.sequence == invitation.sequence,
-      earlier.stamp == invitation.stamp
+      invitation.stamp ?? 0 <= earlier.stamp ?? 0
     {
       return earlier
     }

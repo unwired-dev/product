@@ -147,8 +147,13 @@ extension InvitationEvent {
   func age(of invitation: Invitation) -> Age {
     let meeting = meeting(for: invitation)
     let change = change(meeting) ?? change(nil)
-    // A change that was made stays the one that its message tells of.
-    let own = change.map { $0.sequence == invitation.sequence && $0.stamp == invitation.stamp }
+    // A change that was made stays the one that its message tells of. Another message can have the
+    // same version.
+    let own = change.map {
+      $0.sequence == invitation.sequence && $0.stamp == invitation.stamp
+        && ($0.event.map { !invitation.cancelled && $0 == wanted(invitation) }
+          ?? invitation.cancelled)
+    }
     let (sequence, stamp) =
       own == true ? (invitation.sequence, invitation.stamp) : version(of: meeting)
     guard invitation.sequence == sequence else {
@@ -158,6 +163,8 @@ extension InvitationEvent {
       if let known = stamp, let new = invitation.stamp, known != new {
         new < known ? .older : .newer
       } else { nil }
+    // Nothing tells whether it or what contradicts it is the last one.
+    if self.change(meeting)?.unclear == true { return order ?? .same }
     let cancelled = change.map { $0.event == nil } ?? false
     if cancelled != invitation.cancelled {
       if let order { return order }

@@ -268,9 +268,9 @@ final class PilotInvitationTests: XCTestCase {
     XCTAssertTrue(update.waitForExistence(timeout: 10))
     update.tap()
     XCTAssertTrue(status("Moved in your").waitForExistence(timeout: 10))
-    let show = app.buttons["Show in Calendar"]
-    if !show.isHittable { app.swipeUp() }
-    show.tap()
+    // The bottom toolbar can cover the button's middle while its edge is still hittable.
+    app.swipeUp()
+    app.buttons["Show in Calendar"].tap()
     let calendar = XCUIApplication(bundleIdentifier: "com.apple.mobilecal")
     XCTAssertTrue(calendar.wait(for: .runningForeground, timeout: 15))
     let news = calendar.buttons["Continue"]
