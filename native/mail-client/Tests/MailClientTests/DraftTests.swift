@@ -2575,6 +2575,70 @@ func aDiscardLeavesTheRecordOfInputThatStartedMeanwhile(removed: Bool, undone: B
   #expect(try await relaunched(vault) == ["First"])
 }
 
+// Storage kept the text without a reply. Input starts, or a removal closes the window during it, while
+// the autosave of other changes finds that out.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func anAutosaveKeepsTheRecordWhenInputStartsMeanwhile(undone: Bool, removed: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, _, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: second)
+  vault.loseJournalReply = true
+  await #expect(throws: SessionFailure.locked) { try await second.checkpoint() }
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 3)
+  let last = undone ? draft : shown
+  try second.edit(last)
+  repository.autosaveDelay = .milliseconds(20)
+  var closing: UnsavedDraft?
+  vault.afterRecoveries = {
+    second.collectText = { false }
+    if removed { closing = second.retire(last, hidesText: true) }
+  }
+  try await second.checkpoint()
+  #expect(vault.afterRecoveries == nil)
+  #expect(try await relaunched(vault) == ["First"])
+  if removed {
+    let next = DraftRepository(vault, automaticSync: false)
+    next.keepAssets(of: repository)
+    next.adopt([try #require(closing)], replacing: repository)
+    #expect(await next.finishAdopting())
+    #expect(try await next.recovered(profile: "personal").map(\.subject) == ["First"])
+  } else {
+    second.collectText = { true }
+    try await waitUntil { try await relaunched(vault) == (undone ? [] : [""]) }
+  }
+}
+
+// Storage kept the second text without a reply, and can fail to tell so at first.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aDiscardLeavesTheNewestRecordOfUnreportedText(undone: Bool, failing: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("First", at: 2, in: second)
+  try await second.checkpoint()
+  try type("Second", at: 3, in: second)
+  vault.loseJournalReply = true
+  await #expect(throws: SessionFailure.locked) { try await second.checkpoint() }
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 4)
+  repository.autosaveDelay = .milliseconds(20)
+  // Its autosave is due, or the Discard could not make it try again.
+  try second.edit(undone ? draft : shown)
+  second.collectText = { false }
+  try await first.close(discard: true)
+  if failing {
+    vault.afterRecoveries = { throw DraftFailure.unavailable }
+    try await waitUntil { vault.afterRecoveries == nil }
+  }
+  var offered = [String]()
+  try await waitUntil {
+    offered = try await DraftRepository(vault, automaticSync: false)
+      .recovered(profile: "personal").map(\.subject)
+    return !offered.isEmpty
+  }
+  #expect(offered == ["Second"])
+}
+
 /// What can go on with an adoption that could not read the Drafts.
 enum AdoptionRetry: CaseIterable { case quit, recovery, autosave, signOut }
 
@@ -2621,6 +2685,27 @@ func aFailedReadLeavesUnreportedTextToTheNextTry(
   case .autosave, .signOut: next.retryAutosaves()
   }
   try await waitUntil { try await relaunched(vault) == ["First"] }
+}
+
+// A removal closes the window during its Discard, which fails. It recorded nothing.
+@Test @MainActor func aFailedReadHoldsUpNoQuitWithoutARecord() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, _) = try await twoWindows(vault)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  }
+  vault.beforeCommit = {
+    remove([first], of: repository, adoptedBy: next)
+    refuseReads()
+    throw DraftFailure.unavailable
+  }
+  await #expect(throws: DraftFailure.unavailable) { try await first.close(discard: true) }
+  #expect(await next.finishAdopting())
 }
 
 /// What can differ around the same text.

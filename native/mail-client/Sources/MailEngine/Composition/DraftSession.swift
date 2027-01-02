@@ -149,7 +149,7 @@ public struct UnsavedDraft {
   /// cleanup of an undone edit.
   func collectForRetry() -> Bool {
     let due = timer != nil
-    hidesText = collectText?() == false
+    ask()
     let hasRecord = !(checkpoints.isEmpty && found.isEmpty && unconfirmed.isEmpty)
     // A due autosave writes the collected text too.
     guard !due, changed || hasRecord else { return false }
@@ -157,6 +157,22 @@ public struct UnsavedDraft {
     timer?.cancel()
     timer = nil
     return true
+  }
+
+  /// Every window that waited for this editor can go on once it can report its text, also when its
+  /// text is the same. A closed editor already gave its last text.
+  private func ask() {
+    guard !closed else { return }
+    let hidText = hidesText
+    hidesText = collectText?() == false
+    if hidText, !hidesText { repository.retryAutosaves() }
+  }
+
+  /// Whether the editor has text that this window does not have, or did not have yet.
+  private func findsText() -> Bool {
+    let known = value
+    ask()
+    return hidesText || !value.sameContent(as: known)
   }
 
   func checkpoint(retrying: Bool) async throws {
@@ -167,16 +183,12 @@ public struct UnsavedDraft {
     var retrying = retrying
     if !retrying, !hasNewText {
       // The record can be all that there is of text that only the editor has. That is no new typing.
-      let known = value
-      hidesText = collectText?() == false
-      retrying = hidesText || !value.sameContent(as: known)
+      retrying = findsText()
     }
     timer?.cancel()
     timer = nil
     let prior = writing
-    // Storing the recorded text again tells a relaunch that its Draft is gone.
-    let recorded = retrying && hidesText ? text.flatMap { $0.id == value.id ? $0 : nil } : nil
-    let task = Task { [base, value = recorded ?? value, retrying] in
+    let task = Task { [base, value, retrying] in
       _ = await prior?.result
       try await writeCheckpoint(value, base: base, retrying: retrying)
       // Typing during the retry can restore the text that it just replaced or removed, so write that
@@ -224,7 +236,22 @@ public struct UnsavedDraft {
       repository.askEditorsAgain()
     }
     await confirmWrites()
+    var edit = edit
+    if retrying, hidesText, !hasNewText {
+      // Storage may have kept newer text than the last record that this window knows.
+      guard unconfirmed.isEmpty else {
+        gaveWay = changed
+        return
+      }
+      // Storing the recorded text again tells a relaunch that its Draft is gone.
+      if let text, text.id == edit.id { edit = text }
+    }
     let differs = !edit.sameContent(as: base)
+    // Input can have started since. The record stays until the editor can report it.
+    if !retrying, !(differs && repository.isNew(edit)), findsText() {
+      gaveWay = differs
+      return
+    }
     gaveWay = differs && repository.givesWay(edit, of: self)
     let ended = repository.hasEnded(edit)
     let changed = differs && !ended && !gaveWay
@@ -374,15 +401,9 @@ public struct UnsavedDraft {
   }
 
   /// Takes text that the editor could not report before. That is no new typing, so it gets a retry.
-  /// A closed editor already gave its last text.
   func askEditor() {
-    guard !closed else { return }
-    let (known, hidText) = (value, hidesText)
-    let retries = collectForRetry()
-    if hidText, !hidesText {
-      // Every window that waited for this editor can go on, also when its text is the same.
-      repository.retryAutosaves()
-    } else if retries, !value.sameContent(as: known) {
+    let known = value
+    if collectForRetry(), !value.sameContent(as: known) {
       Task { try? await checkpoint(retrying: true) }
     }
   }
@@ -456,7 +477,7 @@ public struct UnsavedDraft {
     // another window shares it or this window has other text by now.
     func isDue(_ version: Draft) -> Bool {
       guard version.id != current else { return false }
-      guard let edit else { return true }
+      guard let edit else { return busy || current != nil || !findsText() }
       return stillHas(edit) && !repository.mayBeShared(version, besides: self)
     }
     while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {

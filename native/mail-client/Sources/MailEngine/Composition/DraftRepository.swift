@@ -531,15 +531,18 @@ struct Recovery: Codable {
   }
 
   private func storeUnreported() async {
-    guard !holders.unreported.isEmpty, let records = try? await records(),
-      let document = try? await read().document
-    else { return }
-    for (id, record) in records
-    where record.orphaned != true && isNew(record.version)
-      && !document.drafts.contains(where: { $0.id == id })
-      && record.version.recordedText.map(holders.unreported.contains) == true
-    {
-      storing.append(Unsaved(record.version, base: record.base ?? record.version))
+    guard !holders.unreported.isEmpty, let records = try? await records() else { return }
+    let needed = records.values.filter {
+      $0.orphaned != true && $0.version.recordedText.map(holders.unreported.contains) == true
+    }
+    if !needed.isEmpty {
+      guard let document = try? await read().document else { return }
+      for record in needed
+      where isNew(record.version)
+        && !document.drafts.contains(where: { $0.id == record.version.id })
+      {
+        storing.append(Unsaved(record.version, base: record.base ?? record.version))
+      }
     }
     holders.unreported = []
   }

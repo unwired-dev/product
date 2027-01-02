@@ -2252,7 +2252,8 @@ need, and a text that it saved or discarded is not offered. A Save or Discard co
 that storage kept without a reply. It first asks the other editors for text that they did not report
 yet, and leaves its last record to a window whose editor cannot report its text, for example while an
 input method composes. An autosave of a window without text that the Draft never had, also of that
-window itself, leaves such a record alone too. It asks again every two seconds until the editor can
+window itself, leaves such a record alone too. That holds too for input that starts
+while the autosave reads what storage kept. It asks again every two seconds until the editor can
 report its text. If the Draft ends meanwhile, the recorded text is stored again as text without its
 Draft. If storage cannot be read then, Quit counts that text as not saved, and the next retry of an
 autosave or look at the recovered Drafts tries again. If storage refuses to remove a record of a closed window, nothing
