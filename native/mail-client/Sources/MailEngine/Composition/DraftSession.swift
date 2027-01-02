@@ -89,6 +89,15 @@ public struct UnsavedDraft {
   /// The next repository still has to find out what this closed window needs.
   func awaitsAdoption(of version: Draft) -> Bool { retired && ids.contains(version.id) }
 
+  func awaitsAdoption(holding record: Recovery) -> Bool {
+    retired && has(record)
+  }
+
+  /// This window wrote or was given the record, also when the reply to the write was lost.
+  func has(_ record: Recovery) -> Bool {
+    record.token.map(records.keys.contains) == true || unconfirmed.contains(record.version)
+  }
+
   func take(_ version: Draft, token: String) {
     found.append((version, token))
     learnText(of: version)

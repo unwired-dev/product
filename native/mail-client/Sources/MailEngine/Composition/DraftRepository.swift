@@ -618,6 +618,9 @@ struct Recovery: Codable {
       let newest = try await records()[edit.id]
       if await settleWrites(of: edit.id, since: before) { return await store(texts) }
       if let record = newest, isNewer(record, than: unsaved) || givesWay(unsaved, to: record) {
+        // A window that just closed tells only in its own adoption whether it needs this record.
+        let closing = holders.editors.compactMap(\.value)
+        if closing.contains(where: { $0.awaitsAdoption(holding: record) }) { return false }
         let windows = windows(holding: record)
         let needing = windows.filter { $0.needsNewText(in: edit.id) }
         // A window that moved needs this record only until its conflict copy has one.
@@ -840,9 +843,7 @@ struct Recovery: Codable {
   private func windows(holding record: Recovery) -> [DraftSession] {
     editors.compactMap(\.value).filter {
       $0.askEditor()
-      return !$0.closed
-        && (record.token.map($0.records.keys.contains) == true
-          || $0.unconfirmed.contains(record.version))
+      return !$0.closed && $0.has(record)
     }
   }
 

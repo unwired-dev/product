@@ -4027,9 +4027,6 @@ func newTextIsRecordedOnceAnotherWindowUndoesItsText(copies: Bool) async throws 
   try first.edit(new)
   vault.refuseJournal = true
   await #expect(throws: DraftFailure.stale) { try await first.checkpoint() }
-  try second.edit(bcc)
-  try await second.checkpoint()
-  #expect(second.gaveWay)
   var attempts = 0
   func count() {
     vault.beforeJournal = {
@@ -4038,11 +4035,18 @@ func newTextIsRecordedOnceAnotherWindowUndoesItsText(copies: Bool) async throws 
     }
   }
   count()
-  repository.retryAutosaves()
+  try second.edit(bcc)
+  try await second.checkpoint()
+  #expect(second.gaveWay)
+  // The second window tells the first one once.
   try await waitUntil { attempts > 0 }
-  // This only shows that no other attempt follows.
   try await Task.sleep(for: .milliseconds(200))
   #expect(attempts == 1)
+  repository.retryAutosaves()
+  try await waitUntil { attempts > 1 }
+  // This only shows that no other attempt follows.
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(attempts == 2)
   #expect(!first.closed && !second.closed)
 }
 
@@ -4326,6 +4330,30 @@ func aRecordNamedByALockIsRemovedWithoutAReadOfTheRecords(
   vault.afterRecoveries = nil
   #expect(vault.recovery.isEmpty)
   #expect(try await relaunched(vault).isEmpty)
+}
+
+// A text is given back just before a removal closes the other window, whose newer text is on disk. The
+// person undid that text, or the window still has it.
+@Test(arguments: [false, true]) @MainActor
+func textGivenBackDuringARemovalWaitsForTheOtherWindow(undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Returned", at: 2, in: first)
+  repository.adopt([try #require(first.retire())])
+  let late = try await repository.open(id: draft.id, profile: "personal", restoring: true)
+  try type("Newer", at: 3, in: second)
+  let returned = late.retire()
+  try await second.checkpoint()
+  if undone { try second.edit(second.base) }
+  let closed = try #require(second.retire())
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  repository.takeBack(returned)
+  next.adopt([closed], replacing: repository)
+  #expect(await next.finishAdopting())
+  let kept = [undone ? "Returned" : "Newer"]
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == kept)
+  #expect(try await relaunched(vault) == kept)
 }
 
 // Storage refused the newer text of the first window. The second one had the recorded text, and then

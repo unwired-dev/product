@@ -2338,7 +2338,8 @@ after the removal does not replace newer text that is already stored, and waits 
 be read to compare them, or while an open window of that Draft is storing its own. An editor that opened too
 late for its window leaves newer text of an open window alone, also when storage fails meanwhile,
 and offers nothing without unsaved text
-of its own. If the person has undone that newer text, its own text is kept. If the open window moved to
+of its own. If the person has undone that newer text, its own text is kept, also
+when the removal has closed that window and its text is still to be stored. If the open window moved to
 a conflict copy, that window stores its text with the copy first, and both texts are kept. Once the person discards an
 offered text, an open window of that Draft stores its own again, also the same text. A text that the person undoes before such input, while its own write still reads, is not stored,
 also when the person goes back to an older unsaved text. After a move to a conflict copy, the next
