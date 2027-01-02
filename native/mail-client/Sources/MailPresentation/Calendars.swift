@@ -723,9 +723,12 @@ public typealias CalendarSignIn =
       isReading ? accounts.first { account in !failed.contains { $0.id == account.id } } : nil
     guard let waiting = loading ?? failed.first else { return nil }
     let days = run.filter { day in incomplete(on: [day]).contains { $0.id == waiting.id } }
-    let message = naming(
-      days, loading == nil ? "calendar.missing" : "calendar.loading",
-      ["address": extent == .month ? waiting.address : catalog.source(waiting.address)])
+    let message = catalog.text(
+      loading == nil ? "calendar.missingDays" : "calendar.loadingDays",
+      values: [
+        "address": extent == .month ? waiting.address : catalog.source(waiting.address),
+        "days": names([days]),
+      ])
     return namingOthers(message, on: days)
   }
 
@@ -738,15 +741,17 @@ public typealias CalendarSignIn =
     return others ? catalog.text("calendar.othersShown", values: ["message": message]) : message
   }
 
-  /// A message about one day or several neighbors, by the names of the first and the last, which a
-  /// month has more than once.
-  private func naming(_ days: [CalendarDate], _ key: String, _ values: [String: String]) -> String {
+  /// Lists runs of neighboring days, each by its first and last. A month has a weekday more than once.
+  private func names(_ runs: [[CalendarDate]]) -> String {
     func name(_ day: CalendarDate?) -> String {
       day.map { format($0) { extent == .month ? $0.month(.wide).day() : $0.weekday(.wide) } } ?? ""
     }
-    return catalog.text(
-      key + (days.count == 1 ? "Day" : "Days"),
-      values: values.merging(["first": name(days.first), "last": name(days.last)]) { $1 })
+    return runs.map { run in
+      run.count == 1
+        ? name(run.first)
+        : catalog.text(
+          "calendar.dayRange", values: ["first": name(run.first), "last": name(run.last)])
+    }.formatted(.list(type: .and).locale(catalog.locale))
   }
 
   /// The accounts whose newest request for some of these days failed.
@@ -776,8 +781,10 @@ public typealias CalendarSignIn =
     else { return nil }
     if extent == .month {
       let gaps = gaps(of: waiting, in: days)
-      let messages = gaps.map { naming($0, "calendar.loading", ["address": waiting.address]) }
-      return namingOthers(messages.joined(separator: " "), on: gaps.flatMap(\.self))
+      return namingOthers(
+        catalog.text(
+          "calendar.loadingDays", values: ["address": waiting.address, "days": names(gaps)]),
+        on: gaps.flatMap(\.self))
     }
     return catalog.text(
       "calendar.loading", values: ["address": catalog.source(waiting.address)])
@@ -804,8 +811,9 @@ public typealias CalendarSignIn =
         let gaps = extent == .day ? [] : gaps(of: connection, in: days)
         let detail =
           if let updated, !gaps.isEmpty, gaps.joined().count < days.count {
-            ([catalog.text("calendar.showing", values: ["time": updated])]
-              + gaps.map { naming($0, "calendar.gap", [:]) }).joined(separator: " ")
+            catalog.text(
+              gaps.joined().count == 1 ? "calendar.showingDay" : "calendar.showingDays",
+              values: ["time": updated, "days": names(gaps)])
           } else if let updated {
             catalog.text(
               missing ? "calendar.showingPartly" : "calendar.showing", values: ["time": updated])

@@ -965,13 +965,8 @@ extension CalendarConnection {
     await page.refresh()
     #expect(page.gaps.count == 3 && page.gaps.flatMap(\.self) == page.shownDays)
     let read = try #require(page.gaps.first { $0.contains(page.day) })
-    let expected = page.catalog.text(
-      "calendar.missingDays",
-      values: [
-        "address": "work@example.invalid",
-        "first": page.format(read.first!) { $0.month(.wide).day() },
-        "last": page.format(read.last!) { $0.month(.wide).day() },
-      ])
+    let ends = [read.first!, read.last!].map { page.format($0) { $0.month(.wide).day() } }
+    let expected = "work@example.invalid hasn’t loaded for \(ends[0]) to \(ends[1])."
     #expect(page.missing(on: read)?.contains(expected) == true)
   }
 
@@ -986,34 +981,21 @@ extension CalendarConnection {
     let read = Task { await page.refresh() }
     try await until { page.isReading && requested >= 1 }
     #expect(page.gaps.count == 2)
-    let expected = page.gaps.map { run in
-      page.catalog.text(
-        run.count == 1 ? "calendar.loadingDay" : "calendar.loadingDays",
-        values: [
-          "address": "mara@example.invalid",
-          "first": page.format(run.first!) { $0.month(.wide).day() },
-          "last": page.format(run.last!) { $0.month(.wide).day() },
-        ])
-    }
+    let names = page.gaps.map { run in
+      let ends = [run.first!, run.last!].map { page.format($0) { $0.month(.wide).day() } }
+      return run.count == 1 ? ends[0] : "\(ends[0]) to \(ends[1])"
+    }.joined(separator: " and ")
     // No other account is there to be shown.
-    #expect(page.loading(on: page.shownDays) == expected.joined(separator: " "))
+    #expect(
+      page.loading(on: page.shownDays) == "mara@example.invalid is still loading for \(names).")
     google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
     release.finish()
     await read.value
     // A failed read names them too.
     #expect(page.loading(on: page.shownDays) == nil && page.gaps.count == 2)
-    let missing = page.gaps.map { run in
-      page.catalog.text(
-        run.count == 1 ? "calendar.gapDay" : "calendar.gapDays",
-        values: [
-          "first": page.format(run.first!) { $0.month(.wide).day() },
-          "last": page.format(run.last!) { $0.month(.wide).day() },
-        ])
-    }
     #expect(
       page.notices(on: page.shownDays).first?.detail
-        == (["Showing its events from \(clock(now, on: page))."] + missing)
-        .joined(separator: " "))
+        == "Showing its events from \(clock(now, on: page)). \(names) haven’t loaded yet.")
     google.state.withLock { $0.failures = [:] }
     await page.refresh()
     #expect(page.gaps.isEmpty && page.notices.isEmpty)
