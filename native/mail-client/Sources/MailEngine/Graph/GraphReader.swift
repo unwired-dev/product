@@ -238,7 +238,11 @@ struct GraphReader: Sendable {
     throw MailboxFailure.unavailable
   }
 
-  enum Missing: Error { case folder }
+  enum Missing: Error {
+    case folder
+    /// Mail is in these folders, which the list of folders does not have.
+    case listed(Set<String>)
+  }
   struct Delta {
     let ids: Set<String>
     /// Those that left the folder. They can be back by now.
@@ -278,10 +282,11 @@ struct GraphReader: Sendable {
     return (found.map(\.row), versions)
   }
 
-  /// Reads these messages in the folder that each is in now, if it is one of `views`.
+  /// Reads these messages in the folder that each is in now, if it is one of `views` or without
+  /// those.
   func placed(
-    _ ids: Set<String>, in path: String = "", fields: String = Self.addressed, views: Set<String>,
-    roles: Roles
+    _ ids: Set<String>, in path: String = "", fields: String = Self.addressed,
+    views: Set<String>? = nil, roles: Roles
   ) async throws -> [(row: InboxMessage, version: String?)] {
     try await withThrowingTaskGroup(of: (InboxMessage, String?)?.self) { group in
       var remaining = ids.makeIterator()
@@ -296,7 +301,7 @@ struct GraphReader: Sendable {
             throw MailboxFailure.unavailable
           }
           let view = roles[parent] ?? parent
-          return views.contains(view) ? try (message.row(view), message.changeKey) : nil
+          return views?.contains(view) != false ? try (message.row(view), message.changeKey) : nil
         }
       }
       for _ in 0..<4 { add() }

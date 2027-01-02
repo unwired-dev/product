@@ -3094,6 +3094,8 @@ extension MailboxWorker {
     var views = [String]()
     var discover = true, conflicts = 0
     var versions = [String: String]()
+    // Folders with snoozed mail that were looked for and that Microsoft does not list.
+    var hidden = Set<String>()
     // Bound each delta round separately. All Mail alone can keep more than 200 folders open.
     var pages = 0
     while pages < 200 {
@@ -3150,8 +3152,12 @@ extension MailboxWorker {
         let step: GraphReader.Step, snoozed = snoozedThreads
         do {
           step = try await graph.advance(
-            &state, view: view, roles: roles, snoozed: snoozed,
+            &state, view: view, roles: roles, hidden: hidden, snoozed: snoozed,
             new: (snoozed ?? []).subtracting(checkedSnoozes))
+        } catch GraphReader.Missing.listed(let folders) {
+          hidden.formUnion(folders)
+          discover = true
+          continue
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }

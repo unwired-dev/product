@@ -175,6 +175,10 @@
             }
             if (command === 'move') graph.move(item,'archive')
             if (command === 'moveBack') graph.move(item,'inbox')
+            if (command === 'moveToNewFolder') graph.move(item,graph.createFolder('Projects'))
+            if (command === 'moveToHiddenFolder') {
+              const hidden = graph.createFolder('Hidden'); graph.move(item,hidden); graph.deleteFolder(hidden)
+            }
             if (command === 'returnArrival') {
               graph.restore(arrival); returned++; modified = '2026-09-01T01:00:00Z'
             }
@@ -1595,6 +1599,28 @@
     try await worker.refresh()
     while try await worker.backfillStep() {}
     #expect(try await snoozed() == 0)
+  }
+
+  // Another client makes the folder after this device read the list of folders. Microsoft lists no
+  // folder for mail that it keeps after it was deleted for good.
+  @Test(.hangLimit, arguments: ["moveToNewFolder", "moveToHiddenFolder"]) @MainActor
+  func graphSnoozedListsWhatMovedToAFolderMadeDuringTheSync(command: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    await store.raceRead("mailFolders?") { try await store.command(command) }
+    for _ in 0..<2 {
+      try await worker.refresh(allowBackfill: { false })
+      let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+      #expect(rows.count == (command == "moveToNewFolder" ? 1 : 0))
+    }
   }
 
   // The Inbox is read first and has the message again when the Archive's new list leaves it out.
