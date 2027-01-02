@@ -413,7 +413,6 @@ import Synchronization
         _ = requested.withLock { $0.remove(id) }
         progress[id]?.refreshing = false
       }
-      let unreachable = progress[id]?.syncFailure == .unavailable
       repeat {
         guard !Task.isCancelled else { return .ignored }
         if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id,
@@ -422,6 +421,7 @@ import Synchronization
           return .ignored
         }
         var status = progress[id] ?? .init(scope: scope)
+        let unreachable = status.syncFailure == .unavailable
         status.refreshing = true
         // A new pass does not mean that the server accepts the password again.
         if status.syncFailure != .authorizationRequired { status.syncFailure = nil }
@@ -433,6 +433,8 @@ import Synchronization
           // The server can still refuse older mail.
           let failure = await worker.reportedFailure
           progress[id]?.syncFailure = failure
+          // Part of the pass, so that an app that a push woke up is not suspended before it ends.
+          await invitations?.catchUp(worker, offline: unreachable)
         } catch {
           if pendingSignal[id] == nil {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
@@ -440,8 +442,6 @@ import Synchronization
           }
         }
       } while pendingSignal[id] != nil
-      // Part of the pass, so that an app that a push woke up is not suspended before it ends.
-      await invitations?.catchUp(worker, offline: unreachable)
       return .synchronized
     }
     running[id] = task

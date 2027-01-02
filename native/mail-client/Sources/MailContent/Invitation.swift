@@ -8,6 +8,8 @@ public struct Invitation: Hashable, Sendable {
   public let sequence: Int
   /// When the organizer wrote this version, which tells versions with one `sequence` apart.
   package let stamp: Double?
+  /// It has a time stamp that cannot be read, or several.
+  package let unclearStamp: Bool
   public let start: MeetingTime
   public let end: MeetingTime?
   public let recurrence: Double?
@@ -239,7 +241,9 @@ public struct Invitation: Hashable, Sendable {
     self.uid = uid
     self.sequence = sequence
     let stamps = fields["DTSTAMP"] ?? []
-    stamp = stamps.count == 1 && stamps[0].value.hasSuffix("Z") ? try? stamps[0].time().at : nil
+    let stamp = stamps.count == 1 && stamps[0].value.hasSuffix("Z") ? try? stamps[0].time().at : nil
+    self.stamp = stamp
+    unclearStamp = stamp == nil && !stamps.isEmpty
     self.organizer = address
     organizerLine = organizer
     cancelled = method == "CANCEL"

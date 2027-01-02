@@ -48,7 +48,7 @@ struct InvitationChange: Codable, Equatable {
   /// The one meeting of a series that changed. Nil when the whole event did.
   let meeting: Double?
   let sequence: Int
-  let stamp: Double?
+  var stamp: Double?
   /// What the calendar is to have. Nil once the organizer cancelled it.
   let event: DeviceEvent?
   /// What the calendar had before, if that is known.
@@ -115,7 +115,12 @@ extension InvitationEvent {
         new < known ? .older : .newer
       } else { nil }
     let cancelled = change.map { $0.event == nil } ?? false
-    if cancelled != invitation.cancelled { return order ?? (cancelled ? .older : .newer) }
+    if cancelled != invitation.cancelled {
+      if let order { return order }
+      // A cancellation without a time stamp counts, but not one that contradicts itself.
+      let contradicts = invitation.unclearStamp || invitation.stamp != nil && stamp != nil
+      return cancelled ? .older : contradicts ? .same : .newer
+    }
     if let meeting, self.change(meeting) == nil {
       // Only what differs from its series is sent about one meeting.
       guard let current = current(meeting) else {
@@ -128,6 +133,19 @@ extension InvitationEvent {
       return change?.pending == true ? .newer : .same
     }
     return order ?? .same
+  }
+
+  /// The organizer sent the version that the calendar has once more, so a different one that was
+  /// written before that is older.
+  mutating func renew(_ invitation: Invitation) {
+    guard let stamp = invitation.stamp else { return }
+    let meeting = meeting(for: invitation)
+    if var change = change(meeting) {
+      change.stamp = max(change.stamp ?? stamp, stamp)
+      changes = (changes ?? []).map { $0.meeting == meeting ? change : $0 }
+    } else if meeting == nil {
+      self.stamp = max(self.stamp ?? stamp, stamp)
+    }
   }
 
   mutating func record(_ change: InvitationChange) {

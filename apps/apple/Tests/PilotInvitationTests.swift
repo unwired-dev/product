@@ -273,6 +273,8 @@ final class PilotInvitationTests: XCTestCase {
     show.tap()
     let calendar = XCUIApplication(bundleIdentifier: "com.apple.mobilecal")
     XCTAssertTrue(calendar.wait(for: .runningForeground, timeout: 15))
+    let news = calendar.buttons["Continue"]
+    if news.waitForExistence(timeout: 5) { news.tap() }
     let event = calendar.descendants(matching: .any).matching(
       NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review"))
     XCTAssertTrue(event.firstMatch.waitForExistence(timeout: 15))

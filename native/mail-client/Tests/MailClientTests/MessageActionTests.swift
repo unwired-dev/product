@@ -95,6 +95,14 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages, MailExportS
       text.replacing("INBOX", with: "SPAM").replacing(
         #""messages":["#, with: #""messages":[],"views":[{"label":"SPAM","messages":["#) + "]}"
   }
+  /// The messages that were received leave the Inbox.
+  func archive() throws {
+    var fields = try #require(
+      JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    let messages = try #require(fields["messages"] as? [[String: Any]])
+    fields["messages"] = messages.filter { $0["id"] as? String == "m1" }
+    text = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+  }
   /// A newer message that carries `calendar` arrives beside the earlier ones.
   func receive(_ calendar: String, day: Int = 2, from address: String = "sam@example.org") {
     received["m\(day)"] = calendar
@@ -6145,13 +6153,20 @@ func aVersionThatWasNotCountedIsToldApartByItsTime() async throws {
   let added = try await calendar.place(of: original)
   // The same version again, and one that was written before.
   #expect(try await calendar.place(of: mail.open(stamped(invitation, 3))) == added)
-  guard
-    case .update(.older) = try await calendar.place(
-      of: mail.open(stamped(revised(invitation, sequence: 1), 0)))
-  else {
-    Issue.record("The earlier version was not told apart")
-    return
+  for minute in [0, 2] {
+    guard
+      case .update(.older) = try await calendar.place(
+        of: mail.open(stamped(revised(invitation, sequence: 1), minute)))
+    else {
+      Issue.record("The earlier version was not told apart")
+      return
+    }
   }
+  // Cancellations that contradict the version or themselves.
+  for cancellation in [
+    stamped(cancelled(invitation, sequence: 1), 3),
+    stamped(stamped(cancelled(invitation, sequence: 1), 5), 6),
+  ] { #expect(try await calendar.place(of: mail.open(cancellation)) == .cancelled) }
   #expect(await device.saves == 0)
   _ = try await calendar.place(of: mail.open(stamped(revised(invitation, sequence: 1), 4)))
   #expect(await device.saves == 1)
@@ -6206,7 +6221,8 @@ func aSeriesChangesNoMeetingThatWasAddedAlone() async throws {
   _ = try await calendar.add(mail.open(movedMeeting), titled: "Project review", to: "work")
   _ = try await calendar.place(of: mail.open(revised(weekly, sequence: 3)))
   #expect(await device.saves == 0)
-  _ = try await calendar.place(of: mail.open(cancelled(weekly, sequence: 4)))
+  // A cancellation need not repeat when the series was.
+  _ = try await calendar.place(of: mail.open(cancelled(invitation, sequence: 4)))
   #expect(await device.events.isEmpty)
 }
 
@@ -6395,6 +6411,9 @@ func catchingUpAppliesOnlyTheLastVersion() async throws {
   await letters.receive(revised(invitation, sequence: 3), day: 4, from: "pat@example.org")
   await letters.receive(
     revised(invitation, to: "20261105T120000"), day: 3, from: "pat@example.org")
+  let ambiguous = movedMeeting.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY")
+  await letters.receive(
+    ambiguous.replacing("SEQUENCE:2", with: "SEQUENCE:9"), day: 5, from: "pat@example.org")
   try await receive()
   let waiting = await letters.bodiesRead
   await calendar.catchUp(worker, offline: true)
@@ -6419,16 +6438,21 @@ func catchingUpAppliesOnlyTheLastVersion() async throws {
   }
 }
 
-/// Without access the change waits for a later synchronization.
+/// Without access the change waits for a later synchronization, also once its message is archived.
 @Test(.hangLimit) @MainActor
 func catchingUpTriesAgainWhatFailed() async throws {
   let (reader, _, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let worker = try #require(reader.context).worker
   let device = ScenarioDeviceCalendars(.allowed)
-  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  // Without a time stamp, a cancellation ends what was sent with its number.
   await letters.receive(cancelled(invitation), day: 2, from: "pat@example.org")
+  await letters.receive(
+    revised(invitation).replacing("UID:event-1", with: "UID:event-1\nDTSTAMP:20261001T101000Z"),
+    day: 3, from: "pat@example.org")
   await letters.commitUnrelated()
   _ = try await worker.open(profile: "personal")
   await device.set(.off)
@@ -6437,8 +6461,11 @@ func catchingUpTriesAgainWhatFailed() async throws {
   await device.setWritable(false)
   await calendar.catchUp(worker, offline: false)
   #expect(await device.events.count == 1)
+  try await letters.archive()
+  await letters.commitUnrelated()
+  _ = try await worker.open(profile: "personal")
   await device.setWritable(true)
-  await calendar.catchUp(worker, offline: false)
+  await InvitationCalendar(device, store: store).catchUp(worker, offline: false)
   #expect(await device.events.isEmpty)
 }
 

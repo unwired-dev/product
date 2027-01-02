@@ -166,14 +166,13 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     let moves = old?.sameTime(as: new) != true
     var deleted: [Double] = []
     do {
-      if moves, meeting == nil, let old {
-        // A change that was interrupted after this can be at the new times already. None of the old
-        // ones would be found then, and the person deleted none of them.
-        let moved = old.start != new.start && event.startDate == Self.start(new.start)
-        let series = moved ? new : old
-        let (found, changed) = meetings(of: event, in: series)
-        deleted = (series.starts ?? []).filter { !found.contains(Self.date($0)) }
-          .compactMap { new.start(of: $0, in: series) }
+      if moves, meeting == nil, let old, old.lastStart != nil {
+        // A change that was made but not recorded is at the new times already.
+        let made = old.start != new.start && event.startDate == Self.start(new.start)
+        let series = made ? new : old
+        let changed: [EKEvent]
+        (deleted, changed) = gaps(of: event, in: series)
+        deleted = deleted.compactMap { new.start(of: $0, in: series) }
         // A meeting that was changed on its own would stay at its time.
         for meeting in changed { try store.remove(meeting, span: .thisEvent, commit: false) }
       }
@@ -183,8 +182,8 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         Self.set(event, at: new)
         if meeting == nil { event.recurrenceRules = Self.rules(new) }
       }
-      try store.save(event, span: meeting == nil ? .futureEvents : .thisEvent, commit: true)
-      // Saving other times brings back what the person deleted.
+      try store.save(event, span: meeting == nil ? .futureEvents : .thisEvent, commit: false)
+      // Saving other times brings back what the person deleted, so both are one change.
       for start in deleted {
         guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
         try store.remove(meeting, span: .thisEvent, commit: false)
@@ -208,6 +207,32 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       throw .notSaved
     }
     return true
+  }
+
+  /// Which meetings of the series the person deleted, and those that were changed on their own.
+  private func gaps(of event: EKEvent, in series: DeviceEvent) -> ([Double], [EKEvent]) {
+    let starts = series.starts ?? []
+    let rule = event.recurrenceRules?.first
+    // The person can have moved the whole series.
+    let shift = event.startDate.timeIntervalSince(Self.start(series.start)) * 1000
+    let now = DeviceEvent(
+      title: "", location: nil,
+      start: MeetingTime(at: series.start.at + shift, allDay: series.start.allDay), end: nil,
+      timeZone: event.timeZone?.identifier ?? series.timeZone,
+      // A day more, for a clock change.
+      lastStart: series.lastStart.map { $0 + shift + 86_400_000 })
+    let (found, changed) = meetings(of: event, in: now)
+    // Nothing tells which meetings are gone from a series that also repeats otherwise.
+    guard shift == 0 || rule?.frequency == .weekly && rule?.interval == 1 else {
+      return ([], changed)
+    }
+    let end = rule?.recurrenceEnd?.endDate
+    let deleted = zip(starts, now.starts ?? []).filter { start, now in
+      // A series that is moved to a later time loses its last meeting, because its end stays.
+      let lost = end.map { Self.date(start) <= $0 && Self.date(now) > $0 } == true
+      return !lost && !found.contains(Self.date(now))
+    }
+    return (deleted.map(\.0), changed)
   }
 
   /// When the meetings that the series still has were to start at first, and those that were changed
