@@ -2308,6 +2308,26 @@ func aFailedDiscardDuringARemovalOffersNoUndoneText(moved: Bool) async throws {
   #expect(try await relaunched(vault).isEmpty)
 }
 
+// Another window discarded the Draft after the person undid the text here. Only the Bcc field that this
+// window shows differs from the Draft.
+@Test @MainActor func aRemovalOffersNoTextUndoneBeforeADiscardElsewhere() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  try type("Undone", at: 2, in: first)
+  try await first.checkpoint()
+  var edit = first.base
+  edit.copies = true
+  try first.edit(edit)
+  try await second.close(discard: true)
+  try await first.checkpoint()
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([try #require(first.retire(first.value, hidesText: true))], replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
+}
+
 // The Discard is stored, but storage refuses to remove the record, so the window stays open.
 @Test @MainActor func aRemovalKeepsTextThatIsTypedAfterAnUnfinishedDiscard() async throws {
   let vault = DraftFixture()
@@ -4064,17 +4084,52 @@ func anUnchangedEditorThatNoWindowShowsLeavesTheOthersAlone(undone: Bool) async 
 }
 
 // Older text comes back from an editor that no window shows, while the record has the newer text of an
-// open window. That window goes on with its autosaves.
-@Test @MainActor func takenBackTextLeavesTheRecordOfAnOpenWindow() async throws {
+// open window. That window goes on with its autosaves, also when the reply to its last one was lost.
+@Test(arguments: [false, true]) @MainActor
+func takenBackTextLeavesTheRecordOfAnOpenWindow(losesReply: Bool) async throws {
   let vault = DraftFixture()
   let (repository, _, first, second) = try await twoWindows(vault)
   try type("Older", at: 2, in: first)
   try type("Newer", at: 3, in: second)
-  try await second.checkpoint()
+  vault.loseJournalReply = losesReply
+  try? await second.checkpoint()
   repository.takeBack(first.retire())
   #expect(await repository.finishAdopting())
   try type("Newest", at: 4, in: second)
   try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
+// Storage fails once while the older text comes back. The open window goes on with its autosaves, also
+// before anything tries the older text again.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aFailureWhileTextIsTakenBackLeavesTheOpenWindowAlone(
+  writing: Bool, retried: Bool
+) async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: first)
+  try type("Newer", at: 3, in: second)
+  var failed = false
+  if writing {
+    vault.beforeJournal = {
+      try await second.checkpoint()
+      failed = true
+      throw SessionFailure.unavailable
+    }
+  } else {
+    try await second.checkpoint()
+    vault.afterRecoveries = {
+      failed = true
+      throw SessionFailure.unavailable
+    }
+  }
+  repository.takeBack(first.retire())
+  if retried { #expect(await repository.finishAdopting()) }
+  try await waitUntil { failed }
+  try type("Newest", at: 4, in: second)
+  try await waitUntil { (try? await second.checkpoint()) != nil }
+  #expect(try await repository.recovered(profile: "personal").isEmpty)
   #expect(try await relaunched(vault) == ["Newest"])
 }
 

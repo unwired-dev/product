@@ -621,7 +621,7 @@ struct Recovery: Codable {
       let newest = try await records()[edit.id]
       if await settleWrites(of: edit.id, since: before) { return await store(texts) }
       if let record = newest, isNewer(record, than: unsaved) {
-        if record.token.map(isHeld) == true {
+        if isHeld(record) {
           if isOutdated() { return await store(texts) }
           return true
         }
@@ -670,6 +670,9 @@ struct Recovery: Codable {
       {
         return false
       }
+      // An offer would hold up the autosaves of an open window that has newer text on disk.
+      _ = await settleWrites(of: edit.id, since: before)
+      if hasNewerRecord(than: unsaved) { return true }
       await offerCheckpoint(of: base.id)
       // The last one is offered.
       unstored += ranked
@@ -746,6 +749,17 @@ struct Recovery: Codable {
       && isNew(record.version) && record.version.updatedAt > unsaved.edit.updatedAt
   }
 
+  /// The same for an open window, without reading storage.
+  private func hasNewerRecord(than unsaved: Unsaved) -> Bool {
+    editors.compactMap(\.value).contains {
+      !$0.closed
+        && $0.records.values.contains {
+          $0.id == unsaved.edit.id && isNew($0)
+            && (isKnown(unsaved) || $0.updatedAt > unsaved.edit.updatedAt)
+        }
+    }
+  }
+
   /// Its Draft has or had this text.
   private func isKnown(_ unsaved: Unsaved) -> Bool {
     unsaved.wasSaved || holders.hasText(unsaved.edit)
@@ -775,6 +789,14 @@ struct Recovery: Codable {
     } || holders.claims.contains { $1.id == edit.id && backsNewText($1, token: $0) }
   }
 
+  /// The record belongs to an open window, also when the reply to its write was lost.
+  private func isHeld(_ record: Recovery) -> Bool {
+    record.token.map(isHeld) == true
+      || editors.compactMap(\.value).contains {
+        !$0.closed && $0.unconfirmed.contains(record.version)
+      }
+  }
+
   // Its token is that of the older checkpoint on disk, if any, which the edit replaces.
   private func offer(_ unsaved: Unsaved) {
     let id = unsaved.edit.id
@@ -791,7 +813,7 @@ struct Recovery: Codable {
   // no text to offer.
   private func offerCheckpoint(of id: Draft.ID) async {
     guard let records = try? await records() else { return }
-    previous?[id] = records[id].flatMap { $0.token.map(isHeld) == true ? nil : $0 }
+    previous?[id] = records[id].flatMap { isHeld($0) ? nil : $0 }
   }
 
   private func recovery(_ edit: Draft, base: Draft, token: String? = nil) -> Recovery {

@@ -353,7 +353,7 @@ public struct UnsavedDraft {
       // Another window can have left the record of the original to this one.
       if !isStored, ids.count > 1 { repository.resumeAutosaves() }
     } else {
-      if !differs, !hidesText { (failed, shared, lastWrite) = ([], nil, nil) }
+      if !differs || ended, !hidesText { (failed, shared, lastWrite) = ([], nil, nil) }
       do { try await clearCheckpoints(retrying: retrying ? edit : nil) } catch {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
