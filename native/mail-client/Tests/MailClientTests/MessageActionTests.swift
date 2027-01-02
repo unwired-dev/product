@@ -3504,6 +3504,17 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
     await left(unread, since: earlier, expunged: [], files: [:], store: store)
       == ["7.9.INBOX", "7.8.INBOX", "7.7.INBOX", "7.5.INBOX", "7.4.INBOX"])
   #expect(await unread.listed(["7.9.INBOX"], store: store).isEmpty)
+  // A folder's name can begin with a character that combines with the one before it.
+  let marked = letter(9, folder: "\u{301}A")
+  var named = [String: String]()
+  let other = IMAPState(
+    mailboxes: [],
+    history: [
+      .init(
+        folder: marked.folder, uidValidity: 7, top: 10, above: 1, below: 1, total: 1,
+        segments: [try IMAPState.History.segment([marked], files: &named)])
+    ])
+  #expect(await other.listed([marked.id], files: named, store: store) == [marked.id])
   // No part is read for a message that is newer than the history.
   let reads = await store.segmentReads
   #expect(
@@ -3676,6 +3687,10 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
     try #require(
       try await worker.search("status", in: inbox).first { $0.message.id == "7.3.INBOX" })
   }
+  /// Whether the search says that the message is saved on this device.
+  func saysSaved() async throws -> Bool? {
+    try await worker.list(worker.find("status", in: inbox), in: inbox).bodies["7.3.INBOX"]
+  }
   // Another writer replaces the folder's list with this history.
   let save: @Sendable (UInt32?) async throws -> Void = { validity in
     let base = await source.read()
@@ -3692,6 +3707,7 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
   await source.disconnect()
   let reader = try await worker.presentation(row, in: inbox) { Letters() }
   #expect(await source.saved.keys.elementsEqual(["7.3.INBOX"]))
+  #expect(try await saysSaved() == true)
 
   await source.duringBody { try await save(8) }
   await #expect(throws: MailboxFailure.invalidated) {
@@ -3710,6 +3726,7 @@ private func letter(_ uid: UInt32, validity: UInt32 = 7, folder: String = "INBOX
     try await save(validity)
     try await worker.reconnect()
     row = try await match()
+    #expect(try await saysSaved() == false)
     await #expect(throws: MailboxFailure.unavailable) {
       try await worker.presentation(row, in: inbox) { Letters() }
     }

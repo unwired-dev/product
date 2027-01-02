@@ -2689,7 +2689,11 @@ extension MailboxWorker {
     found.revision = base.revision
     var bodies = [String: Bool]()
     let ids = rows.map(\.message.id)
-    let saved = locally ? nil : try await savedBodies(ids)
+    var saved = locally ? nil : try await savedBodies(ids)
+    // A copy of a message that the saved mail no longer names does not open.
+    if let bodies = saved, let imap = state.imap, let store = mailbox as? any GmailHistoryStore {
+      saved = await imap.listed(bodies, store: store)
+    }
     if let saved { keepTexts(of: saved, among: ids) }
     // Without the list of the saved bodies, reading those that are not known tells which they are.
     // What is known stays, because other windows can show it or still be reading it.

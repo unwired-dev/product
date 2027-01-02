@@ -675,11 +675,12 @@ extension MailboxWorker {
 
 extension IMAPState {
   static func place(of id: String) -> (validity: UInt32, uid: UInt32, folder: String)? {
-    let parts = id.split(separator: ".", maxSplits: 2)
+    // By scalars: a folder's name can begin with one that combines with the dot before it.
+    let parts = id.unicodeScalars.split(separator: ".", maxSplits: 2).map { String($0) }
     guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
       return nil
     }
-    return (validity, uid, String(parts[2]))
+    return (validity, uid, parts[2])
   }
 
   // The IMAP message an Inbox row names: its ID is UIDVALIDITY, UID and folder.
