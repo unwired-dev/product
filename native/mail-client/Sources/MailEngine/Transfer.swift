@@ -18,12 +18,13 @@ struct Transfer: Codable, Equatable, Sendable {
   // or above `uidNext` is ours, in Gmail only a message added after `history`, and in a Microsoft
   // folder only a message `held` does not name. For the Inbox, `held` names the copies in every
   // Microsoft folder, so that a new one elsewhere is known. An older app's mark names only those in
-  // the Inbox. For an IMAP Inbox, `folders` names those that a Mail Rule could then move the copy to.
+  // the Inbox. For an IMAP Inbox, `folders` names those that a Mail Rule could then move the copy to, and
+  // `others` the rest.
   struct Mark: Codable, Equatable, Sendable {
     var uidValidity, uidNext: UInt32?
     var history: String?
     var held: [String]?
-    var folders: [String]?
+    var folders, others: [String]?
 
     var valid: Bool {
       switch (uidValidity, uidNext, history, held) {
@@ -177,7 +178,7 @@ extension MailboxWorker {
         return .init(history: history)
       }
     }
-    let (selection, usable): (IMAPReader.Selection, [String]?) = try await imap.session {
+    let (selection, listed): (IMAPReader.Selection, [IMAPState.Folder]?) = try await imap.session {
       // A folder the server no longer lists is a definite refusal, not a retry.
       let listing = try await $0.listing()
       guard
@@ -187,15 +188,15 @@ extension MailboxWorker {
       else { throw IMAPFailure.missingFolder }
       // A rule could also use a folder that the server did not list.
       let all = folder == "INBOX" && listing.skippable.isEmpty
-      return try await (
-        $0.read(.examine(folder)), all ? listing.folders.filter(\.takesRules).map(\.name) : nil
-      )
+      return try await ($0.read(.examine(folder)), all ? listing.folders : nil)
     }
     guard selection.uidValidity > 0, selection.uidNext > 0 else {
       throw MailboxFailure.unavailable
     }
     return .init(
-      uidValidity: selection.uidValidity, uidNext: selection.uidNext, folders: usable)
+      uidValidity: selection.uidValidity, uidNext: selection.uidNext,
+      folders: listed?.filter(\.takesRules).map(\.name),
+      others: listed?.filter { !$0.takesRules }.map(\.name))
   }
 
   // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
@@ -251,18 +252,20 @@ extension MailboxWorker {
   }
 
   // As for Microsoft's Inbox. This searches every folder that a rule can use. The copy can also be
-  // in one that the server did not list, or in one that a rule could use when the copy was made and
-  // that has since gone or become Sent, Drafts or All Mail. A mark from before Mail Rules, or
-  // from a list that was not complete, does not tell which folders those were.
+  // in one that the server did not list, or in one that a rule could use before it went or became
+  // Sent, Drafts or All Mail. So the folders must still be those of the mark. A mark from before
+  // Mail Rules, or from a list that was not complete, does not tell.
   private func mayHoldElsewhere(
     _ messageID: String, _ mark: Transfer.Mark, _ imap: IMAPReader
   ) async throws -> Bool {
-    guard let usable = mark.folders else { return true }
+    guard let usable = mark.folders, let others = mark.others else { return true }
+    func names(_ folders: [String]) -> Set<Data> { Set(folders.map { Data($0.utf8) }) }
     return try await imap.session { session in
       let listing = try await session.listing()
       let folders = listing.folders.filter(\.takesRules)
-      let searched = Set(folders.map { Data($0.name.utf8) })
-      guard searched.isSuperset(of: usable.map { Data($0.utf8) }) else { return true }
+      guard names(folders.map(\.name)) == names(usable),
+        names(listing.folders.filter { !$0.takesRules }.map(\.name)) == names(others)
+      else { return true }
       for folder in folders where folder.name != "INBOX" {
         do {
           let found: IMAPReader.Matches = try await session.read(
@@ -679,7 +682,7 @@ extension MailboxWorker {
     guard let copy, let mark = item.mark else { throw MailboxFailure.unavailable }
     try await target.settleCopy(copy, of: item.message)
     try await target.settleImport(
-      item.id, copy, of: item.message, messageID: messageID, mark: mark, in: folder)
+      item.id, copy, of: item.message, mark: mark, in: folder)
     let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {

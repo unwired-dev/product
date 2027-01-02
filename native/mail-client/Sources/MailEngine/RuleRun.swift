@@ -23,9 +23,16 @@ struct RuleRun: Codable, Equatable {
     let key: String
     var until: String
 
+    // Each provider names several senders in its own way.
     static func key(_ message: InboxMessage) -> String {
-      message.address.lowercased() + " "
+      (message.severalSenders == true ? "" : message.address.lowercased()) + " "
         + message.subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Names one copy, which keeps when the message was received. IMAP drops the fraction of a second.
+    static func exactKey(_ message: InboxMessage) -> String {
+      guard let received = MailboxWorker.instant(message.receivedAt) else { return key(message) }
+      return key(message) + " \(Int(received.timeIntervalSince1970.rounded(.down)))"
     }
   }
 
@@ -65,11 +72,9 @@ struct RuleRun: Codable, Equatable {
 
   // A server gives a returning IMAP message another ID, but keeps when it was received.
   static func key(_ message: IMAPState.Message) -> String {
-    message.messageID.map { key($0, received: message.receivedAt) }
+    message.messageID.map { $0 + " " + message.receivedAt }
       ?? look(message) + (message.nameless == true ? " nameless" : "")
   }
-
-  static func key(_ messageID: String, received: String) -> String { messageID + " " + received }
 
   // An Undo or a search result restores a message without its Message-ID. One that surely has none is
   // never taken for one that has.
@@ -151,7 +156,11 @@ extension InboxState {
     let arriving = Set(arrivals.map(\.id))
     let imports = Set(run.imports.map(\.key))
     let (imported, received) = arrivals.reduce(into: ([InboxMessage](), [InboxMessage]())) {
-      if imports.contains(RuleRun.Import.key($1)) { $0.0.append($1) } else { $0.1.append($1) }
+      if !imports.isDisjoint(with: [RuleRun.Import.key($1), RuleRun.Import.exactKey($1)]) {
+        $0.0.append($1)
+      } else {
+        $0.1.append($1)
+      }
     }
     // What the person is moving into the Inbox is not new either.
     let restored =

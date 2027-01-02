@@ -120,11 +120,13 @@ struct IMAPState: Codable, Sendable {
       var labels = [folder == "INBOX" ? folder : "imap:" + folder]
       if unread { labels.append("UNREAD") }
       if flagged == true { labels.append("STARRED") }
-      return InboxMessage(
+      var message = InboxMessage(
         id: id, thread: .init(rawValue: thread ?? id), sender: sender, address: address,
         subject: subject,
         preview: preview, receivedAt: receivedAt, labels: labels, recipients: recipients,
         attachment: attachment, list: list, draft: draft, sentAt: sentAt)
+      message.severalSenders = severalSenders
+      return message
     }
   }
 

@@ -150,7 +150,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared(_ value: Bool = true) { skipped = value }
   private var extra: String?
-  func listFolder(_ name: String?) { extra = name }
+  private var extraAttributes = [String]()
+  func listFolder(_ name: String?, as attributes: [String] = []) {
+    (extra, extraAttributes) = (name, attributes)
+  }
   private var archiveRemoved = false
   // Other writers can win this many commits right after the first read that finds a folder gone.
   private var conflicts = 0, conflictsLeft = 0
@@ -261,7 +264,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
-      if let extra { folders.append(["name": extra, "attributes": []]) }
+      if let extra { folders.append(["name": extra, "attributes": extraAttributes]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
       if let filedAttribute { folders[2]["attributes"] = [filedAttribute] }
       if let number = archiveNames {

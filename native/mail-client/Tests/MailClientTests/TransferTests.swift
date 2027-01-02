@@ -261,6 +261,30 @@ func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String, older: Bool) 
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// A folder is new since the move was saved, so the move does not know what a rule could do with it. The
+// first attempt ended before the APPEND. With `filed`, its reply was lost, a rule moved the copy into the
+// new folder, and that became Sent.
+@Test(arguments: [false, true]) func aNewFolderStopsTheMove(filed: Bool) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  if filed {
+    await icloud.loseAppend()
+  } else {
+    await icloud.beforeRequest {
+      if case .append = $0 { throw MailboxFailure.unavailable }
+    }
+  }
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  try await source.reconnect()
+  await icloud.beforeRequest { _ in }
+  await icloud.listFolder("New", as: filed ? ["\\Sent"] : [])
+  if filed { await icloud.fileCopies(in: "New") }
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  #expect(await icloud.appended.count == (filed ? 1 : 0))
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
 // As above, and then another move brings the same message into the Inbox. That copy is not this move's,
 // also when the server confirmed the APPEND but did not name its UID.
 @Test(arguments: [true, false])
@@ -937,7 +961,7 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   let (lost, done) = (UUID(), UUID())
   for id in [lost, done] { try await target.expectImport(id, of: message) }
   try await target.settleImport(
-    done, .gmail(.init(id: "900", thread: "900")), of: message, messageID: "s@example.org",
+    done, .gmail(.init(id: "900", thread: "900")), of: message,
     mark: .init(history: "1"), in: "INBOX")
   await gmail.deliver("901", from: "pat@example.org", subject: "Status")
   try await target.refresh(allowBackfill: { false })

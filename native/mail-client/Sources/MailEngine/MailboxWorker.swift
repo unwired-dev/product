@@ -2109,29 +2109,27 @@ public actor MailboxWorker {
       .ISO8601Format(.init(includingFractionalSeconds: true))
   }
 
+  /// A confirmed copy is known by its ID. One in an IMAP Inbox can leave and return with another UID
+  /// before the next refresh, so until then it is also known by its looks and when it was received.
   func settleImport(
-    _ move: UUID, _ copy: Transfer.Copy, of message: InboxMessage, messageID: String,
-    mark: Transfer.Mark, in folder: String
+    _ move: UUID, _ copy: Transfer.Copy, of message: InboxMessage, mark: Transfer.Mark,
+    in folder: String
   ) async throws {
     guard rules != nil else { return }
-    let ids: [String]
-    switch copy {
-    case .gmail(let copy): ids = [copy.id]
-    case .graph(let id): ids = [id]
-    case .uid(let uid):
-      // The copy can leave and return with another UID before a refresh shows it. IMAP keeps no
-      // fraction of a second.
-      let received = Self.instant(message.receivedAt).map {
-        Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down))
-          .ISO8601Format(.init(includingFractionalSeconds: true))
+    let id =
+      switch copy {
+      case .gmail(let copy): copy.id
+      case .graph(let id): id
+      case .uid(let uid): "\(mark.uidValidity ?? 0).\(uid).\(folder)"
       }
-      ids =
-        ["\(mark.uidValidity ?? 0).\(uid).\(folder)"]
-        + (received.map { [RuleRun.key("<\(messageID)>", received: $0)] } ?? [])
-    }
+    let now = date(after: 0)
     try await update {
-      $0.settle(ids, recent: "~")
+      $0.settle([id], recent: "~")
       $0.ruleRun?.imports.removeAll { $0.id == move }
+      if case .uid = copy, folder == "INBOX" {
+        $0.ruleRun?.imports.append(
+          .init(id: move, key: RuleRun.Import.exactKey(message), until: now))
+      }
     }
   }
 
