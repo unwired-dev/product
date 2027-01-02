@@ -3109,6 +3109,30 @@ func aClockSetBackKeepsTheOrderOfEdits(removed: Bool) async throws {
   try await waitUntil { try await relaunched(vault) == ["Newer"] }
 }
 
+// A removal closes a window with a recorded text and a newer one. The sign-out comes before the next
+// repository takes them over, which a send without an answer can keep.
+@Test @MainActor func anAdoptionKeepsNoTextAfterASignOut() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, _) = try await twoWindows(vault)
+  try type("Private", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Private too", at: 3, in: first)
+  vault.refuseJournal = true
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([first.retire()].compactMap(\.self), replacing: repository)
+  next.accountEnded()
+  #expect(await next.finishAdopting())
+  let shared = try #require(Mirror(reflecting: next).descendant("holders"))
+  var kept = ""
+  // Open windows keep their own text until they close.
+  for field in Mirror(reflecting: shared).children
+  where !["editors", "repositories"].contains(field.label) {
+    dump(field, to: &kept)
+  }
+  #expect(kept.contains("claims") && !kept.contains("Private"))
+}
+
 /// What can go on with an adoption that could not read the Drafts.
 enum AdoptionRetry: CaseIterable { case quit, recovery, autosave, signOut }
 

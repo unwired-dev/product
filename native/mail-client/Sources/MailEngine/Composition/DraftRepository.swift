@@ -595,8 +595,8 @@ struct Recovery: Codable {
       // Loading the recoveries tries again.
       if !holders.moved.isEmpty, (try? await readRecovery()) != nil { settleMoves() }
       await releaseRecords()
-      // The account can end during these writes.
-      if holders.accountEnded { forgetText() }
+      // The account can end during this adoption, which then still shared what the windows had.
+      if holders.accountEnded { accountEnded() }
     }
   }
 
