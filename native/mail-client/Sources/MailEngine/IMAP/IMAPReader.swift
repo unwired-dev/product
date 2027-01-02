@@ -33,9 +33,10 @@ struct IMAPReader: Sendable {
       return Set(reply.capabilities.map { $0.uppercased() })
     }
 
-    /// Up to two copies of the message in the folder. Another message can name the same Message-ID.
-    func copies(of message: IMAPState.Message, in folder: String, at validity: UInt32) async throws
-      -> [IMAPState.Message]
+    /// The copies of the message in the folder, of the 50 newest with its Message-ID. Another
+    /// message can name the same one.
+    func copies(of message: IMAPState.Message, in folder: String, at validity: UInt32? = nil)
+      async throws -> [IMAPState.Message]
     {
       // A search opens the folder. It takes the ID without its angle brackets, and the vault refuses
       // some that are valid.
@@ -44,13 +45,14 @@ struct IMAPReader: Sendable {
       else { return [] }
       let matches: Matches
       do {
-        matches = try await read(.sent(folder, messageID: String(id)))
+        matches = try await read(.sent(folder, messageID: String(id), newest: 50))
       } catch IMAPFailure.rejected { return [] }
-      try matches.validate(limit: 2)
-      guard matches.uidValidity == validity, !matches.uids.isEmpty else { return [] }
+      try matches.validate(limit: 50)
+      guard matches.uidValidity == validity ?? matches.uidValidity, !matches.uids.isEmpty
+      else { return [] }
       let envelopes: Envelopes = try await read(.envelopes(matches.uids))
       return try IMAPState.rows(
-        envelopes.messages, folder: folder, validity: validity, limit: 2
+        envelopes.messages, folder: folder, validity: matches.uidValidity, limit: 50
       ).filter(message.names)
     }
   }
@@ -351,6 +353,16 @@ struct IMAPReader: Sendable {
       let found = try await present(outside)
       let gone = Set(outside.filter { found[$0.uid] == nil }.map(\.id))
       state.arrivals?.removeAll { $0.id.map(gone.contains) == true }
+      // Another client can have changed them meanwhile.
+      let current = Dictionary(
+        uniqueKeysWithValues: (messages + found.values).map { ($0.id, $0) })
+      state.arrivals = state.arrivals?.map { arrival in
+        guard let row = arrival.id.flatMap({ current[$0] }) else { return arrival }
+        var arrival = arrival
+        (arrival.message.unread, arrival.message.flagged, arrival.message.draft) =
+          (row.unread, row.flagged, row.draft)
+        return arrival
+      }
       // The window can be evicted before history has downloaded what it lists.
       for i in (state.history ?? []).indices
       where state.history?[i].folder.utf8.elementsEqual(folder.utf8) == true {

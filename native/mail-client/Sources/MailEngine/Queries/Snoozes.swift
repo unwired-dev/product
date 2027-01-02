@@ -391,6 +391,15 @@ extension MailboxWorker {
     await examination.value
   }
 
+  /// A sync can take a saved reply out of the Inbox, also one that another process saved.
+  func compareSnoozes() async {
+    guard !snoozes.value.isEmpty else { return }
+    if let saved = try? await mailbox.readLocally(), saved.revision.number != snoozesCompared {
+      snoozesUnexamined = true
+    }
+    await examineSnoozes()
+  }
+
   private func examineSavedSnoozes() async {
     while snoozesUnexamined {
       // A request during the read asks for another one.
@@ -411,7 +420,7 @@ extension MailboxWorker {
           failed = !whole
         }
       } catch { failed = true }
-      if failed { snoozesUnexamined = true }
+      if failed { snoozesUnexamined = true } else { snoozesCompared = read }
       // A commit can have replaced the history that this could not read.
       let again = !failed || latest.revision > read
       if !snoozesEnded.isEmpty {

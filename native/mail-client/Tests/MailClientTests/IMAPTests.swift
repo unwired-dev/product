@@ -364,10 +364,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": left ? [] : [uid],
         "total": left ? 0 : 1,
       ])
-    case .sent(let folder, _) where folder != "Filed" && refuseSearch:
+    case .sent(let folder, _, _) where folder != "Filed" && refuseSearch:
       refuseSearch = false
       throw IMAPFailure.rejected
-    case .sent(let folder, let id) where folder != "Filed":
+    case .sent(let folder, let id, _) where folder != "Filed":
       let uids = (copies[id] ?? []).sorted(by: >)
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity,
@@ -386,7 +386,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uid": assigned,
       ])
-    case .sent(let folder, let id):
+    case .sent(let folder, let id, _):
       #expect(folder == "Filed")
       let sent = id == autoFiled ? 1 : self.sent
       return try json([

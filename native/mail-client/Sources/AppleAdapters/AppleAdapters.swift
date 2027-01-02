@@ -315,7 +315,7 @@ extension AppleMailbox: IMAPTransport {
       case .flags(let uids): .flags(uids)
       case .search(let folder, let text, let fields, let below):
         .search(folder, text, fields, below: below)
-      case .sent(let folder, let id): .sent(folder, id)
+      case .sent(let folder, let id, let newest): .sent(folder, id, newest: newest)
       case .idle(let folder, let seconds): .idle(folder, seconds)
       case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)
       case .move(let uid, let to, let id): .move(uid, to, id)

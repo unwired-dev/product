@@ -885,7 +885,8 @@ took its place, such as while the app was closed. Every view and search reads it
 the Inbox lists and counts it once its Snooze ends. Snoozed lists IMAP mail that waits to move to
 another folder, but offers no change of it until it moved, nor of its copy in the `\All` folder. It
 then lists the message under the UID that the server gave it, also before the new folder is read.
-Where the server gave none, opening the message finds it by its Message-ID until then. An IMAP
+Where the server gave none, opening the message finds it by Message-ID, sender and subject
+until then. An IMAP
 Thread that only a UID names stays snoozed under the UID that this device's move gave it. A change
 is listed at once, before it is saved. It belongs to the mail that was saved at that moment, later
 changes wait for it, and one that cannot be saved is taken back alone, in the badge too. The mailbox
@@ -907,7 +908,7 @@ the end, and the next sync sends it. A Snooze can also reach a device after its 
 therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could
 read only some of it, or when mail was being saved as the Snooze came. A sync waits for
 that before it asks the provider, whose answer can take the reply out of the Inbox, and compares
-again when another process saved mail meanwhile. The worker saves an end found this way in
+again when another process saved mail since the last comparison. The worker saves an end found this way in
 the Snooze document also while the mailbox waits for a new sign-in and cannot be written. The Gmail
 document keeps the history ID of the last message that Gmail added to each Thread in the Inbox, for
 at most 1,000 Threads, and not for messages that the first listing or the recovery of an expired

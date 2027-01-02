@@ -195,6 +195,8 @@ public actor MailboxWorker {
   var snoozeDue: Task<Void, Never>?
   /// Saved mail that is older than these Snoozes can have ended them.
   var snoozesUnexamined = false
+  // The saved mailbox whose mail the Snoozes were last compared with.
+  var snoozesCompared = -1
   var snoozeExamination: Task<Void, Never>?
   /// The Snoozes that they ended, until the Snooze document says so.
   var snoozesEnded = [ThreadSnooze]()
@@ -1184,6 +1186,8 @@ public actor MailboxWorker {
       }
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
+    // This compared what it changed of that mailbox.
+    if snoozesCompared == base.revision.number { snoozesCompared = revision.number }
     forgetBodies(left)
     previews = previews.filter { adopted[$0.key] != $0.value }
     if unanswered.removeValue(forKey: save) != nil { end(ending) }
@@ -2166,15 +2170,7 @@ public actor MailboxWorker {
     try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
     await loadSnoozes()
-    // This pass can take a saved reply out of the Inbox, also one that another process saved.
-    if !snoozes.value.isEmpty {
-      if let saved = try? await read(displayOnly: true, locally: true).0,
-        saved.revision.number > latest.revision
-      {
-        snoozesUnexamined = true
-      }
-      await examineSnoozes()
-    }
+    if imap == nil { await compareSnoozes() }
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
       if !scheduled && !windows.isEmpty { _ = await savedInbox() }
@@ -3328,6 +3324,7 @@ extension MailboxWorker {
   {
     for attempt in 0...2 {
       do {
+        if folder == "INBOX" { await compareSnoozes() }
         let (base, state) = try await read()
         guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
         var (next, arrivals, changes) = try await imap.synchronize(
@@ -3554,20 +3551,13 @@ extension MailboxWorker {
         $0.message.id == row.message.id && $0.action.destination == folder
       }) != true
     else { return id }
-    guard let name = row.imap?.messageID else { throw MailboxFailure.unavailable }
-    // A search takes it without its angle brackets.
-    let messageID = String(name.dropFirst().dropLast())
-    let matches: IMAPReader.Matches
+    guard let message = row.imap else { throw MailboxFailure.unavailable }
+    let copies: [IMAPState.Message]
     do {
-      matches = try await imap.session { try await $0.read(.sent(folder, messageID: messageID)) }
-    } catch IMAPFailure.rejected, IMAPFailure.missingFolder {
-      throw MailboxFailure.unavailable
-    }
-    try matches.validate(limit: 2)
-    // Another message can name the same Message-ID.
-    guard matches.total == 1, let uid = matches.uids.first else {
-      throw MailboxFailure.unavailable
-    }
-    return .init(scope: scope, folder: folder, uidValidity: matches.uidValidity, uid: uid)
+      copies = try await imap.session { try await $0.copies(of: message, in: folder) }
+    } catch IMAPFailure.missingFolder { throw MailboxFailure.unavailable }
+    guard copies.count == 1 else { throw MailboxFailure.unavailable }
+    return .init(
+      scope: scope, folder: folder, uidValidity: copies[0].uidValidity, uid: copies[0].uid)
   }
 }
