@@ -1247,8 +1247,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             if listsSnoozed, !searching, !model.isSearch, snapshot.rows.isEmpty {
               if snoozesFailed(snapshot) {
                 emptyList(
-                  "exclamationmark.triangle", catalog.text("snooze.listFailed"),
-                  title: catalog.text("snooze.snoozed"))
+                  "clock", catalog.text("snooze.listFailed"), title: catalog.text("snooze.snoozed"))
               } else {
                 emptyList("clock", catalog.text("snooze.emptyDetail"))
               }
