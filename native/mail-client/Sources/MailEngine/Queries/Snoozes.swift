@@ -531,8 +531,7 @@ extension IMAPState {
   fileprivate func hasRead(_ message: Message) -> Bool {
     guard let cache = cache("INBOX"), cache.uidValidity == message.uidValidity else { return true }
     if cache.messages.contains(where: { $0.uid == message.uid }) { return true }
-    guard let pass = pass("INBOX") else { return false }
-    return message.uid < pass.top && (pass.complete == true || message.uid >= pass.below)
+    return pass("INBOX")?.lists(message.uid) == true
   }
 
   /// The mail that waits to move to these folders, or moved there since they were read, as its new

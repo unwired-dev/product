@@ -730,6 +730,55 @@ private func imapDueMailWithoutAPlaceOutlivesARelaunch(pushedOutBefore: Bool) as
 }
 
 @Test(.hangLimit) @MainActor
+private func imapSnoozedKeepsMailUntilHistoryHasDownloadedIt() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  await server.deliver(201...201, answering: 201)
+  try await worker.refresh(allowBackfill: { false })
+  let row = try await worker.row(201, .inboxes, in: inbox)
+  _ = try await worker.presentation(row.source, in: inbox) { NoImages() }
+  try await store.snooze(row, .reply)
+  await server.deliver(202...401, answering: 202)
+  try await worker.refresh(allowBackfill: { false })
+  // History reads the newest of the new mail first.
+  var steps = 0
+  while try await worker.backfillStep() {
+    steps += 1
+    #expect(try await worker.uids(.snoozed, in: inbox) == [201])
+    #expect(await server.bodies.keys.elementsEqual(["7.201.INBOX"]))
+  }
+  #expect(steps > 2)
+}
+
+// The Archive's history has read past the UID that the message keeps there, or not as far.
+@Test(.hangLimit, arguments: [4, 10] as [UInt32]) @MainActor
+private func imapBodySavedAfterAMoveLeavesWithItsMessage(uid: UInt32) async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": [],
+  ])
+  await server.deliver(10...10, answering: 10)
+  try await worker.refresh(allowBackfill: { false })
+  let row = try await worker.row(uid, .inboxes, in: inbox)
+  try await store.snooze(row, .reply)
+  let gate = Gate()
+  await server.hold(gate, of: "Archive")
+  try await worker.organize(.archive, row.source, in: inbox)
+  try await worker.reconnect()
+  let moved = try await worker.row(uid, .snoozed, in: inbox)
+  _ = try await worker.presentation(moved.source, in: inbox) { NoImages() }
+  #expect(await server.bodies.keys.elementsEqual(["7.\(uid).Archive"]))
+  // Another client deletes it before this device has read the folder.
+  await server.move(uid, from: "Archive", to: "Trash")
+  _ = try await worker.presentation(moved.source, in: inbox) { NoImages() }
+  await server.hold(nil)
+  gate.open()
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  #expect(await server.bodies.isEmpty)
+}
+
+@Test(.hangLimit) @MainActor
 private func imapSavedBodyStaysAsLongAsSnoozedNeedsIt() async throws {
   let server = KeptUIDServer([
     "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],

@@ -104,8 +104,11 @@ extension IMAPState {
     }
   }
 
-  /// The mail that left the newest Inbox mail and that Snoozed still needs, or can.
-  var aside: [Message] { (snoozedMail ?? []) + (leavingMail ?? []) }
+  /// The mail that this state lists beside its folders: what left the newest Inbox mail and Snoozed
+  /// needs, or can, and what moved to a folder that was not read since.
+  var aside: [Message] {
+    (snoozedMail ?? []) + (leavingMail ?? []) + (arrivals ?? []).compactMap(\.moved)
+  }
 
   /// The messages of `earlier` that neither a folder's list nor its history names any more.
   /// `files` are the parts of the history that this state saves. Nothing looks for the messages in
@@ -141,7 +144,7 @@ extension IMAPState {
     return ids.subtracting(listed).union(expunged)
   }
 
-  /// Those of `ids` that a folder's list, its history or Snoozed names. A part of a history that cannot be
+  /// Those of `ids` that a folder's list, its history or `aside` names. A part of a history that cannot be
   /// read names none: a body that goes too early is downloaded again, but one that nothing names
   /// would stay.
   func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
