@@ -339,11 +339,13 @@ public actor CalendarLibrary {
           try GoogleCalendarPages.events(
             try await operations.events(calendar, in: span, page: $0), calendar: calendar)
         }
+        try await requireCurrent(calendar.connection, selecting: calendar.calendar)
+      } catch CalendarFailure.removed {
+        throw CalendarFailure.removed
       } catch {
         if !Task.isCancelled { miss(calendar, block, order) }
         throw error
       }
-      try await requireCurrent(calendar.connection, selecting: calendar.calendar)
       for event in events { seen[event.id] = max(order, seen[event.id] ?? order) }
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
       // Another week's read shares the block, and its later request can be answered first.

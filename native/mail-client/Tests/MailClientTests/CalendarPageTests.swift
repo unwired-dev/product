@@ -398,7 +398,8 @@ extension CalendarConnection {
     #expect(page.notices.count == 1)
   }
 
-  @Test func aWeekThatFailsAfterItsMonthWasReadIsSaid() async throws {
+  @Test(arguments: ["mara@example.invalid", "connections"])
+  func aWeekThatFailsAfterItsMonthWasReadIsSaid(missing: String) async throws {
     let page = await page(), other = another(page.calendars), google = google
     (page.layout, other.layout) = (.week, .month)
     // Each waits for its list of calendars, the month first.
@@ -415,9 +416,16 @@ extension CalendarConnection {
     month.finish()
     await first.value
     clock.withLock { $0 += 1 }
-    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    // This device's connections fail once the events arrived.
+    google.state.withLock {
+      $0.beforeEvents = {
+        google.state.withLock { $0.failures[missing] = SessionFailure.offline }
+      }
+    }
     week.finish()
     await second.value
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
     #expect(page.notices.count == 1)
   }
 
