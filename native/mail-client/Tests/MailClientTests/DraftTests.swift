@@ -2730,8 +2730,14 @@ func anOlderRecordThatAnotherWindowLeftIsNotTheNewest(lost: Bool, removed: Bool)
   #expect(try await relaunched(vault) == ["Newest"])
 }
 
-// The editor of the newest text holds more input that it cannot report yet.
-@Test @MainActor func aDiscardLeavesTheNewestTextOfAnEditorWithMoreInput() async throws {
+/// What a window has whose editor holds more input that it cannot report yet.
+enum LastText: CaseIterable { case typed, shownBcc, undone }
+
+// The editor of the newest text holds more input, since before the Discard or during it.
+@Test(arguments: LastText.allCases, [false, true]) @MainActor
+func aDiscardLeavesTheNewestTextOfAnEditorWithMoreInput(last: LastText, meanwhile: Bool)
+  async throws
+{
   let vault = DraftFixture()
   let (repository, draft, first, second) = try await twoWindows(vault)
   let third = try await repository.open(id: draft.id, profile: "personal")
@@ -2739,7 +2745,19 @@ func anOlderRecordThatAnotherWindowLeftIsNotTheNewest(lost: Bool, removed: Bool)
   try await first.checkpoint()
   try type("Newer", at: 3, in: second)
   try await second.checkpoint()
-  vault.beforeCommit = { second.collectText = { false } }
+  repository.autosaveDelay = .milliseconds(20)
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 4)
+  let hide = {
+    if last != .typed { try second.edit(last == .undone ? draft : shown) }
+    second.collectText = { false }
+  }
+  if meanwhile {
+    vault.beforeCommit = { try hide() }
+  } else {
+    try hide()
+    try await second.checkpoint()
+  }
   try await third.close(discard: true)
   var offered = [String]()
   try await waitUntil {
@@ -2747,6 +2765,54 @@ func anOlderRecordThatAnotherWindowLeftIsNotTheNewest(lost: Bool, removed: Bool)
     return !offered.isEmpty
   }
   #expect(offered == ["Newer"])
+}
+
+// The Draft is still there, so only the record tells that the other window has newer text.
+@Test(arguments: [LastText.shownBcc, .undone], [false, true]) @MainActor
+func aRemovalKeepsTheNewestTextOfAnEditorWithMoreInput(last: LastText, failing: Bool)
+  async throws
+{
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Newer", at: 3, in: second)
+  try await second.checkpoint()
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 4)
+  let edit = last == .undone ? draft : shown
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  if failing { vault.afterRecoveries = { throw DraftFailure.unavailable } }
+  next.adopt(
+    [second.retire(edit, hidesText: true), first.retire()].compactMap(\.self),
+    replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(vault.afterRecoveries == nil)
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Newer"])
+  #expect(try await relaunched(vault) == ["Newer"])
+}
+
+@Test(arguments: [false, true]) @MainActor
+func aClockSetBackKeepsTheOrderOfEdits(removed: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, _, second, first) = try await twoWindows(vault)
+  vault.refuseJournal = true
+  try type("Older", at: 100, in: first)
+  await #expect(throws: DraftFailure.stale) { try await first.checkpoint() }
+  try type("Newer", at: 40, in: second)
+  await #expect(throws: DraftFailure.stale) { try await second.checkpoint() }
+  vault.refuseJournal = false
+  if removed {
+    let next = DraftRepository(vault, automaticSync: false)
+    next.keepAssets(of: repository)
+    next.adopt([second.retire(), first.retire()].compactMap(\.self), replacing: repository)
+    #expect(await next.finishAdopting())
+  } else {
+    repository.retryAutosaves()
+    try await waitUntil { try await !relaunched(vault).isEmpty }
+  }
+  #expect(try await relaunched(vault) == ["Newer"])
 }
 
 // The older text waits for the newest one, whose editor holds more input that it cannot report yet.

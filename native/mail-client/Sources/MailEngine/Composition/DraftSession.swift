@@ -124,11 +124,13 @@ public struct UnsavedDraft {
     retainedAssets = Set((base.assets + value.assets).map(\.id))
     if let checkpoint { checkpoints.append(checkpoint) }
     self.found = found
+    if changed { repository.learnDate(of: value) }
   }
 
   public func edit(_ draft: Draft) throws {
     guard draft.id == value.id else { throw DraftFailure.stale }
-    try apply(draft)
+    let isTyping = draft.updatedAt != value.updatedAt && !draft.sameContent(as: base)
+    try apply(isTyping ? repository.dated(draft) : draft)
   }
 
   private func apply(_ draft: Draft) throws {
@@ -223,6 +225,7 @@ public struct UnsavedDraft {
     retired = true
     timer?.cancel()
     // The editor can have text that it did not report before.
+    let edit = edit.sameContent(as: value) ? edit : repository.dated(edit)
     if edit.id == value.id { value = edit }
     self.hidesText = hidesText
     return UnsavedDraft(
@@ -452,11 +455,13 @@ public struct UnsavedDraft {
       || repository.hasEnded(value) || repository.givesWay(value, of: self)
   }
 
-  /// A retry of this window stores newer text of the same Draft, also while its editor has more.
+  /// A retry of this window stores newer text of the same Draft, also while its editor has more. The
+  /// due autosave of an editor that hides its input does so too when only a record has the text.
   func retriesNewer(than edit: Draft) -> Bool {
-    !closed && !busy && changed && timer == nil && (!hidesText || hasNewText) && value.id == edit.id
-      && value.updatedAt > edit.updatedAt && !repository.hasEnded(value)
-      && !repository.givesWay(value, of: self)
+    guard !closed, !busy, timer == nil || hidesText && !hasNewText, let text, text.id == edit.id
+    else { return false }
+    return text.updatedAt > edit.updatedAt && !repository.hasEnded(text)
+      && !repository.givesWay(text, of: self)
   }
 
   /// This window has the unsaved text of the version, also after a move to a conflict copy.
@@ -542,6 +547,7 @@ public struct UnsavedDraft {
         do { try apply(moved) } catch { return }
         base = copy
         ids.insert(copy.id)
+        if changed { repository.learnDate(of: value) }
         // It can have needed the record of the original without having one.
         repository.resumeAutosaves()
       }

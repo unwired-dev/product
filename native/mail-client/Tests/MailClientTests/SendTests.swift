@@ -2967,9 +2967,7 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
 
   init() { drafts = DraftRepository(vault) }
 
-  func write(_ text: String, in id: Draft.ID? = nil, at time: Double = 0) async throws
-    -> MobileScene
-  {
+  func write(_ text: String, in id: Draft.ID? = nil) async throws -> MobileScene {
     let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
     let scene = MobileScene(
       connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
@@ -2977,11 +2975,7 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
     scenes.insert(scene)
     scene.open(id: id)
     try await waitUntil { scene.composer != nil }
-    let composer = try #require(scene.composer)
-    composer.edit { $0.body = Draft.paragraphs(text) }
-    var edit = composer.draft
-    edit.updatedAt += time
-    try composer.session.edit(edit)
+    try #require(scene.composer).edit { $0.body = Draft.paragraphs(text) }
     return scene
   }
 }
@@ -3032,17 +3026,18 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
   #expect(try await relaunched.recovered(profile: "personal").map(\.body.text) == ["Typed"])
 }
 
-@Test(.hangLimit, arguments: [-1.0, 1]) @MainActor
-func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async throws {
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func twoWindowsOnOneDraftOfferItsNewestText(firstTypesLast: Bool) async throws {
   let windows = WritingWindows()
   let first = try await windows.write("First")
   let id = try #require(first.composer).draft.id
-  let second = try await windows.write("Second", in: id, at: time * 60_000)
+  let second = try await windows.write("Second", in: id)
+  if firstTypesLast { first.composer?.edit { $0.body = Draft.paragraphs("First again") } }
   let next = DraftRepository(windows.vault)
   windows.scenes.retire(for: next)
   #expect(
     try await next.recovered(profile: "personal").map(\.body.text)
-      == [time > 0 ? "Second" : "First"])
+      == [firstTypesLast ? "First again" : "Second"])
   withExtendedLifetime(second) {}
 }
 
@@ -3124,7 +3119,7 @@ func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async thro
   let windows = WritingWindows()
   let first = try await windows.write("Older")
   let id = try #require(first.composer).draft.id
-  let second = try await windows.write("Newest", in: id, at: 60_000)
+  let second = try await windows.write("Newest", in: id)
   if checkpointed { try await second.composer?.session.checkpoint() }
   // The device unlocks after the first write. If the older text were stored too, the last failure
   // would lose the newest.

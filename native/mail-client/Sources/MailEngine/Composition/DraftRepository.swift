@@ -114,6 +114,8 @@ struct Recovery: Codable {
     /// The texts that each Draft is known to have or have had, only by their fingerprints. A window can
     /// still have one of them, also where only its editor knows.
     var texts = [Draft.ID: Set<Data>]()
+    /// When each Draft was last edited here.
+    var edited = [Draft.ID: Double]()
     /// The Drafts that each commit without an answer was to change or remove. A read that starts after
     /// it tells.
     var unconfirmed = [UUID: [Draft]]()
@@ -200,6 +202,19 @@ struct Recovery: Codable {
     storing = []
     previous = nil
     processor?.accountEnded()
+  }
+
+  /// The newest text goes first, so an edit is never dated before the last one of its Draft, also when
+  /// the clock was set back.
+  func dated(_ edit: Draft) -> Draft {
+    var edit = edit
+    if let last = holders.edited[edit.id] { edit.updatedAt = max(edit.updatedAt, last.nextUp) }
+    learnDate(of: edit)
+    return edit
+  }
+
+  func learnDate(of edit: Draft) {
+    holders.edited[edit.id] = max(edit.updatedAt, holders.edited[edit.id] ?? edit.updatedAt)
   }
 
   /// Learns which stored Drafts ended.
@@ -518,6 +533,10 @@ struct Recovery: Codable {
       if !holders.unanswered.isEmpty { _ = try? await records() }
       holders.unreported.formUnion(needed)
       await storeUnreported()
+      // Storage could not be read, and a record there can be newer. The next try decides.
+      let waits = { (text: Unsaved) in self.holders.unreported.contains { $0.id == text.edit.id } }
+      unstored += storing.filter(waits)
+      storing.removeAll(where: waits)
       // Text that its Draft never had goes first, because other text leaves the record that it needs.
       while let id = (storing.first { !isKnown($0) } ?? storing.first)?.edit.id {
         let texts = storing.filter { $0.edit.id == id }
@@ -530,16 +549,22 @@ struct Recovery: Codable {
     }
   }
 
+  /// A record with the last text of an editor that could not report it stays as it is, unless its Draft
+  /// is gone or a text of another window competes with it.
   private func storeUnreported() async {
     guard !holders.unreported.isEmpty, let records = try? await records() else { return }
+    let competes = { (record: Recovery) in
+      self.storing.contains { $0.edit.id == record.version.id && !self.isKnown($0) }
+    }
     let needed = records.values.filter {
-      $0.orphaned != true && $0.version.recordedText.map(holders.unreported.contains) == true
+      ($0.orphaned != true || competes($0))
+        && $0.version.recordedText.map(holders.unreported.contains) == true
     }
     if !needed.isEmpty {
       guard let document = try? await read().document else { return }
       for record in needed
       where isNew(record.version)
-        && !document.drafts.contains(where: { $0.id == record.version.id })
+        && (competes(record) || !document.drafts.contains { $0.id == record.version.id })
       {
         storing.append(Unsaved(record.version, base: record.base ?? record.version))
       }
