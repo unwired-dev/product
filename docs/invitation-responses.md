@@ -251,9 +251,11 @@ iPad.
   it is never submitted again on its own and further choices are ignored;
   **Check Again** looks for it in Sent by its Message-ID.
 - When the mail server can't be reached, the Swift apps check the saved folder list
-  for a Sent folder instead, and the response waits in the Outbox. This covers an
-  invitation that is already open. The contents of IMAP messages are not saved on the
-  device, so after an offline relaunch none can be opened or answered.
+  for a Sent folder instead, and the response waits in the Outbox. An invitation that
+  was opened once is [saved on the device](private-inbox-storage.md#message-body-cache),
+  so it can also be opened and answered after an offline relaunch. An answer to an
+  earlier revision does not hold this up when its own message, which names its
+  organizer, can't be read.
 - A response under way ignores further choices, the confirmed choice is not sent
   twice, and an older revision cannot respond. A mailbox without an outgoing
   server or a Sent folder refuses the choice; no other address sends it.
@@ -291,7 +293,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   same UID stays there and never shows on this card. A saved answer names no organizer, so the
   Swift apps read the message it answered from the mail server and keep one answer for each
   organizer. Without that message, an answer counts as this meeting's unless another one is. While the
-  message can't be read, the card reads **Couldn’t check your response** and nothing is sent.
+  message can't be read, the card reads **Couldn’t check your response** and nothing is sent,
+  unless the answer was to an earlier revision than the open one.
   **Not sent** says the mail
   server refused the response and leaves every choice; a response to an organizer
   address the [Outbox](outbox.md) could not send to is refused the same way before

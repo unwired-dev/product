@@ -238,6 +238,7 @@ extension OutboxProcessor {
 
   /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID,
   /// and an answer whose organizer is not known counts only without one that is this meeting's.
+  /// One to an earlier invitation does not count while nothing can tell its organizer.
   /// `forCalendar` also tells them apart where the mailbox keeps one answer for all of them. It asks
   /// the backend nothing, because every change of the device's calendars looks again.
   private func latestAnswer(
@@ -252,7 +253,11 @@ extension OutboxProcessor {
       var unproven: InvitationRecord?
       for record in left where record.sequence == sequence {
         if record.message == message || !forCalendar && context.row.imap == nil { return record }
-        let organizer = try await organizer(of: record, in: mailbox)
+        let organizer: String?
+        do { organizer = try await self.organizer(of: record, in: mailbox) } catch let failure
+          as MailboxFailure
+          where sequence < event.sequence && [.unavailable, .invalidated].contains(failure)
+        { continue }
         if organizer?.lowercased() == event.organizer.lowercased() { return record }
         if organizer == nil, unproven == nil { unproven = record }
       }

@@ -211,15 +211,24 @@ struct IMAPState: Codable, Sendable {
   // Those of a folder leave once its window or its whole history has been read again.
   var arrivals: [Arrival]?
   var history: [History]?
+  // The parts of earlier histories that could not be read when the folders' histories left them.
+  // They stay until they tell which bodies go.
+  var unopened: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
   var rules: RuleRun?
   // As for Gmail.
   var endings: [UUID]?
+  // The messages of the windows that `decode` left out. Their bodies go with the next commit.
+  var retired = Set<String>()
+  private enum CodingKeys: String, CodingKey {
+    case version, folders, listsAll, mailboxes, capabilities, pending, partialCopies, relocations
+    case arrivals, history, unopened, transfers, rules, endings
+  }
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }
-    guard let state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+    guard var state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
       state.version == 1,
       Set(state.mailboxes.map(\.name)).count == state.mailboxes.count,
       Set(state.folders.map(\.name)).count == state.folders.count,
@@ -232,13 +241,24 @@ struct IMAPState: Codable, Sendable {
             $0.valid && $0.folder.utf8.elementsEqual(box.name.utf8)
               && $0.uidValidity == box.cache.uidValidity
           }
-      }), state.pending?.allSatisfy(\.valid) != false, state.history?.allSatisfy(\.valid) != false
+      }), state.pending?.allSatisfy(\.valid) != false, state.history?.allSatisfy(\.valid) != false,
+      state.unopened?.allSatisfy(\.valid) != false
     else { throw MailboxFailure.unavailable }
     let transfers = state.transfers ?? []
     guard Set(transfers.map(\.id)).count == transfers.count,
       Set(transfers.map(\.message.id)).count == transfers.count,
       transfers.allSatisfy({ $0.valid && IMAPState.message($0.message) != nil })
     else { throw MailboxFailure.invalidated }
+    // The React Native app can download a folder again under a new UIDVALIDITY and keep its window
+    // from before. The folder no longer has that mail.
+    for pass in state.history ?? [] {
+      guard
+        let old = state.mailboxes.firstIndex(where: {
+          $0.name.utf8.elementsEqual(pass.folder.utf8) && $0.cache.uidValidity < pass.uidValidity
+        })
+      else { continue }
+      state.retired.formUnion(state.mailboxes.remove(at: old).cache.messages.map(\.id))
+    }
     return state
   }
 
@@ -249,8 +269,10 @@ struct IMAPState: Codable, Sendable {
     {
       for (key, value) in old
       where values[key] == nil
-        && !["pending", "partialCopies", "history", "relocations", "arrivals", "transfers"]
-          .contains(key)
+        && ![
+          "pending", "partialCopies", "history", "unopened", "relocations", "arrivals",
+          "transfers",
+        ].contains(key)
       {
         values[key] = value
       }

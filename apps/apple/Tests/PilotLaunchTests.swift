@@ -30,6 +30,48 @@ final class PilotLaunchTests: XCTestCase {
     XCTAssertLessThan(elapsed, .seconds(6))
   }
 
+  /// #4930: iOS saves scene storage only when the app leaves the screen, so a crash lost the place.
+  @MainActor func testAKillOnScreenReopensTheMessage() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobilePlaces", "YES",
+    ]
+    defer { app.terminate() }
+    let message = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Lisbon weekend — final plan")
+    ).firstMatch
+    let reader = app.webViews.firstMatch
+    app.launch()
+    // An earlier run that failed can have left the message open.
+    if reader.waitForExistence(timeout: 20), !message.exists {
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+    XCTAssertTrue(message.waitForExistence(timeout: 60))
+    message.tap()
+    XCTAssertTrue(reader.waitForExistence(timeout: 10))
+    // The save runs beside the animation that opens the message.
+    Thread.sleep(forTimeInterval: 1)
+    app.terminate()
+
+    app.launch()
+    XCTAssertTrue(reader.waitForExistence(timeout: 60))
+    let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    capture.name = "Reopened message"
+    capture.lifetime = .keepAlways
+    add(capture)
+    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+
+    // Closing the message is a place too.
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(message.waitForExistence(timeout: 10))
+    Thread.sleep(forTimeInterval: 1)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(message.waitForExistence(timeout: 60))
+    XCTAssertFalse(reader.exists)
+  }
+
   /// #4886: the close button of the iPhone command hint hung 8pt out of its card.
   @MainActor func testTheCommandHintKeepsItsCloseButtonInside() throws {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
