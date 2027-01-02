@@ -40,7 +40,13 @@ public struct UnsavedDraft {
   /// The Discard during which `retire` closed it is stored, so nothing of it is left to keep.
   private(set) var discarded = false
   /// Open, or closed by `retire` with text that the next repository still has to store.
-  var holdsText: Bool { !closed || retired && changed && !discarded }
+  var holdsText: Bool { !closed || retired && !discarded && (changed || hidesText) }
+  /// The text that this window still needs. Of an editor that cannot report its text, only the last
+  /// record tells.
+  private var text: Draft? {
+    guard holdsText else { return nil }
+    return changed ? value : closed || hidesText ? (found.last ?? checkpoints.last)?.version : nil
+  }
 
   /// The next repository has its edit and its records from here on.
   func adopted() { retired = false }
@@ -179,6 +185,9 @@ public struct UnsavedDraft {
     closed = true
     retired = true
     timer?.cancel()
+    // The editor can have text that it did not report before.
+    if edit.id == value.id { value = edit }
+    self.hidesText = hidesText
     return UnsavedDraft(session: self, edit: discarding ? nil : edit, hidesText: hidesText)
   }
 
@@ -253,8 +262,7 @@ public struct UnsavedDraft {
   /// The unsaved text for which this window needs the record of that Draft. After a move, it needs the
   /// old one only until the next one is stored.
   func unsaved(in id: Draft.ID) -> Draft? {
-    guard holdsText, changed else { return nil }
-    return value.id == id || !isStored && needed.contains(id) ? value : nil
+    value.id == id || !isStored && needed.contains(id) ? text : nil
   }
 
   /// Its Draft has a record of this window, so it needs none of the Drafts that it moved from.
@@ -263,7 +271,7 @@ public struct UnsavedDraft {
   /// After a move, the record of the copy has this text too.
   private func hasStored(_ version: Draft) -> Bool {
     version.id != value.id
-      && records.values.contains { $0.id == value.id && $0.sameText(as: version) }
+      && records.values.contains { $0.id == value.id && $0.sameMessage(as: version) }
   }
 
   /// It has a record that it no longer needs. Storage did not remove it, or another window needed it.
@@ -316,9 +324,11 @@ public struct UnsavedDraft {
   /// A retry has no new typing, so it leaves the text of another window alone, also of one that is
   /// gone. Nothing may suspend between this and the write.
   private func retry(_ edit: Draft) async throws -> Retry {
-    guard let (token, version, hides) = try await repository.idleRecord(of: edit.id), stillHas(edit)
+    guard let (token, version, isHidden) = try await repository.idleRecord(of: edit.id),
+      stillHas(edit)
     else { return .waits }
     // No relaunch would offer what is there, so nobody needs to keep it. The newest text goes first.
+    let hides = isHidden || version.map { repository.gives($0, wayTo: edit) } == true
     let free = repository.hasNewerRetry(than: edit, besides: self) ? Retry.waits : .writes
     guard !token.isEmpty else { return free }
     let isOwn = records[token] != nil
@@ -328,7 +338,7 @@ public struct UnsavedDraft {
     if isSame { return isOwn ? .isStored : .isShared }
     // Another window can have recorded a text again that this one recorded before.
     guard let shared = records[token] ?? version,
-      isOwn || records.values.contains(where: { $0.sameContent(as: shared) })
+      isOwn || records.values.contains(where: { $0.sameMessage(as: shared) })
         || repository.isHeld(token) && hasFailed(shared)
     else { return .waits }
     return repository.mayBeShared(shared, besides: self, replacing: edit) ? .waits : .writes
@@ -363,8 +373,8 @@ public struct UnsavedDraft {
   /// This window only keeps the record until its own newer text replaces it. Two such windows would
   /// wait for each other, so the newest text goes first.
   private func letsPass(_ edit: Draft, replacing version: Draft) -> Bool {
-    guard value.id == edit.id, timer == nil, !value.sameText(as: version) else { return false }
-    return value.sameText(as: edit) || value.updatedAt <= edit.updatedAt
+    guard value.id == edit.id, timer == nil, !value.sameMessage(as: version) else { return false }
+    return value.sameMessage(as: edit) || value.updatedAt <= edit.updatedAt
       || repository.hasEnded(value) || repository.givesWay(value, of: self)
   }
 
@@ -378,9 +388,9 @@ public struct UnsavedDraft {
   /// This window has the unsaved text of the version, also after a move to a conflict copy.
   func shares(_ version: Draft) -> Bool {
     // Typing can advance past a shared correction before the next write is durable.
-    changed && ids.contains(version.id)
-      && (value.sameText(as: version) || version.sameText(as: checkpoints.last?.version)
-        || version.sameText(as: found.last?.version)
+    text != nil && ids.contains(version.id)
+      && (value.sameMessage(as: version) || version.sameMessage(as: checkpoints.last?.version)
+        || version.sameMessage(as: found.last?.version)
         || hasFailed(version))
   }
 
@@ -389,9 +399,10 @@ public struct UnsavedDraft {
   }
 
   /// A relaunch needs the record of this version for the text of this window. After a move, only
-  /// until the conflict copy has a record.
+  /// until the conflict copy has a record. Its editor can have text that it did not report yet.
   func needsRecord(of version: Draft) -> Bool {
-    shares(version) && (value.id == version.id || !isStored)
+    if !closed { askEditor() }
+    return shares(version) && (value.id == version.id || !isStored)
   }
 
   private func clearCheckpoints(keeping current: Draft.ID? = nil, retrying edit: Draft? = nil)

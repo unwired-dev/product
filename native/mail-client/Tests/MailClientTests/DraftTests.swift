@@ -2325,6 +2325,108 @@ func aCommitDuringARemovalKeepsTheRecordOfTheOtherWindow(
   if end != .discard { #expect(try await relaunched(vault) == ["First"]) }
 }
 
+// Another window saved the recorded text, so a relaunch no longer offers that record.
+@Test @MainActor func theNewestTextGoesFirstAfterTheRecordedOneIsSaved() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  try type("Shared", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Shared", at: 3, in: third)
+  _ = try await third.save()
+  try await third.close()
+  vault.refuseJournal = true
+  for (window, subject, time) in [(first, "Older", 4.0), (second, "Newest", 5)] {
+    try type(subject, at: time, in: window)
+    try? await window.checkpoint()
+  }
+  vault.refuseJournal = false
+  try await first.checkpoint(retrying: true)
+  try await second.checkpoint(retrying: true)
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
+/// What the closing editor tells of text that its window does not have.
+enum LateText: CaseIterable { case reported, hidden }
+
+// The closing window undid its text, but its editor has that text again. Storage refuses every write
+// after the removal, so the record that the Save of the other window read is all that is left.
+@Test(arguments: LateText.allCases, CommitStep.allCases) @MainActor
+func aSaveDuringARemovalKeepsTheTextOfAClosingEditor(_ late: LateText, _ step: CommitStep)
+  async throws
+{
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  for (window, time) in [(second, 2.0), (first, 3)] {
+    try type("First", at: time, in: window)
+    try await window.checkpoint()
+  }
+  let typed = second.value
+  try second.edit(draft)
+  second.collectText = { [weak second] in late == .reported && (try? second?.edit(typed)) != nil }
+  try type("Second", at: 4, in: first)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  let removal: () async throws -> Void = {
+    let closing =
+      late == .hidden ? second.retire(draft, hidesText: true) : second.retire(typed)
+    next.adopt([closing, first.retire()].compactMap(\.self), replacing: repository)
+    vault.refuseJournal = true
+  }
+  switch step {
+  case .read: vault.beforeRead = removal
+  case .records: vault.afterRecoveries = removal
+  case .write: vault.beforeCommit = removal
+  }
+  _ = try await first.save()
+  #expect(second.closed)
+  _ = await next.finishAdopting()
+  #expect(try await relaunched(vault) == ["First"])
+}
+
+/// What can differ around the same text.
+enum ComposerDifference: CaseIterable { case bcc, sender, recipient }
+
+// The only record is the one of the first window, whose composer shows the same text differently.
+@Test(arguments: ComposerDifference.allCases, [false, true]) @MainActor
+func aRemovalKeepsTheSameTextOfAnotherComposer(_ difference: ComposerDifference, saves: Bool)
+  async throws
+{
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  var (plain, other) = (draft, draft)
+  (plain.subject, plain.updatedAt) = ("First", 3)
+  (other.subject, other.updatedAt) = ("First", 2)
+  switch difference {
+  case .bcc: other.copies = true
+  case .sender: other.from = "b@example.org"
+  case .recipient:
+    plain[entry: .to] = "c@example.org"
+    other.to = [Draft.Recipient("c@example.org", name: nil)]
+  }
+  try second.edit(other)
+  try await second.checkpoint()
+  try first.edit(plain)
+  try await first.checkpoint()
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  let removal: () async throws -> Void = {
+    remove([second, first], of: repository, adoptedBy: next)
+    vault.refuseJournal = true
+  }
+  if saves {
+    try type("Second", at: 4, in: first)
+    vault.beforeCommit = removal
+    _ = try await first.save()
+  } else {
+    try first.edit(draft)
+    try await removal()
+  }
+  #expect(second.closed)
+  _ = await next.finishAdopting()
+  #expect(try await relaunched(vault) == ["First"])
+}
+
 // A removal closes the windows while a write of only a shown Bcc field waits for storage.
 @Test @MainActor func aLateWriteGivesWayToTextThatARemovalKeeps() async throws {
   let vault = DraftFixture()

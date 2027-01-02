@@ -47,14 +47,19 @@ extension Draft {
     return same.digest
   }
 
-  /// Tells the same text of this Draft without keeping it.
+  /// Tells the same message of this Draft without keeping it, also after a move to a conflict copy.
   var recordedText: RecordedText? {
     var same = self
-    same.updatedAt = 0
     same.conflict = nil
-    // The same after a move to a conflict copy.
     same.id = .init(rawValue: "any") ?? id
-    return same.digest.map { RecordedText(id: id, digest: $0) }
+    return same.fingerprint.map { RecordedText(id: id, digest: $0) }
+  }
+
+  /// A relaunch has this text in a record of the other one. Only what `fingerprint` leaves out differs.
+  func sameMessage(as other: Draft?) -> Bool {
+    guard let other else { return false }
+    return sameText(as: other)
+      || recordedText.map { $0.digest == other.recordedText?.digest } == true
   }
 
   private var digest: Data? {

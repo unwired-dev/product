@@ -92,7 +92,7 @@ struct Recovery: Codable {
     func needs(_ version: Draft, token: String) -> Bool {
       records.contains(token)
         || ids.contains(version.id)
-          && (edit.sameText(as: version)
+          && (edit.sameMessage(as: version)
             || recorded.contains { $0.digest == version.recordedText?.digest })
     }
   }
@@ -486,7 +486,10 @@ struct Recovery: Codable {
           claims.merge(records) { $1 }
           unanswered += writes.filter { !$0.sameContent(as: edit) }
         }
-        guard isStorable, !isUndone else { continue }
+        guard isStorable, !isUndone else {
+          if draft.hidesText { await offerCheckpoint(of: base.id) }
+          continue
+        }
         let isStored = records.values.contains { $0.id == edit.id }
         let text = Unsaved(edit, base: base, ids: isStored ? [edit.id] : draft.session.ids)
         text.wasSaved = wasSaved
@@ -665,6 +668,11 @@ struct Recovery: Codable {
     (refused + unstored + storing).contains {
       !isKnown($0) && $0.needs(version, token: token)
     }
+  }
+
+  /// Its Draft has or had the recorded text, which leaves the record to text that it never had.
+  func gives(_ recorded: Draft, wayTo edit: Draft) -> Bool {
+    holders.hasText(recorded) && !holders.hasText(edit)
   }
 
   /// The same for an open window.

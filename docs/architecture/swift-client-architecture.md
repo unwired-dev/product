@@ -2238,7 +2238,8 @@ or has stored it under its conflict copy. Text that a window undid before it clo
 offered, unless its editor held input that it could not report. The older recovery records of
 the closed windows, also those of a Draft that a window moved from, are removed only once the
 last text of these windows is stored. That includes the record of another window with a text that
-one of them had recorded or tried to record. Until then, text that the original Draft has or had leaves
+one of them had recorded or tried to record. It counts as the same text when only the sender, a shown
+Bcc field or an address that became a recipient differs. Until then, text that the original Draft has or had leaves
 such a record alone too. A window that moved to a conflict copy needs the record of the
 original only until the copy has one. Until then, another window that no longer needs that record
 leaves it to the moved window. A window whose record was replaced by newer text of another window
@@ -2248,7 +2249,8 @@ one replaces that record at the next retry. The newest text also goes first when
 offer no record of the Draft, and the older one waits until it is stored. A Save, Discard or write
 that is still running when a removal closes the windows leaves the other ones the record that they
 need, and a text that it saved or discarded is not offered. A Save or Discard consumes every record of its window that no other window needs, in the same commit, also one
-that storage kept without a reply. If storage refuses to remove a record of a closed window, nothing
+that storage kept without a reply. It first asks the other editors for text that they did not report
+yet, and leaves its last record to a window whose editor cannot report its text. If storage refuses to remove a record of a closed window, nothing
 offers it while the app runs, and the next change of a Draft or retry of an autosave removes it,
 unless an open window needs it. If storing the last text fails for another reason than a
 lock or a registration change, it is offered from memory. If the app then ends before a later
