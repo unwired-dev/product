@@ -314,7 +314,9 @@
               try? await worker.reconnect()
             })
         }
-        if ["outbox", "unsubscribe", "response"].contains(mode) {
+        // Only with an Outbox does a card read what was answered.
+        let answers = sample == .invitation && InvitationUpdateSample.current != nil
+        if answers || ["outbox", "unsubscribe", "response"].contains(mode) {
           store.senders = stores
           for draft in mode == "outbox" ? try await store.outbox() : [] {
             let saved = try await drafts.create(draft, profile: "personal")

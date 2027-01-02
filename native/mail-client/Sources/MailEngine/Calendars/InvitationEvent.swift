@@ -125,9 +125,15 @@ extension InvitationEvent {
 
   /// The last version that tells of the event, or of one meeting, which its series tells of too.
   private func version(of meeting: Double?) -> (sequence: Int, stamp: Double?) {
+    latest(meeting).map { ($0.sequence, $0.stamp) }
+      ?? change(nil).map { ($0.sequence, $0.stamp) } ?? (sequence, stamp)
+  }
+
+  /// The change of one meeting, unless the organizer changed its series after that.
+  private func latest(_ meeting: Double?) -> InvitationChange? {
+    guard let own = change(meeting) else { return nil }
     let series = change(nil).map { ($0.sequence, $0.stamp) } ?? (sequence, stamp)
-    guard let own = change(meeting).map({ ($0.sequence, $0.stamp) }) else { return series }
-    return (own.0, own.1 ?? 0) < (series.0, series.1 ?? 0) ? series : own
+    return (own.sequence, own.stamp ?? 0) < (series.0, series.1 ?? 0) ? nil : own
   }
 
   /// Whether the invitation and a change that waits are different, and nothing tells which of them
@@ -169,11 +175,10 @@ extension InvitationEvent {
         new < known ? .older : .newer
       } else { nil }
     // Nothing tells whether it or what contradicts it is the last one.
-    if self.change(meeting)?.unclear == true { return order ?? .same }
+    let latest = latest(meeting)
+    if latest?.unclear == true { return order ?? .same }
     let cancelled = change.map { $0.event == nil } ?? false
-    if let meeting, self.change(meeting) == nil, invitation.cancelled, !cancelled,
-      !invitation.unclearStamp
-    {
+    if meeting != nil, latest == nil, invitation.cancelled, !cancelled, !invitation.unclearStamp {
       // One meeting of a series can be cancelled in the version that has the series.
       return order ?? .newer
     }
@@ -183,7 +188,7 @@ extension InvitationEvent {
       let contradicts = invitation.unclearStamp || invitation.stamp != nil && stamp != nil
       return cancelled ? .older : contradicts ? .same : .newer
     }
-    if let meeting, self.change(meeting) == nil {
+    if let meeting, latest == nil {
       // Only what differs from its series is sent about one meeting.
       guard let current = current(meeting) else {
         return invitation.start.at == meeting ? .same : .newer

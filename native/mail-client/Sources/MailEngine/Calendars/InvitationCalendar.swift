@@ -169,6 +169,7 @@ public actor InvitationCalendar {
     /// The first message of each organizer that is to be tried again.
     var waiting: [String: String] = [:]
     /// The organizers with a message that could not be read, which can have their last version.
+    /// Nothing of them is changed, and all of it is looked at again at the next synchronization.
     var unread: Set<String> = []
     func wait(for message: InboxMessage) {
       let sender = message.address.lowercased()
@@ -181,14 +182,13 @@ public actor InvitationCalendar {
         // A message that can never be read is not asked for at each synchronization, only again
         // once the app starts.
         guard failures[key, default: 0] < 3 else {
-          wait(for: message)
+          unread.insert(message.address.lowercased())
           continue
         }
         do { read[key] = .some(try await worker.invitation(in: message)) } catch {
           if [.unavailable, .invalidated].contains(error as? MailboxFailure) {
             failures[key, default: 0] += 1
           }
-          wait(for: message)
           unread.insert(message.address.lowercased())
         }
       }
@@ -228,10 +228,7 @@ public actor InvitationCalendar {
     for index in last.values.sorted() {
       guard !Task.isCancelled else { return }
       let (mail, message) = mails[index]
-      guard !unread.contains(message.address.lowercased()) else {
-        wait(for: message)
-        continue
-      }
+      guard !unread.contains(message.address.lowercased()) else { continue }
       // Nothing tells which of these the organizer wrote last, so the calendar keeps what it has.
       let others = mails.filter {
         Meeting($0.mail.invitation) == Meeting(mail.invitation) && $0.mail.contradicts(mail)
@@ -254,18 +251,18 @@ public actor InvitationCalendar {
     }
     let found = Dictionary(
       messages.map { ($0.address.lowercased(), $0.receivedAt) }, uniquingKeysWith: max)
-    _ = try? await inTurn { [self, searched, waiting] in
+    _ = try? await inTurn { [self, searched, waiting, unread] in
       var saved = try await read(scope)
       for (index, record) in (saved[mailbox]?.records ?? []).enumerated() {
         let organizer = record.organizer.lowercased()
         // An event that was added meanwhile was not looked for.
-        guard searched.contains(Meeting(record)),
+        guard searched.contains(Meeting(record)), !unread.contains(organizer),
           let to = waiting[organizer] ?? found[organizer], to > record.searched ?? ""
         else { continue }
         saved[mailbox]?.records[index].searched = to
       }
       try await settle(&saved, at: scope)
-      try await finish(at: scope) { _ in true }
+      try await finish(at: scope) { !unread.contains($0.organizer.lowercased()) }
       return .nowhere
     }
   }
@@ -296,8 +293,9 @@ public actor InvitationCalendar {
       if change.held == true {
         change.held = nil
         tried.append((record.event, change))
-        Self.each(record.event, in: &saved) { $0.record(change) }
-        do { try await settle(&saved, at: scope) } catch { continue }
+        do { try await self.record(change, of: record.event, among: &saved, at: scope) } catch {
+          continue
+        }
       }
       _ = try? await make(change, to: record, among: &saved, at: scope)
     }
@@ -586,6 +584,22 @@ public actor InvitationCalendar {
     return found
   }
 
+  /// Records a change that a calendar is asked to save next.
+  private func record(
+    _ change: InvitationChange, of event: DeviceEvent.ID, among saved: inout [String: Saved],
+    at scope: MailboxScope
+  ) async throws {
+    let before = saved
+    Self.each(event, in: &saved) { $0.record(change) }
+    do { try await settle(&saved, at: scope) } catch {
+      // The calendar was not changed, so the record must not say later that it may have been.
+      for (mailbox, now) in before {
+        pending[mailbox] = now.records == now.written ? nil : (now.files, now.records)
+      }
+      throw error
+    }
+  }
+
   /// Changes the events as the organizer did. The change is recorded first, so that one that is
   /// interrupted is made once more and is not taken for something that the person did. Nil when the
   /// calendar accounts of all of them are turned off.
@@ -606,15 +620,7 @@ public actor InvitationCalendar {
         missed = true
         continue
       }
-      let before = saved
-      Self.each(record.event, in: &saved) { $0.record(change) }
-      do { try await settle(&saved, at: scope) } catch {
-        // The calendar was not changed, so the record must not say later that it may have been.
-        for (mailbox, now) in before {
-          pending[mailbox] = now.records == now.written ? nil : (now.files, now.records)
-        }
-        throw error
-      }
+      try await self.record(change, of: record.event, among: &saved, at: scope)
       // The account of this one is turned off. Its change is made once it is back.
       guard let calendar = calendars[record.event] else {
         missed = true
