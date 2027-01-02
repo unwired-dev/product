@@ -13,13 +13,14 @@ import Testing
   private let now = Date(timeIntervalSince1970: 1_793_959_500)
 
   private func page(
-    _ day: CalendarDate = CalendarDate(year: 2026, month: 11, day: 27)
+    _ day: CalendarDate = CalendarDate(year: 2026, month: 11, day: 27),
+    catalog: InterfaceCatalog = InterfaceCatalog()
   ) async throws -> CalendarPage {
     let calendars = Calendars(google)
     let id = try await calendars.connect(profile: "default", suggesting: nil)
     google.state.withLock {
       $0.lists[id] = [
-        #"{"id":"family","summary":"Family","accessRole":"writer"}"#,
+        #"{"id":"family","summary":"Family","accessRole":"writerWithoutPrivateAccess"}"#,
         #"{"id":"mara@example.invalid","summary":"Mara","accessRole":"owner"}"#,
         #"{"id":"holidays","summary":"Team holidays","accessRole":"reader"}"#,
         #"{"id":"other","summary":"Not shown","accessRole":"owner"}"#,
@@ -29,7 +30,7 @@ import Testing
     let now = now
     let page = CalendarPage(
       calendars, profile: "default", name: { "Personal" }, suggesting: nil,
-      catalog: InterfaceCatalog(), present: { try await $0() }, now: { now })
+      catalog: catalog, present: { try await $0() }, now: { now })
     page.day = day
     await page.refresh()
     return page
@@ -190,6 +191,47 @@ import Testing
     await change(false, [])
     #expect(!event.needsSignIn && event.message == page.catalog.text("calendar.newEvent.refused"))
     #expect(!event.isValid)
+  }
+
+  /// Another window can disconnect the account while the form asks to sign in to it.
+  @Test(arguments: [false, true])
+  func aDisconnectedAccountOffersNoSignIn(unconfirmed: Bool) async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    if unconfirmed {
+      google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
+      #expect(!(await event.add()))
+    }
+    google.state.withLock { $0.failures["add"] = CalendarFailure.signInRequired }
+    #expect(!(await event.add()))
+    #expect(event.needsSignIn)
+    google.state.withLock { $0.connections = [] }
+    await page.refresh()
+    #expect(!event.needsSignIn && event.isLocked == unconfirmed && event.isValid == unconfirmed)
+    let key = unconfirmed ? "unconfirmed" : "refused"
+    #expect(event.message == page.catalog.text("calendar.newEvent." + key))
+  }
+
+  @Test func theNoteNamesTheCalendarsThatTakeNoEventsNow() async throws {
+    let directory = URL(filePath: #filePath).appending(
+      path: "../../../../../packages/localization/catalogs.bundle"
+    ).standardizedFileURL
+    let page = try await page(
+      catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }))
+    let event = NewEvent(page, now: now)
+    #expect(event.note.contains("Team holidays") && !event.note.contains("Family"))
+    google.state.withLock {
+      for id in $0.lists.keys {
+        $0.lists[id] = [
+          #"{"id":"family","summary":"Family","accessRole":"reader"}"#,
+          #"{"id":"mara@example.invalid","summary":"Mara","accessRole":"owner"}"#,
+          #"{"id":"holidays","summary":"Team holidays","accessRole":"writer"}"#,
+        ]
+      }
+    }
+    await page.refresh()
+    #expect(!event.note.contains("Team holidays") && event.note.contains("Family"))
+    #expect(event.calendars.map(\.name) == ["Mara", "Team holidays"])
   }
 
   @Test func aSecondPressSendsNothing() async throws {

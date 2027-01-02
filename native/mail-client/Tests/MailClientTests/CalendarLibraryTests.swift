@@ -303,16 +303,17 @@ extension CalendarSnapshot {
   @Test func onlyAnEventThatGoogleStillHasCountsAsAdded() async throws {
     let library = library()
     let id = try await connect(library)
-    let event = NewCalendarEvent(
+    let new = NewCalendarEvent(
       id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
       title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
       zone: prague)
     for (answer, failure) in [
       (#"{"id":"trip","status":"cancelled"}"#, CalendarFailure.deleted),
-      ("{}", .unconfirmed),
+      (#"{"id":"other","status":"cancelled"}"#, .unconfirmed),
+      (event("other", "2026-11-06", "2026-11-08"), .unconfirmed), ("{}", .unconfirmed),
     ] {
       google.state.withLock { $0.answer = Data(answer.utf8) }
-      await #expect(throws: failure) { try await library.add(event, confirming: true) }
+      await #expect(throws: failure) { try await library.add(new, confirming: true) }
     }
     #expect(try await library.cached(profile: "default", days: days).events.isEmpty)
   }

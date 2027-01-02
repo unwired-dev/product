@@ -191,7 +191,7 @@ public actor CalendarLibrary {
     let answer = try await operations.add(
       try GoogleCalendarPages.body(event), as: event.id, confirming: confirming)
     let found: CalendarEvent?
-    do { found = try GoogleCalendarPages.event(answer, calendar: calendar) } catch {
+    do { found = try GoogleCalendarPages.event(answer, id: event.id) } catch {
       throw CalendarFailure.unconfirmed
     }
     guard let added = found else { throw CalendarFailure.deleted }

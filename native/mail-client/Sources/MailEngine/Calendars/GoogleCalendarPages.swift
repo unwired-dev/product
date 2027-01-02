@@ -56,7 +56,7 @@ enum GoogleCalendarPages {
           id: .init(connection: connection.id, calendar: $0.id),
           name: $0.summaryOverride ?? $0.summary ?? $0.id, account: connection.address,
           color: $0.backgroundColor,
-          isWritable: ["owner", "writer"].contains($0.accessRole))
+          isWritable: ["owner", "writer", "writerWithoutPrivateAccess"].contains($0.accessRole))
       }, next: page.nextPageToken)
   }
 
@@ -68,10 +68,11 @@ enum GoogleCalendarPages {
       }, next: page.nextPageToken)
   }
 
-  /// A single event, or nil for one that was deleted.
-  static func event(_ data: Data, calendar: PersonalCalendar.ID) throws -> CalendarEvent? {
+  /// The event that was asked for, or nil when it was deleted.
+  static func event(_ data: Data, id: CalendarEvent.ID) throws -> CalendarEvent? {
     let item = try JSONDecoder().decode(Events.Item.self, from: data)
-    return item.status == "cancelled" ? nil : try event(item, calendar)
+    guard item.id == id.event else { throw CocoaError(.coderInvalidValue) }
+    return item.status == "cancelled" ? nil : try event(item, id.calendar)
   }
 
   static func body(_ event: NewCalendarEvent) throws -> Data {

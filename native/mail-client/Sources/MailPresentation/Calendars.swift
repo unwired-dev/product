@@ -549,7 +549,10 @@ public typealias CalendarSignIn =
   }
   /// The calendars on screen that the person can add events to.
   var writable: [PersonalCalendar] { usable.filter(\.isWritable) }
-  var readOnly: [PersonalCalendar] { usable.filter { !$0.isWritable } }
+  /// The ones that take no events, also while their account needs its permission again.
+  var readOnly: [PersonalCalendar] {
+    sources.flatMap(\.calendars).filter { isSelected($0.id) && !$0.isWritable }
+  }
 
   /// An open form keeps its button, also once its account needs the permission again.
   var offersNewEvent: Bool { newEvent != nil || !writable.isEmpty }

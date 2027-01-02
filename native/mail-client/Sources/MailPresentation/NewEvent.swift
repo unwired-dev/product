@@ -58,8 +58,6 @@ import MailEngine
   private(set) var refusal: String?
   /// Whether the provider can have the event already. Nothing else can be entered then.
   private(set) var isUnconfirmed = false
-  /// The calendars that cannot be chosen, also while their account needs its permission again.
-  private let readOnly: [String]
   // Google takes lowercase hexadecimal digits.
   private var event = NewEvent.newID
   private static var newID: String {
@@ -70,7 +68,6 @@ import MailEngine
     self.page = page
     let clock = page.calendar
     self.clock = clock
-    readOnly = page.readOnly.map(\.name)
     let day = page.date(page.day)
     let first =
       (page.day == page.today
@@ -98,7 +95,11 @@ import MailEngine
 
   /// Whether the chosen calendar's account needs its permission again, also when another read of it
   /// was refused.
-  var needsSignIn: Bool { failure == .signIn || source?.connection.needsSignIn == true }
+  var needsSignIn: Bool {
+    // Nothing is left to sign in to once it was disconnected.
+    guard let source else { return false }
+    return failure == .signIn || source.connection.needsSignIn
+  }
 
   private var takesEvents: Bool { page.writable.contains { $0.id == calendar } }
 
@@ -119,14 +120,14 @@ import MailEngine
 
   /// Why the event is not added, and what helps.
   var message: String? {
-    if let refusal { return refusal }
-    if needsSignIn { return page.catalog.text("calendar.newEvent.signIn") }
+    if needsSignIn { return refusal ?? page.catalog.text("calendar.newEvent.signIn") }
     let key: String? =
       switch failure {
       case .offline: Self.offline
       case .unsaved: "calendar.newEvent.unsaved"
       case .refused: "calendar.newEvent.refused"
       case .unconfirmed: "calendar.newEvent.unconfirmed"
+      case .signIn where isUnconfirmed: "calendar.newEvent.unconfirmed"
       case .signIn, nil: takesEvents || isSaving ? nil : "calendar.newEvent.refused"
       }
     return key.map { page.catalog.text($0) }
@@ -135,6 +136,7 @@ import MailEngine
   /// Which zone the times are in, and which calendars cannot be chosen.
   var note: String {
     let catalog = page.catalog
+    let readOnly = page.readOnly.map(\.name)
     let note =
       allDay
       ? catalog.text("calendar.newEvent.allDayNote")

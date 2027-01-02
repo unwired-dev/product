@@ -218,12 +218,11 @@ struct CalendarGrant: Codable {
           guard status == 200 else { throw Self.failure(status, data) }
           return data
         }
-        // A server error can come after the event was saved. The lookup's 404 can also mean that the
-        // calendar was withdrawn, so only an answer about a calendar that can be read settles an
-        // earlier request.
-        let readOnly = Self.isReadOnly(status, data)
-        mayExist = status >= 500 || (confirming && !readOnly)
-        throw readOnly || status == 404 ? Failure.refused : Self.failure(status, data)
+        // A server error can come after the event was saved. No refusal settles an earlier request:
+        // the lookup's 404 can also mean that the calendar could not be read at that moment.
+        if status >= 500 { mayExist = true }
+        throw Self.isReadOnly(status, data) || status == 404
+          ? Failure.refused : Self.failure(status, data)
       }
     } catch Failure.authorizationRequired where confirming || !mayExist {
       throw Failure.authorizationRequired

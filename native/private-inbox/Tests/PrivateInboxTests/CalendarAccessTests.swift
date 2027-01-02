@@ -200,7 +200,11 @@ import Testing
       }
       await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: false) }
       // The calendar was withdrawn with the event in it, whatever Google answers to the next request.
-      for (status, reason) in [(404, "notFound"), (429, "rateLimitExceeded"), (400, "invalid")] {
+      // It can also have become readable again only after the lookup.
+      for (status, reason) in [
+        (404, "notFound"), (429, "rateLimitExceeded"), (400, "invalid"),
+        (403, "requiredAccessLevel"),
+      ] {
         google.gmailReply = { _, body in
           body == nil ? (404, self.refusal("notFound")) : (status, self.refusal(reason))
         }
@@ -208,11 +212,6 @@ import Testing
           try await add(confirming: true)
         }
       }
-      // The calendar can still be read, and the event is not there.
-      google.gmailReply = { _, body in
-        body == nil ? (404, Data()) : (403, self.refusal("requiredAccessLevel"))
-      }
-      await #expect(throws: CalendarAccess.Failure.refused) { try await add(confirming: true) }
       // The ID is taken, and the account lost its permission before the event was read.
       google.gmailReply = { _, body in
         body == nil ? (401, Data()) : (409, self.refusal("duplicate"))
