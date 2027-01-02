@@ -983,14 +983,20 @@ func aRuleTakesWaitingMailThatThePersonStarred(elsewhere: Bool) async throws {
 }
 
 // The message waited for the rules. The person moved it to another account and took that back before a
-// copy was made.
-@Test func aRuleLeavesWaitingMailWhoseTransferWasUndone() async throws {
+// copy was made. With `relisted`, it waited for a new list of the Inbox that was cut short.
+@Test(arguments: [false, true])
+func aRuleLeavesWaitingMailWhoseTransferWasUndone(relisted: Bool) async throws {
   let gmail = Gmail(count: 1)
   let rules = Rules(nil)
   let worker = rules.worker(gmail)
   try await worker.refresh(allowBackfill: { false })
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
-  try await worker.refresh(allowBackfill: { false })
+  if relisted {
+    await gmail.expire()
+    await gmail.beforeCommitReply { await gmail.beforeHistory { await gmail.failCommit() } }
+  }
+  _ = try? await worker.refresh(allowBackfill: { false })
+  #expect(try await (worker.read().1.rules?.relisting != nil) == relisted)
   let row = try #require(try await worker.read().1.messages.first { $0.id == "10" })
   let owner = await worker.owner
   let item = Transfer(
@@ -2355,6 +2361,35 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
     [rule("Status", from: "pat@example.org", .archive)], on: [], owner: owner, roles: [],
     choices: [:])
   #expect(state.imap?.pending?.map(\.message.id) == ["7.299.INBOX", old.id])
+}
+
+// The message waited for the rules outside the full Inbox. Another app moved it away and back, which gave
+// it another UID.
+@Test(arguments: [false, true])
+func imapRuleLeavesWaitingMailThatReturns(readable: Bool) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  try await Rules([]).worker(store).refresh(allowBackfill: { false })
+  var state = try IMAPState.decode(await store.read().document).snapshot()
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  let first = try #require(state.imap?.cache("INBOX")?.messages.first)
+  let text = String(decoding: try JSONEncoder().encode(first), as: UTF8.self)
+  let returned = try JSONDecoder().decode(
+    IMAPState.Message.self,
+    from: Data(
+      text.replacing("\"uid\":\(first.uid)", with: "\"uid\":90")
+        .replacing("\"\(first.id)\"", with: "\"7.90.INBOX\"").utf8))
+  _ = state.run(nil, on: [first.row], owner: owner, roles: [], choices: [:])
+  state.imap?.mailboxes[0].cache.messages = [returned]
+  state = try #require(state.imap).snapshot()
+  let rules = [rule("Status", from: "pat@example.org", .archive)]
+  _ = state.run(
+    readable ? rules : nil, on: [returned.row], owner: owner, roles: [], choices: [:])
+  if !readable {
+    state.settleWaiting(left: [], more: false)
+    _ = state.run(rules, on: [], owner: owner, roles: [], choices: [:])
+  }
+  #expect(state.imap?.pending == nil)
 }
 
 // A sender can send the same text twice at once. Without a Message-ID, only the UID tells them apart.

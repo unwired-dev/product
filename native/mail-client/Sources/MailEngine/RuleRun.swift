@@ -158,19 +158,19 @@ extension InboxState {
     let came = Dictionary(
       run.waiting.map { ($0.message.id, $0.version) }, uniquingKeysWith: { first, _ in first })
     let updated = run.updated ?? ""
+    // A server gives an IMAP message that returns another ID, also while the first one waits. One that
+    // waited is not checked again, because another that came with it can look the same.
+    let known = Set(
+      run.handled
+        + run.waiting.filter { !arriving.contains($0.message.id) }.flatMap(Self.ruleKeys))
     let new = received.filter {
       $0.receivedAt >= cutoff && $0.receivedAt > updated && $0.draft != true
     }.map {
       RuleRun.Arrival(
         message: $0, original: inboxMessage($0.id), version: came[$0.id] ?? versions[$0.id],
         unannounced: more ? true : nil)
-    }
+    }.filter { $0.original == nil || !Self.ruleKeys($0).contains(where: known.contains) }
     guard let rules else {
-      // Checked now, because one of two that look the same can be handled while the other waits.
-      let seen = Set(run.handled)
-      let new = new.filter {
-        $0.original == nil || !Self.ruleKeys($0).contains(where: seen.contains)
-      }
       var waiting = run.waiting.filter { !arriving.contains($0.message.id) }
       let late = more ? [] : waiting.filter { $0.unannounced == true }.map(\.message)
       if !more { for i in waiting.indices { waiting[i].unannounced = nil } }
@@ -190,13 +190,9 @@ extension InboxState {
     var handled = [String]()
     var taken = Set<String>()
     let mailbox = MailRule.Mailbox(owner)
-    let waited = Set(late.map(\.message.id))
     for arrival in late + new {
       let message = arrival.message
-      let keys = waited.contains(message.id) ? [message.id] : Self.ruleKeys(arrival)
-      guard !keys.contains(where: seen.contains) else { continue }
-      // Two that came at once can look the same, but each has its own ID.
-      seen.insert(message.id)
+      guard seen.insert(message.id).inserted else { continue }
       handled.append(Self.ruleKey(message, arrival.original))
       let actions = rules.filter {
         $0.accepts(
@@ -236,8 +232,8 @@ extension InboxState {
     ruleRun = run
   }
 
-  /// Waiting mail that the person marks as read or unread or moves is theirs, also if they take that
-  /// back before a refresh shows it.
+  /// Mail that the person marks as read or unread or moves while it waits for the rules, or for a new
+  /// list of the Inbox, is theirs, also if they take that back before a refresh shows it.
   mutating func settleChanged() {
     let changed =
       (pending ?? []).filter {
@@ -249,6 +245,7 @@ extension InboxState {
           && ($0.action.destination != nil || [.read, .unread].contains($0.action.kind))
       }.map(\.message.id) + (transfers ?? []).map(\.message.id)
     settleWaiting(left: Set(changed), more: true)
+    if ruleRun?.relisting != nil { settle(moved: Set(changed)) }
   }
 
   /// The waiting mail that is unread in the Inbox, as far as this device knows. The queue checks
