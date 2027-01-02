@@ -163,6 +163,11 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     _ id: DeviceEvent.ID, meeting: Double?, from old: DeviceEvent?, to new: DeviceEvent
   ) throws(DeviceCalendarFailure) -> DeviceEvent.Found? {
     guard let (event, calendar) = try changeable(id, meeting: meeting) else { return nil }
+    // Nothing tells what the person edited in an event of an older version of the app.
+    let edits = old != nil
+    let old = old ?? (meeting == nil ? Self.series(event) : nil)
+    // The person gave it another recurrence, which this would replace.
+    guard old != nil || meeting != nil || !event.hasRecurrenceRules else { throw .unknownPlace }
     let moves = old?.sameTime(as: new) != true
     var deleted: [Double] = []
     do {
@@ -176,8 +181,8 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         // A meeting that was changed on its own would stay at its time.
         for meeting in changed { try store.remove(meeting, span: .thisEvent, commit: false) }
       }
-      if old?.title != new.title, !new.title.isEmpty { event.title = new.title }
-      if old == nil || old?.location != new.location { event.location = new.location }
+      if edits, old?.title != new.title, !new.title.isEmpty { event.title = new.title }
+      if edits, old?.location != new.location { event.location = new.location }
       if moves {
         Self.set(event, at: new)
         if meeting == nil { event.recurrenceRules = Self.rules(new) }
@@ -207,6 +212,19 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       throw .notSaved
     }
     return true
+  }
+
+  /// A weekly series as the calendar has it.
+  private static func series(_ event: EKEvent) -> DeviceEvent? {
+    guard let rule = event.recurrenceRules?.first, rule.frequency == .weekly, rule.interval == 1,
+      let end = rule.recurrenceEnd?.endDate, !event.isAllDay
+    else { return nil }
+    func at(_ date: Date) -> Double { date.timeIntervalSince1970 * 1000 }
+    return DeviceEvent(
+      title: event.title ?? "", location: event.location,
+      start: MeetingTime(at: at(event.startDate), allDay: false),
+      end: MeetingTime(at: at(event.endDate), allDay: false),
+      timeZone: event.timeZone?.identifier, lastStart: at(end))
   }
 
   /// Which meetings of the series the person deleted, and those that were changed on their own.

@@ -172,11 +172,11 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     let moves = old?.sameTime(as: new) != true
     let time = moves ? new : now
     let merged = DeviceEvent(
-      title: old?.title == new.title ? now.title : new.title,
-      location: old != nil && old?.location == new.location ? now.location : new.location,
+      title: old == nil || old?.title == new.title ? now.title : new.title,
+      location: old == nil || old?.location == new.location ? now.location : new.location,
       start: time.start, end: time.end, timeZone: time.timeZone, lastStart: time.lastStart,
       skipped: moves
-        ? Set(saved.skipped.compactMap { start in old.flatMap { new.start(of: start, in: $0) } })
+        ? Set(saved.skipped.compactMap { new.start(of: $0, in: old ?? saved) })
         : now.skipped)
     if let meeting {
       meetings[id, default: [:]][meeting] = merged

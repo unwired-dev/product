@@ -6069,6 +6069,10 @@ private func cancelled(_ calendar: String, sequence: Int = 2) -> String {
     .replacing("SEQUENCE:1", with: "SEQUENCE:\(sequence)")
 }
 
+private func stamped(_ calendar: String, _ minute: Int) -> String {
+  calendar.replacing("UID:event-1", with: "UID:event-1\nDTSTAMP:20261001T10\(10 + minute)00Z")
+}
+
 private let weekly = invitation.replacing(
   "DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3")
 /// The second meeting of `weekly`, at another time of its day.
@@ -6142,9 +6146,6 @@ func aCancellationRemovesTheAddedEvent() async throws {
 /// Some organizers send a cancellation or another time without counting the version.
 @Test(.hangLimit) @MainActor
 func aVersionThatWasNotCountedIsToldApartByItsTime() async throws {
-  func stamped(_ calendar: String, _ minute: Int) -> String {
-    calendar.replacing("UID:event-1", with: "UID:event-1\nDTSTAMP:20261001T10\(10 + minute)00Z")
-  }
   let mail = OpenedInvitations()
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
@@ -6383,6 +6384,143 @@ func aChangeKeepsWhatThePersonEdited() async throws {
   #expect(now.title == "With Pat" && now.location == "Desk")
   #expect(now.start.at == before.event.start.at + 24 * hour)
   #expect(now.skipped == [third + 24 * hour])
+}
+
+/// An older version of the app recorded only which event it added.
+@Test(.hangLimit) @MainActor
+func aChangeKeepsWhatWasEditedInAnEventOfAnOlderVersion() async throws {
+  let mail = OpenedInvitations()
+  let scratch = ScenarioDeviceCalendars(.allowed)
+  _ = try await InvitationCalendar(scratch, store: ScenarioInvitationEvents())
+    .add(mail.open(weekly), titled: "Project review", to: "work")
+  let (event, before) = try #require(await scratch.events.first)
+  let third = before.event.start.at + 336 * hour
+  let device = ScenarioDeviceCalendars(.allowed)
+  await device.restore(
+    event,
+    as: (
+      DeviceEvent(
+        title: "With Pat", location: "Desk", start: before.event.start, end: before.event.end,
+        timeZone: before.event.timeZone, lastStart: before.event.lastStart, skipped: [third]),
+      "work"
+    ))
+  let record =
+    #"[{"uid":"event-1","organizer":"pat@example.org","sequence":1,"message":["m"],"event":{"local":"\#(event.local)","calendar":"work","account":""}}]"#
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents(["old": (1, record)]))
+  _ = try await calendar.place(of: mail.open(revised(weekly, to: "20261104T120000")))
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.title == "With Pat" && now.location == "Desk")
+  #expect(now.start.at == before.event.start.at + 24 * hour)
+  #expect(now.skipped == [third + 24 * hour])
+}
+
+/// The calendar has the interrupted version, which its record does not tell.
+@Test(.hangLimit) @MainActor
+func aNewerVersionReplacesAnInterruptedOne() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  await store.refuse(after: 1)
+  _ = try? await calendar.place(of: mail.open(revised(invitation)))
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 27 * hour)
+
+  let back = try await mail.open(revised(invitation, sequence: 3, to: "20261103T120000"))
+  let relaunched = InvitationCalendar(device, store: store)
+  await device.setWritable(false)
+  _ = try await relaunched.place(of: back)
+  await device.setWritable(true)
+  _ = try await relaunched.place(of: back)
+  #expect(await device.events[event]?.event == before.event)
+}
+
+/// Nothing tells two versions apart that have one number and time stamp, or two time stamps.
+@Test(.hangLimit) @MainActor
+func aVersionThatCannotBeToldApartChangesNothing() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  let changed = revised(invitation)
+  _ = try await calendar.place(of: mail.open(changed))
+  for refused in [
+    revised(invitation, to: "20261105T120000"),
+    stamped(stamped(cancelled(invitation, sequence: 3), 1), 2),
+  ] {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.place(of: mail.open(refused))
+    }
+  }
+  // A copy of the change that looks like junk or comes from someone else tells of no change.
+  for (sender, junk) in [("pat@example.org", true), ("sam@example.org", false)] {
+    guard
+      case .added = try await calendar.place(of: mail.open(changed, from: sender, junk: junk))
+    else {
+      Issue.record("The copy told of a change")
+      return
+    }
+  }
+  #expect(await device.saves == 1)
+}
+
+@Test(.hangLimit) @MainActor
+func aMeetingSentAgainUnchangedKeepsOutItsEarlierVersions() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(stamped(weekly, 1)), titled: "Project review", to: "work")
+  let moved = movedMeeting.replacing("SEQUENCE:2", with: "SEQUENCE:1")
+  let same = moved.replacing("T150000", with: "T120000")
+  _ = try await calendar.place(of: mail.open(stamped(same, 3)))
+  guard case .update(.older) = try await calendar.place(of: mail.open(stamped(moved, 2))) else {
+    Issue.record("The earlier version was not told apart")
+    return
+  }
+  #expect(await device.saves == 0)
+}
+
+/// One calendar account is turned off when the organizer cancels the series.
+@Test(.hangLimit) @MainActor
+func aCancellationWaitsForEachMeetingThatWasAddedAlone() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(movedMeeting), titled: "Project review", to: "work")
+  let first = try #require(await device.events.keys.first)
+  let third = movedMeeting.replacing("20261110", with: "20261117")
+  _ = try await calendar.add(mail.open(third), titled: "Project review", to: "shared")
+  let second = try #require(await device.events.keys.first { $0 != first })
+  await device.lose(second)
+  _ = try await calendar.place(of: mail.open(cancelled(weekly, sequence: 3)))
+  #expect(await device.events.map(\.key) == [second])
+  await device.find(second)
+  #expect(try await calendar.place(of: mail.open(third)) == .cancelled)
+  #expect(await device.events.isEmpty)
+}
+
+/// The meetings of a series have other names once it has moved.
+@Test(.hangLimit) @MainActor
+func aWaitingChangeOfASeriesIsMadeBeforeThatOfItsMeeting() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  await device.setWritable(false)
+  _ = try await calendar.place(of: mail.open(revised(weekly, to: "20261104T120000")))
+  let meeting = try await mail.open(
+    movedMeeting.replacing("20261110", with: "20261111")
+      .replacing("SEQUENCE:2", with: "SEQUENCE:3"))
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.place(of: meeting)
+  }
+  await device.setWritable(true)
+  _ = try await calendar.place(of: meeting)
+  let second = before.event.start.at + 192 * hour
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 24 * hour)
+  #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second + 3 * hour])
 }
 
 /// Catching up opens no message and asks only for what organizers of added events sent.

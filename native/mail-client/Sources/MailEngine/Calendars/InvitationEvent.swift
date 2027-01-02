@@ -56,6 +56,8 @@ struct InvitationChange: Codable, Equatable {
   /// Recorded before the calendar saves the change, so that one that was interrupted is known and
   /// made once more.
   var pending: Bool?
+  /// What an earlier change that is not known to be made may have put in the calendar instead of `was`.
+  var tried: DeviceEvent?
   /// Whether it was found when the mailbox could be reached again.
   let offline: Bool?
 }
@@ -145,6 +147,11 @@ extension InvitationEvent {
       changes = (changes ?? []).map { $0.meeting == meeting ? change : $0 }
     } else if meeting == nil {
       self.stamp = max(self.stamp ?? stamp, stamp)
+    } else if let event = current(meeting) {
+      record(
+        InvitationChange(
+          meeting: meeting, sequence: invitation.sequence, stamp: stamp, event: event, was: nil,
+          offline: nil))
     }
   }
 

@@ -1120,7 +1120,8 @@ struct InvitationCard: View {
     case (.some, _) where response.choice != nil: choices(nil)
     case (.some, _): retry
     case (_, .unanswered), (_, .updated): choices(nil)
-    case (_, .sent(let answer)): choices(answer.choice)
+    case (_, .sent(let answer)):
+      if case .older = addition.update {} else { choices(answer.choice) }
     case (_, .pending(let entry)): pending(entry)
     case (_, .unknown(let answer)): unknown(answer)
     case (_, .unknownElsewhere): unknown(nil)

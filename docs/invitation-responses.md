@@ -431,7 +431,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - A change counts when it has the UID and the organizer of the added meeting, comes from the
   organizer's address and is newer than what the calendar has. `SEQUENCE` decides that first, then
   `DTSTAMP`. Two versions with the same `SEQUENCE` and no later `DTSTAMP` are one version, except that
-  a cancellation without a time stamp counts. The sender's address is the one in `From`, which the
+  a cancellation without a time stamp counts. When they name different times, the calendar keeps the one
+  it has, and the card says nothing. An update with a `DTSTAMP` that is repeated or cannot be read
+  changes nothing either. The sender's address is the one in `From`, which the
   mail provider checks but Unwired does not. A message in Spam changes nothing, and its card says
   nothing of it.
 - An update of one meeting of a series, by its `RECURRENCE-ID`, changes only that meeting. An update
@@ -449,7 +451,10 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   three times until the app starts again. Without background activity, such as after the app was
   closed, updates wait for the next time it runs.
 - A change is recorded before the calendar saves it. If the app ends between the two, the change is
-  made again, which gives the same event, and never a second one.
+  made again, which gives the same event, and never a second one. A change that waits is made before a
+  later one of the same meeting or series.
+- An event that an earlier version of the app added keeps its title and place, because nothing tells
+  whether the person edited them.
 - The card of the update tells what became of it:
 
   | Card                                          | When                                                                                                |
