@@ -53,7 +53,8 @@ struct RuleRun: Codable, Equatable {
   /// The provider's version of each message when that list first showed it. The app can quit before
   /// the rules run.
   var listed: [String: String]?
-  /// When the first listing of the Inbox began. Until one finishes, mail from before it is not new.
+  /// When the first listing of the Inbox began. Until one finishes, mail from before it is not new. For
+  /// an Inbox from before Mail Rules, when that was last refreshed.
   var began: String?
   var profile: String?
 

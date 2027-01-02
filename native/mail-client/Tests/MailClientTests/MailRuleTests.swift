@@ -115,8 +115,10 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("1000") == ["UNREAD"])
 }
 
-// An app from before Mail Rules saved the Inbox, and then the provider forgot what changed.
-@Test func rulesLeaveMailFromBeforeTheUpdate() async throws {
+// An app from before Mail Rules saved the Inbox, and then the provider forgot what changed. A move from
+// another mailbox can come before the first refresh.
+@Test(arguments: [false, true])
+func rulesLeaveMailFromBeforeTheUpdate(importing: Bool) async throws {
   let gmail = Gmail(count: 2)
   let now: @Sendable () -> Int64 = { 1_797_242_400_000 }
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
@@ -125,10 +127,29 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
   await gmail.expire()
   let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  if importing {
+    let other = try #require(try await worker.read().1.messages.first { $0.id == "1" })
+    try await worker.expectImport(UUID(), of: other)
+  }
   try await worker.refresh(allowBackfill: { false })
   try await worker.reconnect()
   #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
   #expect(await gmail.state("11") == ["UNREAD"])
+}
+
+// That full Inbox has no recent mail. It loses a message, so it is listed again before the history
+// names the new one.
+@Test func aRuleTakesMailThatCameAfterTheUpdate() async throws {
+  let gmail = Gmail(count: 201)
+  try await MailboxWorker(mailbox: gmail, profile: "personal", now: { 1_797_252_400_000 })
+    .refresh(allowBackfill: { false })
+  await gmail.change(["150"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.deliver("20000", from: "info@alza.cz", subject: "Receipt")
+  let worker = Rules([rule("Receipts", .archive)])
+    .worker(gmail, now: Date(timeIntervalSince1970: 1_797_252_400))
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("20000") == ["UNREAD"])
 }
 
 // An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.

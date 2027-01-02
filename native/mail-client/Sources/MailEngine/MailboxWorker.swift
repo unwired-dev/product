@@ -2011,8 +2011,11 @@ public actor MailboxWorker {
   /// An app from before Mail Rules saved this Inbox, so none of its mail is new, also if it is listed
   /// again.
   private func settleSaved(_ state: inout InboxState, since: String?) {
-    guard rules != nil, state.ruleRun == nil, let since else { return }
+    guard rules != nil, state.ruleRun?.began == nil, let since else { return }
     state.settle([], recent: Self.arrivalCutoff(since))
+    var run = state.ruleRun ?? RuleRun()
+    run.began = since
+    state.ruleRun = run
   }
 
   /// Mail received before the last refresh is not new. Five minutes allow for a provider's clock.
