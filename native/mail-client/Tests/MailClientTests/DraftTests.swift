@@ -30,6 +30,7 @@ import Testing
   var beforeJournal: (() async throws -> Void)?
   /// The next recovery record is stored, but its reply is lost.
   var loseJournalReply = false
+  private(set) var journalRefusals = 0
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var beforeStore: (() async throws -> Void)?
@@ -95,7 +96,10 @@ import Testing
     let hook = beforeJournal
     beforeJournal = nil
     try await hook?()
-    if invalidated || refuseJournal { throw DraftFailure.stale }
+    if invalidated || refuseJournal {
+      journalRefusals += 1
+      throw DraftFailure.stale
+    }
     if refusedTexts.contains(where: document.contains) { throw SessionFailure.locked }
     if !journalFailures.isEmpty, let failure = journalFailures.removeFirst() { throw failure }
     if failAfterImport && !stored.isEmpty {
@@ -2141,9 +2145,14 @@ func anUndoneTextWithoutAReplyEndsWithoutAnotherChange(_ end: DraftSession.Close
   let vault = DraftFixture()
   let (_, draft, first, second) = try await twoWindows(vault)
   if end != .saved {
+    // It asks the first window to try again, which must not meet the writes below.
+    var asked = false
+    first.collectText = {
+      asked = true
+      return true
+    }
     try await second.close(discard: true)
-    // It asks the first window to try again.
-    for _ in 0..<80 { await Task.yield() }
+    try await waitUntil { asked }
   }
   try type("First", at: 2, in: first)
   vault.loseJournalReply = true
@@ -2229,9 +2238,10 @@ func aRefusedTextIsRecordedOnceTheOtherWindowEnds(_ end: DraftSession.Close, rec
     try type(subject, at: time, in: window)
     await #expect(throws: DraftFailure.stale) { try await window.checkpoint() }
   }
+  let refusals = vault.journalRefusals
   try await third.close(discard: true)
   // The Discard asks both windows to try again.
-  for _ in 0..<80 { await Task.yield() }
+  try await waitUntil { vault.journalRefusals > refusals }
   vault.refuseJournal = false
   try await second.checkpoint(retrying: true)
   try await first.checkpoint(retrying: true)
@@ -2645,12 +2655,15 @@ func theNewestTextGoesFirstWithoutARecordToKeep(stored: String?) async throws {
     try type(subject, at: time, in: window)
     try? await window.checkpoint()
   }
+  let refusals = vault.journalRefusals
   try await third.close(discard: true)
   // The Discard asks both windows to try again.
-  for _ in 0..<80 { await Task.yield() }
+  try await waitUntil { vault.journalRefusals > refusals }
   vault.refuseJournal = false
   repository.retryAutosaves()
-  for _ in 0..<80 { await Task.yield() }
+  try await waitUntil { try await relaunched(vault) == ["Newest"] }
+  // The older text does not replace it later.
+  try await first.checkpoint(retrying: true)
   #expect(try await relaunched(vault) == ["Newest"])
 }
 
@@ -2985,6 +2998,7 @@ func discardedTextIsNotStoredMeanwhile(replaced: Bool, failing: Bool) async thro
   vault.beforeForget = {
     if replaced { latest.adopt([], replacing: repository) }
     quit = Task { await latest.finishAdopting() }
+    // Hold the Discard open long enough for a Quit that does not wait for it.
     for _ in 0..<50 { await Task.yield() }
     if failing { throw DraftFailure.unavailable }
   }
