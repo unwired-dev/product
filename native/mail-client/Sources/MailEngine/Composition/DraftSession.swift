@@ -77,7 +77,7 @@ public struct UnsavedDraft {
     self.profile = profile
     self.base = base
     self.value = value
-    ids = [value.id]
+    ids = Set([value.id] + found.map(\.version.id))
     retainedAssets = Set((base.assets + value.assets).map(\.id))
     if let checkpoint { checkpoints.append(checkpoint) }
     self.found = found

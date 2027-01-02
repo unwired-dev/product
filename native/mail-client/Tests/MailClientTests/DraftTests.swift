@@ -1616,6 +1616,59 @@ func aMovedWindowKeepsItsRecordDuringARemoval(refused: Bool, closes: Bool) async
   #expect(opened?.closed != true)
 }
 
+// Storage refused the later text of a window that had moved, so a relaunch still needs the record of the
+// original after Restore: when another mailbox is removed, and when a window of the original shows Bcc.
+@Test(arguments: [false, true]) @MainActor
+func aRestoredCopyKeepsTheRecordOfTheOriginal(removed: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let window = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "First"
+  try window.edit(edit)
+  try await window.checkpoint()
+  edit.subject = "Latest"
+  try window.edit(edit)
+  repository.follow(draft, to: copy)
+  vault.refuseJournal = true
+  let replacement = DraftRepository(vault, automaticSync: false)
+  replacement.autosaveDelay = .seconds(600)
+  replacement.adopt([try #require(window.retire())], replacing: repository)
+  #expect(await !replacement.finishAdopting())
+  let restored = try await replacement.open(id: copy.id, profile: "personal", restoring: true)
+  func offered() async throws -> [String] {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .map(\.subject).sorted()
+  }
+  if removed {
+    let next = DraftRepository(vault, automaticSync: false)
+    next.adopt([try #require(restored.retire())], replacing: replacement)
+    #expect(await !next.finishAdopting())
+    #expect(try await offered() == ["First"])
+    vault.refuseJournal = false
+    #expect(await next.finishAdopting())
+    #expect(try await offered() == ["Latest"])
+  } else {
+    let other = try await replacement.open(id: draft.id, profile: "personal")
+    vault.refuseJournal = false
+    var bcc = draft
+    bcc.copies = true
+    try other.edit(bcc)
+    try await other.checkpoint()
+    #expect(other.gaveWay)
+    #expect(try await offered() == ["First"])
+    try await restored.checkpoint()
+    try await waitUntil { try await offered() == [bcc.subject, "Latest"] }
+    #expect(!other.closed && !restored.closed)
+  }
+}
+
 // The first window moved to its conflict copy and stored its text there. It left the record of the
 // original, because the second window had the same text, which that one then undid. It may show Bcc
 // instead. A mailbox can be removed before it stores that, and storage can then refuse the copy.

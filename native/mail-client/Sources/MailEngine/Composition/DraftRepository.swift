@@ -18,6 +18,8 @@ struct Recovery: Codable {
   var token: String?
   /// The older text of the record on disk, when storage refused this version.
   var stored: Draft?
+  /// False when only memory has this version, and its token is only there to discard it.
+  var hasRecord = true
   enum CodingKeys: CodingKey { case version, base, orphaned }
 }
 
@@ -627,6 +629,7 @@ struct Recovery: Codable {
     var offered = recovery(
       unsaved.edit, base: unsaved.base, token: older?.token ?? UUID().uuidString)
     offered.stored = older?.stored ?? older?.version
+    offered.hasRecord = older?.hasRecord ?? false
     previous?[id] = offered
   }
 
@@ -786,7 +789,9 @@ struct Recovery: Codable {
         let found = recoverable(recovery, in: document, profile: profile)
       else { throw DraftFailure.stale }
       (value, base) = found
-      checkpoint = recovery.token.map { (recovery.stored ?? value, $0) }
+      if recovery.hasRecord {
+        checkpoint = recovery.token.map { (recovery.stored ?? value, $0) }
+      }
       if recovery.orphaned == true, !document.drafts.contains(where: { $0.id == id }) {
         orphans.insert(id)
       }
