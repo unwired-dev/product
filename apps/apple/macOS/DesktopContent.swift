@@ -31,6 +31,7 @@ struct DesktopContent: View {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1) }
                 .environment(current.writing.list(inbox.profile))
+                .environment(\.invitationCalendar, current.calendars.invitations)
                 .environment(\.showsSidebar, built)
                 #if PILOT_TESTING
                   .transformEnvironment(\.dynamicTypeSize) { size in
@@ -229,7 +230,14 @@ private struct ReaderCommands: View {
     HStack(spacing: 10) {
       MacCommandButton(catalog: catalog, compact: width < 655) { host.palette.toggle() }
         .opacity(host.palette ? 0 : 1)
-      if width >= 193 {
+      if host.inbox?.selectionCount != nil {
+        // Only the changes that every picked message takes, where the reader's groups end.
+        Spacer(minLength: 0)
+        HStack(spacing: 0) {
+          action(.archive, "native.archive", "archivebox")
+          action(.delete, "native.delete", "trash")
+        }.frame(width: 74).modifier(MacControlGlass())
+      } else if width >= 193 {
         HStack(spacing: 0) {
           if host.inbox?.removed == .trash {
             action(.restore, "contextMenu.restore", "tray.and.arrow.down")
@@ -240,7 +248,7 @@ private struct ReaderCommands: View {
           action(.moveTo, "commands.move", "folder")
         }.frame(width: 108).modifier(MacControlGlass())
       }
-      if width >= 419 {
+      if width >= 419, host.inbox?.selectionCount == nil {
         HStack(spacing: 0) {
           action(.reply, "native.reply", "arrowshape.turn.up.left", active: response == .reply)
           action(
@@ -277,7 +285,9 @@ private struct ReaderCommands: View {
           }
           .background { ZoomPopover(host: host, shown: zooming) }
       }
-    }.buttonStyle(ReaderCommandStyle()).font(.system(size: 14))
+    }
+    .frame(width: host.inbox?.selectionCount == nil ? nil : width)
+    .buttonStyle(ReaderCommandStyle()).font(.system(size: 14))
   }
 }
 
@@ -360,6 +370,7 @@ private struct ShortcutSheet: View {
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
 
+  /// “⎋” stands for the esc key, which the frames spell.
   private func group(_ name: String, _ rows: [(String, String)]) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(catalog.text("shortcuts.group." + name)).font(.system(size: 11, weight: .semibold))
@@ -376,7 +387,9 @@ private struct ShortcutSheet: View {
                   .accessibilityLabel(catalog.text("shortcuts.key.return"))
                   .accessibilityRemoveTraits(.isImage)
               } else {
-                Text(String(key))
+                Text(key == "⎋" ? catalog.text("commands.escape") : String(key))
+                  .accessibilityLabel(
+                    key == "⎋" ? catalog.text("shortcuts.key.escape") : String(key))
               }
             }.font(.system(size: 11, weight: .semibold)).padding(.horizontal, 6)
               .frame(minWidth: 22, minHeight: 22)
@@ -401,12 +414,17 @@ private struct ShortcutSheet: View {
         }.buttonStyle(.plain).keyboardShortcut(.defaultAction)
       }
       HStack(alignment: .top, spacing: 32) {
-        group(
-          "navigate",
-          [
-            ("nextMessage", "J"), ("previousMessage", "K"), ("allInboxes", "⌘1"), ("search", "⌘F"),
-            ("commandPalette", "⌘K"),
-          ])
+        VStack(spacing: 16) {
+          group(
+            "navigate",
+            [
+              ("nextMessage", "J"), ("previousMessage", "K"), ("allInboxes", "⌘1"),
+              ("search", "⌘F"), ("commandPalette", "⌘K"),
+            ])
+          group(
+            "select",
+            [("extendSelection", "⇧↓"), ("selectAll", "⌘A"), ("clearSelection", "⎋")])
+        }
         VStack(spacing: 16) {
           group(
             "act",

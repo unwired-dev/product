@@ -798,6 +798,18 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     for id in Set(accessHandles.map(\.connection)).subtracting(keeping) { loseAccess(to: id) }
   }
 
+  // What a caller keeps in memory for a mailbox's saved files belongs to this. It changes only when
+  // those files are removed, unlike the epoch, which Product Sync can adopt, and the generation,
+  // which a new authorization changes.
+  var mailboxFiles: [String: UUID] = [:]
+
+  func mailboxFiles(of id: String) -> UUID {
+    if let files = mailboxFiles[id] { return files }
+    let files = UUID()
+    mailboxFiles[id] = files
+    return files
+  }
+
   func mailboxGeneration(_ id: String) -> UUID {
     if let generation = mailboxGenerations[id] { return generation }
     let generation = UUID()

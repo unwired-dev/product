@@ -556,7 +556,7 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
   try await worker.refresh(allowBackfill: { false })
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
   try await worker.refresh(allowBackfill: { false })
-  #expect(try await !worker.claimRead("10", in: inbox))
+  #expect(try await worker.claimRead("10", in: inbox) == .none)
 }
 
 // A server gives a message that returns to the Inbox another UID, which looks like new mail.
@@ -1370,7 +1370,7 @@ func aRuleLeavesMovedMailAfterManyChanges(restored: Bool) async throws {
   try await worker.refresh(allowBackfill: { false })
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
   try await worker.refresh(allowBackfill: { false })
-  #expect(try await worker.claimRead("10", in: inbox))
+  #expect(try await worker.claimRead("10", in: inbox) == .claimed)
   await gmail.failWrite(GmailReply(status: 400, body: ""))
   try await worker.reconnect()
   #expect(await gmail.state("10") == ["INBOX"])
@@ -2331,7 +2331,7 @@ func discardingARulesChangeDiscardsTheRest(offline: Bool, claimed: Bool) async t
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
   }
   // Mark as Read takes over the rule's own.
-  if claimed { #expect(try await worker.claimRead("10", in: inbox)) }
+  if claimed { #expect(try await worker.claimRead("10", in: inbox) == .claimed) }
   let blocked = try #require(try await snapshot(inbox).blocked)
   if offline { await gmail.failRequests(.unavailable) }
   try await worker.recover(blocked, .discard)
