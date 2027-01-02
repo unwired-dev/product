@@ -243,7 +243,8 @@ its selected message ([#3369](https://github.com/unwired-dev/product/issues/3369
 AppKit saves only a random place token with the window. Under that token the
 window keeps its place in `window-places.enc`, which native code seals for the
 signed-in Product Account like its sent unsubscribe requests and removes with an
-account purge. Folder names and message identifiers therefore never reach
+account purge. Removing a mailbox clears it from every place; the window keeps its
+Profile. Folder names and message identifiers therefore never reach
 AppKit's saved state. The file holds the 32 windows that saved a place last and is
 never synchronized. The place belongs to the Mail Profile the window keeps: a window
 that shows another Profile meanwhile, such as the Startup Profile while the

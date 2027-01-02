@@ -34,14 +34,188 @@
 
     private func scene(
       _ workers: [MailboxWorker], preferences: PreferenceStore? = nil,
-      readOnOpen: ReadOnOpen? = nil
+      readOnOpen: ReadOnOpen? = nil, window: String = "", places: PlaceFile? = nil,
+      replacing previous: MobileScene? = nil
     ) -> MobileScene {
       MobileScene(
         connections: workers.map {
           InboxConnection(address: "a@example.org", worker: $0, readOnOpen: readOnOpen) {}
         },
         drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
-        preferences: preferences)
+        preferences: preferences, window: window, places: places, replacing: previous)
+    }
+
+    private final class PlaceFile: PlaceOperations {
+      var saved = [String: Data]()
+      var fails = false
+      /// Holds the next read after it found its place, or the next save before it writes.
+      var reading, writing: Gate?
+      func place(window: String) async -> Data? {
+        let place = saved[window]
+        if let gate = reading.take() { try? await gate.hold() }
+        return place
+      }
+      func save(_ place: Data, window: String) async throws {
+        if let gate = writing.take() { try? await gate.hold() }
+        if fails { throw MailboxFailure.unavailable }
+        saved[window] = place
+      }
+    }
+
+    /// #4930: iOS saves scene storage only when the app leaves the screen.
+    @Test func aWindowKilledOnScreenReopensItsLastPlace() async throws {
+      let store = Gmail(count: 2)
+      let workers = [await Gmail(count: 1).worker(), await store.worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let label = MailboxDestination.mailbox(store.scope, folder: "Label_2")
+      let file = PlaceFile()
+      let first = scene(workers, window: "one", places: file)
+      first.reopen()
+      first.navigate(.list(label))
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot?.rows.count == 2 }
+      first.keepPlace()
+      // The newest of two changes is the one that stays saved.
+      first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
+      first.keepPlace()
+      await first.saving?.value
+      watch.cancel()
+      await watch.value
+      let bytes = try #require(file.saved["one"])
+      #expect(!String(decoding: bytes, as: UTF8.self).contains("Label"))
+
+      func opens(_ scene: MobileScene, at destination: MailboxDestination, _ message: String?)
+        async throws
+      {
+        scene.reopen()
+        let watch = Task { await scene.observe() }
+        try await waitUntil { scene.inbox.snapshot != nil }
+        scene.loaded()
+        #expect(scene.destination == destination && scene.inbox.selection?.message == message)
+        watch.cancel()
+        await watch.value
+      }
+      let second = scene(workers, window: "one", places: file)
+      try await opens(second, at: label, "2")
+      let inbox = MailboxDestination.mailbox(workers[0].scope, folder: nil)
+      try await opens(scene(workers, window: "two", places: file), at: inbox, nil)
+
+      // The account's next runtime continues from the window, also before its place is saved and
+      // after the window hid its mail, which closed the message.
+      file.saved = [:]
+      second.retire()
+      let third = scene(workers, window: "one", places: file, replacing: second)
+      try await opens(third, at: label, "2")
+      #expect(file.saved["one"] != nil)
+
+      // Without its mailbox, a place keeps a view of the whole Profile, but only of its own.
+      file.saved["one"] = Data(#"{"profile":"personal","view":{"unified":"PINS"}}"#.utf8)
+      let pins = scene(workers, window: "one", places: file)
+      pins.reopen()
+      await pins.reopening?.value
+      #expect(pins.destination == .pins)
+      // What the person chose before the place was read stays open, also in the next launch and
+      // where the choice leaves the window at its Inbox.
+      let saved = file.saved
+      let gone = try workers.map { worker in
+        MailDestination.message(
+          account: worker.scope.account.id, connection: worker.scope.connection.id,
+          epoch: try #require(worker.scope.connection.epoch), message: "gone")
+      }
+      let choices: [(MobileScene) -> Void] = [
+        { $0.navigate(.list(inbox)) }, { $0.navigate(.profile("personal")) },
+        { $0.navigate(.search) }, { $0.filtering = true }, { $0.showsMailboxes = true },
+        { $0.receive(gone[0]) },
+        // A notification and a link can arrive together.
+        {
+          $0.receive(gone[1]); $0.receive(gone[0])
+        },
+      ]
+      for choose in choices {
+        file.saved = saved
+        let chosen = scene(workers, window: "one", places: file)
+        chosen.reopen()
+        choose(chosen)
+        chosen.searching = false
+        await chosen.reopening?.value
+        #expect(chosen.destination == inbox)
+        await chosen.saving?.value
+        #expect(file.saved != saved)
+        try await opens(scene(workers, window: "one", places: file), at: inbox, nil)
+      }
+      // So does one that comes while the earlier place is on its way.
+      file.saved = saved
+      let read = Gate()
+      file.reading = read
+      let late = scene(workers, window: "one", places: file)
+      late.reopen()
+      await read.entered()
+      late.navigate(.list(inbox))
+      await late.saving?.value
+      read.open()
+      await late.reopening?.value
+      #expect(late.destination == inbox)
+
+      // The last runtime can still be saving when the next one saves a newer place.
+      let write = Gate()
+      file.writing = write
+      late.navigate(.list(.allInboxes))
+      late.keepPlace()
+      await write.entered()
+      late.navigate(.list(.pins))
+      late.retire()
+      let newer = scene(workers, window: "one", places: file, replacing: late)
+      newer.navigate(.list(inbox))
+      // Long enough for a save that does not wait.
+      try await Task.sleep(for: .milliseconds(50))
+      write.open()
+      await late.saving?.value
+      await newer.saving?.value
+      try await opens(scene(workers, window: "one", places: file), at: inbox, nil)
+      file.saved["one"] = Data(#"{"profile":"work","view":{"unified":"PINS"}}"#.utf8)
+      let other = scene(workers, window: "one", places: file)
+      other.reopen()
+      await other.reopening?.value
+      #expect(other.destination == inbox)
+      // The Profile's place waits for it, also in the account's next runtime.
+      other.retire()
+      let work = MailboxWorker(mailbox: Gmail(count: 1, profile: "work"), profile: "work")
+      let back = scene(workers + [work], window: "one", places: file, replacing: other)
+      back.reopen()
+      await back.reopening?.value
+      #expect(back.destination == .pins && back.activeProfile == "work")
+
+      // A place that only waits for its mailbox, and could not be saved, does not give way to an
+      // earlier one, also where another mailbox was removed from that.
+      let removed = MailboxWorker(mailbox: Gmail(count: 1, profile: "work"), profile: "work")
+      let last = scene(workers + [work, removed], window: "one", places: file)
+      file.fails = true
+      last.navigate(.list(.mailbox(removed.scope, folder: nil)))
+      await last.saving?.value
+      for earlier in [
+        #"{"profile":"personal","view":{"mailbox":"gone","unified":"PINS"}}"#,
+        #"{"profile":"work","view":{}}"#,
+      ] {
+        file.saved["one"] = Data(earlier.utf8)
+        let waiting = scene(workers + [work], window: "one", places: file, replacing: last)
+        waiting.reopen()
+        await waiting.reopening?.value
+        #expect(waiting.destination == inbox)
+        let again = scene(
+          workers + [work, removed], window: "one", places: file, replacing: waiting)
+        again.reopen()
+        #expect(again.destination == .mailbox(removed.scope, folder: nil))
+        await again.saving?.value
+      }
+      // A window whose mailbox was removed reads the saved place, which keeps its Profile.
+      file.fails = false
+      last.keepPlace()
+      await last.saving?.value
+      file.saved["one"] = Data(#"{"profile":"work","view":{}}"#.utf8)
+      let rest = scene(workers + [work], window: "one", places: file, replacing: last)
+      rest.reopen()
+      await rest.reopening?.value
+      #expect(rest.allInboxes && rest.activeProfile == "work")
     }
 
     @Test func inboxHeadingNamesItsOldestUpdate() async throws {
@@ -234,7 +408,6 @@
       try await waitUntil { first.inbox.snapshot?.rows.count == 2 }
       first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
       let place = try #require(first.place)
-      // Scene storage is outside the vault.
       #expect(
         ![place.mailbox, place.view, place.reader].contains { $0?.contains("Label") == true })
       watch.cancel()

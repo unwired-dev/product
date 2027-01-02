@@ -866,6 +866,38 @@ struct DraftTests {
     #expect(!session.exists("window-places.enc"))
   }
 
+  // A removed mailbox leaves every window's place. What is left reopens the window's Profile.
+  @Test @MainActor func aRemovedMailboxLeavesTheWindowPlaces() async throws {
+    let session = AssetSession()
+    defer { session.remove() }
+    let cache = session.cache
+    let owner = try await session.owner()
+    let (gone, kept) = (String(repeating: "a", count: 32), String(repeating: "b", count: 32))
+    func row(_ window: String, _ mailbox: String) -> String {
+      #"{"window":"\#(window)","place":{"profile":"work","view":{"mailbox":"\#(mailbox)","folder":"Receipts","unified":"PINS"},"selected":{"mailbox":"\#(mailbox)","id":"m1"}}}"#
+    }
+    try cache.editWindowPlaceDocument(owner: owner) { document in
+      #expect(document == nil)
+      return #"{"places":[\#(row("a", gone)),\#(row("b", kept))]}"#
+    }
+    try cache.removeMailbox(connection: gone)
+    let opened = try cache.openWindowPlaceDocument(owner: owner)
+    let left = try JSONSerialization.jsonObject(with: Data(#require(opened.document).utf8))
+    let expected = try JSONSerialization.jsonObject(
+      with: Data(
+        #"{"places":[{"window":"a","place":{"profile":"work","view":{"unified":"PINS"}}},\#(row("b", kept))]}"#
+          .utf8))
+    #expect(left as? NSDictionary == expected as? NSDictionary)
+    try cache.editWindowPlaceDocument(owner: owner) { _ in nil }
+    #expect(try cache.openWindowPlaceDocument(owner: owner).revision == opened.revision)
+
+    // Places that cannot be read go with the mailbox.
+    let file = session.directory.appending(path: "window-places.enc")
+    try Data("damaged".utf8).write(to: file)
+    try cache.removeMailbox(connection: kept)
+    #expect(!session.exists("window-places.enc"))
+  }
+
   // Saved Searches are kept like window places, in their own sealed file that the window places
   // document does not open as.
   @Test @MainActor func savedSearchesStayEncryptedWithTheirProductAccount() async throws {
