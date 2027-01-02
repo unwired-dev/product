@@ -345,15 +345,18 @@ func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throw
 }
 
 // Sent and All Mail can hold a message that is also elsewhere, so a move cannot tell a rule's copy
-// there. No rule can name them, and every folder that a rule can use is searched.
+// there. No rule can name them, and every folder that a rule can use is searched. Nor can one name Trash
+// or Junk, also if the person chose them.
 @Test func rulesUseOnlyFoldersThatAMoveSearches() async throws {
   let (_, _, icloud, _) = try await connections()
   var state = try IMAPState.decode(await icloud.read().document).snapshot()
-  let roles = ["Sent": ["sent"], "All": ["all", "archive"], "Drafts": ["drafts"], "Work": []]
+  let roles = [
+    "Sent": ["sent"], "All": ["all", "archive"], "Drafts": ["drafts"], "Work": [], "Bin": [],
+  ]
   state.imap?.folders = roles.map {
     .init(name: $0.key, roles: $0.value, selectable: true, delimiter: "/")
   }
-  #expect(roles.keys.filter { state.takes($0) } == ["Work"])
+  #expect(roles.keys.filter { state.takes($0, choices: ["trash": "Bin"]) } == ["Work"])
 }
 
 // Without a Message-ID no copy could be proven ours, so nothing is appended or trashed.
@@ -1493,6 +1496,50 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     try await source.reconnect()
     #expect(await gmail.imported["900"]?.labels == ["Label_2", "UNREAD"])
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
+  }
+
+  // Microsoft's lists do not tell that a message has two senders, and Gmail does. The reply to the
+  // import was lost.
+  @Test(.hangLimit) func aMailRuleLeavesAnOutlookImportFromSeveralSenders() async throws {
+    let account = UUID().uuidString
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
+        generation: "1"))
+    defer { Task { await outlook.close() } }
+    let source = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await source.refresh()
+    let gmail = Gmail(count: 1, account: account)
+    let (inbox, row) = try await firstRow(source)
+    let message = row.message
+    #expect(message.severalSenders == nil)
+    var rule = MailRule()
+    rule.name = "All"
+    rule.conditions = [.init(field: .subject, value: message.subject)]
+    rule.actions = [.archive]
+    let rules = [rule]
+    // Just before the time that the fixture gives an import.
+    let target = MailboxWorker(
+      mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
+    try await target.refresh(allowBackfill: { false })
+    let headers = [
+      "Message-ID: <s@example.org>", "From: \(message.address), sam@example.org",
+      "Subject: \(message.subject)",
+    ]
+    await outlook.supplyRaw(
+      message.id, Data((headers.joined(separator: "\r\n") + "\r\n\r\nHi").utf8))
+    await gmail.loseImport()
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    #expect(await gmail.imported.count == 1)
+    try await target.refresh(allowBackfill: { false })
+    try await target.reconnect()
+    #expect(await gmail.state("900").contains("INBOX"))
+    // New mail still meets the rule.
+    await gmail.deliver("950", from: "new@example.org", subject: message.subject)
+    try await target.refresh(allowBackfill: { false })
+    try await target.reconnect()
+    #expect(await !gmail.state("950").contains("INBOX"))
   }
 #endif
 

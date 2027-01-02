@@ -841,10 +841,12 @@ func imapRuleLeavesMailThatIsBeingDeleted(action: MailRule.Action) async throws 
   #expect(try await worker.read().1.imap?.pending?.isEmpty != false)
 }
 
-// A move that searches for its copy leaves Sent out, so no rule may file mail there.
-// The server can also give the archive folder a second role.
-@Test(arguments: [MailRule.Action.move(to: "Filed"), .archive])
-func imapRuleLeavesMailWhenItsFolderBecomesSent(action: MailRule.Action) async throws {
+// A move that searches for its copy leaves Sent out, so no rule may file mail there. Nor may one
+// discard mail. The server can also give the archive folder a second role.
+@Test(arguments: [MailRule.Action.move(to: "Filed"), .archive], ["\\Sent", "\\Trash", "\\Junk"])
+func imapRuleLeavesMailWhenItsFolderChangesRole(action: MailRule.Action, role: String)
+  async throws
+{
   let store = IMAPFixture()
   await store.allowMoves()
   await store.markFiled(as: "\\HasNoChildren")
@@ -858,8 +860,8 @@ func imapRuleLeavesMailWhenItsFolderBecomesSent(action: MailRule.Action) async t
   #expect(state.run(rules, on: [message], owner: owner, roles: [], choices: [:]).isEmpty)
   _ = try await store.commit(
     document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
-  await store.markFiled(as: action == .archive ? "\\HasNoChildren" : "\\Sent")
-  await store.markSaved(as: ["\\Archive", "\\Sent"])
+  await store.markFiled(as: action == .archive ? "\\HasNoChildren" : role)
+  await store.markSaved(as: ["\\Archive", role])
   try await worker.reconnect()
   #expect(await store.moved.isEmpty)
   // Once that is known, the rule does not run and the editor does not offer it.

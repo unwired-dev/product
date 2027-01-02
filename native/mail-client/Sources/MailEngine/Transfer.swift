@@ -195,8 +195,8 @@ extension MailboxWorker {
     }
     return .init(
       uidValidity: selection.uidValidity, uidNext: selection.uidNext,
-      folders: listed?.filter(\.takesRules).map(\.name),
-      others: listed?.filter { !$0.takesRules }.map(\.name))
+      folders: listed?.filter(\.holdsCopies).map(\.name),
+      others: listed?.filter { !$0.holdsCopies }.map(\.name))
   }
 
   // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
@@ -276,9 +276,9 @@ extension MailboxWorker {
     func names(_ folders: [String]) -> Set<Data> { Set(folders.map { Data($0.utf8) }) }
     return try await imap.session { session in
       let listing = try await session.listing()
-      let folders = listing.folders.filter(\.takesRules)
+      let folders = listing.folders.filter(\.holdsCopies)
       guard names(folders.map(\.name)) == names(usable),
-        names(listing.folders.filter { !$0.takesRules }.map(\.name)) == names(others)
+        names(listing.folders.filter { !$0.holdsCopies }.map(\.name)) == names(others)
       else { return true }
       for folder in folders where folder.name != "INBOX" {
         do {
@@ -667,6 +667,9 @@ extension MailboxWorker {
       return try await refuse(item, by: target)
     }
     let folder = destination.folder
+    // Not every provider's list tells this, and the destination may.
+    var message = item.message
+    message.severalSenders = Self.namesSeveralSenders(bytes)
     var copy: Transfer.Copy?
     do {
       if let mark = item.mark {
@@ -679,7 +682,7 @@ extension MailboxWorker {
       guard let mark = item.mark else { throw MailboxFailure.invalidated }
       if copy == nil {
         if folder == "INBOX" {
-          try await target.expectImport(item.id, of: item.message, messageID: messageID)
+          try await target.expectImport(item.id, of: message, messageID: messageID)
         }
         copy = try await target.appendCopy(
           bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
@@ -698,7 +701,7 @@ extension MailboxWorker {
     guard let copy, let mark = item.mark else { throw MailboxFailure.unavailable }
     try await target.settleCopy(copy, of: item.message)
     try await target.settleImport(
-      item.id, copy, of: item.message, messageID: messageID, mark: mark, in: folder)
+      item.id, copy, of: message, messageID: messageID, mark: mark, in: folder)
     let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {
@@ -730,6 +733,11 @@ extension MailboxWorker {
     var origin = transferOrigins.removeValue(forKey: item.id)
     origin?.ignoresGone = true
     changeOrigins[trash] = origin
+  }
+
+  private static func namesSeveralSenders(_ bytes: Data) -> Bool {
+    // Nil when the message repeats the field.
+    (try? MIMEMessage(bytes: bytes))?.headers.from.map(GmailReader.namesSeveral) ?? true
   }
 
   // Exactly one Message-ID that a provider search can carry; otherwise no copy can be proven ours.

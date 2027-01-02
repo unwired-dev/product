@@ -342,11 +342,11 @@ extension InboxState {
   }
 
   /// Whether a rule can move mail into this folder.
-  func takes(_ folder: String) -> Bool {
-    guard imap == nil else {
-      return imap?.folders.contains {
+  func takes(_ folder: String, choices: [String: String]) -> Bool {
+    if let imap {
+      return imap.folders.resolving(choices).contains {
         $0.takesRules && $0.name.utf8.elementsEqual(folder.utf8)
-      } == true
+      }
     }
     let move = Pending.Change(.move(to: folder, from: "INBOX"))
     return isGraph ? move.graphValid : move.valid
@@ -373,11 +373,13 @@ extension InboxState {
         let offered =
           isGraph
           ? roles.contains("ARCHIVE")
-          : imap.map { $0.folders.resolving(choices).unique("archive").map(takes) == true } ?? true
+          : imap.map {
+            $0.folders.unique("archive").map { takes($0, choices: choices) } == true
+          } ?? true
         guard moves, offered else { return nil }
         actions.append(.archive)
       case .move(let name):
-        guard moves, let id = named(name), takes(id) else { return nil }
+        guard moves, let id = named(name), takes(id, choices: choices) else { return nil }
         actions.append(.move(to: id, from: "INBOX"))
       case .label(let name):
         guard imap == nil, !isGraph, let id = named(name) else { return nil }

@@ -77,9 +77,9 @@ transaction.
   another folder, other than Sent, Drafts and All Mail, holds the `Message-ID`,
   the server did not list and search every folder, or the destination has more
   than one such copy, the move stops as user-action-required. A rule moves no
-  mail to those three. The action also records the server's folders and which
-  of them a rule could use, and stops if either has since changed. It also
-  stops if none were recorded, because the server did not list every folder or
+  mail to those three, nor to Junk or Trash. The action also records the
+  server's folders and which of them it searches, and stops if either has since
+  changed. It also stops if none were recorded, because the server did not list every folder or
   the app was from before Mail Rules. If the Inbox holds no copy, it is appended
   again only while the Inbox still has the recorded `UIDNEXT`, which proves that
   none was made. Any other new mail there since then also stops the move. No list

@@ -292,7 +292,7 @@ extension IMAPReader {
         let listing = try await session.listing()
         let resolved = listing.folders.resolving(transport.imapChoices)
         destinationValid =
-          listing.folders.contains {
+          resolved.contains {
             (item.rule == nil ? $0.selectable : $0.takesRules)
               && $0.name.utf8.elementsEqual(destination.utf8)
           }

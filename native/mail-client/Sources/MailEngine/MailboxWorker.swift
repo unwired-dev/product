@@ -453,7 +453,9 @@ public actor MailboxWorker {
       result.destinations = state.labels ?? []
       result.takesLabels = !state.isGraph
     }
-    if state.movesAtOnce { result.ruleFolders = result.destinations.filter { state.takes($0.id) } }
+    if state.movesAtOnce {
+      result.ruleFolders = result.destinations.filter { state.takes($0.id, choices: choices) }
+    }
     result.sectionFolders = sectionFolders(state, choices: choices)
     result.unread["INBOX"] = state.projected.count { $0.unread }
     if state.imap == nil {
@@ -483,7 +485,7 @@ public actor MailboxWorker {
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     result.rulesArchive =
       result.canArchive && state.movesAtOnce
-      && state.imap?.folders.resolving(choices).unique("archive").map(state.takes) != false
+      && state.imap?.folders.unique("archive").map { state.takes($0, choices: choices) } != false
     if let folders = state.imap?.folders.resolving(choices) {
       // Some servers give the Inbox itself one of these roles.
       for folder in folders where folder.name != "INBOX" && !folder.roles.contains("drafts") {
