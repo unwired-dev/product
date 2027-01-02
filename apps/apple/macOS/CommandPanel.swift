@@ -35,7 +35,7 @@ struct CommandPanel: View {
     "commands.search": "magnifyingglass", "native.allInboxes": "tray.2", "drafts.heading": "doc",
     "contextMenu.spam": "xmark.bin", "contextMenu.restore": "tray.and.arrow.down",
     "native.settingsTitle": "gearshape", "commands.inbox": "tray",
-    "reading.showOriginal": "doc",
+    "reading.showOriginal": "doc", "snooze.action": "clock", "snooze.end": "tray.and.arrow.down",
   ]
 
   @State private var stale = false
@@ -192,6 +192,10 @@ struct CommandPanel: View {
       command(
         .pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L",
         inbox.pinned ? "unpin" : "pin")
+      command(.snooze, "snooze.action", "S", "snooze")
+      if inbox.snoozed != nil {
+        command(.snooze, "snooze.end", "", "unsnooze", run: { inbox.snooze(nil) })
+      }
       let star = inbox.starred ? "unstar" : "star"
       command(
         .star, "gmailActions.label." + star, "", star,

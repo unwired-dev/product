@@ -853,6 +853,16 @@ vault. Commit locally first. Run `synchronize()` after edits, on activation
 and on reconnect. A conflicting rename keeps a copy, a stale deletion fails
 and an Unpin wins a timestamp tie. No search index or result is synchronized.
 
+[Snoozes](../../native/mail-client/Sources/MailEngine/Queries/Snoozes.swift) share that
+store and its sync pass. Each Thread has one sealed record with its connection, Thread, newest
+message, due instant, or none when it waits for a reply, and the time of the change. The later
+change wins on every device, and ending a Snooze keeps the record as ended. The worker hides an
+active Snooze's Thread from the Inbox and lists it in Snoozed, and its search and folders keep
+it. It publishes again at the next due instant. A newer message in the Inbox ends the Snooze at
+once, and the next sync records that. The mail provider never learns of a Snooze, and nothing
+notifies the person when one is due yet
+([#851](https://github.com/unwired-dev/product/issues/851)).
+
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
 per connection. Each worker saves its intents together before reporting success.
 Read the changed count and failures separately. The initiating window can undo
@@ -2084,7 +2094,7 @@ sidebar hides the navigation bar, as the list does, and draws Hide Sidebar itsel
 
 The sidebar follows the approved Populated Inbox frames
 ([#4353](https://github.com/unwired-dev/product/issues/4353)): Favorites lists All
-Inboxes, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each
+Inboxes, Snoozed, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each
 Mailbox Connection has a section with its Inbox, folders or labels and, for Gmail,
 Archive; Saved Searches follow. Each section collapses per window. On the Mac the list
 scrolls above Drafts and Settings, which stay below it at every window height. A row that
@@ -2143,7 +2153,7 @@ the original From address and requires a usable sender before Send.
 AppKit restores Inbox windows by opaque UUID. The Product Account’s encrypted
 [window places](../../packages/mail-core/src/profile-windows.ts) keep at most
 32 entries. A missing Profile leaves its saved place intact. The Swift Inbox
-restores All Inboxes, Pins, a Unified Mailbox, or a mailbox's Inbox, folder, label or Gmail
+restores All Inboxes, Snoozed, Pins, a Unified Mailbox, or a mailbox's Inbox, folder, label or Gmail
 Archive. A view it cannot show opens All Inboxes without the selection. It checks the
 connection and message identity against local rows before restoring a selection.
 
@@ -2462,11 +2472,11 @@ Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the sa
 Move picker, as V does on iPad. Where the list shows beside the reader, the open
 message's row menu offers it too, while the button is enabled. The button is disabled while a Draft is open, or when
 the message has no folder or Archive and its mailbox cannot give it to another
-connection. Snooze remains unavailable.
+connection. Snooze offers the same times in the iPad toolbar's menu and the iPhone's sheet.
 The pilot has no delivery service or access to personal files.
 
 Scene storage holds digests for the mailbox, its folder and the selected message. All
-Inboxes, Pins and a Unified Mailbox also save a digest of the account and Profile, so they can
+Inboxes, Snoozed, Pins and a Unified Mailbox also save a digest of the account and Profile, so they can
 reopen without a selection if the reader’s mailbox disappears. A Unified Mailbox saves its
 role, and an open message the number of older pages its list showed, so a relaunch pages back to
 it. Restoration matches these digests only against the current workers, their saved

@@ -105,7 +105,8 @@ struct InboxFilter: Equatable {
   }
 }
 
-/// One cache per signed-in runtime, shared by its windows. The offline pilot keeps pins in memory.
+/// One cache per signed-in runtime, shared by its windows, which also saves and synchronizes its
+/// Snoozes. The offline pilot keeps pins in memory.
 @Observable public final class MobilePins {
   private let stores: [String: MailCollections]?
   private var values = [String: Set<MailboxProjection.PinID>]()
@@ -157,11 +158,23 @@ struct InboxFilter: Equatable {
             try? await store.synchronizePins()
           } catch { /* The next account poll retries from the durable document. */  }
           await load(store, profile: profile)
+          do { try await store.synchronizeSnoozes() } catch SyncFailure.changed {
+            try? await store.synchronizeSnoozes()
+          } catch { /* As for Pins, the next account poll retries. */  }
         }
       }
     }
     syncing = task
     await task.value
+  }
+
+  /// The pilot without a store offers no Snooze.
+  var snoozes: Bool { stores != nil }
+
+  func snooze(_ row: MailboxProjection.Row, _ snooze: Snooze?) async throws {
+    guard let store = stores?[row.id.thread.profile] else { throw MailboxFailure.invalidated }
+    try await store.snooze(row, snooze)
+    Task { await reconnect() }
   }
 
   func set(_ row: MailboxProjection.Row, pinned: Bool, in mailboxes: [InboxConnection]) async throws
@@ -200,6 +213,23 @@ struct InboxFilter: Equatable {
   /// Whether the calendar stands in for the list and the reader.
   var showsCalendar = false
   var pinError: String?
+  /// The message that Snooze Until is open for.
+  var snoozing: SnoozeRequest?
+
+  func canSnooze(_ row: MailboxProjection.Row) -> Bool {
+    pins.snoozes && composer == nil && inbox.canSnooze(row)
+  }
+
+  /// Hides the Thread from the Inbox, or brings it back with nil.
+  func snooze(_ row: MailboxProjection.Row, _ snooze: Snooze?) {
+    guard !retired, canSnooze(row), inbox.snapshot?.row(row.id) != nil else { return }
+    Task {
+      do {
+        try await pins.snooze(row, snooze)
+        catalog.announceSnooze(snooze)
+      } catch { pinError = catalog.text(snooze == nil ? "snooze.endFailed" : "snooze.failed") }
+    }
+  }
 
   func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
     Task {
@@ -899,6 +929,7 @@ struct InboxFilter: Equatable {
     let view: String? =
       switch destination {
       case .allInboxes, .search: nil
+      case .snoozed: "SNOOZED"
       case .pins: "PINS"
       case .unified(let role): role.rawValue
       // A result of a Search in every mailbox reopens in its mailbox's Inbox.
@@ -931,7 +962,8 @@ struct InboxFilter: Equatable {
       else { return }
       let role = place.view.flatMap(MailboxSelection.Role.init(rawValue:))
       switchTo(
-        place.view == "PINS" ? .pins : role.map { .unified($0) } ?? .allInboxes,
+        place.view == "PINS"
+          ? .pins : place.view == "SNOOZED" ? .snoozed : role.map { .unified($0) } ?? .allInboxes,
         in: target.worker.scope)
       if place.view == "OUTBOX" { showOutbox() }
       showsCalendar = place.view == "CALENDAR" && calendar != nil

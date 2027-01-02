@@ -515,6 +515,11 @@ extension MailboxProjection {
     coverage.contains { $0.scope == row.id.thread.scope && !$0.graph }
   }
 
+  /// Only the Inbox hides a snoozed Thread, so other mail has nothing to return to.
+  package func canSnooze(_ row: Row) -> Bool {
+    row.snooze != nil || !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
+  }
+
   package func canArchive(_ row: Row) -> Bool {
     !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }

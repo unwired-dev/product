@@ -1314,9 +1314,18 @@ decides for what cannot be customized in a provided control:
   too ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to… and its
   letter: a More menu lists only what its toolbar lacks, and
   [#2867](https://github.com/unwired-dev/product/issues/2867) will take the row out of the frames.
+- **Swift Snooze menus:** iPad's opens over the Snooze button, 224pt wide with the system's row
+  heights and secondary color, where the frames (98:49855, 98:50282) hang it below at 311pt; this
+  is the More menu's decision ([#4655](https://github.com/unwired-dev/product/issues/4655)). On the
+  Mac the rows with a time are 36pt and the others 24pt for the frames' (87:13840) 40pt and 28pt,
+  and the title has AppKit's section color. Both leave out a time that has passed or that repeats
+  another row, and add Unsnooze for a snoozed Thread. iPad's Pin, Snooze and More share one toolbar
+  item, because as three they are wider than the pane and the system would hide the last two.
+- **Swift Snooze notice:** SwiftUI does not leave a last word alone on its line, so “the” moves
+  down beside “server.” ([#851](https://github.com/unwired-dev/product/issues/851)).
 - **Swift account pages:** the first mailbox is a sheet over an empty, inactive Inbox on
-  iPad, which draws only the controls the Swift Inbox has: no Snoozed, Edit, List/Chat
-  View Toggle or reader Snooze, 44pt sidebar rows, and Hide Sidebar where the Inbox frames
+  iPad, which draws only the controls the Swift Inbox has: no Edit or List/Chat
+  View Toggle, 44pt sidebar rows, and Hide Sidebar where the Inbox frames
   (70:10332, 70:10711) draw it. A Mail Profile without an Icon shows its first letter. The system draws
   the sheet's dim, rim and shadow: the shadow is broader and fainter than the frames' (75:15681,
   75:18875). It also draws iPhone's Back, which is centred at y84 for the frames' y88
@@ -1347,7 +1356,7 @@ decides for what cannot be customized in a provided control:
     Draft prompt below.
 - **Swift Mailboxes:** iPhone's page and iPad's sidebar
   ([#845](https://github.com/unwired-dev/product/issues/845)) leave out what the Swift client
-  does not have yet: Snoozed ([#851](https://github.com/unwired-dev/product/issues/851)), Edit
+  does not have yet: Edit
   ([#2106](https://github.com/unwired-dev/product/issues/2106)), Saved Searches
   ([#847](https://github.com/unwired-dev/product/issues/847)), and the Profile menu's New Profile…
   and Manage Profiles…, because Settings › Profiles only lists them. SwiftUI's `Menu` keeps the

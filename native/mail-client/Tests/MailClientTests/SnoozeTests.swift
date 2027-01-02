@@ -1,6 +1,7 @@
 import Foundation
 import MailDomain
 @testable import MailEngine
+import MailPresentation
 import Synchronization
 import Testing
 
@@ -55,7 +56,7 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
   let unread = try #require(await mac.worker.savedInbox().unread)
   let effects = await gmail.effects
 
-  try await mac.store.snooze(mac.row("2"), until: tonight)
+  try await mac.store.snooze(mac.row("2"), .until(tonight))
   #expect(try await mac.ids(.inboxes) == listed.filter { $0 != "2" })
   #expect(try await mac.ids(.snoozed) == ["2"])
   #expect(try await mac.row("2", in: .snoozed).snooze == .until(tonight))
@@ -68,7 +69,7 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
 
   // Another time replaces the first one.
   let later = tonight.addingTimeInterval(3600)
-  try await mac.store.snooze(mac.row("2", in: .snoozed), until: later)
+  try await mac.store.snooze(mac.row("2", in: .snoozed), .until(later))
   mac.wait(until: tonight)
   #expect(try await mac.ids(.snoozed) == ["2"])
   mac.wait(until: later)
@@ -78,14 +79,38 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
   await mac.window.close()
 }
 
+extension Gmail: SnoozeStore {
+  func keep(snoozes: StoredPreferences) { savedSnoozes = snoozes }
+  func snoozes() async throws(MailboxFailure) -> StoredPreferences { savedSnoozes }
+}
+
+@Test @MainActor func relaunchNeverListsASnoozedThread() async throws {
+  let gmail = Gmail(count: 3)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .until(tonight))
+  await gmail.keep(snoozes: mac.vault.open(.snoozes))
+  await mac.window.close()
+
+  // The first list comes from saved mail, before any refresh or sync.
+  let relaunched = try Device(gmail)
+  let inbox = try await relaunched.worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let first = try #require(await snapshots.next())
+  #expect(first.rows.map(\.message.id).contains("3"))
+  #expect(!first.rows.map(\.message.id).contains("2"))
+  #expect(try await relaunched.ids(.snoozed) == ["2"])
+  await relaunched.window.close()
+}
+
 @Test @MainActor func unsnoozedThreadReturnsAtOnce() async throws {
   let gmail = Gmail(count: 3)
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
   let listed = try await mac.ids(.inboxes)
-  try await mac.store.snooze(mac.row("2"), until: nil)
+  try await mac.store.snooze(mac.row("2"), .reply)
   #expect(try await mac.row("2", in: .snoozed).snooze == .reply)
-  try await mac.store.unsnooze(mac.row("2", in: .snoozed))
+  try await mac.store.snooze(mac.row("2", in: .snoozed), nil)
   #expect(try await mac.ids(.inboxes) == listed)
   #expect(try await mac.ids(.snoozed).isEmpty)
   await mac.window.close()
@@ -100,7 +125,7 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
   // Snoozing an earlier message waits for one newer than the whole Thread.
-  try await mac.store.snooze(mac.row("2"), until: until)
+  try await mac.store.snooze(mac.row("2"), until.map(Snooze.until) ?? .reply)
   #expect(try await mac.ids(.inboxes) == ["1"])
   // Snoozed lists the Thread once.
   #expect(try await mac.ids(.snoozed) == ["3"])
@@ -142,8 +167,8 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
     try await to.store.synchronizeSnoozes()
     from.vault.records = to.vault.records
   }
-  try await mac.store.snooze(mac.row("2"), until: tonight)
-  try await mac.store.snooze(mac.row("3"), until: nil)
+  try await mac.store.snooze(mac.row("2"), .until(tonight))
+  try await mac.store.snooze(mac.row("3"), .reply)
   // Each Thread has its own record.
   try await exchange(mac, phone)
   #expect(phone.vault.records[.snoozes]?.count == 2)
@@ -152,18 +177,18 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
 
   // A device that was offline keeps the later of two changes, whichever is sent first.
   let stale = try await mac.row("2", in: .snoozed)
-  try await phone.store.unsnooze(phone.row("2", in: .snoozed))
+  try await phone.store.snooze(phone.row("2", in: .snoozed), nil)
   try await exchange(mac, phone)
   try await exchange(phone, mac)
   #expect(try await mac.ids(.snoozed) == ["3"])
   let later = tonight.addingTimeInterval(3600)
-  try await mac.store.snooze(stale, until: later)
+  try await mac.store.snooze(stale, .until(later))
   try await exchange(phone, mac)
   try await exchange(mac, phone)
   #expect(try await phone.row("2", in: .snoozed).snooze == .until(later))
 
   // A lost race is reported, and the next pass settles it.
-  try await mac.store.unsnooze(mac.row("2", in: .snoozed))
+  try await mac.store.snooze(mac.row("2", in: .snoozed), nil)
   mac.vault.rejectNext = true
   await #expect(throws: SyncFailure.changed) { try await mac.store.synchronizeSnoozes() }
   try await exchange(mac, phone)
@@ -184,12 +209,13 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
   let gmail = Gmail(count: 2)
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
-  try await mac.store.snooze(mac.row("2"), until: tonight)
+  try await mac.store.snooze(mac.row("2"), .until(tonight))
   try await mac.store.synchronizeSnoozes()
   let record = try #require(mac.vault.records[.snoozes]?.first)
-  let newer = try #require(record.content).replacing("{", with: #"{"shade":"blue","#, maxReplacements: 1)
+  let newer = try #require(record.content).replacing(
+    "{", with: #"{"shade":"blue","#, maxReplacements: 1)
   mac.vault.records[.snoozes] = [(record.id, 2, 2, newer)]
-  try await mac.store.unsnooze(mac.row("2", in: .snoozed))
+  try await mac.store.snooze(mac.row("2", in: .snoozed), nil)
   try await mac.store.synchronizeSnoozes()
   #expect(mac.vault.records[.snoozes]?.first?.content == newer)
   #expect(try await mac.ids(.snoozed).isEmpty)
@@ -212,7 +238,7 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
   }
   await next(["2", "1"])
   // The clock of this device stands still, so only the real time that passes wakes it.
-  try await mac.store.snooze(row, until: Date(timeIntervalSince1970: Double(start) / 1000 + 0.3))
+  try await mac.store.snooze(row, .until(Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)))
   await next(["1"])
   mac.wait(until: tonight)
   await next(["2", "1"])
@@ -231,4 +257,34 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
   #expect(saved.map(\.record) == ["one\nt", "one\nu"])
   #expect(saved.map { $0.isActive(at: 1) } == [true, false])
   #expect(saved.map { $0.isActive(at: 2) } == [false, false])
+}
+
+@Test @MainActor func snoozeTimesSkipWhatHasPassed() throws {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
+  func times(_ day: Int, _ hour: Int) throws -> [String] {
+    let now = try #require(
+      calendar.date(from: DateComponents(year: 2026, month: 10, day: day, hour: hour, minute: 41)))
+    return SnoozeTime.allCases.compactMap { time in
+      time.date(after: now, calendar: calendar).map {
+        let parts = calendar.dateComponents([.day, .hour, .minute], from: $0)
+        return "\(time) \(parts.day ?? 0) \(parts.hour ?? 0):\(parts.minute ?? 0)"
+      }
+    }
+  }
+  // Monday morning.
+  #expect(
+    try times(12, 9) == [
+      "laterToday 12 18:0", "tonight 12 21:0", "tomorrow 13 8:0", "weekend 17 9:0",
+      "nextWeek 19 8:0",
+    ])
+  #expect(try times(12, 19).first == "tonight 12 21:0")
+  #expect(try times(12, 22).first == "tomorrow 13 8:0")
+  // On Friday, tomorrow is not yet the weekend's hour, and Saturday offers no weekend.
+  #expect(
+    try times(16, 22) == ["tomorrow 17 8:0", "weekend 17 9:0", "nextWeek 19 8:0"])
+  #expect(try times(17, 22) == ["tomorrow 18 8:0", "nextWeek 19 8:0"])
+  // On Sunday, next week starts tomorrow. Clocks go back on 25 October.
+  #expect(try times(25, 22) == ["tomorrow 26 8:0"])
+  #expect(try times(24, 22) == ["tomorrow 25 8:0", "nextWeek 26 8:0"])
 }

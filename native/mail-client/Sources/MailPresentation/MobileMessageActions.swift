@@ -196,6 +196,44 @@ extension InterfaceCatalog {
     }
   }
 
+  /// iPad's toolbar menu of times, and iPhone's way to its sheet.
+  struct ReaderSnooze: View {
+    let scene: MobileScene
+    let row: MailboxProjection.Row
+    let anchor: UIView?
+
+    init?(scene: MobileScene, anchor: UIView? = nil) {
+      guard scene.pins.snoozes, let row = scene.inbox.selected else { return nil }
+      self.scene = scene
+      self.row = row
+      self.anchor = anchor
+    }
+
+    var body: some View {
+      Group {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+          Button(scene.catalog.text("snooze.action"), systemImage: "clock") {
+            scene.snoozing = SnoozeRequest(row: row)
+          }
+        } else {
+          Menu(scene.catalog.text("snooze.action"), systemImage: "clock") {
+            SnoozeMenuItems(scene: scene, row: row)
+          }
+          .menuOrder(.fixed)
+          .popover(
+            isPresented: Binding(
+              get: { scene.snoozesInReader }, set: { if !$0 { scene.snoozing = nil } })
+          ) {
+            if let request = scene.snoozing {
+              SnoozePopover(scene: scene, request: request, anchor: anchor)
+            }
+          }
+        }
+      }
+      .disabled(!scene.canSnooze(row))
+    }
+  }
+
   struct MessagePrintActions: View {
     let scene: MobileScene
     let print: (() -> Void)?
@@ -317,6 +355,7 @@ extension InterfaceCatalog {
           Menu(scene.catalog.text("message.reply"), systemImage: "arrowshape.turn.up.left") {
             ReaderResponses(scene: scene)
             ReaderPin(scene: scene)
+            ReaderSnooze(scene: scene)
             actions
           }
         } else {

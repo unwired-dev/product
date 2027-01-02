@@ -31,6 +31,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   @MainActor func revocations() -> AsyncStream<Void> { removal.stream }
   let scope: MailboxScope
   private var document: String?
+  var savedSnoozes: StoredPreferences = (0, nil)
   private var revision = 0
   private var files = [String: String]()
   private var labels = [String: [String]]()

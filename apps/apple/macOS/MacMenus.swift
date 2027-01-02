@@ -45,6 +45,8 @@ extension UnwiredMac: NSMenuItemValidation {
     item(file, "forward", "f", #selector(command(_:)), [], hidden: true)
     item(file, "moveTo", "v", #selector(command(_:)), [], hidden: true)
     item(file, "pin", "l", #selector(command(_:)), [.shift], hidden: true)
+    item(
+      file, "snooze", "s", #selector(command(_:)), [], hidden: true, title: "snooze.action")
 
     let edit = menu("edit")
     item(edit, "undo", "z", #selector(command(_:)))
@@ -194,6 +196,56 @@ extension UnwiredMac: NSMenuItemValidation {
       in: host.window.contentView)
   }
 
+  /// The times to snooze the open message's Thread, below the button that asked for them or below
+  /// the toolbar.
+  func showSnooze(in host: DesktopWindow, below button: CGRect?) {
+    guard let inbox = host.inbox, let id = inbox.selectedID, let content = host.window.contentView
+    else { return }
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    menu.minimumWidth = 270
+    func item(_ title: String, _ symbol: String, run: @escaping () -> Void) -> NSMenuItem {
+      let item = menu.addItem(
+        withTitle: catalog.text(title), action: #selector(moreCommand(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = { [weak host] in
+        // A new message can close the Thread while the menu is open.
+        if host?.inbox === inbox, inbox.selectedID == id { run() }
+      }
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.preferredImageVisibility = .visible
+      return item
+    }
+    // A section title does not shorten itself, and would widen the menu.
+    var subject = inbox.selectedMessage?.subject ?? ""
+    let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+    func title() -> String { catalog.text("snooze.title", values: ["subject": subject]) }
+    while title().size(withAttributes: [.font: font]).width > 236 {
+      subject = subject.dropLast(subject.hasSuffix("…") ? 2 : 1) + "…"
+    }
+    menu.addItem(.sectionHeader(title: title()))
+    for time in SnoozeTime.allCases {
+      guard let date = time.date(after: .now) else { continue }
+      item("snooze." + time.rawValue, time.symbol) { inbox.snooze(.until(date)) }
+        .subtitle = catalog.snoozeMoment(date)
+    }
+    menu.addItem(.separator())
+    _ = item("snooze.reply", "arrowshape.turn.up.left") { inbox.snooze(.reply) }
+    _ = item("snooze.choose", "plus") { [weak host] in host?.choosingSnooze = id }
+    if inbox.snoozed != nil {
+      _ = item("snooze.end", "tray.and.arrow.down") { inbox.snooze(nil) }
+    }
+    let group =
+      host.readerGroup ?? CGRect(x: content.bounds.maxX - 16, y: 12, width: 0, height: 36)
+    // AppKit draws the menu 5pt above this point. The frame leaves 4pt below the toolbar, and
+    // ends the menu 6pt past it.
+    menu.popUp(
+      positioning: nil,
+      at: button.map { NSPoint(x: $0.minX, y: $0.maxY + 9) }
+        ?? NSPoint(x: group.maxX + 6 - menu.size.width, y: group.maxY + 9),
+      in: content)
+  }
+
   /// The system menu under the Profile Switcher. The window's own Profile is checked.
   func showProfileMenu(in host: DesktopWindow, below frame: CGRect) {
     guard let mail = host.mail, let current = host.inbox?.profile else { return }
@@ -299,6 +351,7 @@ extension UnwiredMac: NSMenuItemValidation {
     let key = key
     // Any other command takes over from an open Message Zoom panel.
     if !["zoomIn", "zoomOut", "actualSize"].contains(name) { key?.zooming = nil }
+    key?.choosingSnooze = nil
     switch name {
     case "newWindow": make(.inbox).show()
     case "showInbox": showInbox()

@@ -72,7 +72,8 @@ results never appear in the palette. The vocabulary lives in the
   and disabled the same way at 300%, 50% and 100%, while formatted mail is open. The provider's star is offered only here, as **Star** and
   **Remove Star**: no toolbar, menu, row action or row marker shows it
   ([#2084](https://github.com/unwired-dev/product/issues/2084)). The palette lists only
-  supported commands; Snooze,
+  supported commands: **Snooze…** and, for a snoozed Thread, **Unsnooze** are in the
+  Swift clients ([#851](https://github.com/unwired-dev/product/issues/851));
   thread-wide and bulk actions arrive with their owning work, such as
   [keyboard and bulk actions #849](https://github.com/unwired-dev/product/issues/849).
 - The [Thread view](catch-up.md#thread-view) opens the palette from its fixed

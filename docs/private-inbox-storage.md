@@ -672,6 +672,11 @@ reads none, and every account purge removes the document. Each connection's Pins
 synchronize through Private Sync as its own sealed record; see
 [Pins](architecture/product/organization.md#pins).
 
+The account's **Snoozes** ([#851](https://github.com/unwired-dev/product/issues/851))
+are kept like its Pins, in their own sealed document that no other document opens as.
+Each snoozed Thread synchronizes through Private Sync as its own sealed record; see
+[ADR 0050](adr/threads.md#adr-0050-keep-thread-snooze-out-of-provider-state).
+
 The account's **sent unsubscribe requests**
 ([#2823](https://github.com/unwired-dev/product/issues/2823)) are kept like its
 Pins, in their own sealed document that no other document opens as. TypeScript

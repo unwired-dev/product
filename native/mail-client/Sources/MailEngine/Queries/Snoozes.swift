@@ -152,17 +152,17 @@ extension MailboxWorker {
 }
 
 extension MailCollections {
-  /// Hides the Thread from the Inbox until then, or with no time until a new message arrives.
-  public func snooze(_ row: MailboxProjection.Row, until: Date?) async throws {
+  /// Hides the Thread from the Inbox, or brings it back with nil.
+  public func snooze(_ row: MailboxProjection.Row, _ snooze: Snooze?) async throws {
     guard let worker = workers.first(where: { $0.scope == row.id.thread.scope }) else {
       throw SyncFailure.rejected
     }
-    let message = await worker.newest(beside: row.message)
-    try await change(row, to: message, until: until)
-  }
-
-  public func unsnooze(_ row: MailboxProjection.Row) async throws {
-    try await change(row, to: row.message, until: nil, ended: true)
+    switch snooze {
+    case .until(let date):
+      try await change(row, to: worker.newest(beside: row.message), until: date)
+    case .reply: try await change(row, to: worker.newest(beside: row.message), until: nil)
+    case nil: try await change(row, to: row.message, until: nil, ended: true)
+    }
   }
 
   private func change(

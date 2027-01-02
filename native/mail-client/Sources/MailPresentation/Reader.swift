@@ -236,13 +236,27 @@ struct Reader<Document: View>: View {
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
           }
-          if UIDevice.current.userInterfaceIdiom == .pad {
-            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              ReaderPin(scene: mobile)
+          if UIDevice.current.userInterfaceIdiom == .pad, !compact, !narrow {
+            // As three items they are wider than the pane, and the system hides the last two.
+            ToolbarItem(placement: .topBarTrailing) {
+              HStack(spacing: MailSpacing.s) {
+                ReaderPin(scene: mobile)
+                ReaderSnooze(scene: mobile, anchor: actionAnchor)
+                more(mobile)
+              }
             }
-          }
-          ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-            more(mobile)
+          } else {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+              ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+                ReaderPin(scene: mobile)
+              }
+              ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+                ReaderSnooze(scene: mobile, anchor: actionAnchor)
+              }
+            }
+            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+              more(mobile)
+            }
           }
           if compact && !mobile.searching {
             ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -334,6 +348,7 @@ struct Reader<Document: View>: View {
         Menu(catalog.text("message.reply"), systemImage: "arrowshape.turn.up.left") {
           ReaderResponses(scene: mobile)
           pin
+          if pin != nil { ReaderSnooze(scene: mobile) }
         }
         .disabled(!mobile.canRespond && pin == nil)
       }

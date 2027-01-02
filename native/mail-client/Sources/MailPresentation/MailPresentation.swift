@@ -367,6 +367,11 @@ import Observation
     canMarkRead(row) && snapshot?.takesStar(row) == true
   }
 
+  /// Snoozing changes no provider mail, so it waits for no change that this device still saves.
+  func canSnooze(_ row: MailboxProjection.Row) -> Bool {
+    !comparison && snapshot?.canSnooze(row) == true
+  }
+
   func canArchive(_ row: MailboxProjection.Row) -> Bool {
     canChange && snapshot?.canArchive(row) == true
   }
@@ -399,7 +404,7 @@ import Observation
     listed = nil
     unavailable = false
     let searches =
-      view != .pins && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      !view.isProductOwned && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     if searches { starting = MailboxProjection(searching: workers, in: view) }
     await previous?.close()
     let coordinator: SearchCoordinator

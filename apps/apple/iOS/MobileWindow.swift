@@ -258,7 +258,7 @@
       private let catalog = InterfaceCatalog()
       private static let store = ScenarioDrafts()
       private static let drafts = DraftRepository(store)
-      private static let pins = MobilePins()
+      private static var pins = MobilePins()
       private static let recents = RecentSearches(
         mode == "search"
           ? [
@@ -307,6 +307,10 @@
               await mailbox.reconnect()
               try? await worker.reconnect()
             })
+        }
+        if let account = result.first?.workers.first?.scope.account {
+          pins = MobilePins(
+            vault: ScenarioCollections(account: account), workers: result.flatMap(\.workers))
         }
         if ["outbox", "unsubscribe", "response"].contains(mode) {
           store.senders = stores

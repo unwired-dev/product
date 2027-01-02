@@ -154,11 +154,11 @@
     struct View: Codable, Equatable {
       let mailbox: MailboxScope.Connection.ID?
       var folder, unified: String?
-      var pins, outbox, drafts, calendar: Bool?
+      var pins, snoozed, outbox, drafts, calendar: Bool?
 
       var isInbox: Bool {
-        (folder == nil || folder == "INBOX") && unified == nil && pins != true && outbox != true
-          && drafts != true && calendar != true
+        (folder == nil || folder == "INBOX") && unified == nil && pins != true && snoozed != true
+          && outbox != true && drafts != true && calendar != true
       }
     }
     struct Selection: Codable, Equatable {
@@ -187,7 +187,8 @@
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
-      case reply, replyAll, forward, toggleRead, drafts, pin, star, spam, restore, moveTo, exportPDF
+      case reply, replyAll, forward, toggleRead, drafts, pin, snooze, star, spam, restore, moveTo,
+        exportPDF
       case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
     }
 
@@ -257,6 +258,8 @@
         ?? MessageZoom(UserDefaults.standard.integer(forKey: MessageZoom.defaultKey))
     }
     public var showZoom: () -> Void = {}
+    /// Opens the Snooze menu below the clicked button, or below the toolbar.
+    public var showSnooze: (CGRect?) -> Void = { _ in }
 
     /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
     var showsToast: Bool {
@@ -288,6 +291,7 @@
     public var pinsChanged: () -> Void = {}
     private var pins: Set<MailboxProjection.PinID>?
     private var pinning = false
+    private var snoozing = false
     public var selectedID: MailboxProjection.ID? {
       coversMail ? nil : model.selected?.id
     }
@@ -363,6 +367,30 @@
         defer { pinning = false }
         do {
           try await collections.pin(thread, pinned: add)
+          pinsChanged()
+        } catch { model.actionRefused() }
+      }
+    }
+
+    /// The open message's Snooze. Nil while its Thread is in the Inbox.
+    public var snoozed: Snooze? { selectedID == nil ? nil : model.selected?.snooze }
+
+    /// Where Choose Date & Time… starts.
+    var snoozeStart: Date {
+      if case .until(let date) = snoozed { return date }
+      return SnoozeTime.tomorrow.date(after: .now) ?? .now
+    }
+
+    /// Hides the open message's Thread from the Inbox, or brings it back with nil.
+    public func snooze(_ snooze: Snooze?) {
+      guard let collections, allows(.snooze), let row = model.selected else { return }
+      let model = model
+      snoozing = true
+      Task {
+        defer { snoozing = false }
+        do {
+          try await collections.snooze(row, snooze)
+          catalog.announceSnooze(snooze)
           pinsChanged()
         } catch { model.actionRefused() }
       }
@@ -479,7 +507,9 @@
         view.folder != ""
       {
         let role = view.unified.flatMap(MailboxSelection.Role.init(rawValue:))
-        if let restored, let mailbox = restored.id, view.unified == nil, view.pins != true {
+        if let restored, let mailbox = restored.id, view.unified == nil, view.pins != true,
+          view.snoozed != true
+        {
           let folder = view.folder == "INBOX" ? nil : view.folder
           // Only Gmail has the local Archive view. A mail server may name its own folder so.
           let worker = restored.workers.first
@@ -488,6 +518,11 @@
           start = .mailbox(mailbox, folder: resolved ? folder : nil)
         } else if view.mailbox == nil, view.folder == nil, view.unified == nil, view.pins == true {
           start = .pins
+          resolved = true
+        } else if view.mailbox == nil, view.folder == nil, view.unified == nil,
+          view.snoozed == true
+        {
+          start = .snoozed
           resolved = true
         } else if view.mailbox == nil, view.folder == nil, view.pins != true, let role {
           start = .unified(role)
@@ -586,6 +621,7 @@
       let view: MacPlace.View =
         switch destination {
         case .pins: .init(mailbox: nil, pins: true)
+        case .snoozed: .init(mailbox: nil, snoozed: true)
         case .unified(let role): .init(mailbox: nil, unified: role.rawValue)
         default: .init(mailbox: mailbox, folder: folder)
         }
@@ -770,6 +806,9 @@
       case .toggleRead: model.selected.map(model.canMarkRead) == true
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
+      case .snooze:
+        !snoozing && collections != nil && selectedID != nil
+          && model.selected.map(model.canSnooze) == true
       case .star: model.selected.map(model.canStar) == true
       case .spam: model.selected.map(model.canSpam) == true
       case .restore: model.selected.map(model.canRestore) == true
@@ -807,6 +846,7 @@
       case .moveTo: moveTo()
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
+      case .snooze: showSnooze(nil)
       case .star: if let selectedID { star(selectedID, !starred) }
       case .spam: if let selectedID { model.change(.spam, selectedID) }
       case .restore:

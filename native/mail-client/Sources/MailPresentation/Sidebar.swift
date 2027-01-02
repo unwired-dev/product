@@ -4,7 +4,8 @@ import SwiftUI
 
 /// What a window's message list shows.
 enum MailboxDestination: Equatable {
-  case allInboxes, pins, unified(MailboxSelection.Role), mailbox(MailboxScope, folder: String?)
+  case allInboxes, snoozed, pins, unified(MailboxSelection.Role), mailbox(
+    MailboxScope, folder: String?)
   case search(SavedSearch)
 
   /// Nil for the views that combine every mailbox.
@@ -21,6 +22,7 @@ enum MailboxDestination: Equatable {
   var selection: MailboxSelection {
     switch self {
     case .allInboxes: .inboxes
+    case .snoozed: .snoozed
     case .pins: .pins
     case .unified(let role): .unified(role)
     case .mailbox(let mailbox, let folder):
@@ -88,6 +90,7 @@ struct SidebarMailboxes: Equatable {
   func title(_ destination: MailboxDestination, catalog: InterfaceCatalog) -> String {
     switch destination {
     case .allInboxes: return catalog.text("inbox.allInboxes")
+    case .snoozed: return catalog.text("snooze.snoozed")
     case .pins: return catalog.text("mailboxes.pins")
     case .unified(let role): return catalog.text(role.titleKey)
     case .mailbox(_, nil): return catalog.text("inbox.title")
@@ -113,6 +116,8 @@ struct SidebarMailboxes: Equatable {
         destination: .allInboxes, symbol: "tray.2", title: title(.allInboxes, catalog: catalog),
         count: inboxUnread(
           connections.filter { $0.id.map { !hidden.contains($0.connection.id) } ?? true })),
+      SidebarRow(
+        destination: .snoozed, symbol: "clock", title: title(.snoozed, catalog: catalog)),
       SidebarRow(destination: .pins, symbol: "pin", title: title(.pins, catalog: catalog)),
     ]
       + roles.map {

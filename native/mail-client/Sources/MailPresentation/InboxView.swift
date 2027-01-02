@@ -817,6 +817,7 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   private var subtitle: String {
     let unread = catalog.text("inbox.unread", count: model.unread)
+    let snoozed = catalog.text("snooze.count", count: model.snapshot?.rows.count ?? 0)
     #if os(macOS)
       if let desktop, !model.blockedChanges.isEmpty {
         return desktop.recoverySubtitle(unread: unread)
@@ -836,6 +837,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         // A mailbox that could not be searched may still have matches.
         return search.scope
       }
+      if listsSnoozed { return catalog.text("snooze.status", values: ["snoozed": snoozed]) }
       if let desktop, desktop.outgoing != nil {
         let unread = model.unread == 0 ? catalog.text("inbox.noUnread") : unread
         if let updated = desktop.updatedAt,
@@ -850,6 +852,13 @@ struct MailWindow<Document: View, Settings: View>: View {
     #else
       if let mobile {
         if let outbox = mobile.shownOutbox { return outbox.summary }
+        if listsSnoozed {
+          return compact
+            ? catalog.text(
+              "inbox.subtitleLabel",
+              values: ["scope": mobile.profile(mobile.activeProfile).name, "status": snoozed])
+            : catalog.text("snooze.status", values: ["snoozed": snoozed])
+        }
         let unread =
           model.unread > 0
           ? unread : catalog.text(compact ? "inbox.allRead" : "inbox.noUnread")
@@ -862,6 +871,15 @@ struct MailWindow<Document: View, Settings: View>: View {
     return catalog.text(
       "inbox.subtitleLabel",
       values: ["scope": current.name(catalog), "status": unread])
+  }
+
+  /// Snoozed rows show when they return, in the order they arrived and without day headings.
+  private var listsSnoozed: Bool {
+    #if os(macOS)
+      desktop?.destination == .snoozed
+    #else
+      mobile?.destination == .snoozed && mobile?.searchAll != true
+    #endif
   }
 
   @ViewBuilder private func list(narrow: Bool = false) -> some View {
@@ -974,7 +992,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         let showHint =
           compact && !searching && mobile != nil && hint != "seen"
           && UIDevice.current.userInterfaceIdiom == .phone
-        let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
+        let showDays = !listsSnoozed && (!searching || UIDevice.current.userInterfaceIdiom == .pad)
         let search =
           searching && !starting && (model.snapshot == nil || mobile?.showsCurrentResults == true)
           ? searchStatus : nil
@@ -982,7 +1000,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         let rows = snapshot.rows
         let searching = false
         let showHint = false
-        let showDays = true
+        let showDays = !listsSnoozed
         let search = searchStatus
       #endif
       #if os(macOS)
@@ -1014,7 +1032,8 @@ struct MailWindow<Document: View, Settings: View>: View {
             #else
               // A wide iPhone has this heading too, and its frames give no time.
               let updated =
-                UIDevice.current.userInterfaceIdiom == .pad ? mobile?.updatedAt : nil
+                UIDevice.current.userInterfaceIdiom == .pad && !listsSnoozed
+                ? mobile?.updatedAt : nil
               // The time counts up without a new snapshot.
               TimelineView(.everyMinute) { timeline in
                 Text(
@@ -1080,6 +1099,14 @@ struct MailWindow<Document: View, Settings: View>: View {
             LazyVStack(spacing: 0) {
               #if os(iOS)
                 if showHint, let mobile { commandHint(mobile.catalog) }
+                if compact, listsSnoozed, !searching, !rows.isEmpty, let mobile {
+                  Label(mobile.catalog.text("snooze.note"), systemImage: "clock")
+                    .font(.footnote).foregroundStyle(colors.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .padding(.horizontal, MailSpacing.m)
+                    .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
+                    .padding(.bottom, MailSpacing.s)
+                }
               #endif
               #if os(iOS)
                 if searching, !starting, !rows.isEmpty, let mobile {
@@ -1379,7 +1406,10 @@ struct MailWindow<Document: View, Settings: View>: View {
         strongSender = true
       }
       let stamp = mobile == nil ? nil : message.received.map { catalog.rowDate($0, now: today) }
-      let time = stamp?.visible ?? message.received.map { catalog.clock($0) } ?? ""
+      let returns = listsSnoozed ? row.snooze : nil
+      let time =
+        returns.map { catalog.snoozeStamp($0, compact: compact, now: today) } ?? stamp?.visible
+        ?? message.received.map { catalog.clock($0) } ?? ""
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let mailbox = mobile?.rowMailbox(for: row.id)
       if let mailbox {
@@ -1399,13 +1429,16 @@ struct MailWindow<Document: View, Settings: View>: View {
       strongSender = message.unread
       // Saved rows show the weekday below a heading with their date.
       let stamp = dated ? message.received.map { catalog.rowDate($0, now: .now) } : nil
-      let time = stamp?.visible ?? message.listTime(catalog)
+      let returns = listsSnoozed ? row.snooze : nil
+      let time =
+        returns.map { catalog.snoozeStamp($0) } ?? stamp?.visible ?? message.listTime(catalog)
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true
       let compactHeight: CGFloat = 0
       let lineSpacing: CGFloat = 1
       let separatorInset: CGFloat = 0
     #endif
+    if let returns { label = catalog.rowLabel(label, adding: catalog.snoozedUntil(returns)) }
     if message.attachment == true {
       label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
     }
@@ -1439,6 +1472,10 @@ struct MailWindow<Document: View, Settings: View>: View {
               if message.attachment == true {
                 Image(systemName: "paperclip").font(clipFont)
                   .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
+                  .accessibilityHidden(true)
+              }
+              if compact, returns != nil {
+                Image(systemName: "clock").font(.caption).foregroundStyle(colors.secondary)
                   .accessibilityHidden(true)
               }
               Text(time).font(text.subheadline)
@@ -1502,6 +1539,11 @@ struct MailWindow<Document: View, Settings: View>: View {
             mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
             systemImage: pinned ? "pin.slash" : "pin"
           ) { mobile.setPin(row, pinned: !pinned) }
+        }
+        if let mobile, mobile.canSnooze(row) {
+          Menu(mobile.catalog.text("snooze.action"), systemImage: "clock") {
+            SnoozeMenuItems(scene: mobile, row: row)
+          }
         }
         if !model.readOnly {
           if model.canMarkRead(row) {
