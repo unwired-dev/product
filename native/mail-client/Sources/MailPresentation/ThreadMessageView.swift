@@ -64,8 +64,9 @@ struct ThreadMessageView<Document: View>: View {
     VStack(alignment: .leading, spacing: 0) {
       if compact {
         RowsAboveText(apart: true, hold: hold) {
-          if message.attachmentFailure != nil || promptLeads {
+          if snoozed || message.attachmentFailure != nil || promptLeads {
             VStack(spacing: MailSpacing.s) {
+              snoozeNotice
               attachmentNotice
               if promptLeads { imagePrompt }
             }
@@ -112,8 +113,9 @@ struct ThreadMessageView<Document: View>: View {
   }
 
   // The Thread is snoozed as a whole, so its open message says so.
+  private var snoozed: Bool { opened && model.selected?.snooze != nil }
   @ViewBuilder private var snoozeNotice: some View {
-    if opened, let snooze = model.selected?.snooze {
+    if snoozed, let snooze = model.selected?.snooze {
       #if os(iOS)
         if let mobile, let row = model.selected {
           SnoozeNotice(
@@ -128,7 +130,7 @@ struct ThreadMessageView<Document: View>: View {
           }
           .font(compact ? .footnote : .subheadline)
           .buttonStyle(BannerButton(compact: compact, colors: colors))
-          .padding(.bottom, compact ? 10 : 20)
+          .padding(.bottom, compact ? 0 : 20)
         }
       #else
         if let desktop {
@@ -157,8 +159,8 @@ struct ThreadMessageView<Document: View>: View {
     VStack(alignment: .leading, spacing: 0) {
       if let body = message.body {
         RowsAboveText(apart: false, hold: hold) {
-          snoozeNotice
           if !compact {
+            snoozeNotice
             attachmentNotice
               .padding(.top, leads ? noticeInset - bodyInset : 0).padding(.bottom, noticeGap)
           }

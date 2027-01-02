@@ -1323,9 +1323,10 @@ decides for what cannot be customized in a provided control:
   item, because as three they are wider than the pane and the system would hide the last two.
 - **Swift Snooze notice:** SwiftUI does not leave a last word alone on its line, so “the” moves
   down beside “server.” ([#851](https://github.com/unwired-dev/product/issues/851)). iPhone has no
-  frame for the reader's notice, so it takes the iPad's (98:50673) at the iPhone list notice's 13pt,
-  with Regular buttons as on the Mac. The iPad frames draw that text at 1.15 times the size.
-- **Swift Snooze calendar:** Choose Date & Time… has no frame, so it follows #2831's R4 frames
+  frame for the reader's notice, so it takes the layout of its Follow-Up Nudge (132:93803), above the
+  message, with the clock and the Snooze text and buttons. The iPad frames draw that text at 1.15
+  times the size.
+- **Swift Snooze calendar:** Choose Date & Time… has no frame, so it is #2831's Send Reminder picker, R4, with Snooze's wording
   (2550:164056, 2550:166773, 2550:172015) with the system's calendar: AppKit's keeps its 139 × 148pt
   and marks the chosen day in the Mac's accent color, and SwiftUI's sets its own day size and draws
   the chosen day black, or white in Dark, whatever the tint. SwiftUI's calendar is also taller, so
@@ -1335,6 +1336,7 @@ decides for what cannot be customized in a provided control:
 - **Swift Snooze sheet:** the system draws the iPhone sheet's grabber and dims the page behind it as
   Swift Calendar says, and scales the sheet to 386/402 of its size. The frame (95:5604) starts
   Choose Date & Time… 4pt after the other labels, because its symbol is wider. The app lines them up.
+- **Swift Snoozed without mail:** no frame shows an empty Snoozed, so it uses the standard empty list.
 - **Swift Snoozed without its list:** when the saved Snoozes cannot be read, an empty Snoozed says so
   in place of its empty text, with the same symbol and layout. No frame shows this.
 - **Swift account pages:** the first mailbox is a sheet over an empty, inactive Inbox on

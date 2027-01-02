@@ -882,9 +882,12 @@ the last one stays in force, the mailbox reports the failure, and the next refre
 Until it was read once, the mailbox has no badge count. The worker publishes again, and counts the
 badge again, at the next due instant, also of a change that is still being saved. The badge counts
 this device's files alone, and a list that only a Snooze changed is read from them too, so neither a
-Snooze nor a due instant waits for the server check of a refresh. A newer message in the Inbox, or another one of the same
-moment while the snoozed one is there, ends the Snooze at once, and so does mail that Gmail adds
-later with an earlier date. The commit that saves such a message also notes the end in the mailbox's
+Snooze nor a due instant waits for the server check of a refresh. A newer message in the Inbox, or
+another one of the same moment, ends the Snooze at once, and so does mail that Gmail adds later with
+an earlier date. An IMAP message that returns to the Inbox gets another UID, so the record keeps the
+Message-IDs of that moment's messages, and one with such an ID is not new. Where a Message-ID is not
+known, a message of the same moment ends the Snooze only while the message it could be is still in
+the Inbox. The commit that saves such a message also notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has
 the end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker
 therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could

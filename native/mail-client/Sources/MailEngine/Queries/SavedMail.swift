@@ -258,7 +258,8 @@ extension MailboxWorker {
   /// The rows without those that a server's \All only repeats from Spam, Trash or Drafts, as far as
   /// those are saved. Mail that was set aside for Snoozed can have gone there too.
   private func withoutRemovedCopies(
-    _ rows: [String: Row], state: InboxState, coverage: MailboxProjection.Coverage, window: UUID
+    _ rows: [String: Row], state: InboxState, coverage: inout MailboxProjection.Coverage,
+    window: UUID
   ) async throws -> [String: Row] {
     let aside = Set(state.imap?.snoozedMail?.map(\.id) ?? [])
     func isVirtual(_ row: Row) -> Bool {
@@ -273,6 +274,8 @@ extension MailboxWorker {
       + (try await savedRows(
         state, window: window, allFolders: true, scan: true, previous: nil, coverage: &outside))
       .values.compactMap(\.imap)
+    // A copy of mail in a part that cannot be read stays listed, and the list says that it failed.
+    (coverage.failedFolders, coverage.partial) = (outside.failedFolders, outside.partial)
     return rows.filter { _, row in
       !isVirtual(row) || !removed.contains { row.imap?.repeats($0) == true }
     }
@@ -374,7 +377,7 @@ extension MailboxWorker {
       if view == .snoozed {
         candidates = candidates.filter { snoozed[$0.value.message.conversation] != nil }
         candidates = try await withoutRemovedCopies(
-          candidates, state: state, coverage: coverage, window: inbox.id)
+          candidates, state: state, coverage: &coverage, window: inbox.id)
         for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []
         where snoozed[row.conversation] != nil {
           // A virtual folder's copy could be changed while the message itself waits.

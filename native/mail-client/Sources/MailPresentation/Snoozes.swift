@@ -137,13 +137,14 @@ struct SnoozeNotice<Change: View>: View {
       .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
     #else
       VStack(alignment: .leading, spacing: MailSpacing.xs * scale) {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: compact ? MailSpacing.xs : 5) {
           symbol.font(.footnote).foregroundStyle(colors.secondary)
+            .frame(width: compact ? 14.5 : nil)
           Text(catalog.snoozedUntil(snooze)).fontWeight(.medium)
         }
         detail.lineHeight(.multiple(factor: compact ? 16.0 / 13 : 18.0 / 15))
           .padding(.top, compact ? -1 : -2.5)
-        actions.fontWeight(compact ? .regular : .semibold)
+        actions.fontWeight(.semibold)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(compact ? 12 : 13.8)

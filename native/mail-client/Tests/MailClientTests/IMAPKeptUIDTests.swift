@@ -135,6 +135,8 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
   func afterPages(of folder: String, _ next: [Step]) { steps = (folder, next) }
 
   func setReadable(_ value: Bool) { readable = value }
+  /// These parts of the saved history cannot be read anymore.
+  func lose(_ names: [String]) { for name in names { files[name] = nil } }
 
   func read() async throws(MailboxFailure) -> MailboxDocument {
     if let gate = lookup {
@@ -701,6 +703,62 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   try await worker.refresh()
   while try await worker.backfillStep() {}
   #expect(try await worker.uids(.snoozed, in: inbox) == (folder == nil ? [4] : []))
+}
+
+@Test @MainActor private func imapSnoozedSaysThatItCannotReadTrash() async throws {
+  let (server, worker, inbox, _) = try await keptUIDs([
+    "INBOX": [1, 4], "All": [1, 4], "Spam": [], "Trash": [],
+  ])
+  let vault = Collections(server.scope)
+  try await MailCollections(vault, profile: "personal", workers: [worker])
+    .snooze(worker.row(4, .inboxes, in: inbox), .reply)
+  await server.move(4, from: "INBOX", to: "Trash")
+  // Only history has it there.
+  for uid: UInt32 in 10...260 { await server.move(uid, from: "", to: "Trash") }
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  func failed() async throws -> Set<String>? {
+    // Another process has not read that history yet.
+    let next = MailboxWorker(mailbox: server, profile: "personal")
+    let window = try await next.open(profile: "personal")
+    await next.adopt(snoozes: vault.open(.snoozes))
+    return try await next.saved(.snoozed, in: window, query: nil, pins: [])
+      .coverage.first?.failedFolders
+  }
+  #expect(try await failed() == [])
+  let saved = try await IMAPState.decode(server.read().document)
+  await server.lose(try #require(saved.pass("Trash")).segments.map(\.name))
+  #expect(try await failed() == ["Trash"])
+}
+
+/// The React Native client saves mail before it knows the Message-ID.
+@Test @MainActor private func imapSnoozeOutlivesANewUIDOfAMessageWithoutASavedName() async throws {
+  let (first, _, _, _) = try await keptUIDs([
+    "INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": [],
+  ])
+  var saved = try await IMAPState.decode(first.read().document)
+  let inbox = try #require(saved.mailboxes.firstIndex { $0.name == "INBOX" })
+  for index in saved.mailboxes[inbox].cache.messages.indices {
+    saved.mailboxes[inbox].cache.messages[index].messageID = nil
+  }
+  let files = try await first.files.mapValues { file in
+    var rows = try JSONDecoder().decode([IMAPState.Message].self, from: Data(file.utf8))
+    for index in rows.indices { rows[index].messageID = nil }
+    return try encoded(rows)
+  }
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
+  try await server.open(encoded(saved), files: files, nameless: [])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  let window = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  try await store.snooze(worker.row(2, .inboxes, in: window), .reply)
+  await server.move(2, from: "INBOX", to: "")
+  try await worker.refresh()
+  await server.restore(2, as: 3)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: window) == [1])
+  #expect(try await worker.uids(.snoozed, in: window) == [3])
 }
 
 @Test @MainActor private func imapSnoozeOutlivesANewUIDOfItsMessage() async throws {
