@@ -1951,8 +1951,9 @@ Retry an interrupted attachment completion with the same descriptor and bytes.
 Explicit discard removes only the unchanged stored version. A repository that
 replaces another waits for an editor’s Discard still in progress before it
 offers unsaved edits. Repositories share the tokens of checkpoints that the
-recovery question discards, so none of them offers one back. A failed Discard
-still offers its last checkpoint.
+recovery question discards, so none of them offers one back. If that Discard
+fails, the question still offers the checkpoint. A Restore waits for a retry that
+is storing the same text, so the retry cannot offer the text again afterwards.
 
 The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)
 on every transaction. Delivery transitions use the same revision check and
@@ -2332,7 +2333,9 @@ reply. Older text that the window replaced is then not offered, also after a mov
 or when another window saved the last text. A Discard that fails during the removal offers the text
 that the window still has, and none if the person had undone it. Text that a window gives back only
 after the removal does not replace newer text that is already stored, and waits while storage cannot
-be read to compare them. A text that the person undoes before such input, while its own write still reads, is not stored,
+be read to compare them. An editor that opened too
+late for its window leaves newer text of an open window alone, and offers nothing without unsaved text
+of its own. A text that the person undoes before such input, while its own write still reads, is not stored,
 also when the person goes back to an older unsaved text. After a move to a conflict copy, the next
 retry stores the recorded text with the copy, because the original can end. An edit is never dated before the last one of its Draft, also when the clock was set back, so
 the newest text is the one typed last. If storage cannot be read

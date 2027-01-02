@@ -4044,6 +4044,78 @@ func restoredTextThatNoWindowShowsIsOfferedAgain(replaced: Bool) async throws {
   #expect(try await relaunched.recovered(profile: "personal").map(\.subject) == ["Unsaved"])
 }
 
+// The Draft changed between its list and this open, so no window shows the editor. It has no text to
+// offer, and the record is that of the other window.
+@Test(arguments: [false, true]) @MainActor
+func anUnchangedEditorThatNoWindowShowsLeavesTheOthersAlone(undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Typed", at: 2, in: first)
+  try await first.checkpoint()
+  try type("Saved", at: 3, in: second)
+  _ = try await second.save()
+  try await second.close()
+  repository.takeBack(try await repository.open(id: draft.id, profile: "personal").retire())
+  #expect(await repository.finishAdopting())
+  if undone { try first.edit(draft) } else { try type("Newest", at: 4, in: first) }
+  try await first.checkpoint()
+  #expect(try await repository.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault) == (undone ? [] : ["Newest"]))
+}
+
+// Older text comes back from an editor that no window shows, while the record has the newer text of an
+// open window. That window goes on with its autosaves.
+@Test @MainActor func takenBackTextLeavesTheRecordOfAnOpenWindow() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: first)
+  try type("Newer", at: 3, in: second)
+  try await second.checkpoint()
+  repository.takeBack(first.retire())
+  #expect(await repository.finishAdopting())
+  try type("Newest", at: 4, in: second)
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
+// Storage refused the text, and the app becomes active while the person restores it. The retry then
+// has the text until it ends, so the editor waits for it.
+@Test(arguments: [false, true]) @MainActor
+func aRetryDuringARestoreOffersNoUndoneText(refused: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try await second.close()
+  try type("Undone", at: 2, in: first)
+  vault.refuseJournal = true
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([try #require(first.retire())], replacing: repository)
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["Undone"])
+  var (retries, restored) = (false, false)
+  // The first read is that of the retry which every Restore begins with.
+  vault.beforeRead = {
+    vault.beforeRead = {
+      vault.refuseJournal = refused
+      vault.beforeRead = {
+        retries = true
+        for _ in 0..<100 where !restored { await Task.yield() }
+      }
+      next.retryAutosaves()
+      for _ in 0..<100 where !retries { await Task.yield() }
+    }
+  }
+  let editor = try await next.open(id: draft.id, profile: "personal", restoring: true)
+  restored = true
+  #expect(retries)
+  #expect(await next.finishAdopting())
+  vault.refuseJournal = false
+  try editor.edit(editor.base)
+  try await editor.checkpoint()
+  try await editor.close()
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
+}
+
 // Storage refused the text before. Quit or a mailbox change stores what is left while the person
 // discards it.
 @Test(arguments: [false, true], [false, true]) @MainActor

@@ -526,7 +526,6 @@ struct Recovery: Codable {
           holders.unsaved.append(WeakUnsaved(value: text))
           storing.append(text)
         }
-        if texts.isEmpty { await offerCheckpoint(of: base.id) }
       }
       // Only now, because each record can be the only copy of a text in any of these windows.
       holders.claims.merge(claims) { $1 }
@@ -617,8 +616,12 @@ struct Recovery: Codable {
         if isOutdated() { return await store(texts) }
         return true
       }
-      // An earlier adoption can have stored newer text of another window.
+      // An open window or an earlier adoption can have stored newer text of another window.
       if let record = try await records()[edit.id], isNewer(record, than: unsaved) {
+        if record.token.map(isHeld) == true {
+          if isOutdated() { return await store(texts) }
+          return true
+        }
         return await store(texts + [Unsaved(record.version, base: record.base ?? record.version)])
       }
       // The Draft can be gone. Text that it never had is offered anyway.
@@ -765,9 +768,11 @@ struct Recovery: Codable {
     previous?[id] = offered
   }
 
-  // A Discard that did not finish leaves the editor's last checkpoint on disk. Offer that.
+  // Storage refused the text, and the last checkpoint can still be on disk. That of an open window is
+  // no text to offer.
   private func offerCheckpoint(of id: Draft.ID) async {
-    if let records = try? await records() { previous?[id] = records[id] }
+    guard let records = try? await records() else { return }
+    previous?[id] = records[id].flatMap { $0.token.map(isHeld) == true ? nil : $0 }
   }
 
   private func recovery(_ edit: Draft, base: Draft, token: String? = nil) -> Recovery {
@@ -911,7 +916,12 @@ struct Recovery: Codable {
     try await loadRecovery()
     readers[id, default: PendingReads()].count += 1
     defer { finishRead(id) }
-    let document = try await read().document
+    var document = try await read().document
+    // A retry that started meanwhile still has the text that this editor would take.
+    while adopting != nil {
+      try await loadRecovery()
+      document = try await read().document
+    }
     let base: Draft
     let value: Draft
     var checkpoint: (version: Draft, token: String)?
