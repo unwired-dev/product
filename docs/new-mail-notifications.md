@@ -187,8 +187,8 @@ locked, and, while a Profile's **Badge and sound** switch is off, while this dev
 which Profile a mailbox is in, the device leaves the badge it found unchanged rather than showing a partial count. A
 push wake, or an Archive or Mark as Read on a notification, that launches the app works on
 its own mailbox and opens every other connection's saved Inbox listing without reading mail from its provider, so the badge counts
-every Profile whose **Badge and sound** switch is on. Snooze and Profile Lock do not exist
-yet; a locked Profile's count comes with
+every Profile whose **Badge and sound** switch is on. The Swift clients leave snoozed Threads out of the count, as the Inbox does.
+Profile Lock does not exist yet; a locked Profile's count comes with
 [#2813](https://github.com/unwired-dev/product/issues/2813).
 
 ## How a notification looks

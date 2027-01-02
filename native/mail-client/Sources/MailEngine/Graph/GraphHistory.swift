@@ -116,6 +116,13 @@ struct GraphHistory: Codable, Sendable {
 }
 
 extension InboxState {
+  /// Drops the downloaded mail of folders that are gone.
+  mutating func dropHistory(where gone: (String) -> Bool) {
+    guard var next = graphHistory else { return }
+    next.folders.removeAll { $0.folder != "INBOX" && gone($0.folder) }
+    if next.folders.count != graphHistory?.folders.count { adopt(next) }
+  }
+
   // A cached window can lag behind its folder delta. Preserve departures and returns
   // when a fold or replacement pass consumes the last change for a cached row.
   mutating func adopt(_ next: GraphHistory) {
@@ -143,6 +150,19 @@ extension InboxState {
       mark(&view.messages, folder: view.label)
       views?[index] = view
     }
+    // What was kept beside the windows can be of any folder.
+    func mark(aside rows: inout [InboxMessage]?) {
+      guard var kept = rows else { return }
+      for folder in previous?.folders.map(\.folder) ?? [] {
+        let start = kept.partition { $0.inView(folder) }
+        var found = Array(kept[start...])
+        mark(&found, folder: folder)
+        kept.replaceSubrange(start..., with: found)
+      }
+      rows = kept
+    }
+    mark(aside: &snoozedMail)
+    mark(aside: &leavingMail)
     graphHistory = next
   }
 }

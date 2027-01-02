@@ -68,6 +68,8 @@ import Synchronization
   private var queued = false
   private var reconciling: Task<Void, Never>?
   private var dirty = false
+  private var counting: Task<Void, Never>?
+  private var uncounted = false
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
   private let refusals: RefusedMail
 
@@ -102,6 +104,11 @@ import Synchronization
     self.reconcile = reconcile
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
+    for worker in self.workers {
+      worker.snoozeObserver.withLock {
+        $0 = { [weak self] in Task { @MainActor in self?.count() } }
+      }
+    }
     // A push can ask a new worker's mailbox before `takeOver` does, so its work starts here.
     let new = all.filter { worker in previous?.all.contains { $0 === worker } != true }
     previous?.retire(keeping: workers)
@@ -148,6 +155,7 @@ import Synchronization
     finishHold()
     cancelPasses(keeping: kept)
     reconciling?.cancel()
+    counting?.cancel()
     workers = []
   }
 
@@ -592,20 +600,38 @@ import Synchronization
       defer { reconciling = nil }
       while dirty && !retired {
         dirty = false
-        var unread = [(MailboxScope, Int?)]()
         for worker in workers {
-          let scope = worker.scope
-          let id = scope.connection.id
-          let saved = await worker.savedInbox()
+          let id = worker.scope.connection.id
+          let coverage = await worker.savedCoverage()
           guard !retired else { return }
-          progress[id] = saved.coverage
+          progress[id] = coverage
           progress[id]?.refreshing = running[id] != nil
-          unread.append((scope, saved.unread))
         }
-        if !dirty { await reconcile(unread) }
+        if !dirty { await count()?.value }
       }
     }
     reconciling = task
+    return task
+  }
+
+  /// Counts from this device's files alone. A Snooze changes the badge while a server is slow.
+  @discardableResult private func count() -> Task<Void, Never>? {
+    guard !retired else { return nil }
+    uncounted = true
+    if let counting { return counting }
+    let task = Task {
+      defer { counting = nil }
+      while uncounted && !retired {
+        uncounted = false
+        var unread = [(MailboxScope, Int?)]()
+        for worker in workers {
+          unread.append((worker.scope, await worker.unreadLocally()))
+          guard !retired else { return }
+        }
+        if !uncounted { await reconcile(unread) }
+      }
+    }
+    counting = task
     return task
   }
 }

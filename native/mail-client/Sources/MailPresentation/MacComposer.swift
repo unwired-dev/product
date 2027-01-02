@@ -766,13 +766,7 @@
       menu.delegate = self
       menu.minimumWidth = 240
       let profile = model.senderMenu?.profile() ?? ""
-      let heading = NSMenuItem.sectionHeader(title: profile)
-      heading.attributedTitle = NSAttributedString(
-        string: profile,
-        attributes: [
-          .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: detail,
-        ])
-      menu.addItem(heading)
+      menu.addItem(MacMenuLabel.heading(profile, color: detail))
       for sender in model.senders {
         let item = menu.addItem(
           withTitle: sender.address, action: #selector(choose(_:)), keyEquivalent: "")

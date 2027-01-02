@@ -154,10 +154,27 @@ struct InboxState: Codable, Sendable {
   var labels: [GmailLabel]?
   var views: [View]?
   var history: GmailHistory?
+  /// Whether Gmail's history can have mail that Gmail still reports as added. Earlier versions of the
+  /// app cannot read a history with a field that they do not know.
+  var historyAhead: Bool?
   var labelsLimited: Bool?
   var graphHistory: GraphHistory?
   var imap: IMAPState?
   var transfers: [Transfer]?
+  /// The Snoozes that saved mail ended, until the Snooze document says so. The mail can leave first.
+  var snoozesAnswered: [ThreadSnooze]?
+  /// What Gmail last added to each Thread in the Inbox, oldest first.
+  var gmailArrivals: [GmailArrival]?
+  /// The snoozed mail that left the newest Inbox mail before older mail was read. A commit drops the
+  /// rest. An IMAP connection keeps its own.
+  var snoozedMail: [InboxMessage]?
+  /// What the last commit took from the newest Inbox mail before older mail was read. It can still be
+  /// snoozed while that commit is saved.
+  var leavingMail: [InboxMessage]?
+  /// Snoozed mail as it was before it moved to a folder that Microsoft's list of folders does not
+  /// have, or when Gmail or Microsoft did not say where it is. Each sync asks again. No view or
+  /// search reads this.
+  var unplacedMail: [InboxMessage]?
   var rules: RuleRun?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
@@ -199,7 +216,8 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews", "rules", "endings",
+            "transfers", "previews", "snoozesAnswered", "snoozedMail", "leavingMail",
+            "unplacedMail", "historyAhead", "gmailArrivals", "rules", "endings",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }
@@ -235,6 +253,11 @@ struct InboxState: Codable, Sendable {
         as? [String: Any]
     else { throw MailboxFailure.unavailable }
     if isGraph { document["labelsLimited"] = nil }
+    document["snoozesAnswered"] = nil
+    document["snoozedMail"] = nil
+    document["leavingMail"] = nil
+    document["unplacedMail"] = nil
+    document["historyAhead"] = nil
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }
@@ -256,7 +279,70 @@ struct InboxState: Codable, Sendable {
         pending?[undo].message = row
       }
     }
+    // What a full window has no place for is still in the Inbox.
+    if rows.count == 200, let last = rows.last {
+      keepAside(messages.filter { !listed.contains($0.id) && InboxMessage.newer(last, $0) })
+    }
     messages = rows
+  }
+
+  /// What was kept for Snoozed, and what can still be snoozed before the next commit.
+  var aside: [InboxMessage] { (snoozedMail ?? []) + (leavingMail ?? []) }
+  var asideIDs: Set<String> { Set(aside.map(\.id)) }
+
+  /// Keeps mail for Snoozed, in place of what it has of these messages.
+  mutating func setAside(_ rows: [InboxMessage], replacing ids: Set<String> = []) {
+    let known = ids.union(rows.map(\.id))
+    snoozedMail = (snoozedMail ?? []).filter { !known.contains($0.id) } + rows
+    leavingMail?.removeAll { known.contains($0.id) }
+  }
+
+  /// Keeps mail for Snoozed that a saved list has no more place for. What was read since of a message
+  /// that moved is newer than what that list has of it.
+  mutating func keepAside(_ displaced: [InboxMessage]) {
+    let known = asideIDs
+    setAside(displaced.filter { !known.contains($0.id) && $0.inView("ALL_MAIL") })
+  }
+
+  /// Takes a Gmail label from the kept mail that lost it. What is not in All Mail is gone.
+  mutating func take(_ label: String, where lost: (InboxMessage) -> Bool) {
+    func take(from rows: inout [InboxMessage]?) {
+      for index in rows?.indices ?? 0..<0 {
+        guard let row = rows?[index], row.inView(label), lost(row) else { continue }
+        if label == "ALL_MAIL" {
+          rows?[index].left = true
+        } else {
+          rows?[index] = row.withLabels(row.labels.filter { $0 != label })
+        }
+      }
+    }
+    take(from: &snoozedMail)
+    take(from: &leavingMail)
+  }
+
+  /// Drops what was kept of folders that are gone.
+  mutating func dropAside(where gone: (InboxMessage) -> Bool) {
+    snoozedMail?.removeAll(where: gone)
+    leavingMail?.removeAll(where: gone)
+  }
+
+  /// Drops this mail from each opened folder that it is not in, as `placed` says, and from what was
+  /// downloaded of that folder. It can have failed to say that the mail left. Gmail's history still
+  /// says so of a folder that is not listed anew.
+  mutating func dropCopies(of ids: Set<String>, keeping placed: [InboxMessage]) {
+    for index in views?.indices ?? 0..<0 {
+      guard var view = views?[index], isGraph || view.listing != nil else { continue }
+      let here = Set(placed.filter { $0.inView(view.label) }.map(\.id))
+      let rows = view.messages.filter { !ids.contains($0.id) || here.contains($0.id) }
+      guard rows.count < view.messages.count else { continue }
+      if view.messages.count == 200 {
+        view.checkpoint?.refillUntil = view.messages.last?.receivedAt
+      }
+      let left = Set(view.messages.map(\.id)).subtracting(rows.map(\.id))
+      graphHistory?.record(view.label, ids: left, rows: [])
+      view.messages = rows
+      views?[index] = view
+    }
   }
 
   mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
@@ -270,12 +356,18 @@ struct InboxState: Codable, Sendable {
     let inbox = merge(messages, view: "INBOX")
     if inbox.refill && isGraph { checkpoint.refillUntil = messages.last?.receivedAt }
     replaceInbox(inbox.rows)
+    let listed = Set(inbox.rows.map(\.id))
+    setAside(rows.filter { !listed.contains($0.id) && $0.inView("ALL_MAIL") }, replacing: ids)
     if inbox.refill && checkpoint.kind == "current" {
       checkpoint = Checkpoint(kind: "backfill", historyId: checkpoint.historyId, seen: [])
     }
     for index in views?.indices ?? 0..<0 {
       guard var view = views?[index] else { continue }
       let next = merge(view.messages, view: view.label)
+      if next.rows.count == 200 {
+        let kept = Set(next.rows.map(\.id))
+        keepAside(view.messages.filter { !kept.contains($0.id) && !ids.contains($0.id) })
+      }
       if next.refill && isGraph { view.checkpoint?.refillUntil = view.messages.last?.receivedAt }
       if next.refill && view.listing == nil, let historyId = checkpoint.historyId {
         view.listing = .init(historyId: historyId, seen: [])

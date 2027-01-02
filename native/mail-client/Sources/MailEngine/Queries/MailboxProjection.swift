@@ -10,7 +10,19 @@ public enum MailboxSelection: Sendable, Equatable {
     case spam = "SPAM"
     case trash = "TRASH"
   }
-  case inboxes, pins, unified(Role), folder(connection: MailboxScope.Connection.ID, name: String)
+  case inboxes, pins, snoozed, unified(Role)
+  case folder(connection: MailboxScope.Connection.ID, name: String)
+
+  /// Whether it lists what this product keeps of saved mail, which no mail server can search.
+  package var isProductOwned: Bool { self == .pins || self == .snoozed }
+
+  /// Whether it stands for the Inbox. Another view can find its mail there alone.
+  var listsInbox: Bool {
+    switch self {
+    case .inboxes, .folder: true
+    case .pins, .snoozed, .unified: false
+    }
+  }
 }
 
 extension MailboxWorker.Row {
@@ -49,7 +61,7 @@ public struct MailboxProjection: Sendable {
     /// The mailbox revision this row was listed at, so that its open reader follows later commits.
     /// The Inbox's first page lists rows that need none.
     package var readerRevision: Int? { source.searchRevision }
-    fileprivate(set) var source: MailboxWorker.Row
+    var source: MailboxWorker.Row
     /// A mail server's match. Only the saved copy of a message can change.
     package fileprivate(set) var found: Bool
     /// A search read its saved body after the servers' matches showed, so it is listed below them.
@@ -97,11 +109,15 @@ public struct MailboxProjection: Sendable {
     /// Whether the mailbox and the view's folders have listed their mail once.
     package internal(set) var listed = false
     public internal(set) var failedFolders = Set<String>()
+    /// The snoozed Threads that an Inbox leaves out.
+    var hidden = Set<String>()
+    /// The mail kept for Snoozed, which a Snooze can change without a new revision.
+    var kept = Set<String>()
     public internal(set) var failure: MailboxFailure?
     /// Whether the view's saved mail could not all be read, so that a missing message may return.
     /// Gmail's history is one pass for every view.
     package var unreadable: Bool {
-      failure != nil || !failedFolders.isDisjoint(with: folders + ["ALL_MAIL"])
+      failure != nil || missesSnoozes || !failedFolders.isDisjoint(with: folders + ["ALL_MAIL"])
     }
     public internal(set) var savedBodies = 0
     public internal(set) var checkedBodies = 0
@@ -128,6 +144,10 @@ public struct MailboxProjection: Sendable {
     public internal(set) var synchronizedAt: Date?
     /// Why saved Categories could not be read or saved. Category views may then miss mail.
     public internal(set) var categoryFailure: MailboxFailure?
+    /// Why the saved Snoozes could not be read.
+    package internal(set) var snoozeFailure: MailboxFailure?
+    /// Whether this is Snoozed and the saved Snoozes, which name its mail, could not be read.
+    var missesSnoozes = false
     var downloading = false
     var pages = 0
     package var revision: Int?
@@ -169,7 +189,8 @@ public struct MailboxProjection: Sendable {
 
   public internal(set) var rows = [Row]()
   public internal(set) var online = [Row]()
-  /// Whether this is a search that also asks the mail servers. Pins search saved mail alone.
+  /// Whether this is a search that also asks the mail servers. Pins and Snoozed search saved mail
+  /// alone.
   package internal(set) var searchesServers = false
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
@@ -226,6 +247,16 @@ extension InboxState {
       ? graphViews.union(custom) : Set(custom + ["ALL_MAIL", "ARCHIVED", "SENT", "SPAM", "TRASH"])
     switch view {
     case .inboxes: return ["INBOX"]
+    case .snoozed:
+      // A snoozed Thread can leave the Inbox, and it stays in Snoozed.
+      if let folders {
+        return folders.filter {
+          $0.name == "INBOX"
+            || Set($0.roles).isDisjoint(with: ["junk", "trash", "flagged", "drafts"])
+        }.map(\.name)
+      }
+      guard isGraph else { return ["ALL_MAIL"] }
+      return ["INBOX"] + offered.subtracting(["INBOX", "SPAM", "TRASH"]).sorted()
     case .pins:
       if let folders { return folders.map(\.name) }
       return ["INBOX"] + offered.sorted().filter { $0 != "INBOX" }
@@ -267,7 +298,7 @@ extension MailboxProjection.Coverage {
   }
 
   package var sync: Sync {
-    if let failure { return .unreadable(failure) }
+    if let failure = failure ?? snoozeFailure { return .unreadable(failure) }
     // Nothing else recovers before the grant does.
     if syncFailure == .authorizationRequired { return .refused }
     if !failedFolders.isEmpty { return .failed }
@@ -305,8 +336,21 @@ extension MailboxProjection {
     return row.message.inView("TRASH") ? .trash : row.message.inView("SPAM") ? .spam : nil
   }
 
+  /// Whether a change of the message can be saved. One that waits to move takes no other.
+  private func changes(_ row: Row) -> Bool {
+    !row.found && !row.source.moving && !mayBeDraft(row)
+  }
+
+  /// Whether a change of its read state or star can be saved now.
+  package func takesFlags(_ row: Row) -> Bool {
+    changes(row)
+      && coverage.contains {
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
+      }
+  }
+
   package func canRestore(_ row: Row) -> Bool {
-    guard removed(row) != nil, !row.found, !row.message.isDraft, !mayBeDraft(row),
+    guard removed(row) != nil, changes(row), !row.message.isDraft,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope })
     else { return false }
     return !status.cacheOnly && status.failure == nil && status.canRestore
@@ -314,8 +358,8 @@ extension MailboxProjection {
 
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, !row.found, !row.message.isDraft,
-      !mayBeDraft(row), !row.message.inView("TRASH"), !row.message.inView("SPAM")
+      !status.cacheOnly, status.failure == nil, changes(row), !row.message.isDraft,
+      !row.message.inView("TRASH"), !row.message.inView("SPAM")
     else { return nil }
     if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
     if status.graph && row.message.isLegacySentDraft { return nil }
@@ -518,8 +562,15 @@ extension MailboxProjection {
     coverage.contains { $0.scope == row.id.thread.scope && !$0.graph }
   }
 
+  /// Whether the row's Thread takes a time. Only the Inbox hides a snoozed Thread, so other mail has
+  /// nothing to return to. Snoozed lists no draft, which would be in neither.
+  package func canSnooze(_ row: Row) -> Bool {
+    !row.message.isDraft && !mayBeDraft(row)
+      && (row.snooze != nil || !row.found && row.message.inView("INBOX"))
+  }
+
   package func canArchive(_ row: Row) -> Bool {
-    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
+    changes(row) && row.message.inView("INBOX")
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
@@ -527,8 +578,7 @@ extension MailboxProjection {
   /// because Move to Inbox takes it out. Gmail and Microsoft offer only their own labels and
   /// folders, never the Inbox.
   package func destinations(for row: Row) -> [GmailLabel] {
-    guard !row.found, !mayBeDraft(row),
-      row.message.inView("INBOX") || removalSource(row) != nil,
+    guard changes(row), row.message.inView("INBOX") || removalSource(row) != nil,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil
     else { return [] }
@@ -541,7 +591,7 @@ extension MailboxProjection {
   /// Whether the message's own mailbox lets it go to another connection: once copied, it must be
   /// able to go to Trash.
   package func canTransfer(_ row: Row) -> Bool {
-    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
+    changes(row) && row.message.inView("INBOX")
       && coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && $0.canTrash
       }

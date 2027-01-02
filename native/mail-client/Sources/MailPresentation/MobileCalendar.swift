@@ -234,7 +234,7 @@
       .scrollBounceBehavior(.basedOnSize)
       .foregroundStyle(MailColors(scheme: scheme).primary)
       .presentationDetents(height > 0 ? [.height(height)] : [.medium])
-      .calendarSheet(MailColors(scheme: scheme))
+      .glassSheet(MailColors(scheme: scheme))
     }
   }
 

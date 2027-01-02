@@ -64,12 +64,14 @@ struct ThreadMessageView<Document: View>: View {
     VStack(alignment: .leading, spacing: 0) {
       if compact {
         RowsAboveText(apart: true, hold: hold) {
-          if message.attachmentFailure != nil || promptLeads {
+          if snoozed || message.attachmentFailure != nil || promptLeads {
             VStack(spacing: MailSpacing.s) {
+              snoozeNotice
               attachmentNotice
               if promptLeads { imagePrompt }
             }
-            .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+            .padding(.horizontal, -16).padding(.top, snoozed && leads ? -12 : 12)
+            .padding(.bottom, snoozed ? 21 : 22)
           }
         }
       }
@@ -111,6 +113,42 @@ struct ThreadMessageView<Document: View>: View {
     .modifier(LinkDetails(choice: message.links, catalog: catalog))
   }
 
+  // The Thread is snoozed as a whole, so its open message says so.
+  private var snoozed: Bool { opened && model.selected?.snooze != nil }
+  @ViewBuilder private var snoozeNotice: some View {
+    if snoozed, let snooze = model.selected?.snooze {
+      #if os(iOS)
+        if let mobile, let row = model.selected {
+          SnoozeNotice(
+            snooze: snooze, compact: compact, colors: colors, catalog: catalog,
+            end: { mobile.snooze(row, nil) }
+          ) {
+            Group {
+              if compact {
+                Button(catalog.text("snooze.change")) { mobile.snoozing = SnoozeRequest(row: row) }
+              } else {
+                Menu(catalog.text("snooze.change")) { SnoozeMenuItems(scene: mobile, row: row) }
+              }
+            }
+            .disabled(!mobile.canSnooze(row))
+          }
+          .font(compact ? .footnote : .subheadline)
+          .buttonStyle(BannerButton(compact: compact, colors: colors))
+          .padding(.bottom, compact ? 0 : 20)
+        }
+      #else
+        if let desktop {
+          SnoozeNotice(
+            snooze: snooze, compact: false, colors: colors, catalog: catalog,
+            end: { desktop.snooze(nil) }
+          ) { MacSnoozeChange(inbox: desktop) }
+          .buttonStyle(SnoozeButton(colors: colors))
+          .padding(.bottom, MailSpacing.l)
+        }
+      #endif
+    }
+  }
+
   private func hold(_ distance: CGFloat) { message.viewport.hold?(distance) }
 
   @ViewBuilder private var attachmentNotice: some View {
@@ -126,6 +164,7 @@ struct ThreadMessageView<Document: View>: View {
       if let body = message.body {
         RowsAboveText(apart: false, hold: hold) {
           if !compact {
+            snoozeNotice
             attachmentNotice
               .padding(.top, leads ? noticeInset - bodyInset : 0).padding(.bottom, noticeGap)
           }

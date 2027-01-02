@@ -303,6 +303,8 @@ import Observation
     var returns = true
   }
   private var leaving: Leaving?
+  // The message whose reader closed because the list no longer has it, until another one opens.
+  private var dropped: Leaving?
   // A person's change waits for the automatic read, whose commits would otherwise make it stale.
   private var reading: Task<Void, Never>?
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
@@ -401,14 +403,16 @@ import Observation
   }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
-    canChange && !row.found && snapshot?.mayBeDraft(row) == false
-      && snapshot?.coverage.contains {
-        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
-      } == true
+    canChange && snapshot?.takesFlags(row) == true
   }
 
   func canStar(_ row: MailboxProjection.Row) -> Bool {
     canMarkRead(row) && snapshot?.takesStar(row) == true
+  }
+
+  /// Snoozing changes no provider mail, so it waits for no change that this device still saves.
+  func canSnooze(_ row: MailboxProjection.Row) -> Bool {
+    !comparison && snapshot?.canSnooze(row) == true
   }
 
   func canArchive(_ row: MailboxProjection.Row) -> Bool {
@@ -443,7 +447,7 @@ import Observation
     listed = nil
     unavailable = false
     let searches =
-      view != .pins && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      !view.isProductOwned && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     if searches { starting = MailboxProjection(searching: workers, in: view) }
     await previous?.close()
     let coordinator: SearchCoordinator
@@ -513,7 +517,10 @@ import Observation
         // change from the last search.
         if !saving { Task { [last] in await last.check() } }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
-        if selection != nil && selected == nil { select(nil) }
+        if let id = selection, selected == nil {
+          dropped = Leaving(id: id, stepped: !stepped.isEmpty)
+          select(nil)
+        }
         // A mailbox commit can advance the open row even when another message changed.
         if let row = selected, previous?.id == row.id,
           previous?.readerRevision != row.readerRevision
@@ -546,6 +553,7 @@ import Observation
   private func reset() {
     settled = settledReader
     leaving = nil
+    dropped = nil
     window = nil
     stepped = []
     select(nil)
@@ -568,16 +576,33 @@ import Observation
     guard let window, let leaving else { return }
     self.leaving = nil
     if !saved && leaving.returns {
-      if leaving.stepped { stepped = nearest(to: leaving.id) ?? [] }
-      select(leaving.id)
-      // The message returned. It was not opened again, and another window can have marked it
-      // unread meanwhile.
-      endOpening()
+      reopen(leaving)
     } else {
       Task {
         await window.release(leaving.id)
         await window.recheckBodies(in: leaving.id.thread.scope)
       }
+    }
+  }
+
+  private func reopen(_ leaving: Leaving) {
+    if leaving.stepped { stepped = nearest(to: leaving.id) ?? [] }
+    select(leaving.id)
+    // The message returned. It was not opened again, and another window can have marked it
+    // unread meanwhile.
+    endOpening()
+  }
+
+  /// Saves a Snooze, which can take the open message out of the list before it is saved. A failed
+  /// save opens it again unless the person opened another message or left the list meanwhile.
+  func snooze(_ id: MailboxProjection.ID, save: () async throws -> Void) async throws {
+    let window = window, open = selection == id
+    do { try await save() } catch {
+      if open {
+        await window?.settleActions(in: id.thread.scope)
+        if let dropped, dropped.id == id, snapshot?.row(id) != nil { reopen(dropped) }
+      }
+      throw error
     }
   }
 
@@ -616,6 +641,7 @@ import Observation
   func forgetStep() {
     stepped = []
     leaving?.stepped = false
+    dropped?.stepped = false
   }
 
   /// Ends every link choice in the Thread at once, when something hides or covers the reader. The
@@ -626,6 +652,7 @@ import Observation
   /// again, because commands would then act on mail that nobody sees.
   func closeReader() {
     leaving?.returns = false
+    dropped = nil
     select(nil)
   }
 
@@ -649,7 +676,10 @@ import Observation
     selections += 1
     if id != nil { selecting = nil }
     if let id, id != stepped.first { stepped = [] }
-    if id != nil { leaving?.returns = false }
+    if id != nil {
+      leaving?.returns = false
+      dropped = nil
+    }
     // A held message may since have joined the list. Releasing a message not held does nothing.
     if let window, let previous = selection, previous != id, previous != leaving?.id {
       Task { await window.release(previous) }

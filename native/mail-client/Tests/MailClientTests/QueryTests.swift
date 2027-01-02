@@ -2942,7 +2942,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 #endif
 
 // Simulate two installations. The v1 bytes and record versions survive reopening either store.
-@Observable @MainActor private final class Collections: CollectionOperations {
+@Observable @MainActor final class Collections: CollectionOperations {
   let account: MailboxScope.Account
   var files = [MailCollection: StoredPreferences]()
   var records = [MailCollection: [CollectionRecord]]()
@@ -2950,11 +2950,18 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   var rejectNext = false
   var holdNext = false
   var paused: CheckedContinuation<Void, Never>?
+  /// The next save waits for the gate, and can then fail.
+  var nextSave: (gate: Gate, failure: MailboxFailure?)?
   init(_ scope: MailboxScope) { account = scope.account }
 
   func open(_ file: MailCollection) -> StoredPreferences { files[file] ?? (0, nil) }
   func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int {
     await Task.yield()
+    if let next = nextSave {
+      nextSave = nil
+      try await next.gate.hold()
+      if let failure = next.failure { throw failure }
+    }
     guard open(file).revision == expected else { throw SyncFailure.changed }
     files[file] = (expected + 1, document)
     return expected + 1

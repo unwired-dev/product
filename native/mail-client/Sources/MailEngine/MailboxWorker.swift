@@ -15,7 +15,10 @@ public actor MailboxWorker {
     var found = false
     // The Categories this row shows, which a correction is made against.
     var assignment = CategoryAssignments.Assignment()
+    var snooze: ThreadSnooze?
     var categories: Set<SystemCategory> { assignment.categories }
+    /// Whether Snoozed lists IMAP mail in the folder that it still has to move to.
+    var moving: Bool { imap.map { folder != nil && folder != $0.folder } == true }
     // The message itself keeps the provider's preview, also in the changes queued for it.
     var readerPreview: String?
     public var preview: String { readerPreview ?? message.preview }
@@ -23,20 +26,35 @@ public actor MailboxWorker {
     /// Whether the message of a row without a revision is unread once the queued changes are made.
     func unread(in state: InboxState) -> Bool? {
       guard let imap, let folders = state.imap else { return current(in: state)?.unread }
-      return folders.cache(imap.folder)?.messages.first { $0.id == message.id }
-        .flatMap { folders.visible([$0]).first?.unread }
+      return ((folders.cache(imap.folder)?.messages ?? []) + (folders.snoozedMail ?? []))
+        .first { $0.id == message.id }.flatMap { folders.visible([$0]).first?.unread }
     }
 
     func current(in state: InboxState) -> InboxMessage? {
       // A message moving to another connection has left every view of this one.
       if state.moving(message.id) { return nil }
       if let imap {
-        guard let state = state.imap, !state.outdates(imap), !state.visible([imap]).isEmpty
-        else { return nil }
+        guard let state = state.imap else { return nil }
+        if moving {
+          let waits = state.pending?.contains {
+            $0.message.id == message.id && $0.action.destination == folder
+          }
+          // The server need not say which UID it gave the message.
+          let arrived = state.arrivals?.contains {
+            $0.id == nil && $0.message.id == message.id && $0.folder == folder
+          }
+          return waits == true || arrived == true ? message : nil
+        }
+        guard !state.outdates(imap), !state.visible([imap]).isEmpty else { return nil }
         if searchRevision != nil { return message }
-        return state.cache(imap.folder)?.messages.first(where: { $0.id == message.id })?.row
+        let window = state.cache(imap.folder)?.messages ?? []
+        return (window + (state.snoozedMail ?? [])).first { $0.id == message.id }?.row
       }
-      if let cached = state.projected.first(where: message.identifies) { return cached }
+      if let cached = state.projected.first(where: message.identifies)
+        ?? state.unlistedInbox.first(where: message.identifies)
+      {
+        return cached
+      }
       if let folder, let view = state.views?.first(where: { $0.label == folder }),
         let row = view.messages.first(where: message.identifies)
       {
@@ -63,7 +81,9 @@ public actor MailboxWorker {
 
   public struct Snapshot: Sendable {
     public let revision: MailboxRevision
+    let publication: Int
     public let rows: [Row]
+    let snoozed: [String: ThreadSnooze]
     public let pending: Int
     public let blocked: UUID?
     public let rejected: UUID?
@@ -160,6 +180,31 @@ public actor MailboxWorker {
   // Message Categories, saved apart from the mailbox document. Nil until they are read.
   var assignments: (revision: Int, value: CategoryAssignments)?
   let assignmentChanges = WaitLine()
+  // This connection's Snoozes, in the Product Account's own document. No revision until it is read.
+  var snoozes: (revision: Int, value: [ThreadSnooze]) = (-1, [])
+  /// Why they could not be read last. The ones before stay in force.
+  var snoozeFailure: MailboxFailure?
+  /// Changes that are being saved, oldest first, with the mail each was chosen for.
+  var snoozeChanges = [(snooze: ThreadSnooze, state: InboxState?)]() {
+    didSet {
+      guard snoozeChanges.isEmpty else { return }
+      for commit in awaitingSnoozes { commit.resume() }
+      awaitingSnoozes = []
+    }
+  }
+  private var awaitingSnoozes = [CheckedContinuation<Void, Never>]()
+  var snoozeDue: Task<Void, Never>?
+  /// Saved mail that is older than these Snoozes can have ended them.
+  var snoozesUnexamined = false
+  /// The snoozed Threads that a step of a synchronization knew. The next one asks about the others.
+  var checkedSnoozes = Set<String>()
+  // The saved mailbox whose mail was last compared with the Snoozes, and the document of those.
+  var snoozesCompared = (mail: -1, snoozes: -1)
+  var snoozeExamination: Task<Void, Never>?
+  /// The Snoozes that they ended, until the Snooze document says so.
+  var snoozesEnded = [ThreadSnooze]()
+  // The account's badge, which counts this Inbox.
+  nonisolated let snoozeObserver = Mutex<(@Sendable () -> Void)?>(nil)
   var categoryFailure: MailboxFailure?
   // New mail whose Category needs a body this device has not saved, and the history pages that
   // hold it, until another body is saved.
@@ -499,6 +544,7 @@ public actor MailboxWorker {
   func open(profile: String, undo: WindowUndo?, locally: Bool = false) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
     await loadCategories()
+    await loadSnoozes()
     let (document, state) = try await read(displayOnly: true, locally: locally)
     try Task.checkCancellation()
     let id = UUID()
@@ -534,7 +580,7 @@ public actor MailboxWorker {
       result.ruleFolders = result.destinations.filter { state.takes($0.id, choices: choices) }
     }
     result.sectionFolders = sectionFolders(state, choices: choices)
-    result.unread["INBOX"] = state.projected.count { $0.unread }
+    result.unread["INBOX"] = inbox(state).count { $0.unread }
     if state.imap == nil {
       // Gmail's local Archive has no count, as Favorites' Archive has none.
       for view in state.views ?? []
@@ -571,6 +617,8 @@ public actor MailboxWorker {
       try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0)
     }
     result.categoryFailure = categoryFailure
+    result.snoozeFailure = snoozeFailure
+    result.missesSnoozes = view == .snoozed && snoozeFailure != nil
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     result.rulesArchive =
       result.canArchive && state.movesAtOnce
@@ -619,10 +667,25 @@ public actor MailboxWorker {
   /// Unread mail in the saved Inbox, or nil when it cannot be read.
   public func unreadInbox() async -> Int? { await savedInbox().unread }
 
+  /// The same count without asking whether this device was removed. It changes no window.
+  func unreadLocally() async -> Int? {
+    if snoozes.revision < 0 { await loadSnoozes() }
+    // Without the Snoozes, no count says what the Inbox has.
+    if snoozes.revision < 0, snoozeFailure != nil { return nil }
+    for _ in 0...1 {
+      do {
+        return inbox(try await read(displayOnly: true, locally: true).1).count { $0.unread }
+      } catch MailboxFailure.conflict { continue } catch { return nil }
+    }
+    return nil
+  }
+
   /// What a sidebar shows for the mailbox, from saved mail.
   package func savedCoverage() async -> MailboxProjection.Coverage { await savedInbox().coverage }
 
   func savedInbox() async -> (coverage: MailboxProjection.Coverage, unread: Int?) {
+    // A push can count this mailbox before anything opened it.
+    if snoozes.revision < 0 { await loadSnoozes() }
     do {
       let (base, state): (MailboxDocument, InboxState)
       do { (base, state) = try await read(displayOnly: true) } catch MailboxFailure.conflict {
@@ -632,7 +695,9 @@ public actor MailboxWorker {
       if !windows.isEmpty {
         publish(state, revision: base.revision, cacheOnly: base.cacheOnly, status: status)
       }
-      return (status, state.projected.count { $0.unread })
+      // Without the Snoozes, no count says what the Inbox has.
+      if snoozes.revision < 0, snoozeFailure != nil { return (status, nil) }
+      return (status, inbox(state).count { $0.unread })
     } catch {
       // A scheduled read can lose protected storage after a window opened.
       // Withdraw its rows, even when no new revision could be committed.
@@ -773,7 +838,8 @@ public actor MailboxWorker {
   ) async throws -> (MailboxDocument, InboxState, MailboxProjection.Coverage) {
     let (base, state) = try await read(displayOnly: true, locally: locally)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
-    if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
+    // Another process can have saved newer mail, which no window lists before the server's check.
+    if !locally, latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
     }
     let coverage = coverage(state, cacheOnly: base.cacheOnly, view: view)
@@ -805,10 +871,11 @@ public actor MailboxWorker {
     status: MailboxProjection.Coverage? = nil
   ) {
     guard revision.number >= latest.revision else { return }
+    let state = claimingSnoozed(state)
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     if isNewer { resumeAwaiting() }
-    let visible = state.projected
+    let visible = inbox(state), snoozed = snoozed(in: state)
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
     // Another process can have taken the message out of the cached views.
@@ -836,15 +903,15 @@ public actor MailboxWorker {
     for role in ["archive", "trash", "junk", "sent", "drafts"] {
       imapRoles[role] = resolved?.unique(role)
     }
-    let inbox = folderState?.cache("INBOX")?.messages
+    let inbox = folderState.map { ($0.cache("INBOX")?.messages ?? []) + ($0.snoozedMail ?? []) }
     for (id, window) in windows {
       window.yield(
         Snapshot(
-          revision: revision,
+          revision: revision, publication: latest.publication,
           rows: visible.map { row in
-            listed(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }))
+            listed(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }), [:])
           },
-          pending: progress.pending,
+          snoozed: snoozed, pending: progress.pending,
           blocked: progress.changes.first?.token,
           rejected: rejected, labels: state.labels ?? [],
           labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
@@ -852,6 +919,7 @@ public actor MailboxWorker {
           canMove: folderState?.capabilities?.moves ?? (imap == nil),
           canArchive: progress.canArchive, canTrash: progress.canTrash, coverage: progress))
     }
+    if snoozesUnexamined { Task { await examineSnoozes() } }
   }
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
@@ -912,7 +980,7 @@ public actor MailboxWorker {
             state.snapshot()
           )
         }
-        let saved = state.snapshot()
+        let saved = claimingSnoozed(state.snapshot())
         settleUnanswered(document, saved)
         return (document, saved)
       }
@@ -927,6 +995,7 @@ public actor MailboxWorker {
         state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
+      state = claimingSnoozed(state)
       settleUnanswered(document, state)
       return (document, state)
     }
@@ -1032,6 +1101,23 @@ public actor MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
     defer { endCommit() }
+    let aside = Set(state.imap?.aside.map(\.id) ?? [])
+    var downloaded = Set<String>()
+    let surplus = surplus(of: state.imap?.snoozedMail?.map(\.row) ?? [], in: state)
+    if !surplus.isEmpty, let imap = state.imap, let store = mailbox as? any GmailHistoryStore {
+      // History can have read past a message that came below what it had read.
+      downloaded = await imap.named(surplus, files: files ?? [:], store: store)
+    }
+    // A Snooze that is being saved still reads the mail it was chosen for, and this could bring its
+    // answer. Saving one asks no server.
+    var compared: Int
+    repeat {
+      while !snoozeChanges.isEmpty {
+        await withCheckedContinuation { awaitingSnoozes.append($0) }
+      }
+      compared = snoozes.revision
+      await compareSnoozes(with: base)
+    } while !snoozeChanges.isEmpty || snoozes.revision != compared
     var state = state
     if rules != nil {
       let before: InboxState
@@ -1055,11 +1141,26 @@ public actor MailboxWorker {
     if latest.revision <= base.revision.number { unsavedPreviews = known }
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
+    try keepSnoozed(in: &state, over: base, downloaded: downloaded)
+    answerSnoozes(in: &state, files: files ?? [:])
+    defer {
+      // One that came during the save was compared only with the mail before it.
+      if snoozes.revision != compared {
+        snoozesUnexamined = true
+        Task { await examineSnoozes() }
+      }
+    }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
-    let left = left.union(folderState?.retired ?? [])
+    folderState?.snoozesAnswered = state.snoozesAnswered
+    var left = left.union(folderState?.retired ?? [])
     folderState?.retired = []
+    let dropped = aside.subtracting(folderState?.aside.map(\.id) ?? [])
+    if !dropped.isEmpty, let folderState, let store = mailbox as? any GmailHistoryStore {
+      left.formUnion(
+        dropped.subtracting(await folderState.listed(dropped, files: files ?? [:], store: store)))
+    }
     let ending = Ending(rejection: rejection, absent: absent, excluded: excluded)
     let save = UUID()
     if ending.change != nil {
@@ -1125,6 +1226,10 @@ public actor MailboxWorker {
       }
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
+    // This compared what it changed of that mailbox, but not with Snoozes that came meanwhile.
+    if snoozesCompared == (base.revision.number, compared) {
+      snoozesCompared.mail = revision.number
+    }
     forgetBodies(left)
     previews = previews.filter { adopted[$0.key] != $0.value }
     if unanswered.removeValue(forKey: save) != nil { end(ending) }
@@ -1132,6 +1237,7 @@ public actor MailboxWorker {
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: cacheOnly)
     // A later commit under way can have taken the message of later text out of the cached views.
     unsavedPreviews.merge(previews) { $1 }
+    if state.snoozesAnswered != nil { Task { await saveEnds() } }
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
@@ -1203,8 +1309,8 @@ public actor MailboxWorker {
       // Its ID alone names an IMAP message. A window of an older app can lack its Message-ID.
       guard
         match == nil || imap.history?.contains(where: { $0.lists(original) }) == true
-          || imap.mailboxes.contains(where: {
-            $0.cache.messages.contains { $0.id.utf8.elementsEqual(original.id.utf8) }
+          || (imap.mailboxes.flatMap(\.cache.messages) + imap.aside).contains(where: {
+            $0.id.utf8.elementsEqual(original.id.utf8)
           })
       else { return nil }
     } else if let match, !state.messages.contains(where: match.identifies),
@@ -2236,6 +2342,7 @@ public actor MailboxWorker {
     let previous = gmailPause?.id
     try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
+    await loadSnoozes()
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
       if !scheduled && !windows.isEmpty { _ = await savedInbox() }
@@ -2313,8 +2420,10 @@ public actor MailboxWorker {
           if let catalog { state.adopt(catalog) }
           let since = state.synchronizedAt
           settleSaved(&state)
+          let snoozed = snoozedThreads
           let step = try await gmail.advance(
-            &state, initial: base.document == nil, skipping: failedFolders)
+            &state, initial: base.document == nil, skipping: failedFolders, snoozed: snoozed,
+            new: (snoozed ?? []).subtracting(checkedSnoozes))
           if let failed = step.failed {
             // A single unavailable view leaves its saved rows readable.
             failedFolders.insert(failed)
@@ -2346,6 +2455,7 @@ public actor MailboxWorker {
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: more, in: &state)
           try await commit(state, over: base, settled: step.left)
+          checkedSnoozes.formUnion(snoozed ?? [])
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
@@ -2693,9 +2803,10 @@ public actor MailboxWorker {
           files = try await history.fold(from: store)
         } else {
           guard history.current.complete != true else { return finished() }
-          if state.history == nil { history.total = try await gmail.profile().messagesTotal }
+          if history.total == nil { history.total = try await gmail.profile().messagesTotal }
           if let page = try await gmail.page(label: nil, token: history.current.pageToken) {
             files = try await history.append(page, from: store)
+            state.historyAhead = true
           } else {
             history.restart()
             paused = true
@@ -2990,6 +3101,7 @@ extension MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        let files = state.historyNames
         // Adopt discovery once against the revision that preceded its requests.
         // Later pages always carry forward the winning catalog.
         if discover {
@@ -3012,6 +3124,11 @@ extension MailboxWorker {
           if let requested { try promote(requested, in: &state) }
           state.labels = catalog.labels
           state.labelsLimited = catalog.limited ? true : nil
+          if !catalog.limited {
+            let known = Set(catalog.labels.map(\.id)).union(discovered.values)
+            state.dropAside { known.isDisjoint(with: $0.labels) }
+            state.dropHistory { !known.contains($0) }
+          }
           if let history = state.graphHistory {
             let known = Set(history.folders.map(\.folder))
             state.graphHistory?.folders += catalog.labels.filter { !known.contains($0.id) }.map {
@@ -3031,13 +3148,16 @@ extension MailboxWorker {
         }
         let since = state.synchronizedAt
         settleSaved(&state)
-        let step: GraphReader.Step
+        let step: GraphReader.Step, snoozed = snoozedThreads
         do {
           step = try await graph.advance(
-            &state, view: view, roles: roles)
+            &state, view: view, roles: roles, snoozed: snoozed,
+            new: (snoozed ?? []).subtracting(checkedSnoozes))
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
+          state.dropAside { $0.inView(view) }
+          state.dropHistory { $0 == view }
           step = .init(done: true, expired: true)
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
@@ -3063,7 +3183,11 @@ extension MailboxWorker {
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: rules != nil && !step.done, in: &state)
         }
-        try await commit(state, over: base, settled: view == "INBOX" ? step.left : [])
+        // The files of a folder that is gone go with it.
+        try await commit(
+          state, over: base, files: state.historyNames == files ? nil : [:],
+          settled: view == "INBOX" ? step.left : [])
+        checkedSnoozes.formUnion(snoozed ?? [])
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
           followable = latest.revision
@@ -3145,7 +3269,11 @@ extension MailboxWorker {
     var spare = 8 - shown.count
     state.views = views.filter { view in
       if shown.contains(view.label) { return true }
-      guard spare > 0 else { return false }
+      guard spare > 0 else {
+        // Snoozed still lists what the folder has.
+        state.keepAside(view.messages)
+        return false
+      }
       spare -= 1
       return true
     }
@@ -3850,5 +3978,24 @@ extension MailboxWorker {
     guard let item = row.imap else { throw MailboxFailure.invalidated }
     return IMAPMessageID(
       scope: scope, folder: item.folder, uidValidity: item.uidValidity, uid: item.uid)
+  }
+
+  /// Where the server has the message now. One that it moved without naming the new UID is found by
+  /// its Message-ID.
+  func locatedID(_ row: Row, in inbox: Inbox) async throws -> IMAPMessageID {
+    let id = try imapID(row, in: inbox)
+    guard row.moving, let imap, let folder = row.folder,
+      try await read(displayOnly: true).1.imap?.pending?.contains(where: {
+        $0.message.id == row.message.id && $0.action.destination == folder
+      }) != true
+    else { return id }
+    guard let message = row.imap else { throw MailboxFailure.unavailable }
+    let copies: [IMAPState.Message]
+    do {
+      copies = try await imap.session { try await $0.copies(of: message, in: folder) }
+    } catch IMAPFailure.missingFolder { throw MailboxFailure.unavailable }
+    guard copies.count == 1 else { throw MailboxFailure.unavailable }
+    return .init(
+      scope: scope, folder: folder, uidValidity: copies[0].uidValidity, uid: copies[0].uid)
   }
 }

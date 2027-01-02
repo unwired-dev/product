@@ -32,6 +32,29 @@ struct IMAPReader: Sendable {
       let reply: Reply = try await read(.capabilities)
       return Set(reply.capabilities.map { $0.uppercased() })
     }
+
+    /// The copies of the message in the folder, of the 50 newest with its Message-ID. Another
+    /// message can name the same one.
+    func copies(of message: IMAPState.Message, in folder: String, at validity: UInt32? = nil)
+      async throws -> [IMAPState.Message]
+    {
+      // A search opens the folder. It takes the ID without its angle brackets, and the vault refuses
+      // some that are valid.
+      guard let id = message.messageID?.dropFirst().dropLast(), id.count <= 300,
+        id.wholeMatch(of: /[^\s<>"\\@]+@[^\s<>"\\@]+/) != nil
+      else { return [] }
+      let matches: Matches
+      do {
+        matches = try await read(.sent(folder, messageID: String(id), newest: 50))
+      } catch IMAPFailure.rejected { return [] }
+      try matches.validate(limit: 50)
+      guard matches.uidValidity == validity ?? matches.uidValidity, !matches.uids.isEmpty
+      else { return [] }
+      let envelopes: Envelopes = try await read(.envelopes(matches.uids))
+      return try IMAPState.rows(
+        envelopes.messages, folder: folder, validity: matches.uidValidity, limit: 50
+      ).filter(message.names)
+    }
   }
 
   func session<T: Sendable>(
@@ -198,21 +221,29 @@ struct IMAPReader: Sendable {
       let sent = listing.folders.retainsRecipients(in: folder)
       var merged = [UInt32: IMAPState.Message]()
       var observed = [UInt32: IMAPState.Message]()
-      if let previous, previous.uidValidity == selected.uidValidity {
-        // Only a missing UID in the flag read proves departure. Falling outside
-        // the latest 200 messages must never remove a downloaded row.
-        if count > 0 && !previous.messages.isEmpty {
-          let flags: Flags = try await session.read(.flags(previous.messages.map(\.uid)))
-          let known = Dictionary(uniqueKeysWithValues: previous.messages.map { ($0.uid, $0) })
+      // Those of these that the folder still has, with their flags.
+      func present(_ rows: [IMAPState.Message]) async throws -> [UInt32: IMAPState.Message] {
+        var found = [UInt32: IMAPState.Message]()
+        let known = Dictionary(uniqueKeysWithValues: rows.map { ($0.uid, $0) })
+        // The vault takes 200 at a time.
+        for start in stride(from: 0, to: count > 0 ? rows.count : 0, by: 200) {
+          let flags: Flags = try await session.read(
+            .flags(rows[start...].prefix(200).map(\.uid)))
           for result in flags.flags {
             guard var row = known[result.uid] else { continue }
             let flags = Set(result.flags.map { $0.lowercased() })
             row.unread = !flags.contains("\\seen")
             row.flagged = flags.contains("\\flagged")
             row.draft = flags.contains("\\draft") ? true : nil
-            observed[row.uid] = row
+            found[row.uid] = row
           }
         }
+        return found
+      }
+      if let previous, previous.uidValidity == selected.uidValidity {
+        // Only a missing UID in the flag read proves departure. Falling outside
+        // the latest 200 messages must never remove a downloaded row.
+        observed = try await present(previous.messages)
         if let start = UInt32(exactly: previous.uidNext), start > 0,
           previous.messages.allSatisfy({ ($0.recipients != nil) == sent }),
           selected.uidNext >= start, selected.uidNext - start <= 200, count > 0
@@ -232,8 +263,12 @@ struct IMAPReader: Sendable {
       let arrived = Set(
         state.arrivals?.lazy.filter { $0.folder.utf8.elementsEqual(folder.utf8) }
           .compactMap { $0.uid(at: selected.uidValidity) } ?? [])
+      // The server need not say which UID it gave a message that moved here.
+      let unnamed = (state.arrivals ?? []).filter {
+        $0.folder.utf8.elementsEqual(folder.utf8) && $0.uid(at: selected.uidValidity) == nil
+      }
       let missing =
-        !arrived.isSubset(of: merged.keys)
+        !unnamed.isEmpty || !arrived.isSubset(of: merged.keys)
         || state.pass(folder).map { pass in
           pass.complete == true
             && pass.saved + (pass.unlisted ?? 0) + merged.keys.count { $0 >= pass.top }
@@ -287,15 +322,54 @@ struct IMAPReader: Sendable {
       cache.flagsRead = true
       state.returned(messages)
       if folder == "INBOX", let previous, previous.uidValidity == selected.uidValidity {
+        // No window lists what was kept for Snoozed, and history can be still to come.
+        let leaving = Set((state.leavingMail ?? []).map(\.id))
+        let aside =
+          ((state.snoozedMail ?? []).filter { !leaving.contains($0.id) } + (state.leavingMail ?? []))
+          .filter { $0.uidValidity == selected.uidValidity }
+        let kept = try await present(aside.filter { merged[$0.uid] == nil })
         cache.departures = previous.departures
-        cache.remember(departures)
+        cache.remember(
+          departures + aside.filter { merged[$0.uid] == nil && kept[$0.uid] == nil })
         cache.departures?.removeAll { merged[$0.uid] != nil }
+        // History can have the same messages, and each change makes it read all of them.
+        for old in aside where merged[old.uid] == nil {
+          guard let row = kept[old.uid] else { changes[old.uid] = .departed; continue }
+          if row != old { changes[old.uid] = .flags(of: row) }
+        }
+        let listed = Set(messages.map(\.uid))
+        state.leavingMail = kept.values.filter { leaving.contains($0.id) }
+        state.snoozedMail =
+          kept.values.filter { !leaving.contains($0.id) }
+          + previous.messages.compactMap { merged[$0.uid] ?? observed[$0.uid] }
+          .filter { !listed.contains($0.uid) }
       }
-      // History still has to read one that is below what it read before.
-      let top = state.pass(folder)?.top ?? 0
-      state.arrivals?.removeAll {
-        $0.folder.utf8.elementsEqual(folder.utf8)
-          && $0.uid(at: selected.uidValidity).map { $0 >= top } != false
+      for arrival in unnamed {
+        let rows = messages.filter(arrival.message.names)
+        state.name(
+          arrival,
+          as: rows.isEmpty && !whole
+            ? try await session.copies(
+              of: arrival.message, in: folder, at: selected.uidValidity) : rows)
+      }
+      // An arrival stays until history has read it, as newer mail can push it out of the window.
+      let window = Set(messages.map(\.uid))
+      let outside = (state.arrivals ?? []).filter { $0.folder.utf8.elementsEqual(folder.utf8) }
+        .compactMap(\.moved).filter { !window.contains($0.uid) }
+      let found = try await present(outside)
+      let gone = Set(outside.filter { found[$0.uid] == nil }.map(\.id))
+      state.arrivals?.removeAll { $0.id.map(gone.contains) == true }
+      // History can list the same messages since before they left the folder and came back.
+      for row in outside { changes[row.uid] = found[row.uid].map { .flags(of: $0) } ?? .departed }
+      // Another client can have changed them meanwhile.
+      let current = Dictionary(
+        uniqueKeysWithValues: (messages + found.values).map { ($0.id, $0) })
+      state.arrivals = state.arrivals?.map { arrival in
+        guard let row = arrival.id.flatMap({ current[$0] }) else { return arrival }
+        var arrival = arrival
+        (arrival.message.unread, arrival.message.flagged, arrival.message.draft) =
+          (row.unread, row.flagged, row.draft)
+        return arrival
       }
       // The window can be evicted before history has downloaded what it lists.
       for i in (state.history ?? []).indices

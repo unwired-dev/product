@@ -489,6 +489,114 @@
       try await waitUntil { mobile.inbox.selection?.message == "2" }
     }
 
+    @Test(.hangLimit, arguments: [false, true])
+    func aRefusedSnoozeOpensTheMessageAgain(opensAnother: Bool) async throws {
+      let gmail = Gmail(count: 3), worker = await gmail.worker(), vault = Collections(gmail.scope)
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = MobileScene(
+        connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        pins: MobilePins(vault: vault, workers: [worker]))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 3 }
+      let inbox = mobile.inbox, rows = try #require(inbox.snapshot?.rows), gate = Gate()
+      vault.nextSave = (gate, .locked)
+      inbox.select(rows[1].id)
+      mobile.snooze(rows[1], .reply)
+      await gate.entered()
+      try await waitUntil { inbox.snapshot?.rows.count == 2 }
+      #expect(inbox.selection == nil)
+      if opensAnother { inbox.select(rows[2].id) }
+      gate.open()
+      try await waitUntil { mobile.pinError != nil }
+      #expect(inbox.snapshot?.rows.map(\.id) == rows.map(\.id))
+      #expect(inbox.selection == rows[opensAnother ? 2 : 1].id)
+    }
+
+    // Another mail app turns the message into a draft while the picker is open.
+    @Test(.hangLimit) func anOpenPickerSnoozesNoDraft() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = MobileScene(
+        connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        pins: MobilePins(vault: Collections(gmail.scope), workers: [worker]))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      let inbox = mobile.inbox
+      try await waitUntil { inbox.snapshot?.rows.count == 2 }
+      let rows = try #require(inbox.snapshot?.rows)
+      await gmail.change([rows[0].message.id], to: ["INBOX", "DRAFT"], event: "labelsAdded")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        inbox.snapshot?.row(rows[0].id)?.message.labels.contains("DRAFT") == true
+      }
+      mobile.snooze(rows[0], .reply)
+      mobile.snooze(rows[1], .reply)
+      try await waitUntil { inbox.snapshot?.row(rows[1].id) == nil }
+      #expect(inbox.snapshot?.rows.map(\.id) == [rows[0].id])
+    }
+
+    // A snoozed message that becomes a draft takes no new time, but can still return.
+    @Test(.hangLimit) func aSnoozedDraftOnlyReturns() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = MobileScene(
+        connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        pins: MobilePins(vault: Collections(gmail.scope), workers: [worker]))
+      var watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      let row = try #require(mobile.inbox.snapshot?.rows.first)
+      let later = Snooze.until(
+        Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded() + 86_400))
+      mobile.snooze(row, later)
+      try await waitUntil { mobile.inbox.snapshot?.row(row.id) == nil }
+      watch.cancel()
+      mobile.navigate(.list(.unified(.all)))
+      watch = Task { await mobile.observe() }
+      let inbox = mobile.inbox
+      try await waitUntil { inbox.snapshot?.row(row.id)?.snooze == later }
+      await gmail.change([row.message.id], to: ["INBOX", "DRAFT"], event: "labelsAdded")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { inbox.snapshot?.row(row.id)?.message.isDraft == true }
+      let draft = try #require(inbox.snapshot?.row(row.id))
+      #expect(draft.snooze == later && !mobile.canSnooze(draft))
+      mobile.snooze(row, .reply)
+      mobile.snooze(row, nil)
+      try await waitUntil { inbox.snapshot?.row(row.id)?.snooze != later }
+      #expect(inbox.snapshot?.row(row.id)?.snooze == nil)
+    }
+
+    @Test func unreadableSnoozesCanStillBringBackTheMessage() async throws {
+      let gmail = Gmail(count: 2), vault = Collections(gmail.scope)
+      let earlier = await gmail.worker()
+      try await earlier.refresh(allowBackfill: { false })
+      let window = try await earlier.open(profile: "personal")
+      let rows = try await earlier.saved(.inboxes, in: window, query: nil, pins: []).rows
+      try await MailCollections(vault, profile: "personal", workers: [earlier])
+        .snooze(#require(rows.first { $0.message.id == "2" }), .reply)
+      await gmail.keep(snoozes: vault.open(.snoozes))
+      await gmail.failSnoozes(.locked)
+      let worker = await gmail.worker()
+      let mobile = scene([worker]), owner = mobile.connections[0]
+      mobile.restore(
+        .init(
+          mailbox: owner.bookmark(), unifiedProfile: owner.profileBookmark, view: "SNOOZED",
+          reader: owner.bookmark("2")))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.coverage.first?.snoozeFailure == .locked }
+      mobile.loaded()
+      #expect(mobile.inbox.selection == nil && mobile.place?.reader != nil)
+      await gmail.failSnoozes(nil)
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.inbox.selection?.message == "2" }
+      #expect(mobile.destination == .snoozed)
+    }
+
     @Test func anotherMailboxsFailureDoesNotKeepTheRestoredMessage() async throws {
       let stores = [Gmail(count: 1), Gmail(count: 2)]
       let workers = [await stores[0].worker(), await stores[1].worker()]

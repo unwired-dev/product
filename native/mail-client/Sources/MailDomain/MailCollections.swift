@@ -1,9 +1,9 @@
 import Foundation
 
-public enum MailCollection: Sendable { case searches, pins }
+public enum MailCollection: Sendable { case searches, pins, snoozes }
 public typealias CollectionRecord = (id: String, version: Int, updatedAt: Double, content: String?)
 
-/// A single account's encrypted Saved Searches and Pins, using their existing v1 records.
+/// A single account's encrypted Saved Searches, Pins and Thread Snoozes.
 @MainActor public protocol CollectionOperations: Sendable {
   var account: MailboxScope.Account { get }
   func open(_ file: MailCollection) async throws -> StoredPreferences

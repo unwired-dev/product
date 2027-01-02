@@ -104,6 +104,12 @@ extension IMAPState {
     }
   }
 
+  /// The mail that this state lists beside its folders: what left the newest Inbox mail and Snoozed
+  /// needs, or can, and what moved to a folder that was not read since.
+  var aside: [Message] {
+    (snoozedMail ?? []) + (leavingMail ?? []) + (arrivals ?? []).compactMap(\.moved)
+  }
+
   /// The messages of `earlier` that neither a folder's list nor its history names any more.
   /// `files` are the parts of the history that this state saves. Nothing looks for the messages in
   /// `expunged`, which the server no longer has. A part that cannot be read now is kept for the next
@@ -112,7 +118,7 @@ extension IMAPState {
     since earlier: Self, expunged: Set<String>, files: [String: String],
     store: any GmailHistoryStore
   ) async -> Set<String> {
-    var ids = Set(earlier.mailboxes.flatMap { $0.cache.messages.map(\.id) })
+    var ids = Set((earlier.mailboxes.flatMap(\.cache.messages) + earlier.aside).map(\.id))
     let kept = Set((history ?? []).flatMap { $0.segments.map(\.name) })
     unopened = nil
     let passes = Dictionary((history ?? []).map { ($0.place, $0) }, uniquingKeysWith: { $1 })
@@ -138,10 +144,18 @@ extension IMAPState {
     return ids.subtracting(listed).union(expunged)
   }
 
+  /// Those of `ids` that `named` finds, or that are `aside`.
+  func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
+    -> Set<String>
+  {
+    let beside = ids.intersection(aside.map(\.id))
+    return beside.union(await named(ids.subtracting(beside), files: files, store: store))
+  }
+
   /// Those of `ids` that a folder's list or its history names. A part of a history that cannot be
   /// read names none: a body that goes too early is downloaded again, but one that nothing names
   /// would stay.
-  func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
+  func named(_ ids: Set<String>, files: [String: String], store: any GmailHistoryStore) async
     -> Set<String>
   {
     var named = ids.intersection(mailboxes.flatMap { $0.cache.messages.map(\.id) })
@@ -369,6 +383,11 @@ extension IMAPReader {
     state.mailboxes.removeAll {
       $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity != page.uidValidity
     }
+    // The message of a move is there under a UID that is not known now.
+    state.arrivals = state.arrivals?.map { arrival in
+      arrival.folder.utf8.elementsEqual(folder.utf8) && arrival.uid(at: page.uidValidity) == nil
+        ? .init(folder: folder, message: arrival.message, id: nil) : arrival
+    }
     let unread = IMAPState.History(
       folder: folder, uidValidity: page.uidValidity,
       top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
@@ -401,6 +420,9 @@ extension IMAPReader {
         state.mailboxes[box].cache.remember(removed)
         state.mailboxes[box].cache.messages.removeAll { removedIDs.contains($0.id) }
       }
+      // One that came back can wait for history to read it again.
+      state.snoozedMail?.removeAll { removedIDs.contains($0.id) }
+      state.leavingMail?.removeAll { removedIDs.contains($0.id) }
       history.bodies?.removeAll { removedIDs.contains($0) }
       if kept.isEmpty {
         history.segments.remove(at: index)
@@ -431,6 +453,14 @@ extension IMAPReader {
         }
       }
       state.identifyWindow(folder, validity: page.uidValidity, from: rows)
+      // So was what is kept for Snoozed.
+      let found = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+      for index in state.snoozedMail?.indices ?? 0..<0 {
+        guard let row = state.snoozedMail.flatMap({ found[$0[index].id] }) else { continue }
+        state.snoozedMail?[index].unread = row.unread
+        state.snoozedMail?[index].flagged = row.flagged
+        state.snoozedMail?[index].draft = row.draft
+      }
       let fresh = Set(rows.map(\.uid))
       state.returned(rows)
       if history.rereading != nil {
@@ -462,6 +492,20 @@ extension IMAPReader {
           history.segments.replaceSubrange(index...index, with: segment)
         }
         history.departed?.removeAll { departed.contains($0) }
+        // One that left and came back before history knew can have changed meanwhile.
+        let moved = Set((state.arrivals ?? []).compactMap(\.id))
+        for row in rows where listed.contains(row.uid) && moved.contains(row.id) {
+          history.missed?.removeAll { $0.uid == row.uid }
+          history.missed = (history.missed ?? []) + [.init(uid: row.uid, revision: .flags(of: row))]
+          // The window can be from before it left, too.
+          guard
+            let box = state.mailboxes.firstIndex(where: {
+              $0.name.utf8.elementsEqual(folder.utf8)
+            }),
+            let index = state.mailboxes[box].cache.messages.firstIndex(where: { $0.id == row.id })
+          else { continue }
+          IMAPState.Revision.flags(of: row).apply(to: &state.mailboxes[box].cache.messages[index])
+        }
         rows.removeAll { listed.contains($0.uid) }
       }
       // A row that stays still needs what its segment missed.
@@ -511,6 +555,14 @@ extension IMAPReader {
         history.below = page.uidNext
       } else if checking == nil && history.saved > page.total {
         history.checking = 0
+      } else if let arrival = state.arrivals?.first(where: {
+        $0.folder.utf8.elementsEqual(folder.utf8) && $0.id == nil && $0.message.messageID != nil
+      }) {
+        // Counts need not show a message that moved here without a new UID. One each step.
+        let copies = try await session {
+          try await $0.copies(of: arrival.message, in: folder, at: page.uidValidity)
+        }
+        state.name(arrival, as: copies)
       } else if let uid = state.arrivals?.lazy.filter({ $0.folder.utf8.elementsEqual(folder.utf8) })
         .compactMap({ $0.uid(at: page.uidValidity) }).first(where: { $0 < history.top })
       {

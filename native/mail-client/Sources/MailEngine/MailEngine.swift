@@ -346,17 +346,22 @@ extension MailboxWorker {
       ) async throws -> Value
   ) async throws -> (value: Value?, copy: CachedBody?) {
     guard imap != nil, let store = mailbox as? any IMAPBodyStore else { return (nil, nil) }
-    let access = try await bodyAccess(row, in: inbox)
+    var access = try await bodyAccess(row, in: inbox)
     guard !access.cacheOnly else { return (nil, nil) }
     if access.admission != nil, await lists(row), let copy = try await cachedBody(row.message.id),
       copy.attachments != nil, copy.headers?.isComplete == true
     {
       return (nil, copy)
     }
-    let id = try imapID(row, in: inbox)
     do {
+      let id = try await locatedID(row, in: inbox)
+      // No list names the message where it is now until that folder is read.
+      if try id != imapID(row, in: inbox) { access.admission = nil }
       let source = try await store.source()
-      return (try await BodyReads.shared.load(scope) { try await read(id, source, access) }, nil)
+      return (
+        try await BodyReads.shared.load(scope) { [access] in try await read(id, source, access) },
+        nil
+      )
     } catch MailboxFailure.unavailable {
       return (nil, nil)
     }
@@ -695,7 +700,9 @@ extension MailboxWorker {
     let context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
     let (read, whole) = try await readIMAP(row, in: inbox) { id, source, access in
-      try await MessageReader.open(
+      var context = context
+      context.opened = id
+      return try await MessageReader.open(
         id, from: source, context: context, keeping: text, transfer: transfer
       ) {
         try await self.keep($0, of: row, in: inbox, access.admission)
@@ -734,7 +741,7 @@ extension MailboxWorker {
         guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
           throw MailboxFailure.unavailable
         }
-        let id = try await self.imapID(row, in: inbox)
+        let id = try await self.locatedID(row, in: inbox)
         return try await MessageReader.read(id, from: store.source()).download(descriptor)
       }
     } else if mailbox is any GmailTransport, let store = mailbox as? any AttachmentStore {

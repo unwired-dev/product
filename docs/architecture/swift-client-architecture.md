@@ -604,7 +604,9 @@ the Inbox and eight recent folder windows of up to 200 envelopes each.
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
 Some servers, such as Seznam, count UIDs once for the whole account, so a moved
 message keeps its UID and arrives below the UIDNEXT its new folder last reported.
-History therefore reads the UID that COPYUID names, and reads the folder again,
+History therefore reads the UID that COPYUID names. Where the server gave none, the next read
+of the folder or of its history finds the message by Message-ID, sender and subject. History
+also reads the folder again,
 newest UID first, when the server counts more messages than were saved. It
 remembers a count that the server never lists, unless the folder changed during
 the reread. The
@@ -872,6 +874,95 @@ vault. Commit locally first. Run `synchronize()` after edits, on activation
 and on reconnect. A conflicting rename keeps a copy, a stale deletion fails
 and an Unpin wins a timestamp tie. No search index or result is synchronized.
 
+[Snoozes](../../native/mail-client/Sources/MailEngine/Queries/Snoozes.swift) share that store and
+its sync pass, which sends each of them also when another cannot be read. Each Thread has one sealed record with its Profile, its connection and that
+connection's epoch, the Thread, its newest message, Gmail's history ID and the Thread's other Inbox
+messages, which Gmail can still report as added, the due instant, or none when it waits for a reply,
+and the time and the identity of the change. A mailbox that is added again, or that moves to another
+Profile, therefore starts without Snoozes. A connection that adopts the published epoch remembers
+its earlier ones, so that Snoozes saved before then move along. The later change wins on every
+device, the greater identity decides between two of the same moment, and ending a Snooze keeps the
+record as ended. A new time also keeps the newest message and the history ID of the Snooze it
+replaces, because another device can have chosen that one with mail that this device did not read
+yet. The worker hides an active Snooze's Thread from the Inbox and lists it in Snoozed, also after
+its last Inbox message was archived, and its search and folders keep it. A draft offers no Snooze,
+and a snoozed message that becomes one takes no new time but can still return to the Inbox.
+Mail in a Drafts, Spam or Trash folder does not stand for the Thread there, nor does its copy in a server's `\All` folder.
+The mailbox's own document keeps the snoozed mail that newer mail pushes
+out of the 200 newest messages of the Inbox, for every provider, and what the provider says of
+it later. Once older mail is read, it still keeps all Inbox mail that is snoozed and the 200 newest
+messages whose Snooze ended, because the first list of the Inbox and the badge read no older mail. A
+message that was snoozed from the older mail, and that the document never had, returns there and the
+badge does not count it, as before its Snooze. When their change history expired, a new list does not say whether that mail still exists,
+so the sync asks for each snoozed message that the Inbox, the opened folders or that document list,
+and corrects all of them and the downloaded mail. Mail that a list dropped before its Thread was
+snoozed is kept until the next step, which asks for it too. A snoozed message that only the downloaded older mail has is corrected when that
+mail is downloaded again, as in All Mail. The sync also asks Microsoft where a snoozed message went
+that left an opened folder, and keeps it when that is another folder except Junk or Trash, opened or not.
+When Microsoft's list of folders does not have that folder, such as one that another client made
+during the sync, the message is missing from Snoozed, and each later sync asks for it again until its
+folder is listed, it moved on or its Snooze ended. The list has at most 250 folders. The same goes
+for a snoozed message about which Gmail or Microsoft does not answer, and new mail does not wait for
+that answer. Snoozed lists it as it was meanwhile. What is known to have left its Microsoft folder is
+missing until Microsoft says where it is, and what is known to have left Gmail's Inbox does not
+return there. A new list tells that only of mail as new as the 200 messages that it has, so an older
+message that left can still return to the Inbox until the provider answers. Leaving it out instead
+could hide mail that is due. What
+the sync reads of a message also takes it out of an opened folder that cannot be read and still lists
+it. The React Native app keeps none of this mail in the mailbox's document, so after a rollback to it,
+Snoozed can miss such mail until older mail is downloaded again. It does keep the ended Snoozes and
+Gmail's latest arrivals described below, which no download brings back, but adds none: a reply that
+both comes and goes while that app runs does not end a Snooze. The sync also keeps snoozed mail that another client moves to an
+opened Microsoft folder and that its 200 newest messages leave out, then or later, or whose folder
+gives up its place among the eight cached ones. Junk and Trash keep none, and a deleted folder's mail
+goes with it, also what was downloaded as older mail. What was read of a message in its new folder
+stays when the list that it left, which can be read later, has no more place for it. An action on
+this device can push mail out too, and so can newer mail in Gmail's saved lists. IMAP mail that moves to a folder which this device has not opened is missing from Snoozed
+until older mail is read, and Microsoft mail that moves on from such a folder is corrected then. Other mail that a commit pushes out is kept until the next commit, because it can be
+snoozed while the first one is being saved, and until the Snoozes were read once. Lists leave it out unless it is snoozed, also when a
+Snooze of it cannot be saved. The snoozed mail includes mail whose Snooze ended before newer mail
+took its place, such as while the app was closed. Every view and search reads it as saved mail, and
+the Inbox lists and counts it once its Snooze ends. Snoozed lists IMAP mail that waits to move to
+another folder, but offers no change of it until it moved, nor of its copy in the `\All` folder. It
+then lists the message under the UID that the server gave it, also before the new folder is read.
+Where the server gave none, opening the message finds it by Message-ID, sender and subject
+until then. An IMAP
+Thread that only a UID names stays snoozed under the UID that this device's move gave it. A change
+is listed at once, before it is saved. It belongs to the mail that was saved at that moment, later
+changes wait for it, and one that cannot be saved is taken back alone, in the badge too. The mailbox
+saves nothing else until then, so that a reply cannot come and leave the Inbox without being seen.
+When the Snooze document cannot be read, the last one stays in force, the mailbox reports the
+failure, and the next refresh reads it again. Until it was read once, the mailbox has no badge
+count. The worker publishes again, and counts the badge again, at the next due instant, also of a
+change that is still being saved. The badge counts this device's files alone, and a list that only a
+Snooze changed is read from them too, so neither a Snooze nor a due instant waits for the server
+check of a refresh. A newer message in the Inbox, or another one of the same moment, ends the Snooze
+at once, and so does mail that Gmail adds later with an earlier date. An IMAP message that returns
+to the Inbox gets another UID and can get a later date, so the record keeps a hash of the
+Message-ID, sender and subject of each of the Thread's saved Inbox messages, and one that matches is
+not new. The Message-ID alone can name another message. A returning message without a Message-ID, or
+whose Message-ID this device did not know when it was snoozed, ends the Snooze when it returns: it
+cannot be told from a reply, which must not stay hidden. The commit that saves such a message also
+notes the end in the mailbox's
+own document, even when only history keeps the message. The note stays until the Snooze document has
+the end, and the next sync sends it. A Snooze can also reach a device after its answer. The worker
+therefore compares each new Snooze once with all saved Inbox mail, and repeats that when it could
+read only some of it, or when mail was being saved as the Snooze came. A commit can take a reply out
+of the Inbox that another process saved. Each commit therefore first compares the Snoozes with
+exactly the saved mail that it replaces, unless that was compared before. The worker saves an end found this way in
+the Snooze document also while the mailbox waits for a new sign-in and cannot be written. The Gmail
+document keeps the history ID of the last message that Gmail added to each Thread in the Inbox, for
+at most 1,000 Threads, and not for messages that the first listing or the recovery of an expired
+history found, because that message can leave the Inbox before the Snooze arrives, or have an
+earlier date. A message that another client archived before this device read it counts when Gmail's
+history says that it left the Inbox. A message that Gmail lists as sent never ends a Snooze, also
+when the person addressed it to themselves. The Inbox copy that other providers keep of such a
+message does. A draft that another client keeps in the Inbox ends none. A reply that a Mail Rule files
+as it arrives still ends the Snooze. Other providers give no such order, so there, and for a Gmail Thread beyond those
+1,000, a Snooze that arrives after its reply has left the Inbox stays. Older mail that returns to
+the Inbox does not end a Snooze. The mail provider never learns of a Snooze, and nothing notifies
+the person when one is due yet ([#851](https://github.com/unwired-dev/product/issues/851)).
+
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
 per connection. Each worker saves its intents together before reporting success.
 Read the changed count and failures separately. The initiating window can undo
@@ -1124,7 +1215,7 @@ The opt-in registration builds retain one [RefreshCoordinator](../../native/mail
 for the current account and its workers. Activation, the five-minute poll,
 IMAP IDLE and system refreshes share work per connection. A Gmail push
 supplies only its opaque route. The coordinator resolves it again before
-refreshing and reads other saved Inboxes for the badge. Each connection's
+refreshing and reads all saved Inboxes again for the badge. Each connection's
 progress uses the same [coverage and status](#saved-history-and-sync-status)
 as the window observing its worker.
 
@@ -2183,7 +2274,7 @@ sidebar hides the navigation bar, as the list does, and draws Hide Sidebar itsel
 
 The sidebar follows the approved Populated Inbox frames
 ([#4353](https://github.com/unwired-dev/product/issues/4353)): Favorites lists All
-Inboxes, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each
+Inboxes, Snoozed, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each
 Mailbox Connection has a section with its Inbox, folders or labels and, for Gmail,
 Archive; Saved Searches follow. Each section collapses per window. On the Mac the list
 scrolls above Drafts and Settings, which stay below it at every window height. A row that
@@ -2245,7 +2336,7 @@ the original From address and requires a usable sender before Send.
 AppKit restores Inbox windows by opaque UUID. The Product Account’s encrypted
 [window places](../../packages/mail-core/src/profile-windows.ts) keep at most
 32 entries. A missing Profile leaves its saved place intact. The Swift Inbox
-restores All Inboxes, Pins, a Unified Mailbox, or a mailbox's Inbox, folder, label or Gmail
+restores All Inboxes, Snoozed, Pins, a Unified Mailbox, or a mailbox's Inbox, folder, label or Gmail
 Archive. A view it cannot show opens All Inboxes without the selection. It checks the
 connection and message identity against local rows before restoring a selection.
 
@@ -2643,7 +2734,10 @@ Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the sa
 Move picker, as V does on iPad. Where the list shows beside the reader, the open
 message's row menu offers it too, while the button is enabled. The button is disabled while a Draft is open, or when
 the message has no folder or Archive and its mailbox cannot give it to another
-connection. Snooze remains unavailable.
+connection. Snooze offers its times in the iPad toolbar's menu and the iPhone's sheet,
+which leaves Tonight to its calendar.
+On every platform a Snooze that cannot be saved opens its message again, unless the person opened
+another one or left the list meanwhile.
 The pilot has no delivery service or access to personal files.
 
 Each iPhone and iPad window saves its place when it changes, in the encrypted
@@ -2652,7 +2746,7 @@ storage only when the app leaves the screen, so a crash would lose the place
 ([#4930](https://github.com/unwired-dev/product/issues/4930)). A window has one place, which
 names its Profile and opens only among that Profile's mailboxes. The place holds the
 mailbox's identifier and digests for its folder and the selected message. All
-Inboxes, Pins and a Unified Mailbox reopen without a selection if the
+Inboxes, Snoozed, Pins and a Unified Mailbox reopen without a selection if the
 reader’s mailbox disappears. A Unified Mailbox saves its
 role, and an open message the number of older pages its list showed, so a relaunch pages back to
 it. Restoration matches the digests only against the current workers, their saved

@@ -189,12 +189,16 @@ private struct ReaderCommands: View {
   let catalog: InterfaceCatalog
   let width: CGFloat
   @Environment(\.colorScheme) private var scheme
-  @State private var moreFrame = CGRect.zero
   @State private var moreOpen = false
 
   private var zooming: Bool {
     guard let message = host.zooming, let inbox = host.inbox else { return false }
     return message == inbox.selectedID && inbox.allows(.messageZoom)
+  }
+
+  private var choosingSnooze: Bool {
+    guard let message = host.choosingSnooze, let inbox = host.inbox else { return false }
+    return message == inbox.selectedID && inbox.allows(.snooze)
   }
 
   private func action(
@@ -261,12 +265,12 @@ private struct ReaderCommands: View {
           action(
             .pin, host.inbox?.pinned == true ? "contextMenu.unpin" : "contextMenu.pin",
             host.inbox?.pinned == true ? "pin.slash" : "pin")
-          Spacer().frame(width: 34)
+          action(.snooze, "snooze.action", "clock", active: choosingSnooze)
           // SwiftUI's Menu opens from the button's leading edge, past the window.
           Button {
             guard !host.blocked else { return }
             moreOpen = true
-            UnwiredMac.shared.showMore(in: host, below: moreFrame)
+            UnwiredMac.shared.showMore(in: host, below: host.readerGroup ?? .zero)
             moreOpen = false
           } label: {
             icon("ellipsis", active: moreOpen || zooming)
@@ -281,13 +285,28 @@ private struct ReaderCommands: View {
           .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .global)
           } action: {
-            moreFrame = $0
+            host.readerGroup = $0
           }
-          .background { ZoomPopover(host: host, shown: zooming) }
+          .onDisappear { host.readerGroup = nil }
+          .background {
+            ReaderPopover(
+              host: host, message: \.zooming, shown: zooming,
+              label: catalog.text("reading.zoomMenu")
+            ) { MacZoomPanel(inbox: $0) { [host] in host.run($0) } }
+          }
       }
     }
     .frame(width: host.inbox?.selectionCount == nil ? nil : width)
     .buttonStyle(ReaderCommandStyle()).font(.system(size: 14))
+    .background(alignment: .trailing) {
+      ReaderPopover(
+        host: host, message: \.choosingSnooze, shown: choosingSnooze,
+        label: catalog.text("snooze.until")
+      ) { inbox in
+        MacSnoozePanel(inbox: inbox) { [host] in host.choosingSnooze = nil }
+      }
+      .frame(width: 108)
+    }
   }
 }
 
@@ -430,7 +449,7 @@ private struct ShortcutSheet: View {
             "act",
             [
               ("archive", "E"), ("delete", "⌫"), ("reply", "R"), ("replyAll", "⇧R"),
-              ("forward", "F"), ("pin", "⇧L"), ("moveTo", "V"), ("undo", "⌘Z"),
+              ("forward", "F"), ("pin", "⇧L"), ("moveTo", "V"), ("snooze", "S"), ("undo", "⌘Z"),
             ])
           group("compose", [("newMessage", "⌘N"), ("send", "⌘↩")])
         }

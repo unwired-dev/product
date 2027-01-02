@@ -176,6 +176,22 @@ extension IMAPState {
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
       arrive(item.message, in: folder, as: target)
     }
+    if settlement.departed {
+      snoozedMail?.removeAll { $0.id == id }
+      leavingMail?.removeAll { $0.id == id }
+    }
+    func settled(_ message: Message) -> Message {
+      var message = message
+      if settlement.draft { message.draft = true } else { item.action.apply(to: &message) }
+      return message
+    }
+    snoozedMail = snoozedMail?.map { $0.id == id ? settled($0) : $0 }
+    leavingMail = leavingMail?.map { $0.id == id ? settled($0) : $0 }
+    arrivals = arrivals?.map { arrival in
+      var arrival = arrival
+      if arrival.id == id { arrival.message = settled(arrival.message) }
+      return arrival
+    }
     for i in mailboxes.indices {
       if settlement.absent && mailboxes[i].name == "INBOX" {
         mailboxes[i].cache.remember([item.message])
@@ -471,10 +487,17 @@ extension IMAPState {
     guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
       throw MailboxFailure.invalidated
     }
+    // What is saved of it there also names its Thread.
+    if let known = cache(String(parts[2]))?.messages.first(where: { $0.id == target })
+      ?? arrivals?.last(where: { $0.id == target })?.moved
+    {
+      return known
+    }
     return Message(
       id: target, folder: String(parts[2]), uidValidity: validity, uid: uid,
       sender: original.sender, address: original.address, subject: original.subject,
       preview: original.preview,
-      receivedAt: original.receivedAt, unread: original.unread)
+      receivedAt: original.receivedAt, unread: original.unread,
+      thread: original.thread?.rawValue)
   }
 }

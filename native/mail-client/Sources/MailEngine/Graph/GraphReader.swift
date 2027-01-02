@@ -271,32 +271,42 @@ struct GraphReader: Sendable {
   func changed(_ ids: Set<String>, view: String, roles: Roles) async throws
     -> (rows: [InboxMessage], versions: [String: String])
   {
+    let found = try await placed(
+      ids, in: Self.path(view) + "/", fields: Self.fields(view), views: [view], roles: roles)
+    var versions = [String: String]()
+    for (row, version) in found { versions[row.id] = version }
+    return (found.map(\.row), versions)
+  }
+
+  /// Reads these messages in the folder that each is in now, if it is one of `views` or without
+  /// those.
+  func placed(
+    _ ids: Set<String>, in path: String = "", fields: String = Self.addressed,
+    views: Set<String>? = nil, roles: Roles
+  ) async throws -> [(row: InboxMessage, version: String?)] {
     try await withThrowingTaskGroup(of: (InboxMessage, String?)?.self) { group in
       var remaining = ids.makeIterator()
       func add() {
         guard let id = remaining.next() else { return }
         group.addTask {
-          let path = Self.path(view) + "/messages/\(id)?$select=\(Self.fields(view)),parentFolderId"
-          let reply = try await request(.read(Self.root + path))
+          let reply = try await request(
+            .read(Self.root + path + "messages/\(id)?$select=\(fields),parentFolderId"))
           if reply.status == 404 { return nil }
           let message: Message = try decode(reply)
           guard message.id == id, let parent = message.parentFolderId, Self.valid(parent) else {
             throw MailboxFailure.unavailable
           }
-          return (roles[parent] ?? parent) == view
-            ? try (message.row(view), message.changeKey) : nil
+          let view = roles[parent] ?? parent
+          return views?.contains(view) != false ? try (message.row(view), message.changeKey) : nil
         }
       }
       for _ in 0..<4 { add() }
-      var rows = [InboxMessage](), versions = [String: String]()
+      var rows = [(InboxMessage, String?)]()
       for try await found in group {
-        if let (row, version) = found {
-          rows.append(row)
-          versions[row.id] = version
-        }
+        if let found { rows.append(found) }
         add()
       }
-      return (rows, versions)
+      return rows
     }
   }
 }

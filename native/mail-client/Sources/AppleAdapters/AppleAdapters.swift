@@ -24,6 +24,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   public let isMicrosoft: Bool
   public let isIMAP: Bool
   public let imapChoices: [String: String]
+  public let formerEpochs: [String]
 
   @MainActor public init(_ access: GmailMailboxAccess) throws(MailboxFailure) {
     guard let connection = MailboxScope.Connection.ID(rawValue: access.connection) else {
@@ -35,6 +36,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
     isMicrosoft = access.isMicrosoft
     isIMAP = access.isIMAP
     imapChoices = access.imapChoices
+    formerEpochs = access.formerEpochs
     scope = MailboxScope(
       account: access.account, connection: connection, epoch: access.epoch,
       generation: access.generation, profile: access.profile)
@@ -249,6 +251,18 @@ extension AppleMailbox: IMAPBodyCache {
   }
 }
 
+extension AppleMailbox: SnoozeStore {
+  public func snoozes() async throws(MailboxFailure) -> StoredPreferences {
+    do { return try await access.snoozes() } catch { throw failure(error) }
+  }
+
+  public func saveSnoozes(_ document: String, expected: Int) async throws(MailboxFailure) -> Int {
+    do { return try await access.saveSnoozes(document, expected: expected) } catch {
+      throw failure(error)
+    }
+  }
+}
+
 extension AppleMailbox: CategorySync {
   public func pullCategories(_ messages: [String]) async throws -> (
     records: [CollectionRecord], unreadable: [String]
@@ -301,7 +315,7 @@ extension AppleMailbox: IMAPTransport {
       case .flags(let uids): .flags(uids)
       case .search(let folder, let text, let fields, let below):
         .search(folder, text, fields, below: below)
-      case .sent(let folder, let id): .sent(folder, id)
+      case .sent(let folder, let id, let newest): .sent(folder, id, newest: newest)
       case .idle(let folder, let seconds): .idle(folder, seconds)
       case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)
       case .move(let uid, let to, let id): .move(uid, to, id)

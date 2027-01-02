@@ -947,7 +947,7 @@ extension DraftAccess {
 
 // These documents share Drafts' account, Profile-generation check and offline access rules.
 extension DraftAccess {
-  public enum Collection: Sendable { case searches, pins, templates }
+  public enum Collection: Sendable { case searches, pins, snoozes, templates }
 
   public func open(_ file: Collection) async throws -> (revision: Int, document: String?) {
     try await local { cache, owner in
@@ -955,6 +955,7 @@ extension DraftAccess {
       case .searches: try cache.openSavedSearchDocument(owner: owner)
       case .templates: try cache.openMailTemplateDocument(owner: owner)
       case .pins: try cache.openPinDocument(owner: owner)
+      case .snoozes: try cache.openSnoozeDocument(owner: owner)
       }
     }
   }
@@ -970,6 +971,9 @@ extension DraftAccess {
           owner: owner, expectedRevision: expected, document: document)
       case .pins:
         try cache.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
+      case .snoozes:
+        try cache.commitSnoozeDocument(
+          owner: owner, expectedRevision: expected, document: document)
       }
     }
   }
@@ -982,6 +986,7 @@ extension DraftAccess {
       case .searches: try await sync.readRecords(SavedSearchRecord.self, known: known)
       case .templates: try await sync.readRecords(MailTemplateRecord.self, known: known)
       case .pins: try await sync.readRecords(PinsRecord.self, known: known)
+      case .snoozes: try await sync.readRecords(ThreadSnoozeRecord.self, known: known)
       }
     }
   }
@@ -1000,6 +1005,9 @@ extension DraftAccess {
       case .pins:
         try await sync.writeRecord(
           PinsRecord(id: id, version: version, content: content), expected: expected)
+      case .snoozes:
+        try await sync.writeRecord(
+          ThreadSnoozeRecord(id: id, version: version, content: content), expected: expected)
       }
     }
   }

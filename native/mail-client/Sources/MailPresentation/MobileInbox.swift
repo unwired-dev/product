@@ -383,6 +383,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         ) {
           account().writingFailure(scene, cover: true).commandsOverlay(scene, sheet: true)
         }
+        .sheet(
+          item: Binding(
+            get: { scene.snoozesInReader ? nil : scene.snoozing },
+            set: { scene.snoozing = $0 })
+        ) { SnoozeSheet(scene: scene, request: $0) }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
         .task(id: phase == .active && !scene.account ? scene.connection.profileBookmark : nil) {
           if phase == .active && !scene.account { await scene.refreshSenders() }
@@ -887,6 +892,20 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               symbol: pinned ? "pin.slash" : "pin", shortcut: "⇧L",
               action: { scene.setPin(row, pinned: !pinned) },
               keywords: scene.catalog.text("commands.keywords." + action)))
+        }
+        if current, let row = inbox.selected, scene.canSnooze(row) {
+          rows.append(
+            Command(
+              group: group, title: text("snooze.action"), symbol: "clock", shortcut: nil,
+              action: { scene.snoozing = SnoozeRequest(row: row) },
+              keywords: text("commands.keywords.snooze")))
+        }
+        if current, let row = inbox.selected, scene.canUnsnooze(row) {
+          rows.append(
+            Command(
+              group: group, title: text("snooze.end"), symbol: "tray.and.arrow.down",
+              shortcut: nil, action: { scene.snooze(row, nil) },
+              keywords: text("commands.keywords.unsnooze")))
         }
         if current, let target, let row = inbox.selected, inbox.canStar(row) {
           let starred = row.message.starred

@@ -90,6 +90,7 @@ public final class PrivateInboxStore: Sendable {
   private let composePreferencesAssociatedData = Data(
     "dev.unwired.private-inbox.compose-preferences.v1".utf8)
   private let pinsAssociatedData = Data("dev.unwired.private-inbox.pins.v1".utf8)
+  private let snoozesAssociatedData = Data("dev.unwired.private-inbox.snoozes.v1".utf8)
   private let unsubscribeRequestsAssociatedData = Data(
     "dev.unwired.private-inbox.unsubscribe-requests.v1".utf8)
   private let windowPlacesAssociatedData = Data(
@@ -594,7 +595,7 @@ public final class PrivateInboxStore: Sendable {
       "inbox.enc", "drafts.enc", "draft-assets", "composer-recovery", "mail-templates.enc",
       "send-reminders.enc", "blocked-senders.enc", "mail-rules.enc", "inbox-preferences.enc",
       "reading-preferences.enc", "compose-preferences.enc", "pins.enc",
-      "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
+      "snoozes.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
       "recent-searches.enc", "calendars.enc", "mailbox.enc", "mailboxes", "bodies",
     ] {
       guard !FileManager.default.fileExists(atPath: directory.appending(path: name).path)
@@ -791,6 +792,17 @@ public final class PrivateInboxStore: Sendable {
   func commitPinDocument(owner: String, expectedRevision: Int, document: String) throws -> Int {
     try commitDocument(
       "pins.enc", authenticating: pinsAssociatedData, owner: owner,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  // The Product Account's Thread Snoozes, kept like its Pins.
+  func openSnoozeDocument(owner: String) throws -> (revision: Int, document: String?) {
+    try openDocument("snoozes.enc", authenticating: snoozesAssociatedData, owner: owner)
+  }
+
+  func commitSnoozeDocument(owner: String, expectedRevision: Int, document: String) throws -> Int {
+    try commitDocument(
+      "snoozes.enc", authenticating: snoozesAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
   }
 
@@ -1240,9 +1252,8 @@ public final class PrivateInboxStore: Sendable {
           "mailboxes", "mailbox.enc", "bodies", "drafts.enc", "draft-assets", "composer-recovery",
           "composer-forgotten", "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "mail-rules.enc", "inbox-preferences.enc", "reading-preferences.enc",
-          "compose-preferences.enc",
-          "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
-          "recent-searches.enc", "calendars.enc",
+          "compose-preferences.enc", "pins.enc", "snoozes.enc", "unsubscribe-requests.enc",
+          "window-places.enc", "saved-searches.enc", "recent-searches.enc", "calendars.enc",
         ].map { directory.appending(path: $0) } + [attachments, mailExportStaging])
     }
   }
@@ -2066,6 +2077,16 @@ final class ImportedAssets: @unchecked Sendable {
     public func savePins(_ document: String, expected: Int) async throws -> Int {
       try await store.perform {
         try $0.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
+      }
+    }
+
+    public func snoozes() async throws -> (revision: Int, document: String?) {
+      try await store.perform { try $0.openSnoozeDocument(owner: owner) }
+    }
+
+    public func saveSnoozes(_ document: String, expected: Int) async throws -> Int {
+      try await store.perform {
+        try $0.commitSnoozeDocument(owner: owner, expectedRevision: expected, document: document)
       }
     }
 

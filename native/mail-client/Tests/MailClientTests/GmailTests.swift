@@ -31,6 +31,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
   @MainActor func revocations() -> AsyncStream<Void> { removal.stream }
   let scope: MailboxScope
   private var document: String?
+  var savedSnoozes: StoredPreferences = (0, nil)
+  var refusesSnoozes = false
+  var snoozeFailure: MailboxFailure?
+  let formerEpochs: [String]
   private var revision = 0
   private var files = [String: String]()
   private var labels = [String: [String]]()
@@ -44,6 +48,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
   private var failures = 0
   private var requestFailure: MailboxFailure?
   func failRequests(_ failure: MailboxFailure?) { requestFailure = failure }
+  private var unreadableMessage: String?
+  /// Gmail answers 503 when asked for this message alone.
+  func failMetadata(of id: String?) { unreadableMessage = id }
   private var lost = false
   private var stopped: Int?
   private var history = [Int: [String: Any]]()
@@ -150,9 +157,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
   private var savesWhileListing = false
   /// Each list of the saved bodies then meets a save in another mailbox of the account.
   func saveWhileListing() { savesWhileListing = true }
-  func savedBodies(_ ids: [String]) throws -> Set<String> {
+  func savedBodies(_ ids: [String]) async throws -> Set<String> {
     if savesWhileListing { BodyWrites.add(in: scope.account) }
     deviceChecks += 1
+    await onDeviceCheck?()
     bodyLists += 1
     try requireUnlocked()
     guard bodyListFailures == 0 else {
@@ -243,11 +251,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
     change([id], to: labels, event: "messagesAdded")
   }
 
-  init(count: Int, account: String = "account", profile: String? = nil) {
+  init(
+    count: Int, account: String = "account", connection: MailboxScope.Connection.ID? = nil,
+    epoch: String? = "1", formerEpochs: [String] = [], profile: String? = nil
+  ) {
+    self.formerEpochs = formerEpochs
     scope = MailboxScope(
-      account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
-      generation: "1",
-      profile: profile)
+      account: account, connection: connection ?? .init(stringLiteral: UUID().uuidString),
+      epoch: epoch, generation: "1", profile: profile)
     for index in 1...count { labels[String(index)] = ["INBOX", "UNREAD", "Label_2"] }
   }
 
@@ -452,6 +463,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
       versions[id] = head
     }
     history[head] = ["id": String(head), event: entries]
+  }
+
+  func archiveAlongsideChange(_ id: String) {
+    labels[id]?.removeAll { $0 == "INBOX" }
+    versions[id] = head
+    history[head]?["labelsRemoved"] = [["message": ["id": id], "labelIds": ["INBOX"]]]
   }
   // The history ID of each message's last change, which Gmail tells with its metadata.
   private var versions = [String: Int]()
@@ -694,6 +711,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, IMAPBodyCache, CategorySync, Mai
       let action = onMetadata
       onMetadata = nil
       try await action?()
+      if target.id == unreadableMessage { return GmailReply(status: 503, body: "") }
       return try metadata(target.id)
     case .modify(let target, let add, let remove):
       let action = onWrite

@@ -81,18 +81,18 @@
         if (!\(junk)) graph.withoutFolder('junkemail')
         if (!\(moveFolders)) graph.withoutFolder('archive')
         const travel = \(moveFolders) ? graph.createFolder('Travel', graph.createFolder('Work')) : null
-        const item = graph.deliver({subject:'Itinerary', categories:['Work'],
+        const item = graph.deliver({subject:'Itinerary', conversation:'plans', categories:['Work'],
           body:{contentType:'html', content:'<p>Synthetic body.</p><img src="cid:ordinary">'},
           attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]},
             {name:'ordinary.png', contentType:'image/png', contentId:'ordinary', bytes:[4,5]}]})
         let failingArchive = false
-        let failingTravel = false
+        let failingTravel = false, failingRemoved = false
         let refuseFiles = false
         let replaceFile = false, omitDraft = false, attachItem = false
         let deliverAfterDelta = false
-        let purged = false
+        let purged = false, left = null, unlisted = null, unreadable = false, missed = false
         let draft = false
-        let unsent, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
+        let unsent, reply, arrival, crowd, returned = 0, modified = '2026-09-01T00:05:00Z'
         let senders = []
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
@@ -168,21 +168,50 @@
             }
             if (command === 'trip') graph.deliver({subject:'Trip', folder:travel})
             if (command === 'failTravel') failingTravel = true
+            if (command === 'failRemoved') failingRemoved = true
             if (failingArchive && url?.includes('archive') && url.includes('/messages')
+              || failingRemoved && /junkemail|deleteditems/.test(url) && url.includes('/messages')
               || failingTravel && url?.includes(travel.slice(0, -1)) && url.includes('/messages')) {
               console.log(JSON.stringify({status:503,body:''}))
               continue
             }
             if (command === 'move') graph.move(item,'archive')
             if (command === 'moveBack') graph.move(item,'inbox')
+            if (command === 'moveToUnlisted') {
+              unlisted = graph.createFolder('Projects')
+              graph.move(item,unlisted)
+            }
+            if (command === 'list') unlisted = null
+            if (command === 'failItem') unreadable = true
+            if (command === 'resumeItem') unreadable = false
+            if (command === 'failItemInInbox') missed = true
+            if (unreadable && url?.includes(`/me/messages/${item}?`)
+              || missed && url?.includes(`/inbox/messages/${item}?`)) {
+              console.log(JSON.stringify({status:503,body:''}))
+              continue
+            }
             if (command === 'returnArrival') {
               graph.restore(arrival); returned++; modified = '2026-09-01T01:00:00Z'
             }
             if (command === 'fileArrival') graph.move(arrival,'archive')
             if (command === 'junk') graph.move(item,'junkemail')
+            if (command === 'trash') graph.move(item,'deleteditems')
+            if (command === 'junkArchived') {graph.move(item,'junkemail'); left = 'archive'}
+            if (command === 'reply') reply = graph.deliver({subject:'Re: Itinerary', conversation:'plans'})
+            if (command === 'burst') {
+              graph.deliver({subject:'Re: Synthetic message 199', conversation:'conversation-200'})
+              for (let i = 0; i < 200; i++) graph.deliver({subject:'Newer'})
+            }
+            if (['fillArchive','nearlyFillArchive','fillJunk'].includes(command)) {
+              const folder = command === 'fillJunk' ? 'junkemail' : 'archive'
+              const count = command === 'nearlyFillArchive' ? 199 : 200
+              for (let i = 0; i < count; i++) graph.deliver({subject:'Filed', folder})
+            }
+            if (command === 'moveReply') graph.move(reply,'archive')
             if (command === 'several') senders = [{name:'From',
               value:'Pat <pat@example.org>, Casey <casey@example.org>'}]
             if (command === 'delete') graph.remove(item)
+            if (command === 'deleteFromInbox') {graph.remove(item); left = 'inbox'}
             // Its mail goes with it, and no other folder's delta names that mail.
             if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
             if (command === 'purgeTravel') {graph.deleteFolder(travel); purged = true}
@@ -212,6 +241,17 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (unlisted && url?.includes('mailFolders?')) {
+              const page = JSON.parse(result.body)
+              result.body = JSON.stringify({...page,
+                value:page.value.filter(each => each.id !== unlisted)})
+            }
+            // Only the folder that it left names it.
+            if (left && url?.includes('delta') && !url.toLowerCase().includes(left)) {
+              const page = JSON.parse(result.body)
+              result.body = JSON.stringify({...page,
+                value:page.value?.filter(each => each.id !== item || !each['@removed'])})
+            }
             if (url?.includes('changeKey') && result.status === 200) {
               const body = JSON.parse(result.body)
               const versioned = each => ({...each, changeKey:String(
@@ -1295,6 +1335,866 @@
     while try await worker.backfillStep() {}
     while try await worker.prefetchStep() {}
     #expect(await store.body(id: row.id, readOnly: true) == nil)
+  }
+
+  @Test(.hangLimit) @MainActor func graphSnoozeIgnoresAReplyThatHistorySawLeave() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    try await store.command("reply")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    // The Inbox still lists the reply when history learns that it left.
+    try await store.command("moveReply")
+    while try await worker.backfillStep() {}
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    func listed(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+        .filter { $0.hasSuffix("Itinerary") }
+    }
+    #expect(try await listed(.snoozed) == ["Itinerary"])
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    #expect(try await listed(.inboxes).isEmpty)
+    // A snoozed Thread stays in Snoozed when its last Inbox message is archived.
+    try await store.command("move")
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    #expect(try await listed(.snoozed).count == 1)
+    try await store.command("reply")
+    try await worker.refresh()
+    #expect(try await listed(.inboxes) == ["Re: Itinerary"])
+    #expect(try await listed(.snoozed).isEmpty)
+  }
+
+  @Test(.hangLimit, arguments: ["SPAM", "TRASH"]) @MainActor
+  func graphSnoozedLeavesOutMailThatJustLeftTheInbox(folder: String) async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder(folder, in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count == 1)
+    // The Inbox is read first, so its saved row stays until the next synchronization.
+    await store.raceRead("delta") { try await store.command(folder == "SPAM" ? "junk" : "delete") }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.folder(folder, in: inbox).map(\.message.subject) == ["Itinerary"])
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.isEmpty)
+  }
+
+  @Test(.hangLimit, arguments: ["reply", "expire"]) @MainActor
+  func graphSnoozedListsWhatNewerMailPushedOutOfTheWindow(arrival: String) async throws {
+    let store = try Outlook(messages: 200, pageSize: 50)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+    #expect(rows.count == 200)
+    let oldest = try #require(rows.min { $0.message.receivedAt < $1.message.receivedAt })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(oldest, .reply)
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.id)
+    }
+    try await store.command(arrival)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == [oldest.message.id])
+    while try await worker.backfillStep() {}
+    #expect(try await snoozed() == [oldest.message.id])
+  }
+
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLosesWhatWasDeletedBeforeTheDeltaExpired(pushedOut: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    try await store.command("burst")
+    if pushedOut { try await worker.refresh(allowBackfill: { false }) }
+    #expect(try await snoozed() == 1)
+    try await store.command("delete")
+    try await store.command("expire")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == 0)
+  }
+
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLosesWhatWasDeletedFromArchive(expired: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await worker.organize(.archive, row.source, in: inbox)
+    try await worker.reconnect()
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    #expect(try await snoozed() == 1)
+    try await store.command("delete")
+    if expired { try await store.command("expire") }
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    #expect(try await snoozed() == 0)
+  }
+
+  enum ArchivedElsewhere: CaseIterable {
+    case belowNewerMail, duringASync, duringASyncOfAFullInbox, beforeTheDeltaExpired
+    case beforeNewerMail, beforeANewListing, beforeOtherFolders
+  }
+
+  // Another device archives a snoozed message, and the Archive has no place for it among its 200
+  // newest messages, or is no longer among the folders that this device keeps.
+  @Test(.hangLimit, arguments: ArchivedElsewhere.allCases, ["delete", "purgeArchive"]) @MainActor
+  func graphSnoozedListsWhatAnotherDeviceArchived(when: ArchivedElsewhere, removal: String)
+    async throws
+  {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let races = when == .duringASync || when == .duringASyncOfAFullInbox
+    let fills = when == .belowNewerMail || when == .beforeTheDeltaExpired || races
+    if fills { try await store.command("fillArchive") }
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    if races {
+      await store.raceRead("delta") { try await store.command("move") }
+    } else {
+      try await store.command("move")
+    }
+    if when == .beforeTheDeltaExpired { try await store.command("expire") }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == ["Itinerary"])
+    if when == .duringASyncOfAFullInbox { try await store.command("crowd") }
+    if !fills && when != .beforeOtherFolders { try await store.command("fillArchive") }
+    if when == .beforeANewListing { try await store.command("expire") }
+    if when == .beforeOtherFolders {
+      try await store.command("folders")
+      try await worker.refresh(allowBackfill: { false })
+      let folders = try await worker.read().1.labels?.filter { $0.name.hasPrefix("Project") } ?? []
+      try #require(folders.count == 8)
+      for folder in folders { _ = try await worker.folder(folder.id, in: inbox) }
+      #expect(try await worker.read().1.views?.contains { $0.label == "ARCHIVE" } == false)
+    }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == ["Itinerary"])
+    try await store.command(removal)
+    if when == .beforeOtherFolders && removal == "delete" {
+      _ = try await worker.folder("ARCHIVE", in: inbox)
+    }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed().isEmpty)
+  }
+
+  // The new lists of both folders have no place for it.
+  @Test(.hangLimit) @MainActor
+  func graphSnoozedListsWhatReturnedToAFullInboxBeforeTheDeltaExpired() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("move")
+    try await worker.refresh(allowBackfill: { false })
+    for command in ["crowd", "moveBack", "expire"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    func subjects(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    #expect(try await subjects(.snoozed) == ["Itinerary"])
+    try await collections.snooze(row, nil)
+    #expect(try await subjects(.inboxes).contains("Itinerary"))
+  }
+
+  // The downloaded mail has the message where it was until it is downloaded again.
+  @Test(.hangLimit, arguments: ["trash", "delete", "move"], [false, true]) @MainActor
+  func graphSnoozedKnowsWhatLeftDownloadedMailBeforeTheDeltaExpired(
+    command: String, complete: Bool
+  ) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    if complete { while try await worker.backfillStep() {} }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    #expect(try await snoozed() == 1)
+    try await store.command(command)
+    try await store.command("expire")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == (command == "move" ? 1 : 0))
+    while try await worker.backfillStep() {}
+    #expect(try await snoozed() == (command == "move" ? 1 : 0))
+  }
+
+  // This device never opened the folder, and its history can have read the move first.
+  @Test(.hangLimit, arguments: ["move", "junk"], [false, true]) @MainActor
+  func graphSnoozedListsWhatMovedToAnUnopenedFolder(command: String, downloadedFirst: Bool)
+    async throws
+  {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    try await store.command(command)
+    if downloadedFirst {
+      let next = MailboxWorker(mailbox: store, profile: "personal")
+      while try await next.backfillStep() {}
+    }
+    let listed = command == "move" ? 1 : 0
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == listed)
+    while try await worker.backfillStep() {}
+    #expect(try await snoozed() == listed)
+    try await store.command("delete")
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    #expect(try await snoozed() == 0)
+  }
+
+  // Another client makes the folder after this device read the list of folders, or Microsoft lists
+  // it late or never.
+  @Test(.hangLimit, arguments: ["list", "move", "moveBack", "delete", "unsnooze"]) @MainActor
+  func graphSnoozedFindsWhatMovedToAFolderThatIsNotListed(next: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("moveToUnlisted")
+    for _ in 0..<2 {
+      try await worker.refresh(allowBackfill: { false })
+      for view in [MailboxSelection.snoozed, .unified(.all)] {
+        let rows = try await worker.saved(view, in: inbox, query: nil, pins: []).rows
+        #expect(!rows.contains { $0.message.subject == "Itinerary" })
+      }
+      #expect(await store.read().document?.contains("unplacedMail") == true)
+    }
+    if next == "unsnooze" {
+      try await collections.snooze(row, nil)
+    } else {
+      try await store.command(next)
+    }
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+    #expect(rows.count == (["delete", "unsnooze"].contains(next) ? 0 : 1))
+    #expect(await store.read().document?.contains("unplacedMail") == false)
+  }
+
+  // The Archive cannot be read while another client moves the message back and then on.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLeavesOutTheCopyOfAFolderThatCannotBeRead(expired: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("move")
+    #expect(try await worker.folder("ARCHIVE", in: inbox).map(\.message.id) == [row.message.id])
+    try await store.command("failArchive")
+    try await store.command("moveBack")
+    try await worker.refresh(allowBackfill: { false })
+    for command in ["moveToUnlisted", "delete"] {
+      try await store.command(command)
+      if expired { try await store.command("expire") }
+      try await worker.refresh(allowBackfill: { false })
+      let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+      #expect(rows.isEmpty, "\(command)")
+      let archived = try await worker.saved(.unified(.archive), in: inbox, query: nil, pins: [])
+      #expect(archived.rows.isEmpty, "\(command)")
+    }
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphMailThatCannotBePlacedDoesNotHoldUpTheInbox() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func listed() async throws -> [InboxMessage] {
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows.map(\.message)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("moveToUnlisted")
+    try await worker.refresh(allowBackfill: { false })
+    for command in ["failItem", "reply"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await listed().contains { $0.subject == "Re: Itinerary" })
+  }
+
+  // The first request for where it went fails, or the one for mail that was just snoozed.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedAsksAgainForMailThatCouldNotBePlaced(snoozedLater: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func subjects(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    if snoozedLater {
+      try await store.command("crowd")
+      try await worker.refresh(allowBackfill: { false })
+    }
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    if !snoozedLater { try await store.command("moveToUnlisted") }
+    for command in ["failItem", "picture"] { try await store.command(command) }
+    for _ in 0..<2 {
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await subjects(.inboxes).contains("Picture"))
+      #expect(try await subjects(.snoozed) == (snoozedLater ? ["Itinerary"] : []))
+      #expect(await store.read().document?.contains("unplacedMail") == true)
+    }
+    for command in ["resumeItem", "list"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await subjects(.snoozed) == ["Itinerary"])
+    #expect(await store.read().document?.contains("unplacedMail") == false)
+  }
+
+  // Newer mail takes its place in the new list of the Inbox, and Microsoft does not say where it is.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphDisplacedMailThatCannotBeReadDoesNotHoldUpTheInbox(snoozed: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func subjects(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    if snoozed {
+      try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+        .snooze(row, .reply)
+    }
+    for command in ["crowd", "failItem", "failItemInInbox", "expire"] {
+      try await store.command(command)
+    }
+    for command in ["picture", "trip"] {
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await subjects(.inboxes).contains("Arrival"))
+      #expect(try await subjects(.snoozed) == (snoozed ? ["Itinerary"] : []))
+      #expect(await store.read().document?.contains("unplacedMail") == snoozed)
+      try await store.command(command)
+    }
+    try await store.command("resumeItem")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await subjects(.inboxes).contains("Picture"))
+    #expect(try await subjects(.snoozed) == (snoozed ? ["Itinerary"] : []))
+    #expect(await store.read().document?.contains("unplacedMail") == false)
+  }
+
+  // The new list of the Inbox leaves it out, and Microsoft does not say where it is.
+  @Test(.hangLimit) @MainActor
+  func graphSnoozedLosesDownloadedMailThatLeftBeforeItCouldBePlaced() async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.backfillStep() {}
+    let inbox = try await worker.open(profile: "personal")
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    #expect(try await snoozed() == ["Itinerary"])
+    for command in ["trash", "failItem", "expire"] { try await store.command(command) }
+    for _ in 0..<2 {
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await snoozed() == [])
+    }
+    for command in ["resumeItem", "moveBack"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == ["Itinerary"])
+  }
+
+  // Another client trashes it, it is snoozed while this device reads or saves that, and Microsoft
+  // does not say where it is.
+  @Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+  func graphTrashedMailSnoozedDuringARefreshStaysOutOfTheInbox(saving: Bool, expired: Bool)
+    async throws
+  {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func subjects(_ view: MailboxSelection) async throws -> [String] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    for command in ["trash", "failItem"] + (expired ? ["expire"] : []) {
+      try await store.command(command)
+    }
+    if saving {
+      await store.raceCommit { try await collections.snooze(row, .reply) }
+    } else {
+      await store.raceRead(expired ? "/messages?" : "delta") {
+        try await collections.snooze(row, .reply)
+      }
+    }
+    for _ in 0..<2 {
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await subjects(.snoozed) == [])
+    }
+    try await collections.snooze(row, nil)
+    #expect(try await !subjects(.inboxes).contains("Itinerary"))
+    try await collections.snooze(row, .reply)
+    for command in ["resumeItem", "moveBack"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await subjects(.snoozed) == ["Itinerary"])
+  }
+
+  // The downloaded mail is from before the delta expired, and only the new list has the message, or
+  // the one that fills a gap in it.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedKeepsWhatOnlyTheNewListOfTheInboxHad(refilled: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.backfillStep() {}
+    let inbox = try await worker.open(profile: "personal")
+    for command in ["crowd", "expire"] { try await store.command(command) }
+    try await worker.refresh(allowBackfill: { false })
+    if refilled {
+      try await store.command("thin")
+      try await worker.refresh(allowBackfill: { false })
+    }
+    let oldest = try #require(try await worker.read().1.messages.last)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: .max).rows
+        .first { $0.message.id == oldest.id })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.id)
+    }
+    for command in ["picture", "trip", "picture"] {
+      try await store.command(command)
+      try await worker.refresh(allowBackfill: { false })
+      #expect(try await snoozed() == [oldest.id])
+    }
+    while try await worker.backfillStep() {}
+    #expect(try await snoozed() == [oldest.id])
+  }
+
+  // Another client restores it while this device cannot read the folder that still lists it.
+  @Test(.hangLimit, arguments: [("junk", "SPAM"), ("trash", "TRASH")], [false, true]) @MainActor
+  func graphSnoozedListsWhatWasRestoredFromAFolderThatCannotBeRead(
+    from: (command: String, folder: String), expired: Bool
+  ) async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command(from.command)
+    #expect(try await worker.folder(from.folder, in: inbox).map(\.message.id) == [row.message.id])
+    for command in ["failRemoved", "moveBack"] + (expired ? ["expire"] : []) {
+      try await store.command(command)
+    }
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+    #expect(rows.map(\.message.id) == [row.message.id])
+    let pinned = try await worker.saved(.pins, in: inbox, query: nil, pins: [row.source.pinKey])
+      .rows
+    #expect(pinned.map { $0.message.inView("INBOX") } == [true])
+  }
+
+  @Test(.hangLimit) @MainActor func graphDueMailReturnsToTheInboxAfterOlderMailIsRead() async throws
+  {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    func listed() async throws -> MailboxProjection.Row? {
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" }
+    }
+    let row = try #require(try await listed())
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("crowd")
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.backfillStep() {}
+    let unread = try #require(await worker.savedInbox().unread)
+    try await collections.snooze(row, nil)
+    for command in ["picture", "move"] {
+      #expect(try await listed() != nil)
+      #expect(await worker.savedInbox().unread == unread + 1)
+      try await store.command(command)
+      try await worker.refresh(allowBackfill: { false })
+    }
+    #expect(try await listed() == nil)
+    #expect(await worker.savedInbox().unread == unread)
+  }
+
+  // The Inbox is read first and has the message again when the Archive's new list leaves it out.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLosesWhatReturnedToTheInboxBeforeItWasDeleted(snoozedLater: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    while try await worker.backfillStep() {}
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    if !snoozedLater { try await collections.snooze(row, .reply) }
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    try await store.command("move")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("moveBack")
+    try await store.command("expire")
+    try await worker.refresh(allowBackfill: { false })
+    if snoozedLater { try await collections.snooze(row, .reply) }
+    #expect(try await snoozed() == 1)
+    try await store.command("deleteFromInbox")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == 0)
+  }
+
+  // Another device moves or deletes it, and it is snoozed here while this device reads or saves
+  // what changed.
+  @Test(
+    .hangLimit, arguments: ["move", "delete"],
+    [(false, false), (false, true), (true, false), (true, true)])
+  @MainActor
+  func graphSnoozedListsWhatWasSnoozedWhileTheExpiredDeltaWasRead(
+    command: String, when: (saving: Bool, downloaded: Bool)
+  ) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    if when.downloaded { while try await worker.backfillStep() {} }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    for command in [command, "fillArchive", "expire"] { try await store.command(command) }
+    if when.saving {
+      await store.raceCommit { try await collections.snooze(row, .reply) }
+    } else {
+      await store.raceRead("delta") { try await collections.snooze(row, .reply) }
+    }
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows
+    #expect(rows.map(\.message.subject) == (command == "move" ? ["Itinerary"] : []))
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphSnoozedListsWhatALocalArchiveDisplaced() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+    let row = try #require(rows.first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("move")
+    try await store.command("nearlyFillArchive")
+    try await store.command("picture")
+    #expect(try await worker.folder("ARCHIVE", in: inbox).count == 200)
+    try await worker.refresh(allowBackfill: { false })
+    func snoozed() async throws -> [String] {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
+    }
+    #expect(try await snoozed() == ["Itinerary"])
+    let picture = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Picture" })
+    try await worker.organize(.archive, picture.source, in: inbox)
+    try await worker.reconnect()
+    let archive = try await worker.read().1.views?.first { $0.label == "ARCHIVE" }
+    #expect(archive?.messages.contains { $0.id == row.message.id } == false)
+    #expect(try await snoozed() == ["Itinerary"])
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == ["Itinerary"])
+  }
+
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphSnoozedLosesDownloadedMailWithItsFolder(duringASync: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh()
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    if duringASync { _ = try await worker.folder("ARCHIVE", in: inbox) }
+    try await store.command("move")
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    #expect(try await snoozed() == 1)
+    if duringASync {
+      await store.raceRead("delta") { try await store.command("purgeArchive") }
+    } else {
+      try await store.command("purgeArchive")
+    }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == 0)
+    let history = try await worker.read().1.graphHistory
+    #expect(history?.folders.contains { $0.folder == "ARCHIVE" } == false)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphSnoozedLosesWhatHistorySawLeaveArchive() async throws {
+    let store = try Outlook(messages: 200, pageSize: 50, junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await store.command("fillArchive")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("move")
+    try await worker.refresh(allowBackfill: { false })
+    func snoozed() async throws -> Int {
+      try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.count
+    }
+    func archive() async throws -> GraphHistory.Folder? {
+      try await worker.read().1.graphHistory?.folders.first { $0.folder == "ARCHIVE" }
+    }
+    while try await archive()?.link == nil { #expect(try await worker.backfillStep()) }
+    #expect(try await snoozed() == 1)
+    try await store.command("junkArchived")
+    // The next start asks for the changes of every folder again before it downloads more.
+    let next = MailboxWorker(mailbox: store, profile: "personal")
+    while try await archive()?.history.changes.contains(where: {
+      $0.id == row.message.id && $0.message == nil
+    }) != true { try #require(try await next.backfillStep()) }
+    // Only the Archive's history has it, and older mail is still to come.
+    let folders = try await worker.read().1.graphHistory?.folders
+    let other = folders?.first { $0.folder == "INBOX" }
+    #expect(other?.history.changes.contains { $0.id == row.message.id } == false)
+    repeat { #expect(try await snoozed() == 0) } while try await next.backfillStep()
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphUnsnoozedMailThatHistorySawLeaveStaysOutOfTheInbox() async throws {
+    let store = try Outlook(messages: 200, pageSize: 50, junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    func rows(_ view: MailboxSelection) async throws -> [MailboxProjection.Row] {
+      try await worker.saved(view, in: inbox, query: nil, pins: []).rows
+        .filter { $0.message.subject == "Itinerary" }
+    }
+    func history() async throws -> GraphHistory.Folder? {
+      try await worker.read().1.graphHistory?.folders.first { $0.folder == "INBOX" }
+    }
+    let row = try #require(try await rows(.inboxes).first)
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("crowd")
+    try await worker.refresh(allowBackfill: { false })
+    while try await history()?.link == nil { #expect(try await worker.backfillStep()) }
+    #expect(try await rows(.snoozed).count == 1)
+    try await store.command("junk")
+    // The next start asks for the changes of every folder again before it downloads more.
+    let next = MailboxWorker(mailbox: store, profile: "personal")
+    while try await history()?.history.changes.contains(where: {
+      $0.id == row.message.id && $0.message == nil
+    }) != true { try #require(try await next.backfillStep()) }
+    let unread = await worker.unreadInbox()
+    try await collections.snooze(row, nil)
+    #expect(try await rows(.inboxes).isEmpty)
+    #expect(await worker.unreadInbox() == unread)
+  }
+
+  @Test(.hangLimit) @MainActor func graphJunkListsNoSnoozedMailBelowItsNewest() async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await store.command("fillJunk")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("SPAM", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("junk")
+    #expect(try await worker.folder("SPAM", in: inbox).count == 200)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.folder("SPAM", in: inbox).count == 200)
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.isEmpty)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphSnoozeEndsAtAReplyThatAnotherProcessSavesDuringASync() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await waitUntil { await !worker.snoozesUnexamined }
+    try await store.command("read")
+    await store.raceRead("delta") {
+      try await store.command("reply")
+      try await MailboxWorker(mailbox: store, profile: "personal")
+        .refresh(allowBackfill: { false })
+      try await store.command("moveReply")
+    }
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+    #expect(rows.contains { $0.message.subject == "Itinerary" })
+    #expect(!rows.contains { $0.message.subject == "Re: Itinerary" })
+  }
+
+  @Test(.hangLimit) @MainActor
+  func graphReplyBelowTheWindowEndsASnoozeBeforeHistoryIsRead() async throws {
+    let store = try Outlook(messages: 200, pageSize: 50)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Synthetic message 199" })
+    #expect(row.message.conversation == "conversation-200")
+    let collections = MailCollections(
+      Collections(store.scope), profile: "personal", workers: [worker])
+    try await collections.snooze(row, .reply)
+    try await store.command("burst")
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+    #expect(rows.contains { $0.message.subject == "Re: Synthetic message 199" })
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.isEmpty)
   }
 
   @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {

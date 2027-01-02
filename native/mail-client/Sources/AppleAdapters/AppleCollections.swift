@@ -14,6 +14,7 @@ private extension MailCollection {
     switch self {
     case .searches: .searches
     case .pins: .pins
+    case .snoozes: .snoozes
     }
   }
 }

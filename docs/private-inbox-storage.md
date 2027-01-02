@@ -537,8 +537,9 @@ completes without listing it
 the folder whose history revealed it
 ([#3961](https://github.com/unwired-dev/product/issues/3961)); the mailbox document
 names those bodies, so pruning keeps them and they reopen offline. The Swift apps also keep
-each opened IMAP body until neither its folder's list nor its downloaded history names the
-message, which includes a new UIDVALIDITY, and save none that only a server search names;
+each opened IMAP body until neither its folder's list, its downloaded history, the mail kept
+for [Snoozed](architecture/swift-client-architecture.md) nor a move whose folder was not read
+since names the message, which includes a new UIDVALIDITY, and save none that only a server search names;
 the commit that forgets the message removes its body first. A part of an old history that
 can't be read then is kept, and its bodies go with the first commit that can read it. If its
 file is damaged for good, they can't be opened any more and stay until the size limit or the
@@ -692,6 +693,11 @@ TypeScript decodes each Pin's Mailbox Connection, Thread and date; another accou
 reads none, and every account purge removes the document. Each connection's Pins
 synchronize through Private Sync as its own sealed record; see
 [Pins](architecture/product/organization.md#pins).
+
+The account's **Snoozes** ([#851](https://github.com/unwired-dev/product/issues/851))
+are kept like its Pins, in their own sealed document that no other document opens as.
+Each snoozed Thread synchronizes through Private Sync as its own sealed record; see
+[ADR 0050](adr/threads.md#adr-0050-keep-thread-snooze-out-of-provider-state).
 
 The account's **sent unsubscribe requests**
 ([#2823](https://github.com/unwired-dev/product/issues/2823)) are kept like its

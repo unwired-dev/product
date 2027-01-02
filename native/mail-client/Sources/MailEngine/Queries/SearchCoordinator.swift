@@ -24,6 +24,9 @@ public actor SearchCoordinator {
     let inbox: MailboxWorker.Inbox
   }
 
+  /// What a mailbox saved and how often it published that.
+  private typealias Publication = (revision: Int, publication: Int)
+
   private enum Update: Sendable {
     case subscribe(Source)
     // The saved bodies of the messages in `gone` are, or any of them can have changed.
@@ -33,7 +36,7 @@ public actor SearchCoordinator {
     case bodies(MailboxScope, more: Bool, failed: Set<String> = [])
     // A server answered before the search first listed saved mail.
     case listed
-    case settled(UUID, [MailboxScope: Int])
+    case settled(UUID, [MailboxScope: Publication])
     case snapshot(MailboxWorker.Snapshot)
     case observePeers
     case peer(MailboxProjection.Coverage, openFailed: Bool = false)
@@ -337,7 +340,7 @@ public actor SearchCoordinator {
     _ view: MailboxSelection, source: Source, filter: SavedQuery?,
     pins: Set<MailboxProjection.PinID>,
     token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
-    bodies: MailboxWorker.BodySearch = .all,
+    bodies: MailboxWorker.BodySearch = .all, locally: Bool = false, whole: Bool = false,
     openResult: @MainActor @Sendable () async -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
@@ -351,9 +354,17 @@ public actor SearchCoordinator {
         {
           query?.openResult = id
         }
-        return try await source.worker.saved(
+        let result = try await source.worker.saved(
           view, in: source.inbox, query: query, pins: threads,
-          pages: pages, previous: previous, bodies: bodies)
+          pages: pages, previous: previous, bodies: bodies, locally: locally,
+          whole: whole)
+        // Mail that was saved since then is listed only after the server's check.
+        if locally, result.coverage.first?.revision != previous?.coverage.first?.revision {
+          return try await localMail(
+            view, source: source, filter: filter, pins: pins, token: token, pages: pages,
+            previous: previous, bodies: bodies, openResult: openResult)
+        }
+        return result
       } catch MailboxFailure.conflict where attempt == 0 { continue }
     }
     throw MailboxFailure.conflict
@@ -395,7 +406,9 @@ public actor SearchCoordinator {
         let local = try await localMail(
           view, source: source, filter: filter, pins: pins, token: token)
         guard var coverage = local.coverage.first else { throw MailboxFailure.unavailable }
-        if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty, view != .pins {
+        if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty,
+          !view.isProductOwned
+        {
           coverage.server = .searching
           remote.append(source)
         }
@@ -667,9 +680,7 @@ public actor SearchCoordinator {
       else { return nil }
     }
     for row in selected {
-      guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
-        !status.cacheOnly, status.failure == nil, !current.mayBeDraft(row)
-      else { return nil }
+      guard current.takesFlags(row) else { return nil }
       if action == .archive && !current.canArchive(row) { return nil }
     }
     return (change, selected)
@@ -1035,7 +1046,7 @@ public actor SearchCoordinator {
         do {
           saved = try await localMail(
             view, source: source, filter: nil, pins: Set(rows.map(\.pin)), token: request,
-            pages: .max)
+            pages: .max, whole: true)
         } catch MailboxFailure.deviceRevoked {
           throw await revoke()
         } catch {
@@ -1188,10 +1199,8 @@ public actor SearchCoordinator {
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
   /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
   package func readOpened(_ id: MailboxProjection.ID) async throws -> Outcome {
-    guard !closed, let row = current.row(id), !row.found, row.message.unread,
-      !current.mayBeDraft(row),
-      let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, let source = sources[id.thread.scope]
+    guard !closed, let row = current.row(id), row.message.unread, current.takesFlags(row),
+      let source = sources[id.thread.scope]
     else { throw MailboxFailure.invalidated }
     do {
       _ = try await source.worker.organize(.read, rows: [row.source], in: source.inbox, quiet: true)
@@ -1243,10 +1252,11 @@ extension SearchCoordinator {
   // the window has shown what those mailboxes had saved.
   package func settleActions(in changed: MailboxScope?) async {
     guard let observer, !closed else { return }
-    var saved = [MailboxScope: Int]()
+    var saved = [MailboxScope: Publication]()
     for (scope, source) in sources where changed == nil || changed == scope {
       observer.yield(.rescan(scope))
-      saved[scope] = await source.worker.savedRevision
+      let latest = await source.worker.latest
+      saved[scope] = (latest.revision, latest.publication)
     }
     guard self.observer != nil else { return }
     let id = UUID()
@@ -1415,7 +1425,7 @@ extension SearchCoordinator {
     }
     let filter =
       query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
-    let searchesServers = filter != nil && view != .pins
+    let searchesServers = filter != nil && !view.isProductOwned
     // Each edit of the query observes again, so the servers are asked once typing pauses.
     let due = ContinuousClock.now.advanced(by: .milliseconds(500))
     answers = [:]
@@ -1459,15 +1469,19 @@ extension SearchCoordinator {
       var pages = max(0, initialPages)
       // A commit's snapshot can arrive after the request to settle it, and a later commit can
       // overtake the read of its rows or matches. An unreadable mailbox has nothing to wait for.
-      var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Int]]()
+      var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Publication]]()
+      // A Snooze publishes the same revision again, which only its snapshot brings to this list.
+      var shownPublications = [MailboxScope: Int]()
       // Whether this search has listed anything, the mailboxes whose bodies it reads or has read
       // once, and what it found there, in the order it was listed.
       var listed = false, readingBodies = Set<MailboxScope>(), searched = Set<MailboxScope>()
       var listsBodies = false, bodyMatches = [MailboxProjection.ID: Int]()
       // Of those, the ones a server had found, and the others listed once servers' matches showed.
       var besideServers = Set<MailboxProjection.ID>(), belowServers = Set<MailboxProjection.ID>()
-      func shows(_ scope: MailboxScope, _ revision: Int) -> Bool {
+      func shows(_ scope: MailboxScope, _ published: Publication) -> Bool {
         guard let shown = shownRevisions[scope] else { return true }
+        let revision = published.revision
+        if shownPublications[scope, default: 0] < published.publication { return false }
         if holding?.scope == scope, let heldRevision, heldRevision < revision { return false }
         guard let answer = answers[scope], answer.found != nil else { return shown >= revision }
         return min(shown, answer.revision) >= revision
@@ -1483,6 +1497,9 @@ extension SearchCoordinator {
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         var reload: [MailboxScope]
         var changed: MailboxScope?
+        // Nothing was saved since it was listed, as when a Snooze begins or is due. Listing that
+        // again waits for no server.
+        var unsaved: MailboxScope?
         var locked = [MailboxScope]()
         switch update {
         case .observePeers:
@@ -1543,7 +1560,7 @@ extension SearchCoordinator {
           // Saved rows show first. The provider read commits, and its snapshots list it here. A
           // failed read marks the folder in the coverage.
           switch view {
-          case .inboxes, .pins: break
+          case .inboxes, .pins, .snoozed: break
           case .folder, .unified:
             group.addTask {
               try? await source.worker.openView(view, in: inbox, automatic: automatic)
@@ -1580,10 +1597,23 @@ extension SearchCoordinator {
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
+          shownPublications[scope] = snapshot.publication
+          if shownRevisions[scope] == snapshot.revision.number { unsaved = scope }
           // Protected storage can become unreadable without a new revision.
           if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }
-          // A held message read from this revision is still current.
-          if held.first?.source.searchRevision != snapshot.revision.number { changed = scope }
+          // A Snooze is no commit of the mailbox, which would read these again. A held message read
+          // from this revision is still current.
+          if holding?.scope == scope, let open = held.first?.source,
+            open.searchRevision == snapshot.revision.number
+          {
+            held[0].source.snooze = snapshot.snoozed[open.message.conversation]
+          } else {
+            changed = scope
+          }
+          for index in answers[scope]?.rows.indices ?? 0..<0 {
+            guard let thread = answers[scope]?.rows[index].message.conversation else { continue }
+            answers[scope]?.rows[index].snooze = snapshot.snoozed[thread]
+          }
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
           if snapshot.coverage.failure != nil || usesSnapshot {
             parts[scope] = .init(inbox: snapshot, profile: profile)
@@ -1706,7 +1736,8 @@ extension SearchCoordinator {
                 !listed || !read ? .none : searched.contains(scope) ? .all : .known
               parts[scope] = try await localMail(
                 view, source: source, filter: filter, pins: await pins(), token: token,
-                pages: pages, previous: parts[scope], bodies: bodies, openResult: openResult)
+                pages: pages, previous: parts[scope], bodies: bodies, locally: scope == unsaved,
+                openResult: openResult)
               shownRevisions[scope] = parts[scope]?.coverage.first?.revision
               if searchesServers, let part = parts[scope], let status = part.coverage.first {
                 for row in part.rows where places[scope]?[row.message.id] == nil {
@@ -1739,7 +1770,8 @@ extension SearchCoordinator {
             reload.append(status.scope)
           }
         } while !reload.isEmpty || checks > 0
-        if let changed, holding?.scope == changed, try await !locate(locally: !listed, token: token)
+        if let changed, holding?.scope == changed,
+          try await !locate(locally: !listed, token: token)
         {
           locked.append(changed)
         }

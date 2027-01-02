@@ -347,7 +347,7 @@ func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throw
   if confirmed {
     await icloud.confirmAppendWithoutUID()
     await icloud.beforeRequest {
-      if case .sent("INBOX", _) = $0 { await icloud.fileCopies(in: "Saved", leaving: 50) }
+      if case .sent("INBOX", _, _) = $0 { await icloud.fileCopies(in: "Saved", leaving: 50) }
     }
   } else {
     await icloud.loseAppend()
@@ -370,7 +370,7 @@ func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throw
   await icloud.fileCopies(in: "INBOX")
   let searched = Mutex(false)
   await icloud.beforeRequest {
-    if case .sent("INBOX", _) = $0 { searched.withLock { $0 = true } }
+    if case .sent("INBOX", _, _) = $0 { searched.withLock { $0 = true } }
     if case .examine("INBOX") = $0, searched.withLock({ $0 }) { await icloud.reset(to: 99) }
   }
   try await source.reconnect()
@@ -388,7 +388,7 @@ func anotherMovesCopyIsNotTakenForOneThatARuleMoved(confirmed: Bool) async throw
   try await source.reconnect()
   await icloud.fileCopies(in: "Saved", leaving: 50)
   await icloud.beforeRequest {
-    if case .sent("Saved", _) = $0 { throw IMAPFailure.missingFolder }
+    if case .sent("Saved", _, _) = $0 { throw IMAPFailure.missingFolder }
   }
   try await source.reconnect()
   // The search can still work later, so it does not stop the move at once.

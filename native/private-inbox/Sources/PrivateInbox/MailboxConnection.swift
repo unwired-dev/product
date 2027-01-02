@@ -18,6 +18,10 @@ struct MailboxConnection: Codable {
   // The synchronized descriptor's epoch this authorization belongs to. A new epoch means the
   // connection was removed and added again, so an authorization from before that is purged.
   var epoch: String?
+  // The epochs it had here before it adopted the published one. What this device saved under them
+  // belongs to the same connection, which removing it and adding it again would not say. Empty for
+  // none, as a connection from before epochs had.
+  var formerEpochs: [String]?
   // The epoch it was connected with, once synchronization gave it another one. A confirmed removal
   // names the connection by it, because nothing can correct one that cannot be read meanwhile.
   var originalEpoch: String?

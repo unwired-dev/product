@@ -40,6 +40,10 @@ import SwiftUI
   var moveSelection: MailboxProjection.ID?
   /// The message whose Message Zoom panel is open.
   var zooming: MailboxProjection.ID?
+  /// The message whose Snooze calendar is open.
+  var choosingSnooze: MailboxProjection.ID?
+  /// The toolbar group that holds Snooze and More. Nil where the reader has no room for it.
+  @ObservationIgnored var readerGroup: CGRect?
   private weak var previousFocus: NSResponder?
   var palette = false {
     didSet {
@@ -262,6 +266,10 @@ import SwiftUI
     next.showOriginal = { UnwiredMac.shared.showOriginal($0) }
     next.openCalendar = { UnwiredMac.shared.showCalendar(profile: id) }
     next.calendarSettings = { UnwiredMac.shared.openSettings("calendar") }
+    next.showSnooze = { [weak self] frame in
+      guard let self, !blocked else { return }
+      UnwiredMac.shared.showSnooze(in: self, below: frame)
+    }
     next.showZoom = { [weak self, weak next] in self?.zooming = next?.selectedID }
     next.invalidatePlace = { [weak self] in
       guard let self else { return }
@@ -271,6 +279,7 @@ import SwiftUI
     if profile != nil { pendingMessage = false }
     preservingPlace = false
     zooming = nil
+    choosingSnooze = nil
     inbox?.closeReader()
     inbox = next
     profile = id

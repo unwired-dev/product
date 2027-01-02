@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MailDomain
 
@@ -72,6 +73,14 @@ struct IMAPState: Codable, Sendable {
     /// Whether both name the same Message-ID, which a server can also give to another message.
     func names(_ other: Self) -> Bool {
       messageID != nil && messageID == other.messageID && repeats(other)
+    }
+
+    /// What `names` compares, for a record that has no row to compare with.
+    var identity: String? {
+      messageID.map { name in
+        let text = [name, address, subject].joined(separator: "\n")
+        return Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
+      }
     }
 
     /// The rows of each message together, first by Message-ID. A folder never holds a copy of its
@@ -198,6 +207,19 @@ struct IMAPState: Codable, Sendable {
       let parts = id?.split(separator: ".", maxSplits: 2) ?? []
       return parts.count == 3 && UInt32(parts[0]) == validity ? UInt32(parts[1]) : nil
     }
+
+    /// The message in its new folder, if the server said which UID it has there.
+    var moved: Message? {
+      guard let id, let validity = id.split(separator: ".").first.flatMap({ UInt32($0) }),
+        let uid = uid(at: validity)
+      else { return nil }
+      return Message(
+        id: id, folder: folder, uidValidity: validity, uid: uid, sender: message.sender,
+        address: message.address, subject: message.subject, preview: message.preview,
+        receivedAt: message.receivedAt, unread: message.unread, flagged: message.flagged,
+        draft: message.draft, messageID: message.messageID, nameless: message.nameless,
+        thread: message.thread ?? message.id, attachment: message.attachment, list: message.list)
+    }
   }
   var version = 1
   var folders = [Folder]()
@@ -208,7 +230,7 @@ struct IMAPState: Codable, Sendable {
   var pending: [Intent]?
   var partialCopies: [PartialCopy]?
   var relocations: [Relocation]?
-  // Those of a folder leave once its window or its whole history has been read again.
+  // Each leaves once history has read it, or its folder no longer has it.
   var arrivals: [Arrival]?
   var history: [History]?
   // The parts of earlier histories that could not be read when the folders' histories left them.
@@ -216,14 +238,19 @@ struct IMAPState: Codable, Sendable {
   var unopened: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
+  var snoozesAnswered: [ThreadSnooze]?
+  // The snoozed mail that left the newest Inbox mail before history had it.
+  var snoozedMail: [Message]?
   var rules: RuleRun?
   // As for Gmail.
+  var leavingMail: [Message]?
   var endings: [UUID]?
   // The messages of the windows that `decode` left out. Their bodies go with the next commit.
   var retired = Set<String>()
   private enum CodingKeys: String, CodingKey {
     case version, folders, listsAll, mailboxes, capabilities, pending, partialCopies, relocations
     case arrivals, history, unopened, transfers, rules, endings
+    case snoozesAnswered, snoozedMail, leavingMail
   }
 
   static func decode(_ text: String?) throws -> Self {
@@ -271,7 +298,7 @@ struct IMAPState: Codable, Sendable {
       where values[key] == nil
         && ![
           "pending", "partialCopies", "history", "unopened", "relocations", "arrivals",
-          "transfers",
+          "transfers", "snoozesAnswered", "snoozedMail", "leavingMail",
         ].contains(key)
       {
         values[key] = value
@@ -285,6 +312,16 @@ struct IMAPState: Codable, Sendable {
   mutating func returned(_ rows: some Sequence<Message>) {
     let ids = Set(rows.map(\.id))
     relocations?.removeAll { ids.contains($0.from) }
+  }
+
+  /// Gives a message that moved without a new UID the one of each copy that its folder has.
+  mutating func name(_ arrival: Arrival, as copies: [Message]) {
+    arrivals?.removeAll {
+      $0.id == arrival.id && $0.folder == arrival.folder && $0.message.id == arrival.message.id
+    }
+    for copy in copies where arrivals?.contains(where: { $0.id == copy.id }) != true {
+      arrivals?.append(.init(folder: arrival.folder, message: arrival.message, id: copy.id))
+    }
   }
 
   func cache(_ folder: String) -> Cache? {
@@ -329,6 +366,7 @@ struct IMAPState: Codable, Sendable {
     var state = InboxState(checkpoint: .init(kind: "imap"))
     state.imap = self
     state.transfers = transfers
+    state.snoozesAnswered = snoozesAnswered
     state.messages = visible(cache("INBOX")?.messages ?? [])
     state.labels = folders.filter { $0.selectable && $0.name != "INBOX" }.map {
       .init(id: $0.name, name: $0.name)

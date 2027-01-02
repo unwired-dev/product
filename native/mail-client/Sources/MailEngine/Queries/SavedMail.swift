@@ -266,6 +266,32 @@ extension MailboxWorker {
     return moving.map { $0 + rows.compactMap(\.imap) }
   }
 
+  /// The rows without those that a server's \All only repeats from Spam, Trash or Drafts, as far as
+  /// those are saved. Mail that was set aside for Snoozed can have gone there too.
+  private func withoutRemovedCopies(
+    _ rows: [String: Row], state: InboxState, coverage: inout MailboxProjection.Coverage,
+    window: UUID
+  ) async throws -> [String: Row] {
+    let aside = Set(state.imap?.snoozedMail?.map(\.id) ?? [])
+    func isVirtual(_ row: Row) -> Bool {
+      row.imap.map { coverage.virtualFolders.contains($0.folder) || aside.contains($0.id) } == true
+    }
+    guard let imap = state.imap, rows.values.contains(where: isVirtual) else { return rows }
+    var outside = coverage
+    outside.folders = coverage.protectedFolders.filter { $0 != "INBOX" }.sorted()
+    outside.revealed = .max
+    let removed =
+      imap.moving(into: outside.folders)
+      + (try await savedRows(
+        state, window: window, allFolders: true, scan: true, previous: nil, coverage: &outside))
+      .values.compactMap(\.imap)
+    // A copy of mail in a part that cannot be read stays listed, and the list says that it failed.
+    (coverage.failedFolders, coverage.partial) = (outside.failedFolders, outside.partial)
+    return rows.filter { _, row in
+      !isVirtual(row) || !removed.contains { row.imap?.repeats($0) == true }
+    }
+  }
+
   /// All saved mail of some folders, at the revision of `saved`.
   private func savedMail(
     of saved: MailboxProjection, in inbox: Inbox,
@@ -292,10 +318,12 @@ extension MailboxWorker {
     _ view: MailboxSelection, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
     pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false,
     bodies: BodySearch = .all, only match: (id: String, thread: Bool)? = nil,
-    locally: Bool = false
+    locally: Bool = false, whole: Bool = false
   ) async throws
     -> MailboxProjection
   {
+    // A search, and the change of mail picked in one, take all mail of each Thread, also snoozed.
+    let whole = whole || query != nil
     // The first list of a search waits for no server.
     let locally = locally || (query != nil && bodies == .none)
     let (base, state, initial) = try await savedState(view, in: inbox, locally: locally)
@@ -307,19 +335,26 @@ extension MailboxWorker {
     let first = query != nil && bodies == .none && !(state.isGraph && view == .pins)
     if first && state.isGraph { coverage.draftsUnknown = true }
     // Without a page limit, count both passes and the changes the list cannot scroll to yet.
-    let scan = !first && (query != nil || view == .pins || pages == .max)
+    let scan = !first && (query != nil || view.isProductOwned || pages == .max)
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : first ? 0 : min(coverage.pages, pages)
+    let snoozed = snoozed(in: state)
+    // All Mail can have no other folder than the Inbox, and it lists snoozed mail.
+    if !whole, match == nil, !byConversation, view.listsInbox, coverage.folders == ["INBOX"] {
+      coverage.hidden = Set(snoozed.keys)
+    }
     var departed: String?
     var result = MailboxProjection()
-    let earlier =
+    coverage.kept = Set(state.imap?.snoozedMail?.map(\.id) ?? state.snoozedMail?.map(\.id) ?? [])
+    let scanned =
       scan && query != nil ? previous?.scan.flatMap { $0.covers(coverage) ? $0 : nil } : nil
+    let earlier = scanned?.kept == coverage.kept ? scanned?.rows : nil
     var candidates: [String: Row]
     if let earlier {
-      candidates = earlier.rows
+      candidates = earlier
     } else {
       candidates = try await savedRows(
-        state, window: inbox.id, allFolders: view == .pins,
+        state, window: inbox.id, allFolders: view.isProductOwned,
         scan: scan, changes: first, previous: previous, coverage: &coverage
       ) { message in
         if message.left == true && message.folder == "INBOX" && message.id == match?.id {
@@ -332,15 +367,70 @@ extension MailboxWorker {
     }
     // Whether this read anything that a commit could have overtaken.
     var read = earlier == nil
-    if scan && query != nil && !coverage.partial {
+    if scan && query != nil {
       result.scan = SavedScan(
         revision: coverage.revision, cacheOnly: coverage.cacheOnly, folders: coverage.folders,
-        rows: candidates, bodies: earlier?.bodies)
+        kept: coverage.kept, rows: coverage.partial ? nil : candidates, bodies: scanned?.bodies)
+    }
+    if match != nil || byConversation {
+      // Snoozed lists what moved before its new folder does, and opens and reports it from here.
+      for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []
+      where message.folder == folder && candidates[row.id] == nil
+        && snoozed[row.conversation] != nil
+      {
+        candidates[row.id] = Row(
+          window: inbox.id, message: row, imap: message, folder: folder,
+          searchRevision: coverage.revision)
+      }
     }
     if let match {
       candidates = matching(
         match.id, thread: match.thread, in: candidates, imap: state.imap,
         departed: departed, coverage: coverage)
+    }
+    if match == nil, !byConversation {
+      if view == .snoozed {
+        let removed = state.removedIDs
+        candidates = candidates.filter {
+          snoozed[$0.value.message.conversation] != nil && !removed.contains($0.key)
+        }
+        candidates = try await withoutRemovedCopies(
+          candidates, state: state, coverage: &coverage, window: inbox.id)
+        for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []
+        where snoozed[row.conversation] != nil {
+          // A virtual folder's copy could be changed while the message itself waits. History can
+          // list the message itself since before it left the folder and came back.
+          let copies = candidates.filter { $0.value.imap?.repeats(message) == true }
+          guard
+            copies.allSatisfy({ id, copy in
+              id == row.id
+                || copy.imap.map { coverage.virtualFolders.contains($0.folder) } == true
+            })
+          else { continue }
+          for id in copies.keys { candidates[id] = nil }
+          candidates[row.id] = Row(
+            window: inbox.id, message: row, imap: message, folder: folder,
+            searchRevision: coverage.revision)
+        }
+        let threads = Dictionary(
+          grouping: candidates.values.filter {
+            !$0.message.isDraft
+              && !$0.message.inView("SPAM") && !$0.message.inView("TRASH")
+          }, by: \.message.conversation)
+        // A Thread lists its Inbox mail, or its other mail once all of that was archived. One row
+        // stands for it, but a search names the message that matched.
+        candidates = Dictionary(
+          threads.values.flatMap { rows in
+            let inbox = rows.filter { $0.message.inView("INBOX") }
+            let listed = inbox.isEmpty ? rows : inbox
+            guard !whole else { return listed }
+            return listed.min { InboxMessage.newer($0.message, $1.message) }.map { [$0] } ?? []
+          }.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
+      } else if !coverage.hidden.isEmpty {
+        candidates = candidates.filter {
+          !coverage.hidden.contains($0.value.message.conversation)
+        }
+      }
     }
     var matched = [Row](), others = [Row](), inBodies = [Row]()
     for row in candidates.values {
@@ -371,8 +461,13 @@ extension MailboxWorker {
         let writes = BodyWrites.count(in: scope.account)
         let unchanged = previous?.bodyWrites == writes
         result.bodyWrites = writes
-        if let known = earlier?.bodies, unchanged, known.asked.isSuperset(of: ids) {
+        if let known = scanned?.bodies, unchanged, known.asked.isSuperset(of: ids) {
           saved = known.saved
+        } else if locally, let known = scanned?.bodies, unchanged {
+          // No body was saved since the server's check. Reading those of the mail that a Snooze adds
+          // tells which are there.
+          read = true
+          saved = known.saved.union(Set(ids).subtracting(known.asked))
         } else {
           read = true
           // No text outlives its body, also when this search leaves out the message or another
@@ -448,7 +543,7 @@ extension MailboxWorker {
     func list(_ rows: [Row], matchedBody: Bool) -> [MailboxProjection.Row] {
       rows.map { row in
         .init(
-          listed(row), scope: scope, profile: owner.profile,
+          listed(row, snoozed), scope: scope, profile: owner.profile,
           savedBody: saved.flatMap { hasBody(row.message.id, in: $0) },
           matchedBody: matchedBody)
       }
@@ -693,9 +788,10 @@ extension MailboxWorker {
   }
 
   /// With `changes`, what the history says has changed also applies when none of its pages is read.
+  /// With `since`, it can leave out older mail.
   func savedRows(
     _ state: InboxState, window: UUID, allFolders: Bool, scan: Bool, changes: Bool = false,
-    previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage,
+    since: String? = nil, previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage,
     hidden: ((IMAPState.Message) -> Void)? = nil
   ) async throws -> [String: Row] {
     let folders = coverage.folders
@@ -704,7 +800,8 @@ extension MailboxWorker {
     if !scan, let previous, let prior = previous.coverage.first,
       prior.revision == coverage.revision,
       prior.revealed > 0, prior.cacheOnly == coverage.cacheOnly, prior.folders == folders,
-      prior.failedFolders.isEmpty
+      prior.failedFolders.isEmpty, prior.hidden.isSubset(of: coverage.hidden),
+      prior.kept.isSubset(of: coverage.kept)
     {
       start = min(prior.revealed, coverage.revealed)
       for row in previous.rows { candidates[row.message.id] = row.source }
@@ -717,6 +814,7 @@ extension MailboxWorker {
         if let pass = current.pass(folder) {
           for index in pass.segments.indices.prefix(coverage.revealed).dropFirst(start) {
             try Task.checkCancellation()
+            if let since, let newest = pass.segments[index].newest, newest < since { continue }
             do {
               guard let store else { throw MailboxFailure.unavailable }
               // An unrequested FETCH could save a UID in two segments of the React Native app, which
@@ -741,6 +839,11 @@ extension MailboxWorker {
           {
             hidden?(older)
           }
+          saved[row.id] = row
+        }
+        // History can still say that one that is back had left.
+        for row in folder == "INBOX" ? current.snoozedMail ?? [] : []
+        where saved[row.id].map({ $0.left == true }) != false {
           saved[row.id] = row
         }
         for original in saved.values {
@@ -794,14 +897,19 @@ extension MailboxWorker {
           let key = folder ?? "ALL_MAIL"
           if scan {
             // Search both passes and out-of-page changes before they are scrollable.
-            for segment in (history.previous?.segments ?? []) + history.current.segments {
-              try Task.checkCancellation()
-              do {
-                guard let store else { throw MailboxFailure.unavailable }
-                for row in try await segment.read(from: store) { saved[row.id] = row }
-              } catch MailboxFailure.unavailable, is DecodingError {
-                coverage.missed(key)
-                if state.isGraph { coverage.draftsUnknown = true }
+            for pass in [history.previous, history.current] {
+              for segment in pass?.segments ?? [] {
+                try Task.checkCancellation()
+                do {
+                  guard let store else { throw MailboxFailure.unavailable }
+                  let rows = try await segment.read(from: store)
+                  for row in rows { saved[row.id] = row }
+                  // A pass lists its newest mail first.
+                  if let since, let last = rows.last, last.receivedAt < since { break }
+                } catch MailboxFailure.unavailable, is DecodingError {
+                  coverage.missed(key)
+                  if state.isGraph { coverage.draftsUnknown = true }
+                }
               }
             }
             for change in history.changes { saved[change.id] = change.message }
@@ -846,6 +954,8 @@ extension MailboxWorker {
       }
       // A message that a pending change takes out of the Inbox is still saved mail.
       includeCached(allFolders ? state.projectedWindow : state.projected, folder: "INBOX")
+      let listed = state.removedIDs.union(found.map(\.message.id))
+      for row in state.keptMail where !listed.contains(row.id) { include(row, folder: "INBOX") }
       sent.subtract(draftsInSent)
       unsent.subtract(sent)
       for (message, folder, draft) in found where !draft || !sent.contains(message.id) {
@@ -869,7 +979,10 @@ struct SavedScan: Sendable {
   let revision: Int?
   let cacheOnly: Bool
   let folders: [String]
-  let rows: [String: MailboxWorker.Row]
+  /// What was kept for Snoozed. Only the rows depend on it.
+  let kept: Set<String>
+  /// Nil when some saved mail could not be read, which the next list tries again.
+  let rows: [String: MailboxWorker.Row]?
   /// Nil once another body may be saved, or one gone.
   var bodies: (asked: Set<String>, saved: Set<String>)?
 

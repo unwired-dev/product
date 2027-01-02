@@ -228,8 +228,9 @@ Changes made while the download runs are retained. Each synchronization keeps
 new, moved, deleted and read mail current in the downloaded history: a message
 moved to another folder leaves the first folder's history and joins the second's.
 When Graph expires a folder's delta state, that folder downloads again while its
-earlier history stays counted, and replaces it once the new pass completes. A
-folder removed in Outlook leaves the history.
+earlier history stays counted, and replaces it once the new pass completes. Snoozed
+mail that the new list of an opened folder leaves out is corrected in that earlier
+history at once. A folder removed in Outlook leaves the history.
 
 The Inbox state reports the progress per mailbox, like Gmail's: downloaded messages,
 the total from each folder's item count, and whether every folder's download

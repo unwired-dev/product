@@ -40,6 +40,7 @@ public struct MailboxSnapshot: Sendable {
   public var imapChoices: [String: String] { owner.choices }
   public var account: String { owner.account }
   public var epoch: String? { owner.epoch }
+  public var formerEpochs: [String] { owner.formerEpochs }
   public var generation: String { owner.generation }
   private let owner: Owner
   private let provider: MailProvider
@@ -54,6 +55,7 @@ public struct MailboxSnapshot: Sendable {
     let device: String
     let address: String
     let epoch: String?
+    let formerEpochs: [String]
     let generation: String
     let assignment: String
     let profile: String?
@@ -80,6 +82,7 @@ public struct MailboxSnapshot: Sendable {
       device = product.trustedDeviceId
       address = mailbox.receipt.address
       epoch = mailbox.epoch
+      formerEpochs = mailbox.formerEpochs ?? []
       generation = store.mailboxGeneration(connection).uuidString
       (assignment, profile) = try store.ownership(of: mailbox, saved: saved)
       profiles = try saved.accessProfiles()
@@ -217,6 +220,21 @@ public struct MailboxSnapshot: Sendable {
         document: document, generation: generation, history: history, removing: removing,
         requireOwner: true
       ).revision
+    }
+  }
+
+  /// The Product Account's Snoozes, which `DraftAccess` saves and synchronizes.
+  public func snoozes() async throws -> (revision: Int, document: String?) {
+    try await perform(preflight: false) {
+      try await store.draftWork { try $0.openSnoozeDocument(owner: $1) }.1
+    }
+  }
+
+  public func saveSnoozes(_ document: String, expected: Int) async throws -> Int {
+    try await perform(preflight: false) {
+      try await store.draftWork {
+        try $0.commitSnoozeDocument(owner: $1, expectedRevision: expected, document: document)
+      }.1
     }
   }
 
@@ -570,7 +588,7 @@ extension GmailMailboxAccess {
     case examine(String), select(String)
     case newest(Int, Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
     case search(String, String, [(key: String, value: String)], below: UInt32?)
-    case sent(String, String), idle(String, Int)
+    case sent(String, String, newest: Int), idle(String, Int)
     case mark(UInt32, String, Bool)
     case move(UInt32, String, String), copy(UInt32, String, String), expunge(UInt32), receipt(
       String)
@@ -686,10 +704,10 @@ extension GmailMailboxAccess {
         connection: connection, address: address, generation: generation,
         session: session, folder: folder, for: .text(text, fields: keys), newest: 50,
         below: below)
-    case .sent(let folder, let id):
+    case .sent(let folder, let id, let newest):
       return try await store.imapSearch(
         connection: connection, address: address, generation: generation,
-        session: session, folder: folder, for: .messageId(id), newest: 2)
+        session: session, folder: folder, for: .messageId(id), newest: newest)
     case .idle(let folder, let seconds):
       return try await store.imapIdle(
         connection: connection, address: address, generation: generation,
