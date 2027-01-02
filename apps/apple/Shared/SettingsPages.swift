@@ -8,6 +8,7 @@
     let title: String
     let regular: Bool
     var footer: String?
+    var footerGap: CGFloat = 0
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var scheme
 
@@ -31,7 +32,7 @@
             .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
         #endif
         if let footer {
-          Text(footer).foregroundStyle(colors.secondary)
+          Text(footer).foregroundStyle(colors.secondary).padding(.top, footerGap)
             #if os(iOS)
               .font(regular ? .footnote : .subheadline).padding(.horizontal, regular ? 14 : 16)
             #else
@@ -237,6 +238,7 @@
     let colors: MailColors
     var prominent = false
     var regular = true
+    var minWidth: CGFloat?
 
     func makeBody(configuration: Configuration) -> some View {
       let height: CGFloat = regular ? actionHeight : 50
@@ -249,7 +251,7 @@
           destructive ? colors.destructive : prominent ? colors.accentOnFill : colors.primary
         )
         .padding(.horizontal, actionInset)
-        .frame(maxWidth: regular ? nil : .infinity, minHeight: height)
+        .frame(minWidth: minWidth, maxWidth: regular ? nil : .infinity, minHeight: height)
         .background(fill, in: .rect(cornerRadius: regular ? MailRadius.row : 25))
         .opacity(configuration.isPressed ? 0.6 : 1)
         #if os(iOS)

@@ -68,9 +68,11 @@
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
-      Card(title: title, regular: regular, footer: catalog.text("rules.footer")) {
+      Card(
+        title: title, regular: regular, footer: catalog.text("rules.footer"), footerGap: footerGap
+      ) {
         ForEach(model.rules) { rule in
-          if rule.id != model.rules.first?.id { CardDivider() }
+          if rule.id != model.rules.first?.id { RuleDivider(regular: regular) }
           Button {
             edit(rule)
           } label: {
@@ -111,10 +113,17 @@
       }
     }
 
+    #if os(iOS)
+      private var footerGap: CGFloat { regular ? 4 : 0 }
+      private let buttonGap: CGFloat = -4
+    #else
+      private let footerGap: CGFloat = 2
+      private let buttonGap: CGFloat = -6
+    #endif
+
     private func newButton(_ colors: MailColors) -> some View {
       Button(catalog.text("rules.new")) { edit(nil) }
-        .buttonStyle(EditorAction(colors: colors))
-        .padding(.top, regular ? -6 : 0)
+        .buttonStyle(EditorAction(colors: colors)).padding(.top, buttonGap)
     }
 
     @ViewBuilder private func actions(_ rule: MailRule) -> some View {
@@ -126,6 +135,21 @@
         .disabled(rule.id == model.rules.last?.id)
       Divider()
       Button(catalog.text("rules.delete"), role: .destructive) { model.remove(rule) }
+    }
+  }
+
+  /// The line that the frames draw as the first point of a row, so it adds no height.
+  private struct RuleDivider: View {
+    let regular: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      #if os(iOS)
+        let height = regular ? MailScale.ipadList : 1
+      #else
+        let height: CGFloat = 1
+      #endif
+      MailColors(scheme: scheme).separator.frame(height: height).padding(.bottom, -height)
     }
   }
 
@@ -155,7 +179,8 @@
           HStack(spacing: MailSpacing.s) {
             Text(state).fontWeight(.medium).foregroundStyle(colors.rowValue)
             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
-              .frame(width: 8).foregroundStyle(colors.rowChevron).accessibilityHidden(true)
+              .imageScale(.small).frame(width: 8).foregroundStyle(colors.rowChevron)
+              .accessibilityHidden(true)
           }
         }
         .frame(minHeight: 52).contentShape(.rect)
@@ -454,12 +479,13 @@
         HStack(spacing: 8 * scale) {
           Spacer()
           Button(catalog.text("common.cancel")) { dismiss() }
-            .buttonStyle(EditorAction(colors: colors)).keyboardShortcut(.cancelAction)
+            .buttonStyle(EditorAction(colors: colors, minWidth: 67 * scale))
+            .keyboardShortcut(.cancelAction)
             .disabled(editor.saving)
           Button(catalog.text("rules.save")) {
             Task { if await editor.save() { dismiss() } }
           }
-          .buttonStyle(EditorAction(colors: colors, prominent: true))
+          .buttonStyle(EditorAction(colors: colors, prominent: true, minWidth: 87 * scale))
           .keyboardShortcut(.defaultAction).disabled(!editor.valid || editor.saving)
           .opacity(editor.valid ? 1 : 0.4)
         }.padding(.top, 6 * scale)
@@ -474,6 +500,7 @@
       return VStack(alignment: .leading, spacing: 12 * scale) {
         row(10) {
           Text(catalog.text("rules.description")).accessibilityHidden(true)
+            .frame(minWidth: 71 * scale, alignment: .leading)
           field(catalog.text("rules.description"), text: $editor.name, .name)
         }
         row(6) {
@@ -501,7 +528,7 @@
         }.modifier(Clauses(scale: scale, colors: colors))
         row(6) {
           Text(catalog.text("rules.appliesTo")).foregroundStyle(colors.secondary)
-            .accessibilityHidden(true)
+            .accessibilityHidden(true).frame(minWidth: 62 * scale, alignment: .leading)
           popUp(
             catalog.text("rules.appliesTo"),
             value: editor.scope(catalog, profile: profile), selection: $editor.mailbox, width: 210
@@ -599,7 +626,10 @@
         Picker(title, selection: selection, content: options).pickerStyle(.inline).labelsHidden()
       } label: {
         HStack(spacing: 6 * scale) {
-          if let icon { Image(systemName: icon).font(.caption).accessibilityHidden(true) }
+          if let icon {
+            Image(systemName: icon).font(.caption).foregroundStyle(colors.secondary)
+              .accessibilityHidden(true)
+          }
           Text(value).lineLimit(large ? nil : 1).frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.down").font(.caption2).foregroundStyle(colors.secondary)
             .accessibilityHidden(true)
@@ -707,7 +737,11 @@
     var body: some View {
       Text(catalog.text("rules.allMailboxes", values: ["profile": profile?.name ?? ""]))
         .tag(MailRule.Mailbox?.none)
-      ForEach(editor.mailboxes) { Text($0.address).tag(MailRule.Mailbox?.some($0.id)) }
+      ForEach(editor.mailboxes) {
+        // The iPhone's menu would break a long address with a hyphen.
+        Text($0.address.replacing("@", with: "@\u{200B}")).accessibilityLabel($0.address)
+          .tag(MailRule.Mailbox?.some($0.id))
+      }
       if let mailbox = editor.mailbox, !editor.mailboxes.contains(where: { $0.id == mailbox }) {
         Text(catalog.text("rules.otherMailbox")).tag(MailRule.Mailbox?.some(mailbox))
       }
@@ -775,7 +809,7 @@
                 TextField(catalog.text("rules.description"), text: $editor.name)
                   .multilineTextAlignment(.trailing)
               }
-              Divider()
+              RuleDivider(regular: false)
               SettingsRow(title: catalog.text("rules.appliesTo_iphone"), regular: false) {
                 PopUp(
                   title: catalog.text("rules.appliesTo_iphone"),
@@ -801,7 +835,8 @@
           ToolbarItem(placement: .confirmationAction) {
             Button(catalog.text("rules.save_iphone")) {
               Task { if await editor.save() { dismiss() } }
-            }.tint(colors.ink).disabled(!editor.valid || editor.saving)
+            }.topBarGlass().foregroundStyle(editor.valid ? colors.ink : colors.disabledText)
+              .disabled(!editor.valid || editor.saving)
           }
         }
         .navigationDestination(item: $detail) { detail in
@@ -827,7 +862,7 @@
             }
           }
           ForEach(editor.conditions) { line in
-            Divider()
+            RuleDivider(regular: false)
             clause(
               line.value.title(catalog), value: line.value.value,
               spoken: line.value.spoken(catalog), remove: "rules.removeCondition",
@@ -838,7 +873,7 @@
               detail = .condition(line.id)
             }
           }
-          Divider()
+          RuleDivider(regular: false)
           add("rules.addCondition") { detail = .condition(editor.addCondition()) }
         }
       }
@@ -846,7 +881,7 @@
       private var actions: some View {
         accountGroup(catalog.text("rules.perform_iphone"), regular: false) {
           ForEach(editor.actions) { line in
-            if line.id != editor.actions.first?.id { Divider() }
+            if line.id != editor.actions.first?.id { RuleDivider(regular: false) }
             let kind = line.value.kind
             clause(
               catalog.text("rules.actions." + kind.rawValue + (kind == .move ? "_iphone" : "")),
@@ -859,7 +894,7 @@
               detail = .action(line.id)
             }
           }
-          Divider()
+          RuleDivider(regular: false)
           add("rules.addAction") { detail = .action(editor.addAction()) }
         }
       }
@@ -912,7 +947,7 @@
                 selection: $editor.conditions[index].value.field, regular: false
               ) { FieldOptions(catalog: catalog) }
             }
-            Divider()
+            RuleDivider(regular: false)
             SettingsRow(title: catalog.text("rules.comparison"), regular: false) {
               PopUp(
                 title: catalog.text("rules.comparison"),
@@ -920,7 +955,7 @@
                 selection: $editor.conditions[index].value.match, regular: false
               ) { MatchOptions(catalog: catalog) }
             }
-            Divider()
+            RuleDivider(regular: false)
             SettingsRow(title: catalog.text("rules.value"), regular: false) {
               TextField(
                 catalog.text("rules.value"), text: $editor.conditions[index].value.value,
@@ -957,7 +992,7 @@
             }
             if action.kind == .move || action.kind == .label {
               let title = catalog.text(action.kind == .move ? "rules.folder" : "rules.label")
-              Divider()
+              RuleDivider(regular: false)
               SettingsRow(title: title, regular: false) {
                 PopUp(
                   title: title,

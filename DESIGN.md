@@ -1106,7 +1106,13 @@ decides for what cannot be customized in a provided control:
   where the frames draw one group named Rules. A rule's summary names all of its
   conditions and actions. It says Label where the frames say Category, because the
   action applies a Gmail label. The iPad editor opens without focus in Description,
-  because focus would raise the keyboard. Apply Rules to Inbox Now and Test on Recent Mail
+  because focus would raise the keyboard. The Mac editor opens with the name selected, as
+  the system does for a focused field. As for
+  the Mac’s Templates below, separators stand between the rows on Mac and iPad,
+  where the frames draw one above each row and hide the last. The Mac's On and Off keep
+  the contrast of `text/secondary` in Light, where the frame's 50% black is fainter. The
+  system draws the editor sheet's corners, rim and shadow on Mac and iPad.
+  Apply Rules to Inbox Now and Test on Recent Mail
   are not built yet ([#852](https://github.com/unwired-dev/product/issues/852)).
 - **Filter in iPad portrait:** the frames of
   [Search in iPad portrait](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
