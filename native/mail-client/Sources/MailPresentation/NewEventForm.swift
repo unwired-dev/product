@@ -319,11 +319,15 @@ struct NewEventForm: View {
     }
   }
 
-  /// Namesakes of two accounts are told apart by their addresses, also once one is disconnected.
+  /// Calendars of two accounts are told apart by their addresses, also once one is disconnected.
   private func name(_ calendar: PersonalCalendar) -> String {
     let title = event.title(of: calendar)
-    if title != calendar.name { return title }
-    return page.sources.map(\.id) == [calendar.id.connection]
+    let isOnlyAccount = page.sources.map(\.id) == [calendar.id.connection]
+    // The ID of an account's own calendar is its address already.
+    if title != calendar.name, isOnlyAccount || calendar.id.calendar == calendar.account {
+      return title
+    }
+    return isOnlyAccount
       ? text("calendarName", ["calendar": title])
       : catalog.text(
         "calendar.eventCalendar", values: ["calendar": title, "address": calendar.account])
