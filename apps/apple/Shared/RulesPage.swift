@@ -435,10 +435,11 @@
       #if os(macOS)
         .presentationBackground { colors.panel.overlay(colors.sheetGlassShade) }
       #else
+        // The padding below the buttons holds the 20pt that the system adds to the sheet.
         .modifier(
           FormPresentation(
             regular: true, width: 600 * scale,
-            height: (fieldsHeight ?? 292) + footerHeight + 60 * scale))
+            height: (fieldsHeight ?? 292) + footerHeight + 60 * scale - 20))
       #endif
     }
 
