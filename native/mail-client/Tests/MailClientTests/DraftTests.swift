@@ -4135,33 +4135,76 @@ func aFailureWhileTextIsTakenBackLeavesTheOpenWindowAlone(
   #expect(try await relaunched(vault) == ["Newest"])
 }
 
-// The person undoes the newer text in the open window, whose cleanup is still due or ends while the
-// older text that comes back is compared with the record.
+// The older text comes back while no read of the records works, and the open window stores newer text
+// before the last of these reads. The older text then waits to be compared, also when the reply to that
+// write was lost, and the window goes on with its autosaves.
 @Test(arguments: [false, true]) @MainActor
-func takenBackTextIsKeptInPlaceOfUndoneText(cleaned: Bool) async throws {
+func textTakenBackWhileStorageFailsLeavesTheOpenWindowAlone(losesReply: Bool) async throws {
   let vault = DraftFixture()
   let (repository, _, first, second) = try await twoWindows(vault)
   try type("Older", at: 2, in: first)
+  try type("Newer", at: 3, in: second)
+  func fail() async throws {
+    vault.afterRecoveries = fail
+    throw SessionFailure.unavailable
+  }
+  vault.afterRecoveries = {
+    vault.afterRecoveries = {
+      // The window asks for its record first when it has one without a reply.
+      vault.loseJournalReply = losesReply
+      try? await second.checkpoint()
+      try await fail()
+    }
+    throw SessionFailure.unavailable
+  }
+  repository.takeBack(first.retire())
+  #expect(await !repository.finishAdopting())
+  try type("Newest", at: 4, in: second)
+  try await second.checkpoint()
+  vault.afterRecoveries = nil
+  #expect(await repository.finishAdopting())
+  #expect(try await repository.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
+// The person undoes the newer text in the open window, whose cleanup is still due or ends while the
+// older text that comes back is compared with the record. An empty Bcc field that still shows there is
+// no text.
+@Test(arguments: [
+  (false, false, false), (true, false, false), (false, true, false), (false, true, true),
+])
+@MainActor
+func takenBackTextIsKeptInPlaceOfUndoneText(cleaned: Bool, bcc: Bool, gone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  if gone { try await repository.open(id: draft.id, profile: "personal").close(discard: true) }
+  try type("Older", at: 2, in: first)
   try type("Undone", at: 3, in: second)
   try await second.checkpoint()
-  try second.edit(second.base)
+  var undone = second.base
+  if bcc { (undone.copies, undone.updatedAt) = (true, 4) }
+  try second.edit(undone)
   if cleaned { vault.afterRecoveries = { try await second.checkpoint() } }
   repository.takeBack(first.retire())
   #expect(await repository.finishAdopting())
-  try await second.checkpoint()
+  try? await second.checkpoint()
   #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Older"])
   #expect(try await relaunched(vault) == ["Older"])
 }
 
 // Text that comes back replaces the record of the open window, or is offered before that window has one.
-// Once the person discards it, the window stores its own text without new typing.
-@Test(arguments: [false, true]) @MainActor
-func anOpenWindowStoresItsTextOnceTakenBackTextIsDiscarded(recorded: Bool) async throws {
+// Once the person discards it, the window stores its own text without new typing, also when the device
+// locked right after the write.
+@Test(arguments: [(false, false), (true, false), (true, true)]) @MainActor
+func anOpenWindowStoresItsTextOnceTakenBackTextIsDiscarded(
+  recorded: Bool, locked: Bool
+) async throws {
   let vault = DraftFixture()
   let (repository, draft, first, second) = try await twoWindows(vault)
   try type("Own", at: 2, in: first)
   try type("Newer", at: 3, in: second)
   if recorded { try await first.checkpoint() }
+  vault.loseJournalReply = locked
   repository.takeBack(second.retire())
   #expect(await repository.finishAdopting())
   #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Newer"])

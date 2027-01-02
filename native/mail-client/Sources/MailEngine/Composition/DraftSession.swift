@@ -42,9 +42,7 @@ public struct UnsavedDraft {
   /// The Discard during which `retire` closed it is stored, so nothing of it is left to keep.
   private(set) var discarded = false
   /// Open, or closed by `retire` with text that the next repository still has to store.
-  var holdsText: Bool { !closed || retired && !discarded && hasText }
-  /// It has unsaved text, or can have some that its editor cannot report.
-  var hasText: Bool { changed || hidesText }
+  var holdsText: Bool { !closed || retired && !discarded && (changed || hidesText) }
   /// The text that this window still needs. Of an editor that cannot report its text, only its
   /// records tell, unless the window has text that the Draft never had.
   private var text: Draft? {

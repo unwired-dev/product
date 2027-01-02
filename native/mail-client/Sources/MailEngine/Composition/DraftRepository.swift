@@ -622,7 +622,7 @@ struct Recovery: Codable {
       if await settleWrites(of: edit.id, since: before) { return await store(texts) }
       if let record = newest, isNewer(record, than: unsaved) {
         let windows = windows(holding: record)
-        if windows.contains(where: \.hasText) {
+        if windows.contains(where: { $0.needsNewText(in: edit.id) }) {
           if isOutdated() { return await store(texts) }
           // A failed attempt can have offered the older text.
           previous?[edit.id] = nil
@@ -663,6 +663,7 @@ struct Recovery: Codable {
       {
         if isOutdated() { return await store(texts) }
         holders.claims[token] = nil
+        editors.forEach { $0.value?.loseRecord(to: edit) }
         previous?[edit.id] = record
         return true
       }
@@ -680,10 +681,29 @@ struct Recovery: Codable {
       {
         return false
       }
+      var (before, records) = (before, [Draft.ID: Recovery]?.none)
+      repeat {
+        _ = await settleWrites(of: edit.id, since: before)
+        before = writes[edit.id, default: (0, 0)]
+        records = try? await self.records()
+      } while !isIdle(edit.id, since: before)
+      if isOutdated() { return await store(texts) }
       // An offer would hold up the autosaves of an open window that has newer text on disk.
-      _ = await settleWrites(of: edit.id, since: before)
-      if hasNewerRecord(than: unsaved) { return true }
-      await offerCheckpoint(of: base.id)
+      if mayHaveNewerRecord(than: unsaved) {
+        previous?[edit.id] = nil
+        // They are compared once storage can be read.
+        guard let records else { return false }
+        if let record = records[edit.id],
+          isNewer(record, than: unsaved) || givesWay(unsaved, to: record),
+          windows(holding: record).contains(where: { $0.needsNewText(in: edit.id) })
+        {
+          return true
+        }
+      }
+      // The last checkpoint can still be on disk. That of an open window is no text to offer.
+      if let records {
+        previous?[edit.id] = records[edit.id].flatMap { windows(holding: $0).isEmpty ? $0 : nil }
+      }
       // The last one is offered.
       unstored += ranked
       offer(unsaved)
@@ -759,11 +779,11 @@ struct Recovery: Codable {
       && isNew(record.version) && record.version.updatedAt > unsaved.edit.updatedAt
   }
 
-  /// The same for an open window, without reading storage.
-  private func hasNewerRecord(than unsaved: Unsaved) -> Bool {
+  /// An open window stored newer text that it still needs, or tried to and got no reply.
+  private func mayHaveNewerRecord(than unsaved: Unsaved) -> Bool {
     editors.compactMap(\.value).contains {
-      !$0.closed && $0.hasText
-        && $0.records.values.contains {
+      !$0.closed && $0.needsNewText(in: unsaved.edit.id)
+        && ($0.records.values + $0.unconfirmed).contains {
           $0.id == unsaved.edit.id && isNew($0)
             && (isKnown(unsaved) || $0.updatedAt > unsaved.edit.updatedAt)
         }
@@ -818,13 +838,6 @@ struct Recovery: Codable {
     offered.stored = older?.stored ?? older?.version
     offered.hasRecord = older?.hasRecord ?? false
     previous?[id] = offered
-  }
-
-  // Storage refused the text, and the last checkpoint can still be on disk. That of an open window is
-  // no text to offer.
-  private func offerCheckpoint(of id: Draft.ID) async {
-    guard let records = try? await records() else { return }
-    previous?[id] = records[id].flatMap { windows(holding: $0).isEmpty ? $0 : nil }
   }
 
   private func recovery(_ edit: Draft, base: Draft, token: String? = nil) -> Recovery {
