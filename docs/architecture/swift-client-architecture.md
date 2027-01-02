@@ -2723,6 +2723,22 @@ Outbox or changes an existing credential to match another deployment.
 | Drafts v1, sync floors, tombstones, composer recovery and assets     | `createDrafts`, recovery reader and asset operations through the bridge              | `DraftRepository`, `DraftSession` and `DraftAccess` share the account document, checkpoints, asset IDs and digests.                                           |
 | Frozen sends, claims, cleanup and Sent receipts                      | Maintained Outbox and Drafts store                                                   | `OutboxProcessor` updates that same document. The original device retains delivery ownership. Convex claims and provider reconciliation remain authoritative. |
 
+The Swift clients save fields in the mailbox document that the maintained clients do not know, such as
+`transfers`, `rules`, `previews` and `endings`. The [Gmail and Microsoft](../../packages/mail-core/src/mailbox-document.ts)
+and [IMAP](../../packages/mail-core/src/imap-model.ts) codecs keep every unknown field of the document
+and of a queued change when they save it again ([#4962](https://github.com/unwired-dev/product/issues/4962)).
+An unfinished [move to another connection](../command-palette.md) therefore waits while a maintained
+client runs, which still lists the message, and the Swift client finishes it later without a second copy.
+This has three limits:
+
+- Unknown fields inside a saved message, folder or history are dropped. The Swift client reads them
+  again, because without them it knows that an older app saved the mail.
+- The queued changes of Mail Rules are dropped, as the maintained clients cannot tell whether the
+  person changed the message since.
+- A maintained client does not update what it does not know. A copy of a message in such a field stays
+  as it was, and mail that arrived up to five minutes before that client's last refresh can still
+  count as new for Mail Rules, such as when it returns to the Inbox.
+
 Run the [signed transition](../../native/private-inbox/integration/upgrade.zsh)
 with the [Mac storage probe signing settings](../private-inbox-storage.md#native-wiring-and-signing).
 

@@ -12,6 +12,7 @@ import {
   MessageIdSchema,
   newMailSince,
   SynchronizationTime,
+  unknownFields,
   withoutRuleChanges,
 } from './mailbox-message.ts';
 import { mailingListOf, mixedContent } from './message-body.ts';
@@ -211,14 +212,23 @@ const DocumentSchema = Schema.Struct({
   responses: Schema.optionalKey(Schema.Array(InvitationResponseSchema)),
 });
 export type ImapDocument = typeof DocumentSchema.Type;
-const decodeSaved = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(DocumentSchema),
+const SavedSchema = Schema.fromJsonString(
+  Schema.StructWithRest(
+    Schema.Struct({
+      ...DocumentSchema.fields,
+      pending: Schema.optionalKey(
+        Schema.Array(Schema.StructWithRest(PendingSchema, unknownFields)),
+      ),
+    }),
+    unknownFields,
+  ),
 );
-export const decodeDocument = (document: unknown) =>
+const decodeSaved = Schema.decodeUnknownEffect(SavedSchema);
+export const decodeDocument = (
+  document: unknown,
+): Effect.Effect<ImapDocument, Schema.SchemaError> =>
   decodeSaved(document).pipe(Effect.map(withoutRuleChanges));
-export const encodeDocument = Schema.encodeEffect(
-  Schema.fromJsonString(DocumentSchema),
-);
+export const encodeDocument = Schema.encodeEffect(SavedSchema);
 
 const CacheSchema = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

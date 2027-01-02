@@ -13,6 +13,7 @@ import {
   GraphId,
   MailboxOwnerSchema,
   SynchronizationTime,
+  unknownFields,
   withoutRuleChanges,
 } from './mailbox-message.ts';
 import {
@@ -316,14 +317,23 @@ export const sameGraphViews = Schema.toEquivalence(
     }),
   ),
 );
-const decodeSaved = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(MailboxDocumentSchema),
+const SavedSchema = Schema.fromJsonString(
+  Schema.StructWithRest(
+    Schema.Struct({
+      ...MailboxDocumentSchema.fields,
+      pending: Schema.optionalKey(
+        Schema.Array(Schema.StructWithRest(PendingActionSchema, unknownFields)),
+      ),
+    }),
+    unknownFields,
+  ),
 );
-export const decodeDocument = (document: unknown) =>
+const decodeSaved = Schema.decodeUnknownEffect(SavedSchema);
+export const decodeDocument = (
+  document: unknown,
+): Effect.Effect<MailboxDocument, Schema.SchemaError> =>
   decodeSaved(document).pipe(Effect.map(withoutRuleChanges));
-export const encodeDocument = Schema.encodeEffect(
-  Schema.fromJsonString(MailboxDocumentSchema),
-);
+export const encodeDocument = Schema.encodeEffect(SavedSchema);
 
 const CacheSchema = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

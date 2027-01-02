@@ -1217,6 +1217,67 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   #expect(await gmail.state("900").contains("TRASH"))
 }
 
+#if os(macOS)
+  /// What the React Native app saves after it opened what the Swift client saved.
+  private func savedByReactNative(_ document: String?, model: String) async throws -> String {
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/env")
+    process.currentDirectoryURL =
+      URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/mail-core").standardizedFileURL
+    process.arguments = [
+      "node", "--input-type=module", "-e",
+      """
+      import {readFileSync} from 'node:fs'
+      import * as Effect from 'effect/Effect'
+      import {decodeDocument, encodeDocument} from './src/\(model).ts'
+      const document = Effect.runSync(decodeDocument(readFileSync(0, 'utf8')))
+      process.stdout.write(Effect.runSync(encodeDocument(document)))
+      """,
+    ]
+    let (status, output) = try await process.finish(input: Data(try #require(document).utf8))
+    try #require(status == 0)
+    return String(decoding: output, as: UTF8.self)
+  }
+
+  // The copy lands but its reply is lost. The person goes back to the React Native app, which saves
+  // the mailbox, and later to the Swift client. The move then ends without another copy.
+  @Test(.hangLimit, arguments: [false, true])
+  func aMoveSurvivesARollbackToTheReactNativeApp(imapSource: Bool) async throws {
+    guard imapSource else {
+      let (gmail, source, icloud, target) = try await connections()
+      await icloud.loseAppend()
+      let (inbox, row) = try await firstRow(source)
+      _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+      try await source.reconnect()
+      let saved = try await gmail.read()
+      #expect(saved.document?.contains(#""transfers":[{"#) == true)
+      _ = try await gmail.commit(
+        document: savedByReactNative(saved.document, model: "mailbox-document"),
+        expectedRevision: saved.revision)
+      try await gmail.worker().reconnect()
+      #expect(await icloud.appended.count == 1)
+      #expect(await gmail.state("1").contains("TRASH"))
+      return
+    }
+    let account = UUID().uuidString
+    let (server, icloud, source) = try await icloudSource(account: account)
+    let (gmail, target) = try await gmailDestination(account: account)
+    await gmail.loseImport()
+    let (inbox, row) = try await firstRow(source)
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    let saved = await server.read()
+    #expect(saved.document?.contains(#""transfers":[{"#) == true)
+    _ = try await server.commit(
+      document: savedByReactNative(saved.document, model: "imap-model"),
+      expectedRevision: saved.revision)
+    try await MailboxWorker(mailbox: icloud, profile: "personal").reconnect()
+    #expect(await gmail.imported.count == 1)
+    #expect(await server.moved == ["3 INBOX -> Bin"])
+  }
+#endif
+
 // Undo restores the source and trashes the copy. Gmail is on either side and refuses its part once
 // the list has closed.
 @Test(arguments: [false, true])

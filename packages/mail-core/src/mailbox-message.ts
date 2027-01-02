@@ -10,6 +10,13 @@ export const MailboxOwnerSchema = Schema.Struct({
   epoch: Schema.optionalKey(Schema.String),
 });
 
+// The Swift apps save the same documents and know more fields, such as the moves between accounts
+// that still wait. A saved document and its queued changes keep the fields unknown here, so that
+// going back to a Swift app loses none of them (#4962).
+export const unknownFields = [
+  Schema.Record(Schema.String, Schema.Unknown),
+] as const;
+
 // Persisted synchronization times must be parseable before newMailSince uses them.
 export const SynchronizationTime = Schema.String.check(
   Schema.makeFilter((value) => Option.isSome(DateTime.make(value))),
