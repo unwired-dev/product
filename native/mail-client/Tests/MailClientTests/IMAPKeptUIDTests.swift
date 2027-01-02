@@ -90,6 +90,10 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
     next = new + 1
   }
 
+  /// Messages that the server received in the second of another one.
+  private var moments = [UInt32: UInt32]()
+  func receive(_ uid: UInt32, with other: UInt32) { moments[uid] = other }
+
   private var replies = [UInt32: UInt32]()
   /// New mail, the first of which answers `message`.
   func deliver(_ uids: ClosedRange<UInt32>, answering message: UInt32) {
@@ -191,11 +195,12 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
       uids.map {
         let original = originals[$0] ?? $0
         var row: [String: Any] = [
-          "uid": $0, "flags": [String](), "received": Int(original) * 1000, "sender": "Pat",
-          "address": "pat@example.org", "subject": "\(original)", "recipients": [String](),
+          "uid": $0, "flags": [String](), "received": Int(moments[original] ?? original) * 1000,
+          "sender": "Pat", "address": "pat@example.org", "subject": "\(original)",
+          "recipients": [String](),
         ]
         if !nameless.contains($0) { row["messageId"] = "<\(original)@example.org>" }
-        if let message = replies[$0] { row["references"] = ["<\(message)@example.org>"] }
+        if let message = replies[original] { row["references"] = ["<\(message)@example.org>"] }
         return row
       }
     }
@@ -707,6 +712,34 @@ private func imapSnoozedLeavesOutWhatAllMailRepeatsFromTrash(folder: String?) as
   await server.deliver(4...4, answering: 2)
   try await worker.refresh()
   #expect(try await worker.uids(.inboxes, in: inbox) == [1, 3, 4])
+}
+
+@Test @MainActor private func imapSnoozeOutlivesANewUIDOfAnotherMessageOfItsMoment() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
+  await server.deliver(3...3, answering: 2)
+  await server.receive(3, with: 2)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let vault = Collections(server.scope)
+  let store = MailCollections(vault, profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 2 }), .reply)
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+  // Another mail app archives the one that the Snooze is not anchored at, and brings it back.
+  let saved = try decode(Snoozes.self, #require(vault.open(.snoozes).document))
+  let anchor = try #require(saved.snoozes.first?.message)
+  let beside: UInt32 = anchor.contains(".3.") ? 2 : 3
+  await server.move(beside, from: "INBOX", to: "")
+  try await worker.refresh()
+  await server.restore(beside, as: 4)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+  // A reply of the same moment still ends it.
+  await server.deliver(5...5, answering: 2)
+  await server.receive(5, with: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox).count == 4)
 }
 
 @Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {

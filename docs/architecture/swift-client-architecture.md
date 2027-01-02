@@ -881,8 +881,8 @@ reply cannot come and leave the Inbox without being seen. When the Snooze docume
 the last one stays in force, the mailbox reports the failure, and the next refresh reads it again.
 Until it was read once, the mailbox has no badge count. The worker publishes again, and counts the
 badge again, at the next due instant, also of a change that is still being saved. The badge counts
-this device's files alone, so neither a Snooze nor a due instant waits for the server check of a
-refresh. A newer message in the Inbox, or another one of the same
+this device's files alone, and a list that only a Snooze changed is read from them too, so neither a
+Snooze nor a due instant waits for the server check of a refresh. A newer message in the Inbox, or another one of the same
 moment while the snoozed one is there, ends the Snooze at once, and so does mail that Gmail adds
 later with an earlier date. The commit that saves such a message also notes the end in the mailbox's
 own document, even when only history keeps the message. The note stays until the Snooze document has

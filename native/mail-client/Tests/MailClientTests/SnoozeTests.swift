@@ -18,6 +18,8 @@ private let start: Int64 = 1_797_242_410_000
 
   final class Clock: Sendable {
     let time = Mutex(start)
+    /// What the clock says next, before `time`.
+    let next = Mutex([Int64]())
   }
 
   private var watch: Task<Void, any Error>?
@@ -27,18 +29,21 @@ private let start: Int64 = 1_797_242_410_000
     let clock = Clock()
     self.clock = clock
     worker = MailboxWorker(
-      mailbox: gmail, profile: profile, now: { clock.time.withLock { $0 } })
+      mailbox: gmail, profile: profile,
+      now: {
+        clock.next.withLock { $0.isEmpty ? nil : $0.removeFirst() } ?? clock.time.withLock { $0 }
+      })
     self.vault = vault ?? Collections(gmail.scope)
     store = MailCollections(self.vault, profile: profile, workers: [worker])
     window = try SearchCoordinator(
       account: gmail.scope.account, profile: profile, workers: [worker])
   }
 
-  /// Keeps the Inbox open, for `next`.
-  func open(pages: Int = 0) {
+  /// Keeps the list open, for `next`.
+  func open(_ view: MailboxSelection = .inboxes, pages: Int = 0) {
     watch = Task { [window, shown] in
       try await window.observe(
-        .inboxes, pins: { [] }, initialPages: pages, openResult: { nil }
+        view, pins: { [] }, initialPages: pages, openResult: { nil }
       ) { projection, _ in shown.continuation.yield(projection) }
     }
   }
@@ -57,6 +62,12 @@ private let start: Int64 = 1_797_242_410_000
 
   func wait(until date: Date) {
     clock.time.withLock { $0 = Int64(date.timeIntervalSince1970 * 1000) }
+  }
+
+  /// The next look at the clock is the last before `date`.
+  func reach(_ date: Date) {
+    clock.next.withLock { $0 = [Int64(date.timeIntervalSince1970 * 1000) - 1] }
+    wait(until: date)
   }
 
   func ids(_ view: MailboxSelection, query: String = "") async throws -> [String] {
@@ -385,10 +396,54 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   let listed = try #require(
     await mac.next { $0.rows.contains { $0.message.id == "20" } && $0.rows.count == 450 })
   let row = try #require(listed.rows.first { $0.message.id == "20" })
+  // None of it waits for Unwired's server.
+  let server = Gate()
+  defer { server.open() }
+  await gmail.beforeDeviceCheck { try? await server.hold() }
   try await mac.store.snooze(row, .until(soon))
   await mac.next { $0.rows.count == 449 && !$0.rows.contains { $0.message.id == "20" } }
   mac.wait(until: tonight)
   await mac.next { $0.rows.contains { $0.message.id == "20" } }
+  server.open()
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func openSnoozedFollowsAChangeWhileTheServerIsSlow() async throws {
+  let gmail = Gmail(count: 3)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  try await mac.store.snooze(mac.row("3"), .reply)
+  mac.open(.snoozed)
+  let listed = try #require(await mac.next { $0.rows.count == 2 })
+  let row = try #require(listed.rows.first { $0.message.id == "2" })
+  let server = Gate()
+  defer { server.open() }
+  await gmail.beforeDeviceCheck { try? await server.hold() }
+  try await mac.store.snooze(row, .until(tonight))
+  await mac.next { $0.row(row.id)?.snooze == .until(tonight) }
+  try await mac.store.snooze(row, nil)
+  await mac.next { $0.rows.map(\.message.id) == ["3"] }
+  server.open()
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func threadReturnsWhenItsTimeComesDuringAnotherChange() async throws {
+  let gmail = Gmail(count: 3)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let other = try await mac.row("3")
+  try await mac.store.snooze(mac.row("2"), .until(tonight))
+  mac.open()
+  await mac.next { $0.rows.map(\.message.id).sorted() == ["1", "3"] }
+  let save = Gate()
+  defer { save.open() }
+  mac.vault.nextSave = (save, nil)
+  mac.reach(tonight)
+  let snoozing = Task { try await mac.store.snooze(other, .reply) }
+  await mac.next { $0.rows.map(\.message.id).sorted() == ["1", "2"] }
+  save.open()
+  try await snoozing.value
   await mac.close()
 }
 
@@ -401,9 +456,12 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await mac.next { $0.rows.map(\.message.id) == ["1"] }
   let id = try #require(await mac.window.hold("2", thread: false, in: gmail.scope))
   let open = try #require(await mac.next { $0.row(id)?.snooze == .until(tonight) }?.row(id))
-  let later = tonight.addingTimeInterval(3600)
+  let later = tonight.addingTimeInterval(3600), server = Gate()
+  defer { server.open() }
+  await gmail.beforeDeviceCheck { try? await server.hold() }
   try await mac.store.snooze(open, .until(later))
   await mac.next { $0.row(id)?.snooze == .until(later) }
+  server.open()
   await mac.close()
 }
 
@@ -459,6 +517,9 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   try await late.value
   server.open()
   await checking.value
+  await runtime.updateNotifications()
+  counted.finish()
+  for await count in counts { #expect(count == 2) }
   runtime.retire()
   await woken.close()
 }

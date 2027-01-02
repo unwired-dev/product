@@ -337,7 +337,7 @@ public actor SearchCoordinator {
     _ view: MailboxSelection, source: Source, filter: SavedQuery?,
     pins: Set<MailboxProjection.PinID>,
     token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
-    bodies: MailboxWorker.BodySearch = .all,
+    bodies: MailboxWorker.BodySearch = .all, locally: Bool = false,
     openResult: @MainActor @Sendable () async -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
@@ -353,7 +353,7 @@ public actor SearchCoordinator {
         }
         return try await source.worker.saved(
           view, in: source.inbox, query: query, pins: threads,
-          pages: pages, previous: previous, bodies: bodies)
+          pages: pages, previous: previous, bodies: bodies, locally: locally)
       } catch MailboxFailure.conflict where attempt == 0 { continue }
     }
     throw MailboxFailure.conflict
@@ -1197,6 +1197,9 @@ extension SearchCoordinator {
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         var reload: [MailboxScope]
         var changed: MailboxScope?
+        // Nothing was saved since it was listed, as when a Snooze begins or is due. Listing that
+        // again waits for no server.
+        var unsaved: MailboxScope?
         var locked = [MailboxScope]()
         switch update {
         case .observePeers:
@@ -1294,6 +1297,7 @@ extension SearchCoordinator {
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
+          if shownRevisions[scope] == snapshot.revision.number { unsaved = scope }
           // Protected storage can become unreadable without a new revision.
           if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }
           // A held message read from this revision is still current.
@@ -1423,7 +1427,8 @@ extension SearchCoordinator {
                 !listed || !read ? .none : searched.contains(scope) ? .all : .known
               parts[scope] = try await localMail(
                 view, source: source, filter: filter, pins: await pins(), token: token,
-                pages: pages, previous: parts[scope], bodies: bodies, openResult: openResult)
+                pages: pages, previous: parts[scope], bodies: bodies, locally: scope == unsaved,
+                openResult: openResult)
               shownRevisions[scope] = parts[scope]?.coverage.first?.revision
               if searchesServers, let part = parts[scope], let status = part.coverage.first {
                 for row in part.rows where places[scope]?[row.message.id] == nil {
@@ -1456,7 +1461,9 @@ extension SearchCoordinator {
             reload.append(status.scope)
           }
         } while !reload.isEmpty || checks > 0
-        if let changed, holding?.scope == changed, try await !locate(locally: !listed, token: token)
+        if let changed, holding?.scope == changed,
+          try await !locate(
+            locally: !listed || (changed == unsaved && heldMatch == nil), token: token)
         {
           locked.append(changed)
         }
