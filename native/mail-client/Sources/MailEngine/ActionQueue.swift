@@ -150,6 +150,8 @@ struct InboxState: Codable, Sendable {
   var graphHistory: GraphHistory?
   var imap: IMAPState?
   var transfers: [Transfer]?
+  /// The Snoozes that saved mail ended, until the Snooze document says so. The mail can leave first.
+  var snoozesAnswered: [ThreadSnooze]?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
@@ -187,7 +189,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews",
+            "transfers", "previews", "snoozesAnswered",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }
@@ -223,6 +225,7 @@ struct InboxState: Codable, Sendable {
         as? [String: Any]
     else { throw MailboxFailure.unavailable }
     if isGraph { document["labelsLimited"] = nil }
+    document["snoozesAnswered"] = nil
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }

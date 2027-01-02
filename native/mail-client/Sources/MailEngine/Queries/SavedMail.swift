@@ -300,7 +300,8 @@ extension MailboxWorker {
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : first ? 0 : min(coverage.pages, pages)
     let snoozed = snoozed(in: state)
-    if query == nil, match == nil, !byConversation, coverage.folders == ["INBOX"] {
+    // All Mail can have no other folder than the Inbox, and it lists snoozed mail.
+    if query == nil, match == nil, !byConversation, view.listsInbox, coverage.folders == ["INBOX"] {
       coverage.hidden = Set(snoozed.keys)
     }
     var departed: String?

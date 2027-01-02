@@ -15,6 +15,14 @@ public enum MailboxSelection: Sendable, Equatable {
 
   /// Whether it lists what this product keeps of saved mail, which no mail server can search.
   package var isProductOwned: Bool { self == .pins || self == .snoozed }
+
+  /// Whether it stands for the Inbox. Another view can find its mail there alone.
+  var listsInbox: Bool {
+    switch self {
+    case .inboxes, .folder: true
+    case .pins, .snoozed, .unified: false
+    }
+  }
 }
 
 extension MailboxWorker.Row {

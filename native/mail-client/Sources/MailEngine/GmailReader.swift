@@ -37,6 +37,9 @@ private extension MailboxFailure {
   }
 }
 
+/// A message that Gmail added, and the history ID it has for that.
+typealias GmailArrival = (message: InboxMessage, history: UInt64)
+
 struct GmailReader: Sendable {
   let transport: any GmailTransport
   let reads: ReadScheduler
@@ -56,6 +59,8 @@ struct GmailReader: Sendable {
     let id: String
     let ids: Set<String>
     let rows, arrivals: [InboxMessage]
+    /// The messages Gmail added, unlike those that only changed, with the history ID of each.
+    let added: [GmailArrival]
     let more: Bool
   }
 
@@ -401,7 +406,7 @@ struct GmailReader: Sendable {
       let boundary = UInt64(observed),
       end >= last, !more || !records.isEmpty
     else { throw MailboxFailure.unavailable }
-    var deleted = Set<String>(), changed = Set<String>(), added = Set<String>()
+    var deleted = Set<String>(), changed = Set<String>(), added = [String: UInt64]()
     for record in records {
       guard let id = UInt64(record.id), id > last, id <= end else {
         throw MailboxFailure.unavailable
@@ -412,13 +417,15 @@ struct GmailReader: Sendable {
       changed.formUnion(arrivals)
       changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
       changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
-      if id > boundary { added.formUnion(arrivals) }
+      for message in arrivals { added[message] = id }
     }
     let rows = try await fetch(changed.subtracting(deleted))
     return Delta(
       id: more ? String(last) : page.historyId, ids: deleted.union(changed), rows: rows,
-      arrivals: rows.filter { added.contains($0.id) && $0.unread && $0.inView("INBOX") }, more: more
-    )
+      arrivals: rows.filter {
+        added[$0.id].map { $0 > boundary } == true && $0.unread && $0.inView("INBOX")
+      },
+      added: rows.compactMap { row in added[row.id].map { (row, $0) } }, more: more)
   }
 
   func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]?
@@ -449,6 +456,7 @@ extension GmailReader {
     var done = false
     var restart = false
     var arrivals = [InboxMessage]()
+    var added = [GmailArrival]()
     var changed = Set<String>()
     // A view Gmail could not list now. It keeps its saved messages until the next synchronization.
     var failed: String?
@@ -540,7 +548,7 @@ extension GmailReader {
       || state.views?.contains { $0.listing != nil && !failed.contains($0.label) } == true
     return Step(
       done: !delta.more && !refill,
-      arrivals: delta.arrivals, changed: delta.ids)
+      arrivals: delta.arrivals, added: delta.added, changed: delta.ids)
   }
 }
 

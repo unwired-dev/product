@@ -378,7 +378,13 @@ extension RegistrationStore {
       guard let id = change["id"] as? String else { throw RegistrationError.unavailable }
       saved.update(id) {
         // A null epoch, as an adopted winner from before epochs carries, clears it.
-        if change.keys.contains("epoch") { $0.epoch = change["epoch"] as? String }
+        if change.keys.contains("epoch") {
+          let epoch = change["epoch"] as? String
+          if let former = $0.epoch, former != epoch {
+            $0.formerEpochs = ($0.formerEpochs ?? []) + [former]
+          }
+          $0.epoch = epoch
+        }
         if change["published"] as? Bool == true { $0.published = true }
       }
     }

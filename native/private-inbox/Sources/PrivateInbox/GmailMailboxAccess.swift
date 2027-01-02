@@ -40,6 +40,7 @@ public struct MailboxSnapshot: Sendable {
   public var imapChoices: [String: String] { owner.choices }
   public var account: String { owner.account }
   public var epoch: String? { owner.epoch }
+  public var formerEpochs: [String] { owner.formerEpochs }
   public var generation: String { owner.generation }
   private let owner: Owner
   private let provider: MailProvider
@@ -54,6 +55,7 @@ public struct MailboxSnapshot: Sendable {
     let device: String
     let address: String
     let epoch: String?
+    let formerEpochs: [String]
     let generation: String
     let assignment: String
     let profile: String?
@@ -80,6 +82,7 @@ public struct MailboxSnapshot: Sendable {
       device = product.trustedDeviceId
       address = mailbox.receipt.address
       epoch = mailbox.epoch
+      formerEpochs = mailbox.formerEpochs ?? []
       generation = store.mailboxGeneration(connection).uuidString
       (assignment, profile) = try store.ownership(of: mailbox, saved: saved)
       profiles = try saved.accessProfiles()

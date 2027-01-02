@@ -141,7 +141,8 @@ struct SnoozeNotice<Change: View>: View {
           symbol.font(.footnote).foregroundStyle(colors.secondary)
           Text(catalog.snoozedUntil(snooze)).fontWeight(.medium)
         }
-        detail.lineHeight(compact ? nil : .multiple(factor: 18.0 / 15))
+        detail.lineHeight(.multiple(factor: compact ? 16.0 / 13 : 18.0 / 15))
+          .padding(.top, compact ? -1 : -2.5)
         actions.fontWeight(compact ? .regular : .semibold)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -178,7 +179,7 @@ struct ClockLine: View {
   let text: String
 
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(alignment: alignment, spacing: 6) {
       Image(systemName: "clock").font(symbol).frame(width: 14).accessibilityHidden(true)
       Text(text)
     }
@@ -186,8 +187,10 @@ struct ClockLine: View {
 
   #if os(macOS)
     private let symbol = Font.subheadline
+    private let alignment = VerticalAlignment.firstTextBaseline
   #else
     private let symbol = Font.caption2
+    private let alignment = VerticalAlignment.center
   #endif
 }
 
@@ -247,10 +250,8 @@ public struct SnoozeDatePicker: View {
             .font(caption).foregroundStyle(colors.destructive)
         }
         if !compact { colors.separator.frame(height: 1) }
-        ClockLine(text: catalog.snoozeZone(at: date))
-          .font(caption).foregroundStyle(colors.secondary)
+        zone.font(caption).foregroundStyle(colors.secondary)
           .fixedSize(horizontal: false, vertical: true)
-          .padding(.leading, compact ? 5 : 0).padding(.bottom, compact ? MailSpacing.xs : 0)
         if compact { confirm(passed: passed) } else { buttons(passed: passed) }
       }
       .onChange(of: passed) {
@@ -295,8 +296,19 @@ public struct SnoozeDatePicker: View {
   #if os(macOS)
     private let caption = Font.subheadline
     private var heading: some View { title }
+    private var zone: some View { ClockLine(text: catalog.snoozeZone(at: date)) }
   #else
     private var caption: Font { .footnote }
+
+    @ViewBuilder private var zone: some View {
+      let text = catalog.snoozeZone(at: date)
+      if compact {
+        ClockLine(text: text).padding(.leading, 5).padding(.vertical, MailSpacing.xs)
+      } else {
+        ClockLine(text: text).lineHeight(.multiple(factor: 16.0 / 13))
+          .padding(.bottom, -2)
+      }
+    }
 
     @ViewBuilder private var heading: some View {
       if compact {
@@ -305,8 +317,10 @@ public struct SnoozeDatePicker: View {
             .frame(maxWidth: .infinity)
           if let back {
             Button(catalog.text("message.back"), systemImage: "chevron.left", action: back)
-              .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-              .controlSize(.large).frame(maxWidth: .infinity, alignment: .leading)
+              .labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(.circle)
+              .buttonStyle(.plain)
+              .glassEffect(.regular.tint(colors.glassTint).interactive(), in: .circle)
+              .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
         .frame(minHeight: 44)
@@ -397,9 +411,14 @@ struct SnoozeButton: ButtonStyle {
   struct SnoozeMenuItems: View {
     let scene: MobileScene
     let row: MailboxProjection.Row
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       let catalog = scene.catalog
+      Group { items(catalog) }.tint(MailColors(scheme: scheme).secondary)
+    }
+
+    @ViewBuilder private func items(_ catalog: InterfaceCatalog) -> some View {
       Section(catalog.text("snooze.title", values: ["subject": row.message.subject])) {
         ForEach(SnoozeTime.allCases, id: \.self) { time in
           if let date = time.date(after: .now) {
@@ -459,7 +478,8 @@ struct SnoozeButton: ButtonStyle {
         scene.snooze(request.row, .until($0))
         scene.snoozing = nil
       }
-      .font(.subheadline).padding(MailSpacing.l)
+      // The toolbar's larger symbols reach its popovers.
+      .font(.subheadline).imageScale(.medium).padding(MailSpacing.l)
     }
   }
 

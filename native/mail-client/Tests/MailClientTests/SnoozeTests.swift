@@ -63,6 +63,12 @@ private let start: Int64 = 1_797_242_410_000
     try await window.project(view, query: query).rows.map(\.message.id)
   }
 
+  /// The whole Inbox list, older pages included.
+  func all() async throws -> [MailboxProjection.Row] {
+    let inbox = try await worker.open(profile: "personal")
+    return try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: .max).rows
+  }
+
   func row(_ id: String, in view: MailboxSelection = .inboxes) async throws
     -> MailboxProjection.Row
   {
@@ -105,8 +111,10 @@ private let tonight = Date(timeIntervalSince1970: Double(start) / 1000 + 3600)
 
 extension Gmail: SnoozeStore {
   func keep(snoozes: StoredPreferences) { savedSnoozes = snoozes }
+  func refuseSnoozes(_ refuses: Bool) { refusesSnoozes = refuses }
   func snoozes() async throws(MailboxFailure) -> StoredPreferences { savedSnoozes }
   func saveSnoozes(_ document: String, expected: Int) async throws(MailboxFailure) -> Int {
+    guard !refusesSnoozes else { throw .locked }
     guard savedSnoozes.revision == expected else { throw .conflict }
     savedSnoozes = (expected + 1, document)
     return expected + 1
@@ -353,6 +361,99 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await relaunched.close()
 }
 
+@Test @MainActor func refusedEndOutlivesTheMessageThatEndedIt() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.deliver("3", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("3"), .reply)
+  let saved = mac.vault.open(.snoozes)
+  await gmail.keep(snoozes: saved)
+  await gmail.refuseSnoozes(true)
+  await gmail.deliver("4", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  try await mac.worker.refresh(allowBackfill: { false })
+  await gmail.change(["4"], to: nil, event: "messagesDeleted")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["3", "2", "1"])
+  #expect(await gmail.savedSnoozes.revision == saved.revision)
+  await mac.close()
+
+  // Without Private Sync and the reply, only the mailbox knows of the end, and it saves it now.
+  let relaunched = try Device(gmail)
+  let inbox = try await relaunched.worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  #expect(await snapshots.next()?.rows.map(\.message.id) == ["3", "2", "1"])
+  await gmail.refuseSnoozes(false)
+  try await relaunched.worker.refresh(allowBackfill: { false })
+  try await waitUntil { await gmail.savedSnoozes.revision > saved.revision }
+  // The mailbox forgets it once it is saved.
+  await gmail.deliver("5", from: "jonas@example.org", subject: "Climbing")
+  try await relaunched.worker.refresh(allowBackfill: { false })
+  #expect(try await gmail.read().document?.contains("snoozesAnswered") == false)
+  #expect(try await relaunched.ids(.inboxes) == ["5", "3", "2", "1"])
+  await relaunched.close()
+}
+
+@Test(arguments: [false, true]) @MainActor func replyBelowTheNewestMailEndsTheSnooze(
+  expired: Bool
+) async throws {
+  let gmail = Gmail(count: 250)
+  await gmail.deliver("300", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  await gmail.deliver(
+    "301", from: "jonas@example.org", subject: "Lisbon", thread: "trip", labels: [])
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  try await mac.store.snooze(mac.row("300"), .reply)
+
+  // The reply and more mail than the Inbox window keeps come at once.
+  let arrivals = ["301"] + (400..<650).map(String.init)
+  await gmail.change(arrivals, to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  if expired { await gmail.expire() }
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed).isEmpty)
+  let listed = try await mac.all().map(\.message.id)
+  #expect(listed.contains("300") && listed.contains("301"))
+  await mac.close()
+}
+
+@Test @MainActor func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread() async throws {
+  let gmail = Gmail(count: 450)
+  for id in ["20", "30"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  let rows = try await mac.all()
+  try await mac.store.snooze(#require(rows.first { $0.message.id == "20" }), .reply)
+  let document = try #require(mac.vault.open(.snoozes).document)
+  #expect(try decode(Snoozes.self, document).snoozes.map(\.message) == ["30"])
+  #expect(try await mac.ids(.snoozed) == ["30"])
+  await mac.close()
+}
+
+@Test @MainActor func newMailWithAnEarlierDateEndsTheSnooze() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.received("8", at: 3)
+  await gmail.received("9", at: 4)
+  await gmail.deliver(
+    "8", from: "ana@example.org", subject: "Lisbon", thread: "trip", labels: ["UNREAD"])
+  await gmail.deliver("5", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("5"), .reply)
+  // Older mail that another app moves back to the Inbox is not new.
+  await gmail.change(["8"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await gmail.deliver("9", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.inboxes) == ["5", "9", "8", "1"])
+  await mac.close()
+}
+
 @Test @MainActor func replyOfTheSameSecondEndsTheSnooze() async throws {
   let gmail = Gmail(count: 1)
   for id in ["2", "3", "4"] { await gmail.received(id, at: 3) }
@@ -401,6 +502,34 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   }
 }
 
+@Test @MainActor func snoozeFollowsItsConnectionToThePublishedEpoch() async throws {
+  let gmail = Gmail(count: 2, epoch: "provisional")
+  let id = gmail.scope.connection.id
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("2"), .reply)
+  await mac.close()
+  func inbox(_ vault: Collections, former: [String] = []) async throws -> [String] {
+    let gmail = Gmail(count: 2, connection: id, epoch: "published", formerEpochs: former)
+    let device = try Device(gmail, vault: vault)
+    try await device.worker.refresh(allowBackfill: { false })
+    try await device.store.synchronizeSnoozes()
+    let ids = try await device.ids(.inboxes)
+    await device.close()
+    return ids
+  }
+  // A connection that was removed and added again knows nothing of its earlier epoch.
+  let again = Collections(gmail.scope)
+  _ = try await again.save(
+    .snoozes, document: #require(mac.vault.open(.snoozes).document), expected: 0)
+  #expect(try await inbox(again) == ["2", "1"])
+  #expect(try await inbox(mac.vault, former: ["provisional"]) == ["1"])
+  // Another device has only ever seen the published one.
+  let phone = Collections(gmail.scope)
+  phone.records = mac.vault.records
+  #expect(try await inbox(phone) == ["1"])
+}
+
 @Test @MainActor func passedTimeKeepsTheSnoozeItWouldReplace() async throws {
   let gmail = Gmail(count: 2)
   let mac = try Device(gmail)
@@ -415,8 +544,8 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
 
 @Test func snoozeDocumentKeepsItsFormat() throws {
   let text = #"""
-    {"snoozes":[{"beside":["k"],"changedAt":1,"connection":"one","epoch":"1","message":"m",
-    "profile":"personal","receivedAt":"2026-10-12T08:12:00Z","thread":"t","until":2},
+    {"snoozes":[{"beside":["k"],"changedAt":1,"connection":"one","epoch":"1",
+    "history":"7","message":"m","profile":"personal","receivedAt":"2026-10-12T08:12:00Z","thread":"t","until":2},
     {"changedAt":3,"connection":"one","ended":true,"message":"n","profile":"personal",
     "receivedAt":"2026-10-12T08:12:00Z","thread":"u"}]}
     """#

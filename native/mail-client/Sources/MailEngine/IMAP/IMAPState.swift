@@ -197,6 +197,7 @@ struct IMAPState: Codable, Sendable {
   var history: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
+  var snoozesAnswered: [ThreadSnooze]?
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }
@@ -230,8 +231,10 @@ struct IMAPState: Codable, Sendable {
     {
       for (key, value) in old
       where values[key] == nil
-        && !["pending", "partialCopies", "history", "relocations", "arrivals", "transfers"]
-          .contains(key)
+        && ![
+          "pending", "partialCopies", "history", "relocations", "arrivals", "transfers",
+          "snoozesAnswered",
+        ].contains(key)
       {
         values[key] = value
       }
@@ -288,6 +291,7 @@ struct IMAPState: Codable, Sendable {
     var state = InboxState(checkpoint: .init(kind: "imap"))
     state.imap = self
     state.transfers = transfers
+    state.snoozesAnswered = snoozesAnswered
     state.messages = visible(cache("INBOX")?.messages ?? [])
     state.labels = folders.filter { $0.selectable && $0.name != "INBOX" }.map {
       .init(id: $0.name, name: $0.name)

@@ -7,7 +7,7 @@
     func updateNSView(_ view: NSView, context: Context) {}
   }
 
-  enum MacMenuLabel {
+  public enum MacMenuLabel {
     /// The frame's thin check. AppKit draws a symbol in its own heavier weight, so this is an image.
     /// AppKit positions the text after the check's image, including its leading inset.
     static let check = checkImage(inset: 0)
@@ -27,20 +27,36 @@
       return image
     }
 
-    static func title(_ name: String, line: String?, detail: NSColor, highlighted: Bool)
-      -> NSAttributedString
-    {
-      // The frame's rows are 40pt, and the addresses start 4pt after the heading.
+    /// A heading in the app's color, which AppKit gives no other way.
+    public static func heading(_ title: String, color: NSColor) -> NSMenuItem {
+      let item = NSMenuItem.sectionHeader(title: title)
+      item.attributedTitle = NSAttributedString(
+        string: title,
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: color,
+        ])
+      return item
+    }
+
+    /// The frames' rows are 40pt with a second line. A row without one is 24pt at 18pt `height`.
+    public static func title(
+      _ name: String, line: String?, detail: NSColor, highlighted: Bool, indent: CGFloat = 4,
+      height: CGFloat = 18
+    ) -> NSAttributedString {
       func paragraph(_ height: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.firstLineHeadIndent = 4
-        style.headIndent = 4
+        style.firstLineHeadIndent = indent
+        style.headIndent = indent
         style.minimumLineHeight = height
         return style
       }
       let title = NSMutableAttributedString(
         string: name,
-        attributes: [.font: NSFont.menuFont(ofSize: 13), .paragraphStyle: paragraph(18)])
+        attributes: [
+          .font: NSFont.menuFont(ofSize: 13), .paragraphStyle: paragraph(height),
+          // AppKit puts the text at the bottom of a taller line.
+          .baselineOffset: (height - 18) / 2,
+        ])
       if let line {
         title.append(
           NSAttributedString(

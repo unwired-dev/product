@@ -653,6 +653,8 @@ extension PrivateInboxTests {
       connections: [["id": connection.id, "epoch": "adopted", "published": true]],
       settledRemovals: [])
     #expect(try store.load()?.connections.first?.epoch == "adopted")
+    // What this device saved under its own epoch still belongs to the connection.
+    #expect(try store.load()?.connections.first?.formerEpochs == [#require(connection.epoch)])
     #expect(try store.load()?.connections.first?.published == true)
     try store.recordMailboxChanges(
       connections: [["id": connection.id, "epoch": NSNull()]], settledRemovals: [])

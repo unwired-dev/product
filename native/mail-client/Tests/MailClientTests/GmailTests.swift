@@ -32,6 +32,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   let scope: MailboxScope
   private var document: String?
   var savedSnoozes: StoredPreferences = (0, nil)
+  var refusesSnoozes = false
+  let formerEpochs: [String]
   private var revision = 0
   private var files = [String: String]()
   private var labels = [String: [String]]()
@@ -245,8 +247,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   init(
     count: Int, account: String = "account", connection: MailboxScope.Connection.ID? = nil,
-    epoch: String? = "1", profile: String? = nil
+    epoch: String? = "1", formerEpochs: [String] = [], profile: String? = nil
   ) {
+    self.formerEpochs = formerEpochs
     scope = MailboxScope(
       account: account, connection: connection ?? .init(stringLiteral: UUID().uuidString),
       epoch: epoch, generation: "1", profile: profile)

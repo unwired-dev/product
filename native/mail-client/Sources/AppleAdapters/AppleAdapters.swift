@@ -24,6 +24,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   public let isMicrosoft: Bool
   public let isIMAP: Bool
   public let imapChoices: [String: String]
+  public let formerEpochs: [String]
 
   @MainActor public init(_ access: GmailMailboxAccess) throws(MailboxFailure) {
     guard let connection = MailboxScope.Connection.ID(rawValue: access.connection) else {
@@ -35,6 +36,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
     isMicrosoft = access.isMicrosoft
     isIMAP = access.isIMAP
     imapChoices = access.imapChoices
+    formerEpochs = access.formerEpochs
     scope = MailboxScope(
       account: access.account, connection: connection, epoch: access.epoch,
       generation: access.generation, profile: access.profile)

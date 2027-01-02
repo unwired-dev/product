@@ -1316,11 +1316,9 @@ decides for what cannot be customized in a provided control:
   [#2867](https://github.com/unwired-dev/product/issues/2867) will take the row out of the frames.
 - **Swift Snooze menus:** iPad's opens over the Snooze button, 224pt wide with the system's row
   heights and secondary color, where the frames (98:49855, 98:50282) hang it below at 311pt; this
-  is the More menu's decision ([#4655](https://github.com/unwired-dev/product/issues/4655)). On the
-  Mac the rows with a time are 36pt and the others 24pt for the frames' (87:13840) 40pt and 28pt,
-  and the title has AppKit's section color. The systems also set the symbols' size, column and ink,
-  the ink of the labels, the color of AppKit's second lines, and the menus' glass, corners and
-  shadow. Both leave out a time that has passed or that repeats
+  is the More menu's decision ([#4655](https://github.com/unwired-dev/product/issues/4655)). The
+  systems also set the symbols' size and column, the ink of the labels and of the Mac's symbols, and
+  the menus' glass, corners and shadow. Both leave out a time that has passed or that repeats
   another row, and add Unsnooze for a snoozed Thread. iPad's Pin, Snooze and More share one toolbar
   item, because as three they are wider than the pane and the system would hide the last two.
 - **Swift Snooze notice:** SwiftUI does not leave a last word alone on its line, so “the” moves

@@ -853,17 +853,20 @@ vault. Commit locally first. Run `synchronize()` after edits, on activation
 and on reconnect. A conflicting rename keeps a copy, a stale deletion fails
 and an Unpin wins a timestamp tie. No search index or result is synchronized.
 
-[Snoozes](../../native/mail-client/Sources/MailEngine/Queries/Snoozes.swift) share that
-store and its sync pass. Each Thread has one sealed record with its Profile, its connection and
-that connection's epoch, the Thread, its newest message, the due instant, or none when it waits
-for a reply, and the time of the change. A mailbox that is added again, or that moves to another
-Profile, therefore starts without Snoozes. The later change wins on every device, and ending a
-Snooze keeps the record as ended. The worker hides an active Snooze's Thread from the Inbox and
-lists it in Snoozed, and its search and folders keep it. It publishes again, and counts the badge
-again, at the next due instant. A newer message in the Inbox, or another one of the same moment,
-ends the Snooze at once. The worker saves that end before the message can leave, and the next sync
-sends it. Older mail that returns to the Inbox does not end a Snooze. The mail provider never
-learns of a Snooze, and nothing notifies the person when one is due yet
+[Snoozes](../../native/mail-client/Sources/MailEngine/Queries/Snoozes.swift) share that store and
+its sync pass. Each Thread has one sealed record with its Profile, its connection and that
+connection's epoch, the Thread, its newest message, Gmail's history ID, the due instant, or none
+when it waits for a reply, and the time of the change. A mailbox that is added again, or that moves
+to another Profile, therefore starts without Snoozes. A connection that adopts the published epoch
+remembers its earlier ones, so that Snoozes saved before then move along. The later change wins on
+every device, and ending a Snooze keeps the record as ended. The worker hides an active Snooze's
+Thread from the Inbox and lists it in Snoozed, and its search and folders keep it. It publishes
+again, and counts the badge again, at the next due instant. A newer message in the Inbox, or another
+one of the same moment, ends the Snooze at once, and so does mail that Gmail adds later with an
+earlier date. The commit that saves such a message also notes the end in the mailbox's own document,
+even when only history keeps the message. The note stays until the Snooze document has the end, and
+the next sync sends it. Older mail that returns to the Inbox does not end a Snooze. The mail
+provider never learns of a Snooze, and nothing notifies the person when one is due yet
 ([#851](https://github.com/unwired-dev/product/issues/851)).
 
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once

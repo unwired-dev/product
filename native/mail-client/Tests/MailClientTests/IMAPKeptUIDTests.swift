@@ -81,6 +81,14 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     folders[to]?.insert(uid)
   }
 
+  private var replies = [UInt32: UInt32]()
+  /// New mail, the first of which answers `message`.
+  func deliver(_ uids: ClosedRange<UInt32>, answering message: UInt32) {
+    folders["INBOX"]?.formUnion(uids)
+    replies[uids.lowerBound] = message
+    next = uids.upperBound + 1
+  }
+
   // The folders that were opened to read their newest messages.
   private(set) var opened = [String]()
   private var unavailable: String?
@@ -165,6 +173,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
           "address": "pat@example.org", "subject": "\($0)", "recipients": [String](),
         ]
         if !nameless.contains($0) { row["messageId"] = "<\($0)@example.org>" }
+        if let message = replies[$0] { row["references"] = ["<\(message)@example.org>"] }
         return row
       }
     }
@@ -252,6 +261,29 @@ extension MailboxWorker {
     try await saved(view, in: inbox, query: nil, pins: [], pages: pages).rows
       .compactMap(\.source.imap?.uid).sorted()
   }
+}
+
+@Test @MainActor private func imapSnoozeLeavesTheInboxAloneUntilHistoryFindsAReply() async throws {
+  // All Mail has no folder but the Inbox.
+  let server = KeptUIDServer(["INBOX": [1, 2], "Spam": [], "Trash": []])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  try await store.snooze(#require(rows.first { $0.source.imap?.uid == 2 }), .reply)
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+  #expect(
+    try await worker.uids(.folder(connection: server.scope.connection.id, name: "INBOX"), in: inbox)
+      == [1])
+  #expect(try await worker.uids(.unified(.all), in: inbox) == [1, 2])
+
+  // The reply never reaches the newest 200 messages.
+  await server.deliver(3...260, answering: 2)
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == Array(1...260))
 }
 
 @Test(arguments: [MailboxSelection.Role.archive, .spam, .trash], [true, false])

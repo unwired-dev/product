@@ -150,8 +150,6 @@ public actor MailboxWorker {
   let assignmentChanges = WaitLine()
   // This connection's Snoozes, in the Product Account's own document. No revision until it is read.
   var snoozes: (revision: Int, value: [ThreadSnooze]) = (-1, [])
-  // Those that a new message ended, until the document says so, by record.
-  var answered = [String: ThreadSnooze]()
   var snoozeDue: Task<Void, Never>?
   // The account's badge, which counts this Inbox.
   nonisolated let snoozeObserver = Mutex<(@Sendable () -> Void)?>(nil)
@@ -907,7 +905,7 @@ public actor MailboxWorker {
 
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    rejection: UUID? = nil, absent: Bool = false
+    rejection: UUID? = nil, absent: Bool = false, added: [GmailArrival] = []
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
@@ -921,9 +919,11 @@ public actor MailboxWorker {
     if latest.revision <= base.revision.number { unsavedPreviews = known }
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
+    answerSnoozes(in: &state, files: files ?? [:], added: added)
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
+    folderState?.snoozesAnswered = state.snoozesAnswered
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let revision: MailboxRevision
     if let files {
@@ -948,6 +948,7 @@ public actor MailboxWorker {
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
     // A later commit under way can have taken the message of later text out of the cached views.
     unsavedPreviews.merge(previews) { $1 }
+    if state.snoozesAnswered != nil { Task { await saveEnds() } }
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
@@ -1837,7 +1838,7 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
-          try await commit(state, over: base)
+          try await commit(state, over: base, added: step.added)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
