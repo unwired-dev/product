@@ -2733,9 +2733,12 @@ func anOlderRecordThatAnotherWindowLeftIsNotTheNewest(lost: Bool, removed: Bool)
 /// What a window has whose editor holds more input that it cannot report yet.
 enum LastText: CaseIterable { case typed, shownBcc, undone }
 
-// The editor of the newest text holds more input, since before the Discard or during it.
-@Test(arguments: LastText.allCases, [false, true]) @MainActor
-func aDiscardLeavesTheNewestTextOfAnEditorWithMoreInput(last: LastText, meanwhile: Bool)
+/// When that input starts. Storage can have kept the newest text without a reply. An edit undone
+/// before the retry removes its record, so the person undoes it during the read.
+enum InputStart: CaseIterable { case beforeDiscard, duringDiscard, duringRetry, withoutReply }
+
+@Test(arguments: LastText.allCases, InputStart.allCases) @MainActor
+func aDiscardLeavesTheNewestTextOfAnEditorWithMoreInput(last: LastText, start: InputStart)
   async throws
 {
   let vault = DraftFixture()
@@ -2744,21 +2747,36 @@ func aDiscardLeavesTheNewestTextOfAnEditorWithMoreInput(last: LastText, meanwhil
   try type("Older", at: 2, in: first)
   try await first.checkpoint()
   try type("Newer", at: 3, in: second)
-  try await second.checkpoint()
+  vault.loseJournalReply = start == .withoutReply
+  try? await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Newer"])
   repository.autosaveDelay = .milliseconds(20)
   var shown = draft
   (shown.copies, shown.updatedAt) = (true, 4)
-  let hide = {
-    if last != .typed { try second.edit(last == .undone ? draft : shown) }
-    second.collectText = { false }
-  }
-  if meanwhile {
-    vault.beforeCommit = { try hide() }
-  } else {
-    try hide()
+  let change = { if last != .typed { try second.edit(last == .undone ? draft : shown) } }
+  let hide = { second.collectText = { false } }
+  switch start {
+  case .beforeDiscard:
+    try change()
+    hide()
     try await second.checkpoint()
+  case .duringDiscard, .withoutReply:
+    vault.beforeCommit = {
+      try change()
+      hide()
+    }
+  case .duringRetry:
+    if last != .undone { try change() }
+    vault.beforeCommit = {
+      vault.afterRecoveries = {
+        if last == .undone { try change() }
+        hide()
+      }
+    }
   }
   try await third.close(discard: true)
+  // The next read is that of the first window, not one of this test.
+  try await waitUntil { vault.afterRecoveries == nil }
   var offered = [String]()
   try await waitUntil {
     offered = try await relaunched(vault)

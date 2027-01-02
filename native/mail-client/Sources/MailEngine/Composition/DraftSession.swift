@@ -62,6 +62,13 @@ public struct UnsavedDraft {
     }
   }
 
+  /// The text that a retry of this window stores while storage has that record. Another window can have
+  /// recorded a text of this one later, or storage kept a write without a reply.
+  private func text(stored: Draft?) -> Draft? {
+    if hidesText, !hasNewText, let stored, hasRecorded(stored) { return stored }
+    return text
+  }
+
   private var hasNewText: Bool { changed && repository.isNew(value) }
 
   /// The next repository has its edit and its records from here on.
@@ -256,13 +263,8 @@ public struct UnsavedDraft {
       gaveWay = changed
       guard unconfirmed.isEmpty, let record = try await repository.idleRecord(of: edit.id)
       else { return }
-      // Storing the recorded text again tells a relaunch that its Draft is gone. Another window can have
-      // recorded a text of this one later.
-      if let stored = record.version, hasRecorded(stored) {
-        edit = stored
-      } else if let text, text.id == edit.id {
-        edit = text
-      }
+      // Storing the recorded text again tells a relaunch that its Draft is gone.
+      if let text = text(stored: record.version), text.id == edit.id { edit = text }
     }
     let differs = !edit.sameContent(as: base)
     // Input can have started since. The record stays until the editor can report it.
@@ -406,12 +408,13 @@ public struct UnsavedDraft {
       stillHas(edit)
         || hidesText && (hides || token.isEmpty || version?.sameContent(as: edit) == true)
     else { return .waits }
-    let free = repository.hasNewerRetry(than: edit, besides: self) ? Retry.waits : .writes
-    guard !token.isEmpty else { return free }
+    if hides || token.isEmpty {
+      let waits = repository.hasNewerRetry(than: edit, besides: self, stored: version)
+      return waits ? .waits : .writes
+    }
     let isOwn = records[token] != nil
     // The same text again takes nothing from a window that shares it.
     let isSame = (records[token] ?? version)?.sameContent(as: edit) == true
-    if hides { return free }
     if isSame { return isOwn ? .isStored : .isShared }
     // Another window can have recorded a text again that this one recorded before.
     guard let shared = records[token] ?? version,
@@ -456,9 +459,13 @@ public struct UnsavedDraft {
   }
 
   /// A retry of this window stores newer text of the same Draft, also while its editor has more. The
-  /// due autosave of an editor that hides its input does so too when only a record has the text.
-  func retriesNewer(than edit: Draft) -> Bool {
-    guard !closed, !busy, timer == nil || hidesText && !hasNewText, let text, text.id == edit.id
+  /// due autosave of an editor that hides its input does so too when only a record has the text. Its
+  /// input can have started since the retries began.
+  func retriesNewer(than edit: Draft, stored: Draft?) -> Bool {
+    guard !closed, !busy else { return false }
+    askEditor()
+    guard timer == nil || hidesText && !hasNewText, let text = text(stored: stored),
+      text.id == edit.id
     else { return false }
     return text.updatedAt > edit.updatedAt && !repository.hasEnded(text)
       && !repository.givesWay(text, of: self)

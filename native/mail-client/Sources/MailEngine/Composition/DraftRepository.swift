@@ -1093,9 +1093,11 @@ struct Recovery: Codable {
     settleClaims()
   }
 
-  /// The newest text of a Draft goes first when several windows retry.
-  func hasNewerRetry(than edit: Draft, besides editor: DraftSession) -> Bool {
-    editors.compactMap(\.value).contains { $0 !== editor && $0.retriesNewer(than: edit) }
+  /// The newest text of a Draft goes first when several windows retry. `stored` is its record.
+  func hasNewerRetry(than edit: Draft, besides editor: DraftSession, stored: Draft?) -> Bool {
+    editors.compactMap(\.value).contains {
+      $0 !== editor && $0.retriesNewer(than: edit, stored: stored)
+    }
   }
 
   /// Whether another window may need the record of this version.

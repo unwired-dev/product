@@ -2256,7 +2256,8 @@ window itself, leaves such a record alone too. That holds too for input that sta
 while the autosave reads what storage kept. It asks again every two seconds until the editor can
 report its text. If the Draft ends meanwhile, the text of the record that storage has is stored again
 as text without its Draft, also when another window wrote that record. Against newer or older text
-of another window, the newest record of such an editor counts as its text, also when a removal closes
+of another window, the newest record of such an editor counts as its text, also one that storage kept
+without a reply, input that starts while the retry of the other window reads, or a removal that closes
 both. An edit is never dated before the last one of its Draft, also when the clock was set back, so
 the newest text is the one typed last. If storage cannot be read
 then, Quit counts that text as not saved, and the next retry of an autosave or look at the recovered Drafts tries again. If storage refuses to remove a record of a closed window, nothing
