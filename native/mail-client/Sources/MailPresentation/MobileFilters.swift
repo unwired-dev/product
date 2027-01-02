@@ -112,10 +112,16 @@
     /// Nil takes the side of the source with more room in the window.
     let above: Bool?
     var gap: CGFloat = 13
+    /// Stands at the source's left or right instead, where the window has more room.
+    var beside = false
+    /// How far right of the source's left edge it starts. Nil centers it on the source.
+    var inset: CGFloat?
     var reader: UIView?
     func makeUIViewController(context: Context) -> PlacementController {
       let controller = PlacementController()
       controller.gap = gap
+      controller.beside = beside
+      controller.inset = inset
       controller.reader = reader
       controller.above = above
       return controller
@@ -128,6 +134,8 @@
 
     final class PlacementController: UIViewController {
       var gap: CGFloat = 13
+      var beside = false
+      var inset: CGFloat?
       weak var reader: UIView?
       var above: Bool? = true {
         didSet {
@@ -186,20 +194,40 @@
         } else if popover.sourceRect != placed {
           anchor = popover.sourceRect
         }
-        let height = popover.presentedViewController.preferredContentSize.height
+        let size = popover.presentedViewController.preferredContentSize
+        let height = size.height
         guard !anchor.isNull, height > 0 else { return }
         let source = popover.sourceView
         let middle = source?.convert(anchor, to: nil).midY ?? 0
         let above = above ?? (middle > (source?.window?.bounds.midY ?? 0))
-        let rect = CGRect(
-          x: anchor.minX, y: above ? anchor.minY - gap - height : anchor.maxY + gap,
-          width: anchor.width, height: height)
+        let window = source?.convert(anchor, to: nil).midX ?? 0
+        let leading = window > (source?.window?.bounds.midX ?? 0)
+        var rect = CGRect(origin: anchor.origin, size: CGSize(width: anchor.width, height: height))
+        if beside {
+          rect.size.width = size.width
+          rect.origin.x = leading ? anchor.minX - gap - size.width : anchor.maxX + gap
+          // The frames draw a week's details this much below the middle of their event.
+          rect.origin.y = anchor.midY - height / 2 + 13.5
+        } else {
+          rect.origin.y = above ? anchor.minY - gap - height : anchor.maxY + gap
+          if let inset {
+            rect.origin.x += inset
+            rect.size.width = size.width
+          }
+        }
         guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else {
           return
         }
         popover.permittedArrowDirections = []
         popover.sourceRect = rect
         placed = popover.sourceRect
+        // UIKit then leaves the content as narrow as it was beside an arrow at its left or right.
+        let content = popover.presentedViewController.view
+        Task {
+          guard let content, let width = content.superview?.bounds.width else { return }
+          content.frame = CGRect(
+            x: 0, y: content.frame.minY, width: width, height: content.frame.height)
+        }
       }
     }
   }
