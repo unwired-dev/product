@@ -37,6 +37,10 @@ public struct UnsavedDraft {
   /// Closed by `retire`, so its edit may still have to be journaled.
   private var retired = false
   var holdsAssets: Bool { !closed || retired }
+  /// The Discard during which `retire` closed it is stored, so nothing of it is left to keep.
+  private(set) var discarded = false
+  /// Open, or closed by `retire` with text that the next repository still has to store.
+  var holdsText: Bool { !closed || retired && changed && !discarded }
 
   /// The next repository has its edit and its records from here on.
   func adopted() { retired = false }
@@ -243,7 +247,7 @@ public struct UnsavedDraft {
   /// The unsaved text for which this window needs the record of that Draft. After a move, it needs the
   /// old one only until the next one is stored.
   func unsaved(in id: Draft.ID) -> Draft? {
-    guard !closed, changed else { return nil }
+    guard holdsText, changed else { return nil }
     return value.id == id || !isStored && needed.contains(id) ? value : nil
   }
 
@@ -308,13 +312,14 @@ public struct UnsavedDraft {
   private func retry(_ edit: Draft) async throws -> Retry {
     guard let (token, version, hides) = try await repository.idleRecord(of: edit.id), stillHas(edit)
     else { return .waits }
-    guard !token.isEmpty else { return .writes }
+    // No relaunch would offer what is there, so nobody needs to keep it. The newest text goes first.
+    let free = repository.hasNewerRetry(than: edit, besides: self) ? Retry.waits : .writes
+    guard !token.isEmpty else { return free }
     let isOwn = records[token] != nil
     // The same text again takes nothing from a window that shares it.
     let isSame = (records[token] ?? version)?.sameContent(as: edit) == true
-    if isSame { return hides ? .writes : isOwn ? .isStored : .isShared }
-    // No relaunch would offer this one, so nobody needs to keep it.
-    if hides { return repository.hasNewerRetry(than: edit, besides: self) ? .waits : .writes }
+    if hides { return free }
+    if isSame { return isOwn ? .isStored : .isShared }
     // Another window can have recorded a text again that this one recorded before.
     guard let shared = records[token] ?? version,
       isOwn || records.values.contains(where: { $0.sameContent(as: shared) })
@@ -453,6 +458,8 @@ public struct UnsavedDraft {
   private func unfreeze() {
     busy = false
     discarding = false
+    // Its cleanup failed, so the person can go on typing.
+    if !closed { discarded = false }
     followPending()
     for waiter in waiting { waiter.resume() }
     waiting.removeAll()
@@ -527,6 +534,7 @@ public struct UnsavedDraft {
       try await repository.discard(
         base, profile: profile, consuming: { self.unsharedRecords($0) },
         ifLastEditor: action == .empty ? self : nil)
+      discarded = true
     }
     if action == .saved { try? await clearCheckpoints() } else { try await clearCheckpoints() }
     closed = true

@@ -2244,7 +2244,10 @@ original only until the copy has one. Until then, another window that no longer 
 leaves it to the moved window. A window whose record was replaced by newer text of another window
 writes its own again once that one saves, closes or undoes it, and so does a window whose write
 storage refused. If storage refused newer text of two windows that recorded the same text, the newest
-one replaces that record at the next retry. A Save or Discard consumes every record of its window that no other window needs, in the same commit, also one
+one replaces that record at the next retry. The newest text also goes first when a relaunch would
+offer no record of the Draft, and the older one waits until it is stored. A Save, Discard or write
+that is still running when a removal closes the windows leaves the other ones the record that they
+need, and a text that it saved or discarded is not offered. A Save or Discard consumes every record of its window that no other window needs, in the same commit, also one
 that storage kept without a reply. If storage refuses to remove a record of a closed window, nothing
 offers it while the app runs, and the next change of a Draft or retry of an autosave removes it,
 unless an open window needs it. If storing the last text fails for another reason than a

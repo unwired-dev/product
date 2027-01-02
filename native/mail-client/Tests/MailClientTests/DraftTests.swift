@@ -2223,6 +2223,142 @@ func aRefusedTextIsRecordedOnceTheOtherWindowEnds(_ end: DraftSession.Close, rec
   #expect(try await relaunched(vault) == ["Newest"])
 }
 
+/// Closes both windows as a removal does.
+@MainActor private func remove(
+  _ windows: [DraftSession], of repository: DraftRepository, adoptedBy next: DraftRepository
+) {
+  next.adopt(windows.compactMap { $0.retire() }, replacing: next === repository ? nil : repository)
+}
+
+// The other window undid the same text. Another version was saved, so the Discard leaves the Draft.
+@Test(arguments: [false, true]) @MainActor
+func aDiscardDuringARemovalEndsItsText(replaces: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  try type("Other", at: 2, in: third)
+  _ = try await third.save()
+  try await third.close()
+  for (window, time) in [(first, 3.0), (second, 4)] {
+    try type("First", at: time, in: window)
+    try await window.checkpoint()
+  }
+  try second.edit(draft)
+  let next = replaces ? DraftRepository(vault, automaticSync: false) : repository
+  if replaces { next.keepAssets(of: repository) }
+  vault.beforeCommit = { remove([first, second], of: repository, adoptedBy: next) }
+  try await first.close(discard: true)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(try await relaunched(vault).isEmpty)
+  #expect(try DraftDocument(vault.document).drafts.map(\.subject) == ["Other"])
+}
+
+// The Discard is stored, but storage refuses to remove the record, so the window stays open.
+@Test @MainActor func aRemovalKeepsTextThatIsTypedAfterAnUnfinishedDiscard() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  try await second.close()
+  try type("First", at: 2, in: first)
+  try await first.checkpoint()
+  vault.refuseForget = true
+  await #expect(throws: DraftFailure.unavailable) { try await first.close(discard: true) }
+  vault.refuseForget = false
+  try type("Second", at: 3, in: first)
+  remove([first], of: repository, adoptedBy: repository)
+  #expect(await repository.finishAdopting())
+  #expect(try await relaunched(vault) == ["Second"])
+}
+
+/// A moment of a commit at which a removal can close the windows.
+enum CommitStep: CaseIterable { case read, records, write }
+
+// The first window recorded the same text later, so the other one has only that record. Storage refuses
+// every write after the removal. An empty Close has nothing to commit while another window has text.
+@Test(
+  arguments: zip(
+    [DraftSession.Close.saved, .saved, .saved, .discard, .discard, .discard, .empty],
+    CommitStep.allCases + CommitStep.allCases + [.read])) @MainActor
+func aCommitDuringARemovalKeepsTheRecordOfTheOtherWindow(
+  _ end: DraftSession.Close, _ step: CommitStep
+) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  for (window, time) in [(second, 2.0), (first, 3)] {
+    try type("First", at: time, in: window)
+    try await window.checkpoint()
+  }
+  if end == .empty { try first.edit(draft) } else { try type("Second", at: 4, in: first) }
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  let removal: () async throws -> Void = {
+    remove([second, first], of: repository, adoptedBy: next)
+    vault.refuseJournal = true
+  }
+  switch step {
+  case .read: vault.beforeRead = removal
+  case .records: vault.afterRecoveries = removal
+  case .write: vault.beforeCommit = removal
+  }
+  if end == .saved { _ = try await first.save() } else { try await first.close(end) }
+  #expect(second.closed)
+  _ = await next.finishAdopting()
+  #expect(try await next.recovered(profile: "personal").map(\.subject) == ["First"])
+  // A discarded Draft leaves only what storage takes later.
+  if end != .discard { #expect(try await relaunched(vault) == ["First"]) }
+}
+
+// A removal closes the windows while a write of only a shown Bcc field waits for storage.
+@Test @MainActor func aLateWriteGivesWayToTextThatARemovalKeeps() async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  try type("Undone", at: 2, in: first)
+  vault.loseJournalReply = true
+  await #expect(throws: SessionFailure.locked) { try await first.checkpoint() }
+  try type("First", at: 3, in: second)
+  try await second.checkpoint()
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 4)
+  try first.edit(shown)
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  vault.refusedTexts = ["First"]
+  vault.afterRecoveries = { remove([first, second], of: repository, adoptedBy: next) }
+  try await first.checkpoint()
+  #expect(vault.afterRecoveries == nil)
+  _ = await next.finishAdopting()
+  #expect(try await relaunched(vault) == ["First"])
+}
+
+// Storage refused both texts. Another window discards the Draft, so nothing that is stored needs to stay.
+@Test(arguments: [nil, "", "Older"]) @MainActor
+func theNewestTextGoesFirstWithoutARecordToKeep(stored: String?) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  if stored == "" {
+    var shown = draft
+    (shown.copies, shown.updatedAt) = (true, 2)
+    try first.edit(shown)
+    try await first.checkpoint()
+  } else if let stored {
+    try type(stored, at: 2, in: first)
+    try await first.checkpoint()
+  }
+  vault.refuseJournal = true
+  for (window, subject, time) in [(first, "Older", 3.0), (second, "Newest", 4)] {
+    try type(subject, at: time, in: window)
+    try? await window.checkpoint()
+  }
+  try await third.close(discard: true)
+  // The Discard asks both windows to try again.
+  for _ in 0..<80 { await Task.yield() }
+  vault.refuseJournal = false
+  repository.retryAutosaves()
+  for _ in 0..<80 { await Task.yield() }
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
 // Storage did not remove the undone text of a window of the original. A window that moved to the
 // conflict copy had the same text, and no longer needs that record either.
 @Test @MainActor func anUndoneTextIsRemovedOnceAMovedWindowStoredIt() async throws {

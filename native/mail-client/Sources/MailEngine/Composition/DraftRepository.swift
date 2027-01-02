@@ -450,11 +450,21 @@ struct Recovery: Codable {
       var claims = [String: Draft]()
       var unanswered = [Draft]()
       var needed = [Draft]()
-      for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
-        await draft.session.settle()
+      let unsaved = unsaved.filter { $0.session.repository.vault.accountID == vault.accountID }
+      // A Save or Discard can still give its record to another one of these windows.
+      for draft in unsaved { await draft.session.settle() }
+      for draft in unsaved {
         defer { draft.session.adopted() }
         let (base, records) = (draft.session.base, draft.session.records)
         let (writes, failed) = (draft.session.unconfirmed, draft.session.failed)
+        // Saved as a conflict copy or discarded, so the text of this window ended.
+        if draft.session.discarded
+          || draft.edit.map({ $0.id != base.id && !draft.hidesText }) == true
+        {
+          claims.merge(records) { $1 }
+          unanswered += writes
+          continue
+        }
         guard let edit = draft.edit else {
           needed += records.values + failed + [draft.session.value]
           await offerCheckpoint(of: base.id)
@@ -1001,10 +1011,10 @@ struct Recovery: Codable {
     for other in editors.compactMap(\.value) where other !== editor { other.loseRecord(to: edit) }
   }
 
-  /// Another open window that needs the record of this version.
+  /// Another window that needs the record of this version.
   func otherEditor(needing version: Draft, besides editor: DraftSession) -> DraftSession? {
     editors.lazy.compactMap(\.value).first {
-      $0 !== editor && !$0.closed && $0.needsRecord(of: version)
+      $0 !== editor && $0.holdsText && $0.needsRecord(of: version)
     }
   }
 
@@ -1022,12 +1032,13 @@ struct Recovery: Codable {
     editors.compactMap(\.value).contains { $0 !== editor && $0.retriesNewer(than: edit) }
   }
 
-  /// Whether another open window may need the record of this version.
+  /// Whether another window may need the record of this version.
   func mayBeShared(
     _ version: Draft, besides editor: DraftSession, replacing edit: Draft? = nil
   ) -> Bool {
     editors.compactMap(\.value).contains {
-      $0 !== editor && !$0.closed && $0.mayShare(version, replacing: edit)
+      $0 !== editor && $0.holdsText
+        && ($0.closed ? $0.shares(version) : $0.mayShare(version, replacing: edit))
     }
   }
 
@@ -1060,7 +1071,7 @@ struct Recovery: Codable {
 
   private func otherEditor(of id: Draft.ID, besides editor: DraftSession) -> DraftSession? {
     editors.lazy.compactMap(\.value).first {
-      $0 !== editor && !$0.closed && $0.value.id == id
+      $0 !== editor && $0.holdsText && $0.value.id == id
     }
   }
 
@@ -1090,7 +1101,7 @@ struct Recovery: Codable {
         _ = try await update(consuming: { _ in [token] }, closingEmpty: { (id, [token]) }) {
           document in
           guard readers[id] == nil,
-            !editors.lazy.compactMap(\.value).contains(where: { !$0.closed && $0.value.id == id })
+            !editors.lazy.compactMap(\.value).contains(where: { $0.holdsText && $0.value.id == id })
           else { return }
           document.drafts.removeAll { $0.sameContent(as: base) }
         }
