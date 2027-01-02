@@ -95,8 +95,10 @@ transaction.
   two also stop it. So does a move that an app from before Mail Rules began, if
   the folder has a new one, in IMAP and in Microsoft. One that reaches the Inbox
   only after the action recorded this, and that a rule files in the destination
-  before an interrupted move tries again, is taken for the copy: the message is
-  in the destination, and Undo moves it to Trash.
+  before an interrupted move tries again, is taken for the copy, and Undo moves
+  it to Trash. So is one that is delivered to the destination in that time, as
+  before Mail Rules. The `Message-ID` alone identifies a message here: if a
+  sender gave it to two different messages, the source is still in its Trash.
   The other destinations follow the same rule
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
   - **Gmail** imports the bytes with `messages.import`, which the existing
