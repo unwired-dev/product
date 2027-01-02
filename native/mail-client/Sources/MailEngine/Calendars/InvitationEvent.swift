@@ -47,7 +47,7 @@ struct InvitationEvent: Codable, Equatable {
 struct InvitationChange: Codable, Equatable {
   /// The one meeting of a series that changed. Nil when the whole event did.
   let meeting: Double?
-  let sequence: Int
+  var sequence: Int
   var stamp: Double?
   /// What the calendar is to have. Nil once the organizer cancelled it.
   let event: DeviceEvent?
@@ -59,6 +59,9 @@ struct InvitationChange: Codable, Equatable {
   /// What earlier changes that are not known to be made may have put in the calendar instead of
   /// `was`, in order.
   var tried: [DeviceEvent]?
+  /// The organizer sent another change that nothing tells apart from this one. It is not made, but
+  /// gives way to a newer one.
+  var unclear: Bool?
   /// Whether it was found when the mailbox could be reached again.
   let offline: Bool?
 
@@ -115,12 +118,39 @@ extension InvitationEvent {
       timeZone: invitation.timeZone, lastStart: invitation.weeklyStarts?.last)
   }
 
+  /// The last version that tells of the event, or of one meeting, which its series tells of too.
+  private func version(of meeting: Double?) -> (sequence: Int, stamp: Double?) {
+    let series = change(nil).map { ($0.sequence, $0.stamp) } ?? (sequence, stamp)
+    guard let own = change(meeting).map({ ($0.sequence, $0.stamp) }) else { return series }
+    return (own.0, own.1 ?? 0) < (series.0, series.1 ?? 0) ? series : own
+  }
+
+  /// Whether the invitation and a change that waits are different, and nothing tells which of them
+  /// the organizer wrote last.
+  func contradicts(_ invitation: Invitation) -> Bool {
+    guard let change = change(meeting(for: invitation)), change.pending == true,
+      change.sequence == invitation.sequence
+    else { return false }
+    let both = change.stamp != nil && invitation.stamp != nil
+    guard !both || change.stamp == invitation.stamp else { return false }
+    guard (change.event == nil) == invitation.cancelled else { return both }
+    return !invitation.cancelled && wanted(invitation) != change.event
+  }
+
+  mutating func holdBack(_ meeting: Double?) {
+    guard let index = changes?.firstIndex(where: { $0.meeting == meeting }) else { return }
+    changes?[index].unclear = true
+  }
+
   /// How the invitation compares to the version that the calendar has. Organizers can send a
   /// version again with another time stamp, and can change or cancel one without counting it.
   func age(of invitation: Invitation) -> Age {
     let meeting = meeting(for: invitation)
     let change = change(meeting) ?? change(nil)
-    let (sequence, stamp) = change.map { ($0.sequence, $0.stamp) } ?? (sequence, stamp)
+    // A change that was made stays the one that its message tells of.
+    let own = change.map { $0.sequence == invitation.sequence && $0.stamp == invitation.stamp }
+    let (sequence, stamp) =
+      own == true ? (invitation.sequence, invitation.stamp) : version(of: meeting)
     guard invitation.sequence == sequence else {
       return invitation.sequence < sequence ? .older : .newer
     }
@@ -154,18 +184,17 @@ extension InvitationEvent {
   mutating func renew(_ invitation: Invitation) {
     guard let stamp = invitation.stamp else { return }
     let meeting = meeting(for: invitation)
+    let latest = max(version(of: meeting).stamp ?? stamp, stamp)
     if var change = change(meeting) {
-      change.stamp = max(change.stamp ?? stamp, stamp)
+      (change.sequence, change.stamp) = (invitation.sequence, latest)
       changes = (changes ?? []).map { $0.meeting == meeting ? change : $0 }
     } else if meeting == nil {
-      self.stamp = max(self.stamp ?? stamp, stamp)
+      self.stamp = latest
     } else if let event = current(meeting) {
-      // What was sent about its series later also tells of this meeting.
-      let known = change(nil).map(\.stamp) ?? self.stamp
       record(
         InvitationChange(
-          meeting: meeting, sequence: invitation.sequence, stamp: max(known ?? stamp, stamp),
-          event: event, was: nil, offline: nil))
+          meeting: meeting, sequence: invitation.sequence, stamp: latest, event: event, was: nil,
+          offline: nil))
     }
   }
 

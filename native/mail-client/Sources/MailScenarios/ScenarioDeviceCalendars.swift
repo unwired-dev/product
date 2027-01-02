@@ -179,8 +179,8 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
       location: known.contains { $0.location != new.location } ? new.location : now.location,
       start: time.start, end: time.end, timeZone: time.timeZone, lastStart: time.lastStart,
       skipped: moves
-        ? Set(saved.skipped.compactMap { new.start(of: $0, in: series) })
-        : now.skipped)
+        ? new.skipped.union(saved.skipped.compactMap { new.start(of: $0, in: series) })
+        : now.skipped.union(new.skipped))
     if let meeting {
       meetings[id, default: [:]][meeting] = merged
     } else {
@@ -273,14 +273,6 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   private func forget(_ listener: UUID) { listeners[listener] = nil }
 
   private func changed() { for listener in listeners.values { listener.yield() } }
-}
-
-extension DeviceEvent {
-  fileprivate func leavingOut(_ skipped: Set<Double>) -> DeviceEvent {
-    DeviceEvent(
-      title: title, location: location, start: start, end: end, timeZone: timeZone,
-      lastStart: lastStart, skipped: skipped)
-  }
 }
 
 /// What a synthetic device records of the events it added, until the process ends.

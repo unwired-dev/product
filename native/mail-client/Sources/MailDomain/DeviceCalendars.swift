@@ -106,6 +106,12 @@ extension DeviceEvent {
     return starts.indices.contains(index - weeks) ? starts[index - weeks] : nil
   }
 
+  package func leavingOut(_ skipped: Set<Double>) -> DeviceEvent {
+    DeviceEvent(
+      title: title, location: location, start: start, end: end, timeZone: timeZone,
+      lastStart: lastStart, skipped: skipped)
+  }
+
   /// Whether both are at the same times, each meeting of a series included.
   public func sameTime(as other: DeviceEvent) -> Bool {
     sameHours(as: other) && lastStart == other.lastStart

@@ -6516,6 +6516,70 @@ func aLongerSeriesKeepsTheMeetingThatMoved() async throws {
   #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second])
 }
 
+/// Both changes have left the Inbox by the time the calendar account is turned on again.
+@Test(.hangLimit) @MainActor
+func aChangeOfAMeetingWaitsForItsSeriesAndTheAccount() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let original = try await mail.open(weekly)
+  _ = try await calendar.add(original, titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  await device.lose(event)
+  for change in [
+    revised(weekly, to: "20261104T120000"),
+    movedMeeting.replacing("20261110", with: "20261111").replacing(
+      "SEQUENCE:2", with: "SEQUENCE:3"),
+  ] {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.place(of: mail.open(change))
+    }
+  }
+  await device.find(event)
+  _ = try await calendar.place(of: original)
+  let second = before.event.start.at + 192 * hour
+  #expect(await device.events[event]?.event.start.at == before.event.start.at + 24 * hour)
+  #expect(await device.meetings[event]?.mapValues(\.start.at) == [second: second + 3 * hour])
+}
+
+/// The organizer extends a series to a meeting that the person added on its own.
+@Test(.hangLimit) @MainActor
+func aLongerSeriesLeavesOutTheMeetingThatWasAddedAlone() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  let third = movedMeeting.replacing("20261110", with: "20261117")
+    .replacing("SEQUENCE:2", with: "SEQUENCE:1")
+  _ = try await calendar.add(mail.open(third), titled: "Project review", to: "work")
+  let alone = try #require(await device.events.keys.first)
+  _ = try await calendar.add(
+    mail.open(weekly.replacing("COUNT=3", with: "COUNT=2")), titled: "Project review", to: "home")
+  let (event, before) = try #require(await device.events.first { $0.key != alone })
+  _ = try await calendar.place(
+    of: mail.open(weekly.replacing("SEQUENCE:1", with: "SEQUENCE:2")))
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.starts?.count == 3 && now.skipped == [before.event.start.at + 336 * hour])
+}
+
+/// The person deletes an event after the organizer's change was made.
+@Test(.hangLimit) @MainActor
+func aChangedEventThatWasDeletedIsNotAddedAgain() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let changed = try await mail.open(revised(invitation))
+  _ = try await calendar.place(of: changed)
+  try await device.remove(event)
+  guard case .update(.deleted(let was)) = try await calendar.place(of: changed) else {
+    Issue.record("The card does not tell that the event was deleted")
+    return
+  }
+  #expect(was?.start.at == before.event.start.at + 27 * hour)
+  #expect(await device.events.isEmpty)
+}
+
 /// The cancellation has left the Inbox by the time the calendar account is turned on again.
 @Test(.hangLimit) @MainActor
 func aCancellationWaitsForTheCalendarAccount() async throws {
@@ -6564,7 +6628,7 @@ func aVersionThatCannotBeToldApartChangesNothing() async throws {
   #expect(await device.saves == 1)
 }
 
-@Test(.hangLimit, arguments: [(1, 3), (3, 1)]) @MainActor
+@Test(.hangLimit, arguments: [(1, 3), (4, 1)]) @MainActor
 func aMeetingSentAgainUnchangedKeepsOutItsEarlierVersions(series: Int, meeting: Int) async throws {
   let mail = OpenedInvitations()
   let device = ScenarioDeviceCalendars(.allowed)
@@ -6574,9 +6638,15 @@ func aMeetingSentAgainUnchangedKeepsOutItsEarlierVersions(series: Int, meeting: 
   let moved = movedMeeting.replacing("SEQUENCE:2", with: "SEQUENCE:1")
   let same = moved.replacing("T150000", with: "T120000")
   _ = try await calendar.place(of: mail.open(stamped(same, meeting)))
-  guard case .update(.older) = try await calendar.place(of: mail.open(stamped(moved, 2))) else {
-    Issue.record("The earlier version was not told apart")
-    return
+  // The series is also sent once more, after its meeting.
+  for (again, earlier) in [(nil, 2), (6, 5)] as [(Int?, Int)] {
+    if let again { _ = try await calendar.place(of: mail.open(stamped(weekly, again))) }
+    guard
+      case .update(.older) = try await calendar.place(of: mail.open(stamped(moved, earlier)))
+    else {
+      Issue.record("The earlier version was not told apart")
+      return
+    }
   }
   #expect(await device.saves == 0)
 }
@@ -6677,8 +6747,14 @@ func catchingUpAppliesOnlyTheLastVersion() async throws {
 }
 
 /// The calendar keeps its time until the organizer sends a version that is the last one.
-@Test(.hangLimit) @MainActor
-func catchingUpAppliesNoneOfTwoVersionsThatNothingTellsApart() async throws {
+@Test(
+  .hangLimit,
+  arguments: [
+    revised(invitation, to: "20261105T120000"),
+    revised(invitation).replacing("SUMMARY:Project review", with: "SUMMARY:Retro"),
+    cancelled(invitation),
+  ]) @MainActor
+func catchingUpAppliesNoneOfTwoVersionsThatNothingTellsApart(other: String) async throws {
   let (reader, _, letters, observing) = try await openInvitation(invitation)
   defer { observing.cancel() }
   let worker = try #require(reader.context).worker
@@ -6690,8 +6766,13 @@ func catchingUpAppliesNoneOfTwoVersionsThatNothingTellsApart() async throws {
     await letters.commitUnrelated()
     _ = try await worker.open(profile: "personal")
   }
+  // The first one waits already when the other one arrives.
+  await device.setWritable(false)
   try await receive(revised(invitation), day: 2)
-  try await receive(revised(invitation, to: "20261105T120000"), day: 3)
+  await calendar.catchUp(worker, offline: false)
+  try await receive(other, day: 3)
+  await calendar.catchUp(worker, offline: false)
+  await device.setWritable(true)
   for _ in 0..<2 { await calendar.catchUp(worker, offline: false) }
   #expect(await device.saves == 0)
   try await receive(revised(invitation, sequence: 3), day: 4)

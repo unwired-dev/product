@@ -202,11 +202,11 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       }
       try store.save(event, span: meeting == nil ? .futureEvents : .thisEvent, commit: false)
       // Saving other times brings back what the person deleted, so both are one change.
-      for start in deleted {
+      for start in new.skipped.union(deleted) {
         guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
         try store.remove(meeting, span: .thisEvent, commit: false)
       }
-      for (start, details) in kept {
+      for (start, details) in kept where !new.skipped.contains(start) {
         guard let meeting = self.meeting(Self.date(start), of: event) else { continue }
         details.add(to: meeting, title: !title, location: !location)
         try store.save(meeting, span: .thisEvent, commit: false)
@@ -234,14 +234,16 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
 
   /// What one meeting of a series has of its own, other than its time.
   private struct Details {
-    let title, location, notes: String?
+    /// Nil when it has those of the series. A place can also be left out.
+    let title, location: String??
+    let notes: String?
     let url: URL?
     let alarms: [EKAlarm]?
     let availability: EKEventAvailability
 
     init(_ meeting: EKEvent, in series: EKEvent) {
-      title = meeting.title == series.title ? nil : meeting.title
-      location = meeting.location == series.location ? nil : meeting.location
+      title = meeting.title == series.title ? nil : .some(meeting.title)
+      location = meeting.location == series.location ? nil : .some(meeting.location)
       (notes, url, availability) = (meeting.notes, meeting.url, meeting.availability)
       alarms = meeting.alarms?.compactMap { $0.copy() as? EKAlarm }
     }
