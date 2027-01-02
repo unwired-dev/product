@@ -154,8 +154,23 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
       cacheOnly: offline)
   }
 
-  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+  private var heldSave: (id: String, gate: Gate)?
+  /// Holds a save that has this message.
+  func hold(_ gate: Gate?, saving id: String) { heldSave = gate.map { (id, $0) } }
+  private func hold(_ text: String) async throws(MailboxFailure) {
+    guard let heldSave, text.contains(heldSave.id) else { return }
+    do { try await heldSave.gate.hold() } catch { throw .cancelled }
+  }
+
+  func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
     -> MailboxRevision
+  {
+    try await hold(document)
+    return try save(document, over: expectedRevision)
+  }
+
+  private func save(_ document: String, over expectedRevision: MailboxRevision)
+    throws(MailboxFailure) -> MailboxRevision
   {
     guard expectedRevision == (try stored()).revision else { throw .conflict }
     saved = (saved.revision + 1, document)
@@ -173,18 +188,12 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
     return file
   }
 
-  private var heldSave: (id: String, gate: Gate)?
-  /// Holds the save of the history that has this message.
-  func hold(_ gate: Gate, saving id: String) { heldSave = (id, gate) }
-
   func commit(
     document: String, expectedRevision: MailboxRevision, segments: [String: String],
     keep: Set<String>
   ) async throws(MailboxFailure) -> MailboxRevision {
-    if let heldSave, segments.values.contains(where: { $0.contains(heldSave.id) }) {
-      do { try await heldSave.gate.hold() } catch { throw .cancelled }
-    }
-    let revision = try commit(document: document, expectedRevision: expectedRevision)
+    try await hold(document + segments.values.joined())
+    let revision = try save(document, over: expectedRevision)
     files = files.merging(segments) { $1 }.filter { keep.contains($0.key) }
     return revision
   }
@@ -780,6 +789,34 @@ private func imapReplyWithoutAMessageIDEndsTheSnoozeOfAnotherBelowMuchNewerMail(
   await server.deliver(10...208, answering: 10)
   try await worker.refresh()
   try await waitUntil { try await worker.uids(.snoozed, in: window).isEmpty }
+}
+
+@Test(.hangLimit) @MainActor
+private func imapMessageSnoozedWhileASaveTakesItsPlaceStaysInSnoozed() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let window = try await worker.open(profile: "personal")
+  let vault = Collections(server.scope)
+  let store = MailCollections(vault, profile: "personal", workers: [worker])
+  // Before it has read the Snoozes, a commit keeps all mail.
+  await worker.adopt(snoozes: vault.open(.snoozes))
+  let row = try await worker.row(1, .inboxes, in: window)
+  let gate = Gate()
+  defer { gate.open() }
+  await server.deliver(201...201, answering: 201)
+  await server.hold(gate, saving: "7.201.INBOX")
+  let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+  await gate.entered()
+  try await store.snooze(row, .reply)
+  gate.open()
+  try await refresh.value
+  #expect(try await worker.uids(.snoozed, in: window) == [1])
+  await server.deliver(202...202, answering: 202)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.snoozed, in: window) == [1])
 }
 
 @Test(.hangLimit) @MainActor

@@ -846,6 +846,8 @@ public actor MailboxWorker {
     status: MailboxProjection.Coverage? = nil
   ) {
     guard revision.number >= latest.revision else { return }
+    var state = state
+    claimSnoozed(in: &state)
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     if isNewer { resumeAwaiting() }
@@ -954,7 +956,8 @@ public actor MailboxWorker {
             state.snapshot()
           )
         }
-        let saved = state.snapshot()
+        var saved = state.snapshot()
+        claimSnoozed(in: &saved)
         settleUnanswered(document, saved)
         return (document, saved)
       }
@@ -969,6 +972,7 @@ public actor MailboxWorker {
         state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
+      claimSnoozed(in: &state)
       settleUnanswered(document, state)
       return (document, state)
     }

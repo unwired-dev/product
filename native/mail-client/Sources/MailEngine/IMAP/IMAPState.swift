@@ -214,6 +214,7 @@ struct IMAPState: Codable, Sendable {
   // The snoozed mail that left the newest Inbox mail before history had it.
   var snoozedMail: [Message]?
   // As for Gmail.
+  var leavingMail: [Message]?
   var endings: [UUID]?
 
   static func decode(_ text: String?) throws -> Self {
@@ -250,7 +251,7 @@ struct IMAPState: Codable, Sendable {
       where values[key] == nil
         && ![
           "pending", "partialCopies", "history", "relocations", "arrivals", "transfers",
-          "snoozesAnswered", "snoozedMail",
+          "snoozesAnswered", "snoozedMail", "leavingMail",
         ].contains(key)
       {
         values[key] = value

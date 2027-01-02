@@ -159,6 +159,9 @@ struct InboxState: Codable, Sendable {
   /// The snoozed mail that left the newest Inbox mail before older mail was read. A commit drops the
   /// rest. An IMAP connection keeps its own.
   var snoozedMail: [InboxMessage]?
+  /// What the last commit took from the newest Inbox mail before older mail was read. It can still be
+  /// snoozed while that commit is saved.
+  var leavingMail: [InboxMessage]?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   /// The latest commits that ended a queued change, so that a later document tells whether one
@@ -199,7 +202,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers", "previews", "snoozesAnswered", "snoozedMail",
+            "transfers", "previews", "snoozesAnswered", "snoozedMail", "leavingMail",
             "gmailArrivals", "endings",
           ].contains($0.key)
         })
@@ -238,6 +241,7 @@ struct InboxState: Codable, Sendable {
     if isGraph { document["labelsLimited"] = nil }
     document["snoozesAnswered"] = nil
     document["snoozedMail"] = nil
+    document["leavingMail"] = nil
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }

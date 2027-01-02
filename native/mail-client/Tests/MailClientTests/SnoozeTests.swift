@@ -861,6 +861,39 @@ func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   await mac.close()
 }
 
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws {
+  let gmail = Gmail(count: 200)
+  let vault = Collections(gmail.scope)
+  var mac = try Device(gmail, vault: vault)
+  try await mac.worker.refresh(allowBackfill: { false })
+  let row = try await mac.row("1"), save = Gate()
+  defer { save.open() }
+  await gmail.deliver("300", from: "jonas@example.org", subject: "Climbing")
+  await gmail.duringCommit { try? await save.hold() }
+  let refresh = Task { [worker = mac.worker] in
+    try await worker.refresh(allowBackfill: { false })
+  }
+  await save.entered()
+  try await mac.store.snooze(row, .until(tonight))
+  save.open()
+  try await refresh.value
+  #expect(try await mac.ids(.snoozed) == ["1"])
+  if relaunched {
+    await gmail.keep(snoozes: vault.open(.snoozes))
+    await mac.close()
+    mac = try Device(gmail, vault: vault)
+  } else {
+    await gmail.deliver("301", from: "jonas@example.org", subject: "Ropes")
+    try await mac.worker.refresh(allowBackfill: { false })
+    #expect(try await mac.ids(.snoozed) == ["1"])
+  }
+  mac.wait(until: tonight)
+  if relaunched { await mac.worker.adopt(snoozes: vault.open(.snoozes)) }
+  #expect(try await mac.ids(.inboxes).contains("1"))
+  await mac.close()
+}
+
 @Test @MainActor func snoozedThreadWithoutAPlaceInTheWindowReturnsAndStays() async throws {
   let gmail = Gmail(count: 200)
   let mac = try Device(gmail)
