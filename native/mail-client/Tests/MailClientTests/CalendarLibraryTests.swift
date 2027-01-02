@@ -198,12 +198,14 @@ extension CalendarSnapshot {
     #expect(google.state.withLock { $0.document?.contains("standup") } == false)
   }
 
-  @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {
+  // The clock can also be set back meanwhile.
+  @Test(arguments: [3600, -120])
+  func offlineShowsSavedEventsWithTheTimeTheyWereRead(after change: Double) async throws {
     let first = library()
     _ = try await connect(first)
     #expect(try await first.refresh(profile: "default", days: days).isEmpty)
     let read = clock.withLock { $0 }
-    clock.withLock { $0 += 3600 }
+    clock.withLock { $0 += change }
     google.state.withLock {
       for name in ["grant-0-default", "mara@example.invalid"] {
         $0.failures[name] = SessionFailure.offline
@@ -214,7 +216,7 @@ extension CalendarSnapshot {
     #expect(try await second.refresh(profile: "default", days: days) == ["grant-0-default"])
     let snapshot = try await second.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2 && snapshot.missing.isEmpty)
-    #expect(snapshot.parts.values.joined().allSatisfy { $0.read?.date == read })
+    #expect(snapshot.parts.values.joined().allSatisfy { $0.read?.date == read && $0.hasFailed })
     // Days that were never read say so instead of looking free.
     let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
     let unread = try await second.cached(profile: "default", days: later)
