@@ -69,7 +69,8 @@ private final class Rules: Sendable {
 
 // The Mac quits after the first listing of the Inbox is saved. Mail that comes before the next launch
 // is new, and mail that the listing found is not.
-@Test func aRuleTakesMailThatCameAfterAnInterruptedFirstListing() async throws {
+@Test(arguments: [false, true])
+func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async throws {
   let gmail = Gmail(count: 1)
   await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
   let rules = Rules([rule("Receipts", .archive)])
@@ -78,7 +79,19 @@ private final class Rules: Sendable {
     try await rules.worker(gmail).refresh(allowBackfill: { false })
   }
   await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
-  let worker = rules.worker(gmail, now: Date(timeIntervalSince1970: 1_797_328_800))
+  // The next launch is a minute or a day later.
+  let worker = rules.worker(
+    gmail, now: Date(timeIntervalSince1970: offline ? 1_797_242_460 : 1_797_328_800))
+  if offline {
+    // The rules cannot be read yet, and the next page of the history has no arrival.
+    await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+    let saved = rules.current.withLock { current in
+      defer { current = nil }
+      return current
+    }
+    try await worker.refresh(allowBackfill: { false })
+    rules.current.withLock { $0 = saved }
+  }
   try await worker.refresh(allowBackfill: { false })
   try await worker.reconnect()
   #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
@@ -288,6 +301,30 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
   #expect(marks.withLock { $0 } == [true, true, false])
 }
 
+// Another app marked the message as deleted, and the server has not removed it yet.
+@Test(arguments: [MailRule.Action.archive, .read])
+func imapRuleLeavesMailThatIsBeingDeleted(action: MailRule.Action) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  let (base, saved) = try await worker.read()
+  var state = saved
+  let message = try #require(state.messages.first)
+  let original = try #require(state.imap?.cache("INBOX")?.messages.first { $0.id == message.id })
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  let rules = [rule("Status", from: "pat@example.org", action)]
+  #expect(state.run(rules, on: [message], owner: owner, roles: [], choices: [:]).isEmpty)
+  _ = try await store.commit(
+    document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
+  await store.setFlags(["\\Deleted"], in: "INBOX", uid: original.uid)
+  let before = await store.changes
+  try await worker.reconnect()
+  #expect(await store.changes == before)
+  #expect(await store.moved.isEmpty)
+  #expect(try await worker.read().1.imap?.pending?.isEmpty != false)
+}
+
 // A move that searches for its copy leaves Sent out, so no rule may file mail there.
 // The server can also give the archive folder a second role.
 @Test(arguments: [MailRule.Action.move(to: "Filed"), .archive])
@@ -368,6 +405,71 @@ func aRuleLeavesMailThatIsBeingMovedIntoTheInbox(moving: Bool) async throws {
   }
   #expect(await gmail.effects == 0)
   #expect(await gmail.state("10") == ["UNREAD", "Label_1"])
+}
+
+// Gmail did what the rule asked, but the reply was lost. The person takes it back on another device
+// before the Mac tries again. Without that, or when Gmail did nothing, the rule finishes its work.
+@Test(
+  arguments: [[.archive], [.read, .archive], [.label("Work"), .read]] as [[MailRule.Action]],
+  [false, true])
+func aRetriedRuleLeavesMailThatThePersonTookBack(actions: [MailRule.Action], sent: Bool)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  var receipts = rule("Receipts")
+  receipts.actions = actions
+  let rules = Rules([receipts])
+  let first = rules.worker(gmail)
+  try await first.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await first.refresh(allowBackfill: { false })
+  if sent { await gmail.loseReply() } else { await gmail.failWrites(1) }
+  await #expect(throws: MailboxFailure.unavailable) { try await first.reconnect() }
+  #expect(await gmail.effects == (sent ? 1 : 0))
+  if sent { await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded") }
+  let worker = rules.worker(gmail)
+  try await worker.reconnect()
+  #expect(await gmail.effects == (sent ? 1 : actions.count))
+  #expect(await (gmail.state("10") == ["INBOX", "UNREAD"]) == sent)
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
+// Mail came into Spam, and the person moved it to the Inbox before the Mac saw it. Gmail names it as
+// new mail and says later that it was moved, on the same page of its history or on the next.
+@Test(arguments: [false, true]) func aRuleLeavesMailMovedOutOfSpam(together: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .archive)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "10", from: "info@alza.cz", subject: "Receipt", labels: ["SPAM", "UNREAD"])
+  await gmail.change(["10"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  if together { await gmail.joinHistory() }
+  await gmail.deliver("11", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("10") == ["INBOX", "UNREAD"])
+  #expect(await gmail.state("11") == ["UNREAD"])
+}
+
+// The rules wait for the last page of the history. If it cannot be read, the mail is announced now and
+// the rules run on it later.
+@Test func mailIsAnnouncedOnceWhenTheHistoryIsCutShort() async throws {
+  let gmail = Gmail(count: 1)
+  let rules = Rules([rule("Receipts", .archive)])
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  await gmail.deliver("11", from: "pat@example.org", subject: "Lunch")
+  await gmail.beforeCommitReply { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await worker.refresh(allowBackfill: { false })
+  }
+  #expect(rules.announced.withLock { $0 } == ["Receipt"])
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(rules.announced.withLock { $0 } == ["Receipt", "Lunch"])
+  #expect(await gmail.state("10") == ["UNREAD"])
+  #expect(await gmail.state("11") == ["INBOX", "UNREAD"])
 }
 
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.
@@ -510,6 +612,30 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     let saved = try await snapshot(inbox)
     #expect(saved.rows.contains { $0.message.subject == "Itinerary" && $0.message.unread })
     #expect(saved.pending == 0)
+  }
+
+  // Microsoft moved the message, but the reply was lost, and the person moved it back.
+  @Test(.hangLimit) func graphRuleLeavesMailThatThePersonTookBack() async throws {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var arrival = rule("Arrivals", .move(to: "Projects"))
+    arrival.conditions = [.init(field: .subject, value: "New arrival")]
+    let worker = Rules([arrival]).worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    try await store.command("folder")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("refill")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snapshot(inbox).pending == 1)
+    try await store.command("lost")
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    try await store.command("returnArrival")
+    try await worker.reconnect()
+    try await worker.refresh(allowBackfill: { false })
+    let settled = try await snapshot(inbox)
+    #expect(settled.pending == 0)
+    #expect(settled.rows.contains { $0.message.subject == "New arrival" })
   }
 
   // Microsoft forgets a delta that nobody followed for long.

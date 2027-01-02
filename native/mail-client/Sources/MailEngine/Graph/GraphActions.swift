@@ -88,13 +88,14 @@ extension GraphReader {
     let isRead: Bool
     let isDraft: Bool?
     let categories: [String]
+    let changeKey: String?
   }
 
   // Graph reports Draft status beside the folder, where Gmail has a label for it.
   func membership(
     _ message: InboxMessage, roles: Roles, change: Pending.Change? = nil,
     protectingDrafts: Bool = false
-  ) async throws -> (labels: [String], draft: Bool)? {
+  ) async throws -> (labels: [String], draft: Bool, version: String?)? {
     let id = message.id
     func placement(_ reply: GmailReply) throws -> Placement {
       let value: Placement = try decode(reply, status: reply.status == 201 ? 201 : 200)
@@ -105,7 +106,9 @@ extension GraphReader {
     }
     func current() async throws -> GmailReply {
       try await request(
-        .read(Self.root + "messages/\(id)?$select=id,parentFolderId,isRead,categories,isDraft"))
+        .read(
+          Self.root
+            + "messages/\(id)?$select=id,parentFolderId,isRead,categories,isDraft,changeKey"))
     }
     let reply: GmailReply
     if let change {
@@ -145,7 +148,7 @@ extension GraphReader {
     let labels =
       [folder] + (result.isRead ? [] : ["UNREAD"])
       + result.categories.compactMap(GraphCategory.label)
-    return (labels, result.isDraft == true)
+    return (labels, result.isDraft == true, result.changeKey)
   }
 
   private static func kql(_ query: String) -> String {

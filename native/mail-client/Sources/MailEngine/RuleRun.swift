@@ -72,9 +72,12 @@ extension InboxState {
 
   /// Mail that the first listing of the Inbox found, or that the person moved here from another
   /// mailbox. It is not new, but a provider can later report it as if it were. `recent` leaves out
-  /// what is too old to be taken for an arrival.
+  /// what is too old to be taken for an arrival. Arrivals that wait for the rules are still new.
   mutating func settle(_ ids: [String], recent: String = "") {
-    let keys = messages.filter { $0.receivedAt >= recent && $0.draft != true }.map(ruleKey)
+    let waiting = Set((ruleRun?.waiting ?? []).map(\.message.id))
+    let keys = messages.filter {
+      $0.receivedAt >= recent && $0.draft != true && !waiting.contains($0.id)
+    }.map(ruleKey)
     guard !(ids + keys).isEmpty else { return }
     var run = ruleRun ?? RuleRun()
     run.handle(ids + keys)
@@ -135,9 +138,20 @@ extension InboxState {
     return arrivals.filter { !taken.contains($0.id) }
   }
 
+  /// Gmail says which mail was put into the Inbox after it came. Only mail that could still be taken
+  /// for an arrival is remembered.
+  mutating func settle(moved: Set<String>, among arrivals: [InboxMessage]) {
+    let new = arrivals.map(\.id) + (ruleRun?.waiting ?? []).map(\.message.id)
+    let ids = moved.intersection(new)
+    guard !ids.isEmpty else { return }
+    var run = ruleRun ?? RuleRun()
+    run.handle(ids.sorted())
+    ruleRun = run
+  }
+
   /// The waiting mail that is unread in the Inbox, as far as this device knows. The queue checks
   /// again before it changes mail that the full window no longer lists.
-  private func stillNew(_ waiting: [RuleRun.Arrival]) -> [RuleRun.Arrival] {
+  func stillNew(_ waiting: [RuleRun.Arrival]) -> [RuleRun.Arrival] {
     guard !waiting.isEmpty else { return [] }
     let rows = Dictionary(projectedWindow.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
     let saved = imap?.cache("INBOX")?.messages.map(\.id) ?? messages.map(\.id)
@@ -285,14 +299,15 @@ extension InboxState {
 
   /// A rule does all of its work or leaves the message new. After a refusal the rest is not sent,
   /// and a message that a rule already marked as read is unread again. The person's later Mark as Read
-  /// or Unread stands, and so does a move out of the Inbox.
-  mutating func abandonRule(after head: Pending) {
+  /// or Unread stands, and so does a move out of the Inbox. After the person `reversed` what the rule
+  /// did, the message stays as it is.
+  mutating func abandonRule(after head: Pending, reversed: Bool = false) {
     for i in (pending ?? []).indices
     where pending?[i].claimed == true && pending?[i].message.id == head.message.id {
       pending?[i].rule = nil
     }
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
-    guard head.rule?.read == .yes, head.action.kind != .unread,
+    guard !reversed, head.rule?.read == .yes, head.action.kind != .unread,
       pending?.contains(where: {
         $0.message.id == head.message.id
           && ([.read, .unread].contains($0.action.kind) || $0.action.remove.contains("INBOX"))

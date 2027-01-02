@@ -1505,7 +1505,7 @@ public actor MailboxWorker {
       let protectsDraft =
         head.action.kind == .spam || undoSpam || fromTrash || head.rule != nil
       func membership(_ item: Pending, write: Bool = false) async throws
-        -> (labels: [String], draft: Bool)?
+        -> (labels: [String], draft: Bool, version: String?)?
       {
         let change = write ? item.action : nil
         if let graph {
@@ -1513,10 +1513,10 @@ public actor MailboxWorker {
             item.message, roles: roles, change: change,
             protectingDrafts: protectsDraft)
         }
-        let labels = try await queueRequest(prepared: write ? item : nil) {
+        let found = try await queueRequest(prepared: write ? item : nil) {
           try await $0.membership(item.message, change: change)
         }
-        return labels.map { ($0, $0.contains("DRAFT")) }
+        return found.map { ($0.labels, $0.labels.contains("DRAFT"), $0.version) }
       }
       func applied(_ action: Pending.Change, to labels: [String]) -> [String] {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
@@ -1524,11 +1524,13 @@ public actor MailboxWorker {
       let discarding = recovery?.1 == .discard
       var labels: [String]?
       var draft = false
+      var version: String?
       do {
         if let graph, roles.isEmpty { roles = try await graph.discover() }
         let found = try await membership(head)
         labels = found?.labels
         draft = found?.draft == true
+        version = found?.version
       } catch let failure as MailboxFailure {
         try await checkWithdrawn(after: failure) { try requireHead(head, $0) }
         switch failure {
@@ -1560,9 +1562,17 @@ public actor MailboxWorker {
       }
       let sent = !head.attempts.isEmpty
       var confirmed = false
-      func leaves(_ labels: [String]) -> Bool {
+      // The reply to a rule's attempt was lost, and the message changed since without showing what the
+      // rule did. So the rule did it, and the person took it back.
+      func isReversed(_ labels: [String], _ version: String?) -> Bool {
+        guard head.rule != nil, let sent = head.attempts.last?.version, let version else {
+          return false
+        }
+        return version != sent && applied(head.action, to: labels) != labels
+      }
+      func leaves(_ labels: [String], _ version: String?) -> Bool {
         // Undo of Not Spam leaves mail that has since been filed elsewhere.
-        isRestored(labels)
+        isRestored(labels) || isReversed(labels, version)
           || undoesNotSpam && !labels.contains("INBOX") && !labels.contains("SPAM")
           || head.rule != nil && !labels.contains("INBOX")
           // The person read it. Only a rule's own Mark as Read can look the same.
@@ -1570,7 +1580,8 @@ public actor MailboxWorker {
             && !labels.contains("UNREAD")
       }
       let alreadyRestored = labels.map(isRestored) == true
-      let leaveInPlace = labels.map(leaves) == true
+      let leaveInPlace = if let labels { leaves(labels, version) } else { false }
+      let reversed = if let labels { isReversed(labels, version) } else { false }
       // Unless an attempt whose reply was lost had put it where this change wants it.
       let movedElsewhere =
         alreadyRestored
@@ -1585,7 +1596,8 @@ public actor MailboxWorker {
         }
         if graph != nil || head.action.custom.isSubset(of: (catalog ?? []).map(\.id)) {
           recovery = nil
-          let attempt = Pending.Attempt(id: UUID(), at: now())
+          let attempt = Pending.Attempt(
+            id: UUID(), at: now(), version: head.rule == nil ? nil : version)
           try await update { current in
             try requireHead(head, current)
             try checkGmailLimit(automatic: true)
@@ -1601,12 +1613,12 @@ public actor MailboxWorker {
           if protectsDraft,
             catalog != nil || saved.revision.number != base.revision.number + 1
           {
-            let found: (labels: [String], draft: Bool)?
+            let found: (labels: [String], draft: Bool, version: String?)?
             do { found = try await membership(head) } catch {
               try await removeUnsentAttempt(of: head)
               throw error
             }
-            guard let found, !leaves(found.labels), !found.draft else {
+            guard let found, !leaves(found.labels, found.version), !found.draft else {
               try await removeUnsentAttempt(of: head)
               continue
             }
@@ -1669,8 +1681,8 @@ public actor MailboxWorker {
             current.pending?.removeAll { $0.undoes == head.id }
           }
           if head.rule != nil {
-            if head.refused == true || discarding {
-              current.abandonRule(after: head)
+            if head.refused == true || discarding || reversed {
+              current.abandonRule(after: head, reversed: reversed)
             } else if head.action.kind == .read, !claimed, !head.attempts.isEmpty {
               current.ruleMarkedRead(head.message.id, confirmed ? .yes : .maybe)
             }
@@ -1833,6 +1845,16 @@ public actor MailboxWorker {
       return
     }
     failedFolders.removeAll()
+    // Arrivals on earlier pages of the history. A later page can say that the person moved one in, so
+    // the rules wait for the last page, and so does the announcement.
+    var held = [InboxMessage]()
+    do { try await synchronizeGmail(started: started, holding: &held) } catch {
+      await report(held)
+      throw error
+    }
+  }
+
+  private func synchronizeGmail(started: String, holding held: inout [InboxMessage]) async throws {
     var restarts = 0
     var catalog: [GmailLabel]?
     while true {
@@ -1859,16 +1881,27 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
+          let more = rules != nil && step.history?.more == true
+          if rules != nil, let moved = step.history?.moved {
+            state.settle(moved: moved, among: step.arrivals)
+          }
+          let earlier =
+            more ? [] : state.stillNew(held.map { .init(message: $0) }).map(\.message)
           let arrivals = try await runRules(
-            on: step.arrivals,
+            on: earlier + step.arrivals,
             // History names mail that came after a first listing that was cut short.
-            since: since ?? (step.arrivals.isEmpty ? nil : state.ruleRun?.began),
-            started: started, relists: step.restart, done: step.done, in: &state)
+            since: since ?? (step.history == nil ? nil : state.ruleRun?.began),
+            started: started, relists: step.restart, more: more, done: step.done, in: &state)
           try await commit(state, over: base)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
-          await report(arrivals)
+          if more {
+            held += arrivals
+          } else {
+            held = []
+            await report(arrivals)
+          }
           if step.done { return }
           break
         } catch MailboxFailure.conflict where attempt < 2 { catalog = nil }
@@ -1877,11 +1910,11 @@ public actor MailboxWorker {
   }
 
   /// Mail Rules join the commit that saves the arrivals. A crash or a conflict then neither repeats
-  /// nor loses what they do. `since` is when the Inbox was last listed whole, nil if never. Returns
-  /// the arrivals to announce.
+  /// nor loses what they do. `since` is when the Inbox was last listed whole, nil if never. Arrivals
+  /// wait while `more` of the same history follows. Returns the arrivals to announce.
   private func runRules(
     on arrivals: [InboxMessage], since: String?, started: String, relists: Bool = false,
-    done: Bool = false, in state: inout InboxState
+    more: Bool = false, done: Bool = false, in state: inout InboxState
   ) async throws -> [InboxMessage] {
     guard let rules, !quarantined else { return arrivals }
     // A provider lists mail that was moved in like new mail.
@@ -1907,7 +1940,7 @@ public actor MailboxWorker {
       return arrivals
     }
     let current: [MailRule]?
-    do { current = try await rules() } catch {
+    do { current = more ? nil : try await rules() } catch {
       try Task.checkCancellation()
       current = nil
     }

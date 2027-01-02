@@ -339,6 +339,10 @@ extension IMAPReader {
         if draft { return .draft(partial: !missingCopy) }
         return missingCopy ? .refused : .partial
       }
+      // Another app is deleting it.
+      if item.rule != nil, source.contains(where: { $0.lowercased() == "\\deleted" }) {
+        return .refused
+      }
       // The person read it, unless an earlier Mark as Read lost its reply.
       if let rule = item.rule, rule.read == .no,
         source.contains(where: { $0.lowercased() == "\\seen" })

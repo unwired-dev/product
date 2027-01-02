@@ -56,6 +56,8 @@ struct GmailReader: Sendable {
     let id: String
     let ids: Set<String>
     let rows, arrivals: [InboxMessage]
+    /// Messages that were put into the Inbox after they came, such as out of Spam.
+    let moved: Set<String>
     let more: Bool
   }
 
@@ -69,7 +71,9 @@ struct GmailReader: Sendable {
     struct Record: Decodable {
       struct Entry: Decodable { let message: ID }
       let id: String
-      let messagesAdded, messagesDeleted, labelsAdded, labelsRemoved: [Entry]?
+      struct Labels: Decodable { let message: ID; let labelIds: [String]? }
+      let messagesAdded, messagesDeleted, labelsRemoved: [Entry]?
+      let labelsAdded: [Labels]?
     }
     let historyId: String
     let history: [Record]?
@@ -402,6 +406,7 @@ struct GmailReader: Sendable {
       end >= last, !more || !records.isEmpty
     else { throw MailboxFailure.unavailable }
     var deleted = Set<String>(), changed = Set<String>(), added = Set<String>()
+    var moved = Set<String>()
     for record in records {
       guard let id = UInt64(record.id), id > last, id <= end else {
         throw MailboxFailure.unavailable
@@ -411,22 +416,27 @@ struct GmailReader: Sendable {
       let arrivals = (record.messagesAdded ?? []).map(\.message.id)
       changed.formUnion(arrivals)
       changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
+      moved.formUnion(
+        (record.labelsAdded ?? []).filter { $0.labelIds?.contains("INBOX") == true }
+          .map(\.message.id))
       changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
       if id > boundary { added.formUnion(arrivals) }
     }
     let rows = try await fetch(changed.subtracting(deleted))
     return Delta(
       id: more ? String(last) : page.historyId, ids: deleted.union(changed), rows: rows,
-      arrivals: rows.filter { added.contains($0.id) && $0.unread && $0.inView("INBOX") }, more: more
-    )
+      arrivals: rows.filter { added.contains($0.id) && $0.unread && $0.inView("INBOX") },
+      moved: moved, more: more)
   }
 
-  func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]?
+  func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws
+    -> (labels: [String], version: String?)?
   {
     struct Result: Decodable {
       let id: String
       let threadId: ProviderThread.ID
       let labelIds: [String]?
+      let historyId: String?
     }
     let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.thread)
     let reply: GmailReply
@@ -440,7 +450,7 @@ struct GmailReader: Sendable {
     guard result.id == message.id, result.threadId == message.thread else {
       throw MailboxFailure.invalidated
     }
-    return result.labelIds ?? []
+    return (result.labelIds ?? [], result.historyId)
   }
 }
 
@@ -450,6 +460,8 @@ extension GmailReader {
     var restart = false
     var arrivals = [InboxMessage]()
     var changed = Set<String>()
+    /// What a page of Gmail's history says, and whether another follows. Nil for a page of a list.
+    var history: (moved: Set<String>, more: Bool)?
     // A view Gmail could not list now. It keeps its saved messages until the next synchronization.
     var failed: String?
   }
@@ -540,7 +552,7 @@ extension GmailReader {
       || state.views?.contains { $0.listing != nil && !failed.contains($0.label) } == true
     return Step(
       done: !delta.more && !refill,
-      arrivals: delta.arrivals, changed: delta.ids)
+      arrivals: delta.arrivals, changed: delta.ids, history: (delta.moved, delta.more))
   }
 }
 

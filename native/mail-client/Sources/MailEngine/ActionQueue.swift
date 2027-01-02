@@ -94,6 +94,8 @@ struct Pending: Codable, Equatable, Sendable {
   struct Attempt: Codable, Equatable {
     let id: UUID
     let at: Int64
+    // The provider's version of the message just before a Mail Rule's attempt.
+    var version: String?
   }
 
   let id: UUID

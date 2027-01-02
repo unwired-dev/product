@@ -426,8 +426,23 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func state(_ id: String) -> [String] { labels[id] ?? [] }
   func change(_ ids: [String], to value: [String]?, event: String) {
     head += 1
-    for id in ids { labels[id] = value }
-    history[head] = ["id": String(head), event: ids.map { ["message": ["id": $0]] }]
+    let entries = ids.map { id -> [String: Any] in
+      let added = (value ?? []).filter { labels[id]?.contains($0) != true }
+      return ["message": ["id": id], "labelIds": added]
+    }
+    for id in ids {
+      labels[id] = value
+      versions[id, default: 0] += 1
+    }
+    history[head] = ["id": String(head), event: entries]
+  }
+  // How often each message changed, which Gmail tells with its metadata.
+  private var versions = [String: Int]()
+  /// Gmail then names the last two changes on one page.
+  func joinHistory() {
+    let last = history.removeValue(forKey: head) ?? [:]
+    head -= 1
+    history[head]?.merge(last) { first, _ in first }
   }
 
   func deleteAlongsideChange(_ id: String) {
@@ -485,6 +500,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let seconds = if let time = tied[id] { time } else { try number(id) }
       var reply: [String: Any] = [
         "id": id, "threadId": sharedThread ?? threads[id] ?? id, "labelIds": labels,
+        "historyId": String(versions[id] ?? 0),
         "internalDate": String(1_797_242_400_000 + seconds * 1000),
       ]
       reply["snippet"] = snippets[id]
@@ -668,7 +684,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       if failures > 0 { failures -= 1; throw .unavailable }
       guard let old = labels[target.id] else { return GmailReply(status: 404, body: "") }
       let new = old.filter { !remove.contains($0) } + add.filter { !old.contains($0) }
-      if old != new { effects += 1 }
+      if old != new {
+        effects += 1
+        versions[target.id, default: 0] += 1
+      }
       labels[target.id] = new
       if lost { lost = false; throw .unavailable }
       let reply = try metadata(target.id)

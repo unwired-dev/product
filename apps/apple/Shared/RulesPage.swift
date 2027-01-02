@@ -833,10 +833,13 @@
         .toolbar {
           ToolbarItem(placement: .principal) { MobileAccountTitle(title) }
           ToolbarItem(placement: .confirmationAction) {
-            Button(catalog.text("rules.save_iphone")) {
+            Button {
               Task { if await editor.save() { dismiss() } }
-            }.topBarGlass().foregroundStyle(editor.valid ? colors.ink : colors.disabledText)
-              .disabled(!editor.valid || editor.saving)
+            } label: {
+              // The prominent glass gives its label a color of its own.
+              Text(catalog.text("rules.save_iphone"))
+                .foregroundStyle(editor.valid ? colors.ink : colors.disabledText)
+            }.topBarGlass().disabled(!editor.valid || editor.saving)
           }
         }
         .navigationDestination(item: $detail) { detail in

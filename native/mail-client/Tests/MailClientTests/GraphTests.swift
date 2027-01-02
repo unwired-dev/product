@@ -92,7 +92,7 @@
         let deliverAfterDelta = false
         let purged = false
         let draft = false
-        let unsent
+        let unsent, arrival, returned = 0
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
           try {
@@ -172,6 +172,7 @@
             }
             if (command === 'move') graph.move(item,'archive')
             if (command === 'moveBack') graph.move(item,'inbox')
+            if (command === 'returnArrival') {graph.restore(arrival); returned++}
             if (command === 'junk') graph.move(item,'junkemail')
             if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
@@ -203,6 +204,10 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (url?.includes('changeKey') && result.status === 200) {
+              result.body = JSON.stringify({...JSON.parse(result.body),
+                changeKey:String(graph.modifies.length + returned)})
+            }
             if (omitDraft && url?.includes('id,body')) {
               result.body = JSON.stringify({...JSON.parse(result.body),isDraft:undefined})
             }
@@ -221,7 +226,7 @@
             }
             if (deliverAfterDelta && url?.includes('$deltatoken')) {
               deliverAfterDelta = false
-              graph.deliver({subject:'New arrival'})
+              arrival = graph.deliver({subject:'New arrival'})
               graph.deliver({subject:'Already read', isRead:true})
             }
             console.log(JSON.stringify(result))
