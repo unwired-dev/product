@@ -536,7 +536,17 @@ completes without listing it
 ([#1385](https://github.com/unwired-dev/product/issues/1385)), or, for Microsoft mail, leaves
 the folder whose history revealed it
 ([#3961](https://github.com/unwired-dev/product/issues/3961)); the mailbox document
-names those bodies, so pruning keeps them and they reopen offline. Bodies are bound to
+names those bodies, so pruning keeps them and they reopen offline. The Swift apps also keep
+each opened IMAP body until neither its folder's list, its downloaded history nor the mail kept
+for [Snoozed](architecture/swift-client-architecture.md) names the message, which includes a new UIDVALIDITY, and save none that only a server search names;
+the commit that forgets the message removes its body first. A part of an old history that
+can't be read then is kept, and its bodies go with the first commit that can read it. If its
+file is damaged for good, they can't be opened any more and stay until the size limit or the
+removal of the connection removes them. A complete copy that a Swift app
+saved opens without asking the server again, until a synchronization or download saves the
+folder's new UIDVALIDITY. They do not record the body of a
+message that only the history lists in the mailbox document, so the React Native app can prune it
+([#4936](https://github.com/unwired-dev/product/issues/4936)). Bodies are bound to
 their mail account, mailbox and message, so a saved body moved to another
 message or mailbox fails to open. A damaged or mismatched body reads as absent and is removed only when writes
 are authorized. Cache-only reads preserve files and access times. Opening is

@@ -5,7 +5,7 @@ import MailDomain
 package struct MIMEMessage {
   let root: MIMEPart
   package var headers: ActionHeaders { root.fields.actions }
-  package var sender: String? { root.fields.sender }
+  package var sender: String? { root.fields.actions.sender }
   let html: MIMEPart?
   let images: [String: MIMEPart]
 
@@ -34,9 +34,8 @@ package struct MIMEMessage {
     images = found
   }
 
-  package nonisolated(nonsending) func presentation(
-    resolved: (String, (image: ReaderImage, mimeType: String, data: Data)?) -> Void = { _, _ in }
-  ) async throws -> ReaderBody {
+  /// The text that a reader can show, without what is over the size limit.
+  package func alternatives() throws -> (html: String?, text: String?, exceeded: Bool) {
     var exceeded = false
     func alternative(_ part: MIMEPart?) throws -> String? {
       do { return try part?.text() } catch MIMEFailure.limit {
@@ -44,10 +43,17 @@ package struct MIMEMessage {
         return nil
       }
     }
+    let html = try alternative(html)
+    return (html, try alternative(root.readable("text/plain")?.last), exceeded)
+  }
+
+  package nonisolated(nonsending) func presentation(
+    of parts: (html: String?, text: String?, exceeded: Bool)? = nil,
+    resolved: (String, (image: ReaderImage, mimeType: String, data: Data)?) -> Void = { _, _ in }
+  ) async throws -> ReaderBody {
+    let (html, text, exceeded) = try parts ?? alternatives()
     var budget = ImageBudget()
-    let body = try await readerBody(
-      html: alternative(html), text: alternative(root.readable("text/plain")?.last)
-    ) { id in
+    let body = try await readerBody(html: html, text: text) { id in
       guard !Task.isCancelled, let part = images[id],
         let data = try? part.decoded(limit: 5 * 1024 * 1024),
         let image = budget.admit(data, declared: part.fields.type)

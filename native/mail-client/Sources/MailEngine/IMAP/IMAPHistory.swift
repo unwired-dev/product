@@ -51,18 +51,38 @@ extension IMAPState {
         && segments.allSatisfy { (1...500).contains($0.count) }
     }
 
+    /// Whether it has read this message's place, and so can list the message.
+    func lists(_ message: Message) -> Bool {
+      uidValidity == message.uidValidity && folder.utf8.elementsEqual(message.folder.utf8)
+        && lists(message.uid)
+    }
+    func lists(_ uid: UInt32) -> Bool { uid < above || (below..<top).contains(uid) }
+
+    /// Names a folder under one UIDVALIDITY, by the exact bytes of its name.
+    static func place(_ folder: String, _ validity: UInt32) -> Data {
+      Data("\(validity).\(folder)".utf8)
+    }
+    var place: Data { Self.place(folder, uidValidity) }
+
     var saved: Int { segments.reduce(0) { $0 + $1.count } }
 
     func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [Message] {
       corrected(try await read(index, from: store))
     }
 
-    fileprivate func read(_ index: Int, from store: any GmailHistoryStore) async throws
-      -> [Message]
-    {
+    fileprivate var departedIDs: Set<String> {
+      Set((departed ?? []).map { "\(uidValidity).\($0).\(folder)" })
+    }
+
+    fileprivate func read(
+      _ index: Int, from store: any GmailHistoryStore, files: [String: String] = [:]
+    ) async throws -> [Message] {
       guard segments.indices.contains(index) else { return [] }
       let segment = segments[index]
-      let text = try await store.segment(segment.name)
+      let text =
+        if let new = files[segment.name] { new } else {
+          try await store.segment(segment.name)
+        }
       let messages = try JSONDecoder().decode([Message].self, from: Data(text.utf8))
       guard messages.count == segment.count,
         messages.allSatisfy({
@@ -84,7 +104,75 @@ extension IMAPState {
     }
   }
 
-  var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
+  /// The mail that left the newest Inbox mail and that Snoozed still needs, or can.
+  var aside: [Message] { (snoozedMail ?? []) + (leavingMail ?? []) }
+
+  /// The messages of `earlier` that neither a folder's list nor its history names any more.
+  /// `files` are the parts of the history that this state saves. Nothing looks for the messages in
+  /// `expunged`, which the server no longer has. A part that cannot be read now is kept for the next
+  /// commit.
+  mutating func left(
+    since earlier: Self, expunged: Set<String>, files: [String: String],
+    store: any GmailHistoryStore
+  ) async -> Set<String> {
+    var ids = Set((earlier.mailboxes.flatMap(\.cache.messages) + earlier.aside).map(\.id))
+    let kept = Set((history ?? []).flatMap { $0.segments.map(\.name) })
+    unopened = nil
+    let passes = Dictionary((history ?? []).map { ($0.place, $0) }, uniquingKeysWith: { $1 })
+    for var old in (earlier.history ?? []) + (earlier.unopened ?? []) {
+      let pass = passes[old.place]
+      if let pass { ids.formUnion(pass.departedIDs.subtracting(old.departedIDs)) }
+      // The React Native app names the bodies of messages that only the history lists.
+      ids.formUnion(Set(old.bodies ?? []).subtracting(pass?.bodies ?? []))
+      var unread = [History.Segment]()
+      for index in old.segments.indices where !kept.contains(old.segments[index].name) {
+        do {
+          let rows = try await old.read(index, from: store)
+          ids.formUnion(rows.filter { $0.left != true }.map(\.id))
+        } catch { unread.append(old.segments[index]) }
+      }
+      if !unread.isEmpty {
+        (old.segments, old.checking, old.bodies) = (unread, nil, nil)
+        unopened = (unopened ?? []) + [old]
+      }
+    }
+    ids.subtract(expunged)
+    let listed = await listed(ids, files: files, store: store)
+    return ids.subtracting(listed).union(expunged)
+  }
+
+  /// Those of `ids` that a folder's list, its history or Snoozed names. A part of a history that cannot be
+  /// read names none: a body that goes too early is downloaded again, but one that nothing names
+  /// would stay.
+  func listed(_ ids: Set<String>, files: [String: String] = [:], store: any GmailHistoryStore) async
+    -> Set<String>
+  {
+    var named = ids.intersection((mailboxes.flatMap(\.cache.messages) + aside).map(\.id))
+    let places = Dictionary(grouping: ids.subtracting(named).compactMap { Self.place(of: $0) }) {
+      History.place($0.folder, $0.validity)
+    }
+    for pass in history ?? [] {
+      guard let places = places[pass.place] else { continue }
+      var sought = Set(
+        places.filter { pass.lists($0.uid) }.map { "\($0.validity).\($0.uid).\($0.folder)" }
+      ).subtracting(pass.departedIDs)
+      // First the parts in memory: the rows of a part that changed are most likely there.
+      let (new, saved) = pass.segments.indices.reduce(into: ([Int](), [Int]())) {
+        if files[pass.segments[$1].name] != nil { $0.0.append($1) } else { $0.1.append($1) }
+      }
+      for index in new + saved where !sought.isEmpty {
+        guard let rows = try? await pass.read(index, from: store, files: files) else { continue }
+        let found = sought.intersection(rows.filter { $0.left != true }.map(\.id))
+        named.formUnion(found)
+        sought.subtract(found)
+      }
+    }
+    return named
+  }
+
+  var names: Set<String> {
+    Set(((history ?? []) + (unopened ?? [])).flatMap { $0.segments.map(\.name) })
+  }
 
   enum Revision: Codable, Equatable {
     case departed, draft, action(Action), flags(unread: Bool, flagged: Bool?, draft: Bool?)
@@ -284,12 +372,15 @@ extension IMAPReader {
     state.mailboxes.removeAll {
       $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity != page.uidValidity
     }
-    if let previous, previous.uidValidity != page.uidValidity { return ([:], false) }
-    var history =
-      previous
-      ?? IMAPState.History(
-        folder: folder, uidValidity: page.uidValidity,
-        top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
+    let unread = IMAPState.History(
+      folder: folder, uidValidity: page.uidValidity,
+      top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
+    if let previous, previous.uidValidity != page.uidValidity {
+      // The page is from the old cursor. The next step reads the folder from its start.
+      state.history = (state.history ?? []) + [unread]
+      return ([:], false)
+    }
+    var history = previous ?? unread
     let checking = history.checking
     var files = [String: String]()
     if let index = checking {

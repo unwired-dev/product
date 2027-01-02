@@ -639,8 +639,53 @@ func anotherConnectionAloneDoesNotOfferMove() async throws {
 }
 
 // An iCloud connection that also serves its messages' original bytes, as the vault's IMAP source
-// does. The bytes of every message are `original`.
-actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {
+// does, and keeps the bodies saved on this device. The bytes of every message are `original`.
+actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource,
+  IMAPBodyCache, MailExportSource
+{
+  private(set) var saved = [String: String]()
+  private var onBody: (@Sendable () async throws -> Void)?
+  func duringBody(_ action: (@Sendable () async throws -> Void)?) { onBody = action }
+  func body(id: String, readOnly: Bool) async throws -> String? {
+    let body = saved[id]
+    try await onBody?()
+    return body
+  }
+  func exportSnapshot() async -> (address: String, snapshot: MailboxDocument) {
+    ("sam@example.org", await server.read())
+  }
+  func exportBody(id: String) -> String? { saved[id] }
+  func cache(
+    _ document: String, id: String, preflight: Bool, protectedIDs: [String],
+    revision: MailboxRevision
+  ) async throws(MailboxFailure) -> Bool {
+    guard await server.read().revision == revision else { throw .conflict }
+    saved[id] = document
+    return true
+  }
+  func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing bodies: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    await onRemoval?()
+    let revision =
+      if let history {
+        try await server.commit(
+          document: document, expectedRevision: expectedRevision, segments: history.segments,
+          keep: history.keep)
+      } else {
+        try await server.commit(document: document, expectedRevision: expectedRevision)
+      }
+    for id in bodies { saved[id] = nil }
+    return revision
+  }
+  private var onRemoval: (@Sendable () async -> Void)?
+  func beforeRemoval(_ action: @escaping @Sendable () async -> Void) { onRemoval = action }
+  private var unreachable = false
+  func disconnect() { unreachable = true }
+  private var onRead: (@Sendable () async -> Void)?
+  func duringRead(_ action: @escaping @Sendable () async -> Void) { onRead = action }
+
   let server: IMAPFixture
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
@@ -668,8 +713,10 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
   {
     try await server.commit(document: document, expectedRevision: expectedRevision)
   }
+  private(set) var segmentReads = 0
   func segment(_ name: String) async throws(MailboxFailure) -> String {
-    try await server.segment(name)
+    segmentReads += 1
+    return try await server.segment(name)
   }
   func commit(
     document: String, expectedRevision: MailboxRevision, segments: [String: String],
@@ -683,7 +730,10 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
   }
   func closeIMAP(_ session: IMAPSession.ID) async { await server.closeIMAP(session) }
 
-  func source() -> any MessageSource { self }
+  func source() async throws -> any MessageSource {
+    guard await !server.read().cacheOnly else { throw MailboxFailure.invalidated }
+    return self
+  }
   func failValidations(_ count: Int) { validationFailures = count }
   func validate() throws(MailboxFailure) {
     if validationFailures > 0 {
@@ -697,6 +747,8 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
     reads.append(message)
     let first = reads.count == 1
     if first { await firstRead?() }
+    await onRead?()
+    if unreachable { throw .unavailable }
     if let firstFailure, first { throw firstFailure }
     do { return try MIMEInput(message: message, bytes: bytes) } catch { throw .unavailable }
   }

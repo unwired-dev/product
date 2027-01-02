@@ -1083,7 +1083,7 @@ read the sender, subject, preview and whether a mailing-list header is present, 
 English and Czech. When those are not enough they read a body that is already saved.
 No body is fetched and no server is asked, not even for the device check that opening a
 body makes. Such a message is tried again after a body is saved. IMAP rows
-have no preview and the vault saves no IMAP bodies, so more of that mail stays
+have no preview and only opened IMAP bodies are saved, so more of that mail stays
 Uncategorized.
 
 The [Category file](../private-inbox-storage.md#gmail-mailbox-cache) keeps System

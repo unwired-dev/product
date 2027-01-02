@@ -261,8 +261,12 @@ extension OutboxProcessor {
       guard let smtp = vault as? any SMTPDelivery, smtp.carries(mailbox.address),
         try entry.envelope().recipients.allSatisfy(smtp.carries)
       else { throw DraftFailure.invalid }
-      do { try await requireSent(mailbox) } catch MailboxFailure.unavailable {
-        try await requireKnownSent(mailbox)
+      do {
+        // Nobody reaches the server before the mailbox is verified.
+        guard mailbox.access == .verified else { throw MailboxFailure.unavailable }
+        try await requireSent(mailbox)
+      } catch MailboxFailure.unavailable {
+        try await requireKnownSent(mailbox, savedIn: context.worker.mailbox)
       }
     }
     if let status, try await invitationStatus(reader) != status { throw DraftFailure.stale }

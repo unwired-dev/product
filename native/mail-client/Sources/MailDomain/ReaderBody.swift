@@ -125,6 +125,14 @@ public protocol WritableBodyStore: CachedBodyStore {
   ) async throws(MailboxFailure) -> Bool
 }
 
+/// IMAP names every message that left, so its saved body leaves in the same commit.
+public protocol IMAPBodyCache: WritableBodyStore {
+  func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing bodies: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision
+}
+
 /// Local data for an app-issued placeholder. Never a sender-supplied URL.
 public struct ReaderImage: Sendable {
   public let source: String

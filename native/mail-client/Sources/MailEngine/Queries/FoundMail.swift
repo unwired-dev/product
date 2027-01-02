@@ -137,8 +137,8 @@ extension IMAPState {
 
   /// Whether the server no longer has the message there, and not just this device's window of it.
   fileprivate func lost(_ match: Message, known: Bool) -> Bool {
+    if outdates(match) { return true }
     guard let cache = cache(match.folder) else { return false }
-    if cache.uidValidity > match.uidValidity { return true }
     if cache.departures?.contains(where: { $0.uid == match.uid }) == true { return true }
     // The window keeps the newest UIDs, so only its oldest can leave it and stay in the folder.
     return known && !cache.messages.contains { $0.id == match.id }

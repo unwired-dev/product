@@ -6,7 +6,7 @@ import Testing
 
 // Counts UIDs once for the whole account, as Seznam does: a moved message keeps its UID, so it
 // arrives below the UIDNEXT that its new folder reported before.
-private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
+private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailHistoryStore {
   nonisolated let scope = MailboxScope(
     account: "a", connection: "imap", epoch: "original", generation: "session",
     profile: "personal")
@@ -195,6 +195,30 @@ private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
     try await hold(document + segments.values.joined())
     let revision = try save(document, over: expectedRevision)
     files = files.merging(segments) { $1 }.filter { keep.contains($0.key) }
+    return revision
+  }
+
+  private(set) var bodies = [String: String]()
+  func body(id: String, readOnly: Bool) -> String? { bodies[id] }
+  func cache(
+    _ document: String, id: String, preflight: Bool, protectedIDs: [String],
+    revision: MailboxRevision
+  ) throws(MailboxFailure) -> Bool {
+    guard revision == (try stored()).revision else { throw .conflict }
+    bodies[id] = document
+    return true
+  }
+  func commit(
+    document: String, expectedRevision: MailboxRevision,
+    history: (segments: [String: String], keep: Set<String>)?, removing: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    let revision =
+      if let history {
+        try await commit(
+          document: document, expectedRevision: expectedRevision, segments: history.segments,
+          keep: history.keep)
+      } else { try await commit(document: document, expectedRevision: expectedRevision) }
+    for id in removing { bodies[id] = nil }
     return revision
   }
 
@@ -514,6 +538,8 @@ private func imapSnoozedOpensAMovedMessageBeforeItsNewFolderIsRead(named: Bool) 
   #expect(reader.body.plainText == "Text 4")
   #expect(try await worker.text(moved.source, in: inbox).body.plainText == "Text 4")
   try await reader.follow(moved.source, in: inbox)
+  // Nothing would remove a body under the UID that it no longer has.
+  #expect(await server.bodies.keys.elementsEqual(named ? ["7.4.Archive"] : []))
   // Without its new UID, nothing can change it there.
   #expect(snoozed.takesFlags(moved) == named)
   guard named else { return gate.open() }
@@ -701,6 +727,34 @@ private func imapDueMailWithoutAPlaceOutlivesARelaunch(pushedOutBefore: Bool) as
   #expect(try await worker.uids(.snoozed, in: inbox) == [1])
   while try await worker.backfillStep() {}
   #expect(try await worker.uids(.snoozed, in: inbox) == [1])
+}
+
+@Test(.hangLimit) @MainActor
+private func imapSavedBodyStaysAsLongAsSnoozedNeedsIt() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(Collections(server.scope), profile: "personal", workers: [worker])
+  for uid: UInt32 in [1, 2] {
+    let row = try await worker.row(uid, .inboxes, in: inbox)
+    _ = try await worker.presentation(row.source, in: inbox) { NoImages() }
+  }
+  try await store.snooze(worker.row(1, .inboxes, in: inbox), .reply)
+  await server.deliver(201...202, answering: 201)
+  try await worker.refresh(allowBackfill: { false })
+  await server.deliver(203...203, answering: 203)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await server.bodies.keys.elementsEqual(["7.1.INBOX"]))
+  // The server no longer has the text, which only this device's copy can show.
+  await server.move(1, from: "INBOX", to: "Trash")
+  let snoozed = try await worker.row(1, .snoozed, in: inbox)
+  let reader = try await worker.presentation(snoozed.source, in: inbox) { NoImages() }
+  #expect(reader.body.plainText == "Text 1")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await server.bodies.isEmpty)
 }
 
 @Test(arguments: ["Trash", "Drafts", nil]) @MainActor
