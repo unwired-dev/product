@@ -405,10 +405,17 @@ extension IMAPState {
     guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
       throw MailboxFailure.invalidated
     }
+    // What is saved of it there also names its Thread.
+    if let known = cache(String(parts[2]))?.messages.first(where: { $0.id == target })
+      ?? arrivals?.last(where: { $0.id == target })?.moved
+    {
+      return known
+    }
     return Message(
       id: target, folder: String(parts[2]), uidValidity: validity, uid: uid,
       sender: original.sender, address: original.address, subject: original.subject,
       preview: original.preview,
-      receivedAt: original.receivedAt, unread: original.unread)
+      receivedAt: original.receivedAt, unread: original.unread,
+      thread: original.thread?.rawValue)
   }
 }

@@ -18,9 +18,11 @@ public actor MessageReader {
     let row: MailboxWorker.Row
     let inbox: MailboxWorker.Inbox
     let profile: String
+    /// Where the server had the IMAP message when it was opened.
+    var opened: IMAPMessageID?
     var scope: MailboxScope { worker.scope }
     func at(_ row: MailboxWorker.Row, in inbox: MailboxWorker.Inbox) -> Self {
-      .init(worker: worker, row: row, inbox: inbox, profile: profile)
+      .init(worker: worker, row: row, inbox: inbox, profile: profile, opened: opened)
     }
   }
   // A commit can list the open message again at a later revision. The reader follows it there, so
@@ -184,10 +186,9 @@ public actor MessageReader {
     else { throw MailboxFailure.invalidated }
     let worker = context.worker
     let next: Binding
-    if let original = context.row.imap {
-      let id = try await worker.imapID(row, in: inbox)
-      guard id.folder.utf8.elementsEqual(original.folder.utf8), id.uid == original.uid,
-        id.uidValidity == original.uidValidity,
+    if context.row.imap != nil {
+      let id = try await worker.locatedID(row, in: inbox)
+      guard id == context.opened,
         let source = current.downloads?.store as? any MessageSource, source.scope == id.scope
       else { throw MailboxFailure.invalidated }
       next = Binding(

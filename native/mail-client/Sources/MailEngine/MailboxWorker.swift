@@ -3142,4 +3142,30 @@ extension MailboxWorker {
     return IMAPMessageID(
       scope: scope, folder: item.folder, uidValidity: item.uidValidity, uid: item.uid)
   }
+
+  /// Where the server has the message now. One that it moved without naming the new UID is found by
+  /// its Message-ID.
+  func locatedID(_ row: Row, in inbox: Inbox) async throws -> IMAPMessageID {
+    let id = try imapID(row, in: inbox)
+    guard row.moving, let imap, let folder = row.folder,
+      try await read(displayOnly: true).1.imap?.pending?.contains(where: {
+        $0.message.id == row.message.id && $0.action.destination == folder
+      }) != true
+    else { return id }
+    guard let name = row.imap?.messageID else { throw MailboxFailure.unavailable }
+    // A search takes it without its angle brackets.
+    let messageID = String(name.dropFirst().dropLast())
+    let matches: IMAPReader.Matches
+    do {
+      matches = try await imap.session { try await $0.read(.sent(folder, messageID: messageID)) }
+    } catch IMAPFailure.rejected, IMAPFailure.missingFolder {
+      throw MailboxFailure.unavailable
+    }
+    try matches.validate(limit: 2)
+    // Another message can name the same Message-ID.
+    guard matches.total == 1, let uid = matches.uids.first else {
+      throw MailboxFailure.unavailable
+    }
+    return .init(scope: scope, folder: folder, uidValidity: matches.uidValidity, uid: uid)
+  }
 }

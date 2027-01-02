@@ -6,7 +6,7 @@ import Testing
 
 // Counts UIDs once for the whole account, as Seznam does: a moved message keeps its UID, so it
 // arrives below the UIDNEXT that its new folder reported before.
-private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
+private actor KeptUIDServer: IMAPBodyStore, MessageSource, GmailHistoryStore {
   nonisolated let scope = MailboxScope(
     account: "a", connection: "imap", epoch: "original", generation: "session",
     profile: "personal")
@@ -171,6 +171,18 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
 
   func closeIMAP(_ session: IMAPSession.ID) { selected[session] = nil }
 
+  func source() -> any MessageSource { self }
+  func validate() {}
+  func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput {
+    guard folders[message.folder]?.contains(message.uid) == true else { throw .unavailable }
+    let text = "Subject: \(message.uid)\r\n\r\nText \(message.uid)"
+    do { return try .init(message: message, bytes: Data(text.utf8)) } catch { throw .unavailable }
+  }
+  func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+    throws(MailboxFailure) -> String
+  { throw .unavailable }
+  func discard(_ file: String) {}
+
   func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
     func json(_ value: [String: Any]) throws -> Data {
       try JSONSerialization.data(withJSONObject: value)
@@ -221,6 +233,14 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
       return try json([
         "flags": uids.filter(open.contains).map { ["uid": $0, "flags": [String]()] }
       ])
+    case .sent(let folder, let id):
+      // As the vault does, this takes only an ID without its angle brackets.
+      let found = (folders[folder] ?? []).filter {
+        !nameless.contains($0) && "\(originals[$0] ?? $0)@example.org" == id
+      }
+      return try json([
+        "uidValidity": 7, "uids": Array(found.sorted(by: >).prefix(2)), "total": found.count,
+      ])
     case .move(let uid, let destination, _):
       if uid == lost { throw MailboxFailure.unavailable }
       if let heldMove, heldMove.uid == uid { try await heldMove.gate.hold() }
@@ -266,7 +286,33 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   }
 }
 
+private struct NoImages: RemoteImages {
+  func image(_ url: URL) throws(MailboxFailure) -> Data? { nil }
+}
+
+/// A mailbox that has read these folders with their history.
+@MainActor private func keptUIDs(_ folders: [String: Set<UInt32>], names: Bool = true) async throws
+  -> (KeptUIDServer, MailboxWorker, MailboxWorker.Inbox, MailCollections)
+{
+  let server = KeptUIDServer(folders, names: names)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  return (
+    server, worker, try await worker.open(profile: "personal"),
+    MailCollections(Collections(server.scope), profile: "personal", workers: [worker])
+  )
+}
+
 extension MailboxWorker {
+  fileprivate func row(_ uid: UInt32, _ view: MailboxSelection, in inbox: Inbox) async throws
+    -> MailboxProjection.Row
+  {
+    try #require(
+      try await saved(view, in: inbox, query: nil, pins: []).rows
+        .first { $0.source.imap?.uid == uid })
+  }
+
   /// The UIDs that a view lists after it loaded so many pages of saved history.
   fileprivate func uids(_ view: MailboxSelection, in inbox: Inbox, pages: Int = 1) async throws
     -> [UInt32]
@@ -421,7 +467,10 @@ private func imapSnoozedOpensAMovedMessageBeforeItsNewFolderIsRead(named: Bool) 
 
   let snoozed = try await worker.saved(.snoozed, in: inbox, query: nil, pins: [])
   let moved = try #require(snoozed.rows.first)
-  _ = try await worker.bodyAccess(moved.source, in: inbox)
+  let reader = try await worker.presentation(moved.source, in: inbox) { NoImages() }
+  #expect(reader.body.plainText == "Text 4")
+  #expect(try await worker.text(moved.source, in: inbox).body.plainText == "Text 4")
+  try await reader.follow(moved.source, in: inbox)
   // Without its new UID, nothing can change it there.
   #expect(snoozed.takesFlags(moved) == named)
   guard named else { return gate.open() }
@@ -436,6 +485,85 @@ private func imapSnoozedOpensAMovedMessageBeforeItsNewFolderIsRead(named: Bool) 
   gate.open()
   try await worker.refresh()
   #expect(try await worker.uids(.snoozed, in: inbox) == [4])
+}
+
+@Test @MainActor private func imapReaderLeavesAMessageThatMovedWithoutANewUID() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs(
+    ["INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": []], names: false)
+  let row = try await worker.row(4, .inboxes, in: inbox)
+  try await store.snooze(row, .reply)
+  let gate = Gate()
+  await server.hold(gate, of: "Archive")
+  defer { gate.open() }
+  try await worker.organize(.archive, row.source, in: inbox)
+  let waiting = try await worker.row(4, .snoozed, in: inbox)
+  let reader = try await worker.presentation(waiting.source, in: inbox) { NoImages() }
+  try await reader.follow(waiting.source, in: inbox)
+  try await worker.reconnect()
+  // Its files are no longer where this reader asks for them.
+  let moved = try await worker.row(4, .snoozed, in: inbox)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await reader.follow(moved.source, in: inbox)
+  }
+}
+
+@Test @MainActor private func imapSnoozedListsAWaitingMessageBeforeItsVirtualCopy() async throws {
+  let (_, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [1, 4], "All": [1, 2, 4], "Archive": [2], "Spam": [], "Trash": [],
+  ])
+  let row = try await worker.row(4, .inboxes, in: inbox)
+  try await store.snooze(row, .reply)
+  // No connection answers, so the archive waits.
+  try await worker.organize(.archive, row.source, in: inbox)
+  let snoozed = try await worker.saved(.snoozed, in: inbox, query: nil, pins: [])
+  let waiting = try #require(snoozed.rows.first)
+  #expect(snoozed.rows.count == 1 && waiting.source.imap?.folder == "INBOX")
+  #expect(!snoozed.takesFlags(waiting) && !snoozed.canTrash(waiting))
+  #expect(snoozed.destinations(for: waiting).isEmpty)
+  try await worker.reconnect()
+  #expect(try await worker.row(4, .snoozed, in: inbox).message.id == "7.4.Archive")
+}
+
+@Test(arguments: [true, false]) @MainActor
+private func imapSnoozedListsAMessageWhoseUndoWaits(read: Bool) async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": [],
+  ])
+  let row = try await worker.row(4, .inboxes, in: inbox)
+  try await store.snooze(row, .reply)
+  let gate = Gate()
+  if !read { await server.hold(gate, of: "Archive") }
+  defer { gate.open() }
+  let undo = try #require(try await worker.organize(.archive, row.source, in: inbox))
+  try await worker.reconnect()
+  if read { try await worker.refresh() }
+  #expect(try await worker.undo(undo, in: inbox) == 1)
+  // No connection answers, so the restore waits.
+  #expect(try await worker.row(4, .snoozed, in: inbox).message.inView("INBOX"))
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+}
+
+@Test @MainActor private func imapInboxLeavesOutDueMailThatAnotherClientRemoved() async throws {
+  let server = KeptUIDServer([
+    "INBOX": Set(1...200), "Archive": [], "Spam": [], "Trash": [],
+  ])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let store = MailCollections(
+    Collections(server.scope), profile: "personal", workers: [worker])
+  for uid: UInt32 in [1, 2] {
+    try await store.snooze(worker.row(uid, .inboxes, in: inbox), .reply)
+  }
+  await server.deliver(201...202, answering: 150)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.snoozed, in: inbox) == [1, 2])
+  await server.move(1, from: "INBOX", to: "Trash")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.uids(.snoozed, in: inbox) == [2])
+  try await store.snooze(worker.row(2, .snoozed, in: inbox), nil)
+  let listed = try await worker.uids(.inboxes, in: inbox)
+  #expect(!listed.contains(1) && listed.contains(2))
 }
 
 @Test @MainActor private func imapSnoozedOffersNoChangeWhileARestoreWaits() async throws {

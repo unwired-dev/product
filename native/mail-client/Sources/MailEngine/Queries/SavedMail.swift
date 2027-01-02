@@ -376,9 +376,15 @@ extension MailboxWorker {
         candidates = try await withoutRemovedCopies(
           candidates, state: state, coverage: coverage, window: inbox.id)
         for (message, row, folder) in state.imap?.movingRows(into: coverage.folders) ?? []
-        where snoozed[row.conversation] != nil
-          && !candidates.values.contains(where: { $0.imap?.repeats(message) == true })
-        {
+        where snoozed[row.conversation] != nil {
+          // A virtual folder's copy could be changed while the message itself waits.
+          let copies = candidates.filter { $0.value.imap?.repeats(message) == true }
+          guard
+            copies.values.allSatisfy({
+              $0.imap.map { coverage.virtualFolders.contains($0.folder) } == true
+            })
+          else { continue }
+          for id in copies.keys { candidates[id] = nil }
           candidates[row.id] = Row(
             window: inbox.id, message: row, imap: message, folder: folder,
             searchRevision: coverage.revision)

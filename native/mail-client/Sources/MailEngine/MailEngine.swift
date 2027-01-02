@@ -288,7 +288,7 @@ extension MailboxWorker {
     if imap != nil, let store = mailbox as? any IMAPBodyStore,
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
-      let id = try imapID(row, in: inbox)
+      let id = try await locatedID(row, in: inbox)
       let source = try await store.source()
       let result = try await BodyReads.shared.load(scope) {
         let mime = try await MessageReader.read(id, from: source)
@@ -621,14 +621,15 @@ extension MailboxWorker {
     _ row: Row, in inbox: Inbox, actions: Bool = true, calendar shown: String? = nil,
     keeping text: ReaderBody? = nil, transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
-    let context = MessageReader.Context(
+    var context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
     if imap != nil, let store = mailbox as? any IMAPBodyStore,
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
-      let id = try imapID(row, in: inbox)
+      let id = try await locatedID(row, in: inbox)
+      context.opened = id
       let source = try await store.source()
-      return try await BodyReads.shared.load(scope) {
+      return try await BodyReads.shared.load(scope) { [context] in
         try await MessageReader.open(
           id, from: source, context: context, keeping: text, transfer: transfer
         ) {
