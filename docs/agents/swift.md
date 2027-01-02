@@ -199,8 +199,12 @@ API you reach for is the current one.
   [`ChildProcess.swift`](../../native/mail-client/Tests/MailClientTests/ChildProcess.swift),
   never `waitUntilExit()`, which can wait forever after the child exited.
   The helpers allow up to 24 Node workers across runs sharing a temporary
-  directory. If you see `tooManyNodeWorkers`, use the filtered script below
-  or wrap a width-limited run with `zsh scripts/with-native-build-lock.zsh`.
+  directory. After opening an Outlook fixture, use `defer { await store.close() }`
+  so the worker releases its slot before the test ends, even on failure.
+  If you see `tooManyNodeWorkers`, first wait for any direct `swift test` runs
+  to finish. They can hold slots without taking the native build lock. Then
+  use the filtered script below or wrap a width-limited run with
+  `zsh scripts/with-native-build-lock.zsh`.
 - **Dependencies:** a new Swift package needs the owner's approval. The vault's
   dependencies are pinned and checked by `scripts/private-inbox-pins.test.mjs`.
 

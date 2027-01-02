@@ -1042,7 +1042,7 @@
 
     @Test func microsoftTrashIsReadInAWindowOpenedBeforeAnyRefresh() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await MailboxWorker(mailbox: store, profile: "personal").refresh(
         allowBackfill: { false })
       // A relaunched worker has not discovered which folder is Trash.
@@ -1058,7 +1058,7 @@
 
     @Test func findingMicrosoftTrashReadsTheMailboxOnce() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await MailboxWorker(mailbox: store, profile: "personal").refresh(
         allowBackfill: { false })
       let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1075,7 +1075,7 @@
 
     @Test func aRefusedFirstReadOfMicrosoftTrashIsNotRepeated() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await MailboxWorker(mailbox: store, profile: "personal").refresh(
         allowBackfill: { false })
       let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1310,7 +1310,7 @@
 
     @Test func openingMicrosoftAllMailReadsNothing() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await MailboxWorker(mailbox: store, profile: "personal").refresh(
         allowBackfill: { false })
       let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1322,7 +1322,7 @@
 
     @Test func aRefusedSearchForMicrosoftTrashIsReported() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await MailboxWorker(mailbox: store, profile: "personal").refresh(
         allowBackfill: { false })
       let worker = MailboxWorker(mailbox: store, profile: "personal")

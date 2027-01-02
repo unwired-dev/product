@@ -260,7 +260,10 @@
 
     func close() async {
       try? input.fileHandleForWriting.close()
-      for await _ in exit {}
+      // Even if the test was cancelled, wait until the worker has released its slot.
+      await withTaskCancellationShield {
+        for await _ in exit {}
+      }
     }
 
     private func send(_ value: [String: Any]) throws(MailboxFailure) -> GmailReply {
@@ -434,7 +437,7 @@
 
   @Test(.hangLimit) func graphDeltaExpiryAndStalePages() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     try await store.command("failArchive")
@@ -487,7 +490,7 @@
 
   @Test(.hangLimit) func graphSettingsGrantAndStoredCategory() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     let category = #"{"id":"work","displayName":"Work","color":"Preset7"}"#
@@ -523,7 +526,7 @@
     let store = try Outlook(
       scope: .init(
         account: "account", connection: "graph", epoch: "original", generation: "session"))
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -550,7 +553,7 @@
 
   @Test(.hangLimit) func anOpenedDraftKeepsTheProvidersPreviewAndReadsOffline() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -583,7 +586,7 @@
   @Test(.hangLimit, arguments: SavedDraft.allCases)
   func aSentDraftOpensWithTheTextThatWasSent(saved: SavedDraft) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -621,7 +624,7 @@
   @Test(.hangLimit, arguments: SavedDraft.allCases)
   func aSearchReadsTheTextOfASentDraftAgain(saved: SavedDraft) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -644,7 +647,7 @@
   @Test(.hangLimit, arguments: SavedDraft.allCases)
   func aPartialReadOfASentDraftIsReadOffline(saved: SavedDraft) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -669,7 +672,7 @@
   @Test(.hangLimit, arguments: Outlook.Refusal.allCases)
   func sentTextThatCannotBeSavedStillDropsTheDraftsText(refusal: Outlook.Refusal) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -690,7 +693,7 @@
 
   @Test(.hangLimit) func aLateReadOfADraftKeepsTheTextThatWasSent() async throws {
     let store = try ownAccount()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -708,7 +711,7 @@
 
   @Test(.hangLimit) func aLateReadOfADraftIsNotSavedAfterAPartialReadOfTheSentText() async throws {
     let store = try ownAccount()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -726,7 +729,7 @@
 
   @Test(.hangLimit) func anUnansweredOpenShowsTheSentTextSavedMeanwhile() async throws {
     let store = try ownAccount()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -747,7 +750,7 @@
     async throws
   {
     let store = try ownAccount()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -766,7 +769,7 @@
 
   @Test(.hangLimit) func theDraftsTextNeverOverwritesASentCopySavedMeanwhile() async throws {
     let store = try ownAccount()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -795,7 +798,7 @@
 
   @Test(.hangLimit) func aSentDraftOpenedFromItsOldRowListsAllItsText() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -815,7 +818,7 @@
 
   @Test(.hangLimit) func anInvitationRemovedFromADraftIsNotReadAhead() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsentInvitation")
     let opener = MailboxWorker(mailbox: store, profile: "personal")
     let window = try await opener.open(profile: "personal")
@@ -840,7 +843,7 @@
 
   @Test(.hangLimit) func aFileAddedToADraftIsMissedOffline() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsentPlain")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -863,7 +866,7 @@
   func theFilesOfADraftAreNotThoseOfTheSentMessage(draft command: String, omits: Bool) async throws
   {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command(command)
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -896,7 +899,7 @@
   // files. Offline, Try Again must not take that for an answer.
   @Test(.hangLimit) func aRetryDoesNotTrustTheCopyOfADraft() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsentPlain")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -921,7 +924,7 @@
   // so such a list does not stand for the files that the sent message has.
   @Test(.hangLimit) func anInlineImageOfADraftIsNotAFileOfTheSentMessage() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsentPlain")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -944,7 +947,7 @@
   // #4732: an answer that does not say whether the message is still a draft drops its text too.
   @Test(.hangLimit) func aRetryDropsTheTextOfADraftThatMayBeSent() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -967,7 +970,7 @@
     ])
   func aRetryDropsTheImageOfASentDraft(draft: Bool?, html: String) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("picture")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -993,7 +996,7 @@
     async throws
   {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1013,7 +1016,7 @@
   @Test(.hangLimit, arguments: [true, false]) @MainActor
   func aLaterRetryClearsTheNoticeOfAnEmptySentDraft(actions: Bool) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1043,7 +1046,7 @@
   @Test(.hangLimit, arguments: [true, false], ["send", "sendFile", "sendAttached"]) @MainActor
   func aRetryShowsTheSentTextWithoutTheFiles(actions: Bool, send: String) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1076,7 +1079,7 @@
   @MainActor
   func aRetryShowsTheDocumentOfTheSentMessage(draft: String, send: String) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command(draft)
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1103,7 +1106,7 @@
   @Test(.hangLimit, arguments: ["send", "sendAttached"]) @MainActor
   func anExportEndsWhenItsDraftWasSent(send: String) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1133,7 +1136,7 @@
           account: "account", connection: "assisted", epoch: "1", generation: "1",
           profile: "personal"
         ))
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await store.command("unsent")
       let worker = MailboxWorker(mailbox: store, profile: "personal")
       try await worker.refresh(allowBackfill: { false })
@@ -1171,7 +1174,7 @@
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
   func aDraftSentEmptyDoesNotOpenWithItsOldText(send: String) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1190,7 +1193,7 @@
 
   @Test(.hangLimit) func graphBodyCacheAndTransientSearch() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1265,7 +1268,7 @@
   @Test(.hangLimit, arguments: ["SPAM", "TRASH"])
   func graphReadsNoTextOfMailThatJustLeftTheInbox(folder: String) async throws {
     let store = try Outlook(junk: true)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = try await recentWorker(store)
     let inbox = try await worker.open(profile: "personal")
     _ = try await worker.folder(folder, in: inbox)
@@ -1282,7 +1285,7 @@
 
   @Test(.hangLimit) func graphReadsNoTextOfMailThatHistorySawLeave() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = try await recentWorker(store)
     while try await worker.backfillStep() {}
     try await worker.refresh(allowBackfill: { false })
@@ -1299,7 +1302,7 @@
 
   @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     try await store.command("bodies")
     let worker = try await recentWorker(store)
@@ -1326,7 +1329,7 @@
   @Test(.hangLimit, arguments: SavedDraft.allCases)
   func aSentDraftInTheInboxIsReadAheadAgain(saved: SavedDraft) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let opener = MailboxWorker(mailbox: store, profile: "personal")
     let window = try await opener.open(profile: "personal")
@@ -1357,7 +1360,7 @@
   // The open searches hear of all the bodies together, but a new one can start before that.
   @Test(.hangLimit) func noSearchUsesADraftsTextThatReadingAheadReplaced() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     try await store.command("bodies")
     let opener = MailboxWorker(mailbox: store, profile: "personal")
@@ -1389,7 +1392,7 @@
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
   func aDraftSentEmptyIsReadAheadWithoutItsOldText(send: String) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let opener = MailboxWorker(mailbox: store, profile: "personal")
     let window = try await opener.open(profile: "personal")
@@ -1417,7 +1420,7 @@
 
   @Test(.hangLimit) func aSearchPromisesAMessageWithOnlyAFileOffline() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     for command in ["unsent", "sendFile", "returnSent"] { try await store.command(command) }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1434,7 +1437,7 @@
 
   @Test(.hangLimit) func searchesLearnThatReadingAheadDroppedTheDraftsText() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let opener = MailboxWorker(mailbox: store, profile: "personal")
     let window = try await opener.open(profile: "personal")
@@ -1455,7 +1458,7 @@
 
   @Test(.hangLimit) func anOpenThatJoinsARefusedReadShowsTheSavedText() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("unsent")
     let opener = MailboxWorker(mailbox: store, profile: "personal")
     let window = try await opener.open(profile: "personal")
@@ -1487,7 +1490,7 @@
 
   @Test(.hangLimit) func graphTextOverTheLimitKeepsItsPreview() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("huge")
     let worker = try await recentWorker(store)
     #expect(try await !worker.prefetchStep())
@@ -1499,7 +1502,7 @@
 
   @Test(.hangLimit) func graphCalendarFailureKeepsInlineImageAndRetries() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1520,7 +1523,7 @@
   @Test(.hangLimit, arguments: ["/attachments?", "/$value"])
   func graphKeepsThatAMessageHasNoFiles(failing: String) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1544,7 +1547,7 @@
   // #4732: the same for a message that shows nothing but the image of its saved copy.
   @Test(.hangLimit) func graphKeepsThatAPictureHasNoFiles() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("picture")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1586,7 +1589,7 @@
   // known when the next open cannot list them.
   @Test(.hangLimit) func graphKeepsTheKnownFilesOfAMeeting() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1609,7 +1612,7 @@
   // read whose own calendar fails shows none.
   @Test(.hangLimit) func graphShowsNoSavedInvitationWhenItsReadFails() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1633,7 +1636,7 @@
   @Test(.hangLimit, arguments: ["0.1", "0.0.2", nil], [true, false])
   func graphShowsOnlyIdentifiedFilesOfAnotherClient(locator: String?, complete: Bool) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1665,7 +1668,7 @@
   @MainActor
   func graphDropsAnInvitationOfAnotherFile(listed: String, failing: [String]) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -1720,7 +1723,7 @@
 
   @Test(.hangLimit) func graphLatePartialReadPreservesCompleteCopy() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1739,7 +1742,7 @@
 
   @Test(.hangLimit) func graphPartialActionRefreshPreservesCache() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1765,7 +1768,7 @@
 
   @Test(.hangLimit) func anOlderCopyStillForwardsWithoutAnAnswer() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1785,7 +1788,7 @@
   @Test(.hangLimit, arguments: SavedFiles.allCases) @MainActor
   func mobileForwardNeedsAKnownAttachmentListOffline(files: SavedFiles) async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let window = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1834,7 +1837,7 @@
   // #4732: the reader says that the files are missing until a read lists them.
   @Test(.hangLimit) @MainActor func missingAttachmentsLoadAgainBesideTheirText() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let model = InboxModel(workers: [worker])
@@ -1883,7 +1886,7 @@
   // The Mac window reads the text alone and gives its reader no transfer.
   @Test(.hangLimit) @MainActor func macSaysThatAttachmentsAreMissing() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let home = InboxConnection(address: "home@example.org", worker: worker) {}
@@ -1912,7 +1915,7 @@
 
   @Test(.hangLimit) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -1937,7 +1940,7 @@
 
   @Test(.hangLimit) func graphRefillLeavesArrivalsForTheirDeltaPage() async throws {
     let store = try Outlook(messages: 200, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let arrivals = Mutex([String]())
     let worker = MailboxWorker(
       mailbox: store, profile: "personal",
@@ -1952,7 +1955,7 @@
 
   @Test(.hangLimit) func graphLostMoveAndLateSearch() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })

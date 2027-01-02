@@ -77,7 +77,7 @@ private struct Manifest: Decodable {
 
   @Test func cachedMailSnapshotIncludesSavedGraphAndIMAPFolders() async throws {
     let graph = try Outlook()
-    defer { Task { await graph.close() } }
+    defer { await graph.close() }
     let imap = IMAPFixture(account: "test")
     let workers = [
       MailboxWorker(mailbox: graph, profile: "personal"),

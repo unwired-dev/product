@@ -176,7 +176,7 @@ import Testing
   #if os(macOS)
     @Test(.hangLimit) func microsoftsLimitStopsHistoryToo() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       let worker = MailboxWorker(
         mailbox: store, profile: "personal", now: { 1_788_220_800_000 + Self.day })
       try await worker.refresh(allowBackfill: { false })
@@ -197,7 +197,7 @@ import Testing
     @Test(.hangLimit, arguments: ["Itinerary", "Huge"])
     func anOpenAsksMicrosoftOnlyForWhatWasLeftOut(subject: String) async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       // Its text is over the size limit.
       if subject == "Huge" { try await store.command("huge") }
       // The fixture's mail arrives early on this day, 1 September 2026.
@@ -230,7 +230,7 @@ import Testing
     // #4732: Microsoft says that this meeting has no files, so nothing is missing offline.
     @Test(.hangLimit) func aMeetingReadAheadHasNoMissingFiles() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await store.command("bodies")
       let worker = MailboxWorker(
         mailbox: store, profile: "personal", now: { 1_788_220_800_000 + Self.day })

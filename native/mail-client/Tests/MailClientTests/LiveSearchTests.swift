@@ -2855,7 +2855,7 @@ private final class TypingPause: Sendable {
     @Test(arguments: [true, false])
     func aMatchLeavesWithItsRemovedFolder(opened: Bool) async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await store.command("move")
       let worker = MailboxWorker(mailbox: store, profile: "personal")
       try await worker.refresh()
@@ -2893,7 +2893,7 @@ private final class TypingPause: Sendable {
     // The folder goes before its history was ever read, so only the folder list tells.
     @Test func aMatchLeavesWithAFolderThatWasNeverRead() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await store.command("trip")
       let worker = MailboxWorker(mailbox: store, profile: "personal")
       try await worker.refresh(allowBackfill: { false })

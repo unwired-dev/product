@@ -435,7 +435,7 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
 #if os(macOS)
   @Test func categorizesOutlookFoldersThatWereNeverOpened() async throws {
     let outlook = try Outlook()
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     try await outlook.command("trip")
     let worker = MailboxWorker(mailbox: outlook, profile: "personal", now: { 0 })
     try await worker.refresh()
