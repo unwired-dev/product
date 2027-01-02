@@ -81,6 +81,16 @@ extension AppleSession {
         accountID: account.id, session: self, access: try vault.drafts(account: account.id))
     }
   }
+
+  public func pendingRemovals() async throws -> [ConfirmedRemoval] {
+    do {
+      return try await vault.pendingRemovals().map {
+        .init(connection: try Self.connection($0.connection), epoch: $0.epoch)
+      }
+    } catch PrivateInboxError.invalidStore { throw DraftFailure.invalid } catch {
+      throw Self.sessionFailure(error)
+    }
+  }
 }
 
 private struct AppleDrafts: DeliveryOperations {
@@ -108,13 +118,17 @@ private struct AppleDrafts: DeliveryOperations {
     } catch { throw AppleSession.sessionFailure(error) }
   }
 
+  func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool {
+    try session.read { try access.isConnected(connection.rawValue) }
+  }
+
   func assignment(_ connection: MailboxScope.Connection.ID) throws -> String {
     try session.read { try access.assignment(connection.rawValue) }
   }
 
   func read() async throws -> (revision: Int, document: String?) { try await run(access.read) }
   func commit(
-    _ document: String, expected: Int, keep: [String], consuming: String?,
+    _ document: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int {
     try await run {
@@ -200,7 +214,8 @@ extension AppleDrafts: UnsubscribeOperations {
     else { return nil }
     return DeliveryMailbox(
       connection: connection, address: sender.address,
-      epoch: sender.epoch, generation: sender.generation, provider: provider,
+      epoch: sender.epoch, firstEpoch: sender.firstEpoch, generation: sender.generation,
+      provider: provider,
       access: sender.refused ? .authorizationRequired : sender.verified ? .verified : .cached)
   }
 

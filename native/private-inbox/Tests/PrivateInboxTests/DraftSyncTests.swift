@@ -214,6 +214,28 @@ struct DraftSyncTests {
     #expect(sendersRecords.first?["id"] as? String == "work")
     #expect(sendersRecords.first?["senders"] as? String == senders)
 
+    // A Profile's Mail Rules record is ciphertext under its own identifier, and a Blocked Senders
+    // record moved there does not open.
+    let rules = #"{"profile":"work","changes":[{"id":"1","rule":"offers@growthleads.io"}]}"#
+    let ruled = try await phone.push(
+      MailRulesRecord(id: "work", version: 1, content: rules), expected: nil)
+    #expect(ruled["committed"] as? Bool == true)
+    let rulesIdentifier = try phone.identifier(MailRulesRecord.self, "work")
+    #expect(rulesIdentifier.hasPrefix("profile-mail-rules.") && !rulesIdentifier.contains("work"))
+    let sealedRules = try #require(backend.records[owner]?[rulesIdentifier])
+    let rulesCiphertext = try #require(
+      Data(base64Encoded: sealedRules.encryptedPayload.ciphertextBase64))
+    #expect(rulesCiphertext.range(of: Data("growthleads".utf8)) == nil)
+    let movedRules = try phone.identifier(MailRulesRecord.self, "home")
+    backend.records[owner]?[movedRules] = StoredPayload(
+      payloadIdentifier: movedRules, encryptedPayload: sealedSenders.encryptedPayload,
+      updatedAt: updatedAt)
+    let pulledRules = try await mac.pull(MailRulesRecord.self, known: ["home"])
+    #expect(pulledRules["unreadable"] as? [String] == ["home"])
+    let rulesRecords = try #require(pulledRules["records"] as? [[String: Any]])
+    #expect(rulesRecords.count == 1)
+    #expect(rulesRecords.first?["rules"] as? String == rules)
+
     // A Profile's Inbox preferences record is ciphertext under an identifier that does not name the
     // Profile, and a Blocked Senders record moved there does not open.
     let preferences = #"{"profile":"work","fields":{"density":{"value":"compact","at":1}}}"#

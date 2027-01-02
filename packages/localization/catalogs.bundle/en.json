@@ -524,6 +524,7 @@
       "connections": "Accounts",
       "signatures": "Signatures",
       "templates": "Templates",
+      "rules": "Rules",
       "notifications": "Notifications",
       "blockedSenders": "Blocked Senders",
       "reading": "Reading",
@@ -574,6 +575,7 @@
     "deletePermanently": "Delete Permanently",
     "cancel": "Cancel",
     "sign-out": "Sign-out could not be confirmed. Retry sign-out when you are online to finish removing this device and its local account data. Save and confirm any Recovery Key shown before signing out.",
+    "unpublished": "Finish setting up this device before you sign out. Your other devices still list a mailbox that you removed here.",
     "deletion-refused": "Your Unwired account was not deleted, and nothing was removed. Try again and sign in with the Apple or Google account that opens it.",
     "deletion": "Deletion could not be confirmed. Your Unwired account may already be deleted. Retry deletion when you are online to confirm it and finish removing local account data.",
     "mailboxesSeparate": "Accounts are managed separately in Email Accounts."
@@ -613,6 +615,36 @@
     "remove": "Remove {{address}}",
     "confirm": "Removing {{address}} deletes its {{provider}} access and the mail saved for it from this device, including changes still waiting for {{provider}}, and removes it from your other devices when they next connect. Your mail stays in {{provider}}.",
     "cancel": "Cancel",
+    "removal": {
+      "title": "Remove {{provider}}?",
+      "remove": "Remove {{provider}}",
+      "discard": "Discard and Remove {{provider}}",
+      "review": "Review Work",
+      "waiting_one": "{{count}} message waiting to send in the Outbox on this {{device}}.",
+      "waiting_other": "{{count}} messages waiting to send in the Outbox on this {{device}}.",
+      "notSent_one": "{{count}} message in the Outbox on this {{device}} that was not sent.",
+      "notSent_other": "{{count}} messages in the Outbox on this {{device}} that were not sent.",
+      "uncertain_one": "{{count}} send with an unknown outcome: {{subjects}} may have been sent.",
+      "uncertain_other": "{{count}} sends with an unknown outcome: {{subjects}} may have been sent.",
+      "uncertainUnnamed_one": "{{count}} send with an unknown outcome. It may have been sent.",
+      "uncertainUnnamed_other": "{{count}} sends with an unknown outcome. They may have been sent.",
+      "subject": "“{{subject}}”",
+      "unfiled_one": "{{count}} message that was sent but may be missing from Sent: {{subjects}}.",
+      "unfiled_other": "{{count}} messages that were sent but may be missing from Sent: {{subjects}}.",
+      "unfiledUnnamed_one": "{{count}} message that was sent but may be missing from Sent.",
+      "unfiledUnnamed_other": "{{count}} messages that were sent but may be missing from Sent.",
+      "unreadable_one": "{{count}} message that this version can’t read. It may have been sent.",
+      "unreadable_other": "{{count}} messages that this version can’t read. They may have been sent.",
+      "discards": "Removing discards them from the Outbox. Nothing is sent first.",
+      "discardsCheckSent": "Removing discards them from the Outbox. Nothing is sent first. Check Sent before trying again.",
+      "discardsSignIn": "Removing discards them from the Outbox. Nothing is sent first. To review them in the Outbox first, sign in to {{address}} again.",
+      "discardsCheckSentSignIn": "Removing discards them from the Outbox. Nothing is sent first. Check Sent before trying again. To review them in the Outbox first, sign in to {{address}} again.",
+      "failed": "Couldn’t remove {{address}}. It is still connected on this {{device}}. Try again.",
+      "failedDiscarded": "Couldn’t remove {{address}}. It is still connected on this {{device}}. Try again. Its messages may already be gone from the Outbox.",
+      "unchecked": "This {{device}} couldn’t check the Outbox for messages from {{address}}, so nothing was removed. Try again.",
+      "pending": "A removed mailbox is still being removed from this device or your other devices.",
+      "unread": "This device couldn’t check whether an earlier mailbox removal has finished."
+    },
     "removing": "Removing…",
     "removeFailed": "Couldn’t remove {{address}}. It is still connected here and on your other devices. Try again.",
     "removeUnconfirmed": "{{address}} may already be removed, but this device couldn’t check. Choose Remove again to finish.",
@@ -628,7 +660,7 @@
     "enterPasswordAction": "Enter the Password…",
     "signInFor": "Sign In to {{address}}…",
     "enterPasswordFor": "Enter the Password for {{address}}…",
-    "confirm_imap": "Removing {{address}} deletes its password and the mail saved for it from this device, and removes it from your other devices when they next connect. Your mail stays on the mail server.",
+    "confirm_imap": "Removing {{address}} deletes its password and the mail saved for it from this device, including changes still waiting for the mail server, and removes it from your other devices when they next connect. Your mail stays on the mail server.",
     "favorites": "Favorites",
     "edit": "Edit",
     "editFavorites": "Edit Favorites…",
@@ -1076,6 +1108,9 @@
     "layout": "View",
     "day": "Day",
     "week": "Week",
+    "month": "Month",
+    "showDay": "Show Day",
+    "more": "{{count}} more",
     "timeZone": "{{place}} · {{zone}}",
     "timeInZone": "{{time}} {{zone}}",
     "timeZoneLabel": "Time zone: {{zone}}",
@@ -1093,8 +1128,6 @@
     "noEvents": "No events",
     "attendees": "Attendees",
     "organizer": "{{name}} (organizer)",
-    "previousDay": "Previous Day",
-    "nextDay": "Next Day",
     "connect": "Connect Calendar",
     "connectDetail": "Connect a calendar to see events.",
     "noMailbox": "Add an email account to {{profile}} to open its calendar.",
@@ -1108,14 +1141,14 @@
     "stale": "Google showing {{time}}",
     "showing": "Showing its events from {{time}}.",
     "showingPartly": "Showing its events from {{time}}. Some haven’t loaded yet.",
-    "showingDay": "Showing its events from {{time}}. {{first}} hasn’t loaded yet.",
-    "showingDays": "Showing its events from {{time}}. {{first}} to {{last}} haven’t loaded yet.",
+    "showingDay": "Showing its events from {{time}}. {{days}} hasn’t loaded yet.",
+    "showingDays": "Showing its events from {{time}}. {{days}} haven’t loaded yet.",
+    "dayRange": "{{first}} to {{last}}",
     "notLoaded": "Its events haven’t loaded yet.",
+    "partlyLoaded": "Some events haven’t loaded yet. Shown: {{events}}",
     "loading": "{{address}} is still loading. Other calendars are shown.",
-    "loadingDay": "{{address}} is still loading for {{first}}.",
-    "loadingDays": "{{address}} is still loading for {{first}} to {{last}}.",
-    "missingDay": "{{address}} hasn’t loaded for {{first}}.",
-    "missingDays": "{{address}} hasn’t loaded for {{first}} to {{last}}.",
+    "loadingDays": "{{address}} is still loading for {{days}}.",
+    "missingDays": "{{address}} hasn’t loaded for {{days}}.",
     "othersShown": "{{message}} Other calendars are shown.",
     "saveFailed": "Couldn’t save your calendars. Try again.",
     "disconnectFailed": "Couldn’t disconnect Google. Try again.",
@@ -1757,6 +1790,11 @@
       "detail": "Your unsaved changes were kept on this device.",
       "restore": "Restore",
       "discard": "Discard"
+    },
+    "quit": {
+      "title": "Quit without saving your message?",
+      "detail": "This Mac couldn’t save your latest changes. If you quit now, they are lost.",
+      "action": "Quit Without Saving"
     },
     "return": {
       "title": "Save this Draft?",
@@ -2578,6 +2616,109 @@
     "deleteSignature": "Delete Signature",
     "changeFailed": "Your signature change wasn’t saved. Check your connection and try again.",
     "noIdentities": "Add an email account that can send mail to give it a signature."
+  },
+  "rules": {
+    "footer": "Rules run on this device as mail arrives, in this order, and sync to your other devices.",
+    "none": "No rules",
+    "new": "New Rule…",
+    "newTitle": "New Rule",
+    "editTitle": "Edit Rule",
+    "on": "On",
+    "off": "Off",
+    "turnOn": "Turn On",
+    "turnOff": "Turn Off",
+    "delete": "Delete Rule",
+    "unavailable": "Your rules couldn’t be read. Choose Try Again to read them again.",
+    "changeFailed": "The change to your rules wasn’t saved. Make it again to try again.",
+    "saveFailed": "The rule wasn’t saved. Choose Save Rule to try again.",
+    "saveFailed_iphone": "The rule wasn’t saved. Choose Save to try again.",
+    "save": "Save Rule",
+    "save_iphone": "Save",
+    "description": "Description",
+    "appliesTo": "Applies to",
+    "appliesTo_iphone": "Applies To",
+    "allMailboxes": "All Mailboxes in {{profile}}",
+    "otherMailbox": "Another Mailbox",
+    "match": {
+      "title": "Conditions to Meet",
+      "if": "If",
+      "sentence": "If {{match}} of the following conditions are met:",
+      "any": "any",
+      "all": "all",
+      "any_iphone": "Any Condition Is Met",
+      "all_iphone": "All Conditions Are Met"
+    },
+    "condition": "Condition",
+    "conditions": "Conditions",
+    "addCondition": "Add Condition",
+    "removeCondition": "Remove Condition",
+    "clause": "{{part}} {{value}}",
+    "field": "Part of the Message",
+    "comparison": "Comparison",
+    "value": "Text",
+    "fields": {
+      "from": "From",
+      "subject": "Subject",
+      "list": "Mailing List"
+    },
+    "matches": {
+      "contains": "contains",
+      "begins": "begins with",
+      "equals": "is"
+    },
+    "rows": {
+      "from": {
+        "contains": "From Contains",
+        "begins": "From Begins With",
+        "equals": "From Is"
+      },
+      "subject": {
+        "contains": "Subject Contains",
+        "begins": "Subject Begins With",
+        "equals": "Subject Is"
+      },
+      "list": {
+        "contains": "Mailing List Contains",
+        "begins": "Mailing List Begins With",
+        "equals": "Mailing List Is"
+      }
+    },
+    "summary": {
+      "rule": "{{conditions}} → {{actions}}",
+      "quoted": "“{{value}}”",
+      "from": {
+        "contains": "From {{value}}",
+        "begins": "From begins with {{value}}",
+        "equals": "From is {{value}}"
+      },
+      "subject": {
+        "contains": "Subject contains {{value}}",
+        "begins": "Subject begins with {{value}}",
+        "equals": "Subject is {{value}}"
+      },
+      "list": {
+        "contains": "Mailing list contains {{value}}",
+        "begins": "Mailing list begins with {{value}}",
+        "equals": "Mailing list is {{value}}"
+      },
+      "move": "Move to {{name}}",
+      "label": "Label {{name}}"
+    },
+    "action": "Action",
+    "perform": "Perform the following actions:",
+    "perform_iphone": "Perform the Following Actions",
+    "addAction": "Add Action",
+    "removeAction": "Remove Action",
+    "actions": {
+      "move": "Move to Folder",
+      "move_iphone": "Move to Mailbox",
+      "label": "Apply Label",
+      "archive": "Archive",
+      "read": "Mark as Read"
+    },
+    "folder": "Folder",
+    "label": "Label",
+    "choose": "Choose…"
   },
   "templates": {
     "edit": "Edit “{{name}}”",

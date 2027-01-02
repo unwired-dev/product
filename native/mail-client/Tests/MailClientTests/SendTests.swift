@@ -96,8 +96,10 @@ import Testing
   var sentDrafts = [String]()
   var discards = [String]()
   var discarded = true
+  var duringDiscard: (() async -> Void)?
   var access = SessionMailbox.Access.verified
   var epoch = "original"
+  var firstEpoch: String?
   var removed = false
   var receiveOnly = false
   var verifications = 0
@@ -128,7 +130,7 @@ import Testing
   }
 
   override func commit(
-    _ text: String, expected: Int, keep: [String], consuming: String?,
+    _ text: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int {
     let stop = interrupt?(text) == true
@@ -148,7 +150,7 @@ import Testing
     try onSender?()
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
-      connection: connection, address: primaryAddress, epoch: epoch,
+      connection: connection, address: primaryAddress, epoch: epoch, firstEpoch: firstEpoch,
       generation: generation, provider: providers[connection] ?? provider, access: access)
   }
 
@@ -187,6 +189,7 @@ import Testing
 
   func discard(_ messageId: String, from mailbox: DeliveryMailbox) async throws -> Bool {
     discards.append(messageId)
+    await duringDiscard?()
     return discarded
   }
 
@@ -839,8 +842,17 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
     #expect(vault.submissions == [unknown.message, next.message])
     return
   }
-  // The receipt still has to be saved, or its save confirmed.
+  // The receipt still has to be saved, or its save confirmed. A removal can discard both messages
+  // meanwhile, so neither is kept.
   #expect(processor.replaced.count == 1)
+  var kept = ""
+  dump(processor.replaced, to: &kept)
+  #expect(!kept.contains(unknown.draft.from) && !kept.contains(next.draft.from))
+  // A removal tells the new attempt as sent, as the message that it repeats was.
+  let told = try await processor.repository.unsent(
+    of: next.draft.connection, known: processor.known)
+  #expect(
+    told.messages.map(\.outcome) == (check == .receiptUnacknowledged ? [] : [.unfiled]))
   if check == .attemptEdited { _ = try await processor.undo(next, profile: "personal") }
   vault.time += 30_000
   if check == .outboxReplaced {
@@ -932,6 +944,9 @@ func confirmedSendWithARefusedReceiptCannotBeRecovered(
   }
   #expect(vault.checks == 2)
   #expect(try await processor.list(profile: "personal") == [unknown])
+  let told = try await processor.repository.unsent(
+    of: unknown.draft.connection, known: processor.known)
+  #expect(told.messages.map(\.outcome) == [.unfiled])
   vault.interrupt = nil
   vault.time += 30_000
   await processor.processDue()
@@ -955,6 +970,11 @@ func acceptedSMTPSendWithARefusedWriteCannotBeRecovered(_ recovery: OutboxRecove
   // The first processor still holds the answer and must refuse. A relaunch would lose it.
   let unknown = try #require(try await vault.run())
   #expect(unknown.state == .unknown)
+  // A removal tells it as sent, and asks again when the answer came after its question.
+  let told = try await processor.repository.unsent(
+    of: unknown.draft.connection, known: processor.known)
+  #expect(told.messages.map(\.outcome) == [.unfiled])
+  #expect(told.messages != [UnsentMail.Message(unknown)])
   await #expect(throws: DraftFailure.self) {
     try await recovery.perform(on: unknown, with: processor)
   }
@@ -1080,6 +1100,121 @@ func lostTombstoneCannotDeleteARestoredDraft(readmitDuringPush: Bool) async thro
   vault.interrupt = nil
   #expect(try await outbox.undo(entry, profile: "personal") == revision.draft)
   #expect(vault.claims.isEmpty && vault.submissions.isEmpty)
+}
+
+// Two windows have the same text. One sends it, but the device locks before storage answers. The Drafts
+// may still be unreadable when the other window's text is taken over.
+@Test(arguments: [false, true]) @MainActor
+func sentTextDoesNotReturnFromAnotherWindowAfterALostReply(unreadable: Bool) async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { outbox.pause() }
+  let saved = try vault.draft()
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Sent"
+  try first.edit(edit)
+  try second.edit(edit)
+  let revision = try await second.save()
+  vault.lostWrite = true
+  vault.interrupt = { _ in
+    vault.beforeRead = { throw SessionFailure.locked }
+    return true
+  }
+  await #expect(throws: UnconfirmedSend.self) {
+    try await outbox.admit(revision, profile: "personal")
+  }
+  vault.interrupt = nil
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  if unreadable { vault.beforeRead = { throw DraftFailure.unavailable } }
+  next.adopt([try #require(first.retire(edit))], replacing: repository)
+  if !unreadable { #expect(await next.finishAdopting()) }
+  for opened in [next, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await opened.recovered(profile: "personal").isEmpty)
+    #expect(try await opened.list(profile: "personal").isEmpty)
+  }
+}
+
+// A window's text outlived a Send and was restored. Undo brings the Draft back, and another window
+// sends the same text. The app can end right after that Send, and storage may refuse to remove the
+// record of the restored text. The editor with that text can have another sender and its signature,
+// while the sent message has a signature that was typed.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func textSentAfterAnUndoDoesNotReturnFromARestoredWindow(refused: Bool, signed: Bool) async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { outbox.pause() }
+  let saved = try vault.draft()
+  _ = try await repository.create(saved, profile: "personal")
+  let first = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Sent later"
+  if signed { (edit.connection, edit.signatureEdit) = ("two", .unedited) }
+  try first.edit(edit)
+  let listed = try #require(try await repository.list(profile: "personal").first)
+  let waiting = try await outbox.admit(listed, profile: "personal")
+  repository.adopt([try #require(first.retire())])
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  let restored = try await repository.open(id: saved.id, profile: "personal", restoring: true)
+  #expect(try await outbox.undo(waiting, profile: "personal").id == saved.id)
+  let second = try await repository.open(id: saved.id, profile: "personal")
+  if signed {
+    edit.connection = saved.connection
+    (edit.signature, edit.signatureEdit) = (Draft.paragraphs("Typed"), .edited)
+    vault.removedMailboxes = ["two"]
+  }
+  try second.edit(edit)
+  let revision = try await second.save()
+  vault.refuseForget = refused
+  _ = try await outbox.admit(revision, profile: "personal")
+  #expect(
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal").isEmpty)
+  #expect(try await repository.list(profile: "personal").isEmpty)
+  try await restored.checkpoint()
+  #expect(
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal").isEmpty)
+  repository.adopt([try #require(restored.retire())])
+  #expect(await repository.finishAdopting())
+  for opened in [repository, DraftRepository(vault, automaticSync: false)] {
+    #expect(try await opened.recovered(profile: "personal").isEmpty)
+  }
+}
+
+// The same, but the other window saves more text, and the app restarts before the Send.
+@Test @MainActor func textSavedOverAfterAnUndoDoesNotReturnAfterARelaunch() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let outbox = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { outbox.pause() }
+  var draft = try vault.draft()
+  let listed = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  draft.subject = "Saved over"
+  try first.edit(draft)
+  let waiting = try await outbox.admit(listed, profile: "personal")
+  repository.adopt([try #require(first.retire())])
+  #expect(try await repository.recovered(profile: "personal") == [draft])
+  _ = try await repository.open(id: draft.id, profile: "personal", restoring: true)
+  _ = try await outbox.undo(waiting, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  try second.edit(draft)
+  _ = try await second.save()
+  draft.subject = "Sent"
+  try second.edit(draft)
+  _ = try await second.save()
+
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  let next = OutboxProcessor(relaunched, delivery: vault, now: { vault.time })
+  defer { next.pause() }
+  let last = try #require(try await relaunched.list(profile: "personal").first)
+  _ = try await next.admit(last, profile: "personal")
+  #expect(
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal").isEmpty)
 }
 
 @Test @MainActor func undoAfterLostClaimAndBackgroundSyncDoesNotResurrectTheClaimedID() async throws
@@ -1622,6 +1757,48 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
+// Storage confirms nothing about the message yet, and a read that began before it knows nothing of it.
+@Test(.hangLimit) @MainActor func anOlderReadDoesNotEndTheBackgroundTimeOfASend() async throws {
+  let vault = DeliveryFixture()
+  var held = false
+  let drafts = DraftRepository(vault, automaticSync: false)
+  let runtime = RefreshCoordinator(
+    outbox: OutboxProcessor(drafts, delivery: vault, now: { vault.time }), workers: [],
+    hold: { _ in
+      held = true
+      return true
+    }, release: { held = false }, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  let revision = try await drafts.create(vault.draft(), profile: "personal")
+  // An earlier commit has no answer either, so this read is to tell about it.
+  drafts.unacknowledged = UUID()
+  let (answer, reply) = AsyncStream.makeStream(of: Void.self)
+  var reading = false
+  vault.beforeRead = {
+    reading = true
+    for await _ in answer {}
+  }
+  let older = Task { try await drafts.read().document.entries.isEmpty }
+  try await waitUntil { reading }
+  vault.lostWrite = true
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    return true
+  }
+  await #expect(throws: UnconfirmedSend.self) {
+    try await runtime.outbox.admit(revision, profile: "personal")
+  }
+  runtime.suspend()
+  reply.finish()
+  #expect(try await older.value)
+  #expect(held)
+  vault.time += 10_000
+  await runtime.outbox.processDue()
+  #expect(!held && vault.submissions.count == 1)
+}
+
 enum LostAnswer: CaseIterable { case saved, unsaved, conflict }
 
 // The device can lock, which also closes the app, before storage confirms the message.
@@ -1735,6 +1912,473 @@ func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(write: LostAnswer) as
   #expect(!runtime.active)
 }
 
+@Test @MainActor func aRemovedMailboxLeavesNoMessageInTheOutbox() async throws {
+  let vault = DeliveryFixture()
+  let gmail = try await vault.admit()
+  vault.provider = .imap
+  let other = try await vault.admit()
+  let repository = DraftRepository(vault)
+  let kept = try await repository.create(try vault.draft(), profile: "personal")
+  #expect(gmail.draft.connection != other.draft.connection)
+  _ = try await repository.update {
+    try $0.setCleanup(
+      .init(
+        id: gmail.id, connection: gmail.draft.connection, address: "from@example.org",
+        messageId: "removed@example.org"), for: gmail.id)
+    try $0.accept(gmail.id, at: 1)
+    // It may be the message that a newer version is sending.
+    try $0.setCleanup(
+      .init(
+        id: "opaque", connection: gmail.draft.connection, address: "from@example.org",
+        messageId: "opaque@example.org"), for: "opaque")
+    // A newer version's message, which this one cannot read.
+    var rows = try #require($0.delivery["outbox"] as? [[String: Any]])
+    var opaque = try #require(rows.first { $0["id"] as? String == gmail.id.rawValue })
+    var draft = try #require(opaque["draft"] as? [String: Any])
+    draft["id"] = "opaque"
+    opaque["id"] = "opaque"
+    opaque["draft"] = draft
+    opaque["state"] = "future"
+    rows.append(opaque)
+    $0.delivery["outbox"] = rows
+  }
+
+  let unsent = try await repository.unsent(of: gmail.draft.connection)
+  #expect(unsent.messages.map(\.outcome) == [.waiting, .unreadable] && unsent.reviewable)
+
+  _ = try await repository.update {
+    try $0.discardDeliveries(of: gmail.draft.connection, unsent.messages)
+  }
+  // The provider refuses at first, which keeps what a later attempt needs.
+  vault.provider = .microsoft
+  vault.discarded = false
+  try await repository.outbox().cleanPrepared(of: gmail.draft.connection)
+  #expect(vault.discards == ["removed@example.org"])
+  #expect(try await repository.read().document.abandoned.map(\.id) == [gmail.id])
+  vault.discarded = true
+  try await repository.outbox().cleanPrepared(of: gmail.draft.connection)
+
+  let document = try await repository.read().document
+  #expect(try document.entries.map(\.id) == [other.id])
+  #expect((document.delivery["outbox"] as? [Any])?.count == 1)
+  #expect(document.delivery["deliveryCleanup"] == nil && document.accepted.isEmpty)
+  #expect(document.drafts.map(\.id) == [kept.draft.id])
+  let text = try #require(vault.document)
+  #expect(!text.contains(gmail.draft.connection.rawValue) && !text.contains("removed@example.org"))
+}
+
+// Another window can send while the removal waits for Outlook or for the registration.
+@Test @MainActor func aMailboxAdmitsNoMessageOnceItsRemovalIsConfirmed() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let outbox = vault.reopen()
+  let repository = outbox.repository
+  let late = try await repository.create(try vault.draft(), profile: "personal")
+  let removal = ConfirmedRemoval(connection: entry.draft.connection, epoch: vault.epoch)
+  _ = try await repository.update {
+    try $0.discardDeliveries(of: removal.connection, $0.unsent(of: removal.connection))
+    try $0.setRemovals([removal])
+  }
+  await #expect(throws: DraftFailure.stale) {
+    try await outbox.admit(late, profile: "personal")
+  }
+  // Invitation answers and unsubscribe requests are admitted by the same write.
+  await #expect(throws: DraftFailure.stale) {
+    var request = entry
+    request.unsubscribe = ListRequest(
+      account: vault.accountID, profile: "personal", list: "list", message: "1", identity: nil)
+    let mailbox = try #require(try vault.sender(removal.connection))
+    _ = try await repository.update { try $0.admit(request, from: mailbox) }
+  }
+  // Nor when Private Sync gives the mailbox another epoch meanwhile.
+  (vault.firstEpoch, vault.epoch) = (vault.epoch, "adopted")
+  await #expect(throws: DraftFailure.stale) {
+    try await outbox.admit(late, profile: "personal")
+  }
+  #expect(try await repository.read().document.entries.isEmpty)
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [late.draft])
+
+  // The same mailbox, connected again.
+  (vault.firstEpoch, vault.epoch) = (nil, "again")
+  #expect(try await outbox.admit(late, profile: "personal").draft == late.draft)
+}
+
+@Test(.hangLimit) @MainActor func outlookCannotHoldUpARemoval() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .microsoft
+  let connection = try vault.draft().connection
+  let outbox = vault.reopen()
+  _ = try await outbox.repository.update {
+    for id in ["first", "second"] as [Draft.ID] {
+      try $0.setCleanup(
+        .init(
+          id: id, connection: connection, address: "from@example.org",
+          messageId: id.rawValue + "@example.org"), for: id)
+    }
+  }
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringDiscard = { for await _ in answers {} }
+  vault.discarded = false
+  outbox.cleanupLimit = .milliseconds(20)
+  await outbox.cleanPrepared(of: connection)
+  #expect(vault.discards == ["first@example.org"])
+
+  vault.removed = true
+  answer.finish()
+  vault.duringDiscard = nil
+  try await waitUntil { !OutboxProcessor.preparing.contains("first@example.org") }
+  #expect(vault.discards == ["first@example.org"])
+  #expect(try await outbox.repository.read().document.abandoned.count == 2)
+
+  // Connected again, the mailbox deletes both.
+  vault.removed = false
+  vault.epoch = "again"
+  vault.discarded = true
+  // Verifying it first would hold the registration while Outlook answers.
+  vault.access = .cached
+  await vault.reopen().cleanPrepared(of: connection)
+  #expect(vault.verifications == 0 && vault.discards.count == 1)
+  vault.access = .verified
+  await vault.reopen().cleanPrepared(of: connection)
+  #expect(try await outbox.repository.read().document.abandoned.isEmpty)
+}
+
+@Test @MainActor func theMacKeepsAnUnfinishedRemovalAfterTheLastMailbox() {
+  func registration(pending: Bool) -> MacRegistration {
+    MacRegistration {
+      .account(
+        AccountSession(
+          id: "account", provider: .google, providers: [.google], pendingDevice: false,
+          mailboxes: [], lastMailboxRemoved: true, mailboxRemovalPending: pending,
+          setupReason: nil))
+    }
+  }
+  #expect(registration(pending: true).unfinishedRemoval?.account.id == "account")
+  #expect(registration(pending: false).unfinishedRemoval == nil)
+}
+
+@Test @MainActor func aMessageSentAgainIsNotTheReviewedOne() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let outbox = vault.reopen()
+  func unsent() async throws -> UnsentMail {
+    try await outbox.repository.unsent(of: entry.draft.connection)
+  }
+  let reviewed = try await unsent()
+  _ = try await outbox.undo(entry, profile: "personal")
+  let saved = try #require(try await outbox.repository.list(profile: "personal").first)
+  let again = try await outbox.admit(saved, profile: "personal")
+  #expect(again.id == entry.id && again.draft.subject == entry.draft.subject)
+  #expect(try await unsent() != reviewed)
+
+  // Another device's removal leaves no second attempt, so what was reviewed still goes.
+  let other = try await vault.admit()
+  let partly = UnsentMail(reviewed.messages + [.init(other)])
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(of: entry.draft.connection, partly.messages)
+  }
+  #expect(try await outbox.repository.read().document.entries == [again])
+}
+
+// The Outbox of the mailbox's new Profile does not list the request, so it would open empty.
+@Test @MainActor func aMovedMailboxesUnsubscribeRequestIsToldButNotReviewable() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let repository = DraftRepository(vault)
+  func request(from profile: String) async throws -> UnsentMail {
+    _ = try await repository.update {
+      var next = entry
+      next.unsubscribe = ListRequest(
+        account: vault.accountID, profile: profile, list: "list", message: "1", identity: nil)
+      try $0.replace($0.entries.first, with: next)
+    }
+    return try await repository.unsent(of: entry.draft.connection)
+  }
+  let here = try await request(from: "personal")
+  #expect(here.reviewable && here.messages.count == 1)
+  let moved = try await request(from: "work")
+  #expect(!moved.reviewable && moved.messages == here.messages)
+  // Its subject belongs to the other Profile.
+  #expect(here.messages.allSatisfy { $0.subject != nil })
+  #expect(moved.messages.allSatisfy { $0.subject == nil })
+  #expect(try await repository.outbox().list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func aQuarantinedMailboxesMessagesAreOnlyCounted() async throws {
+  let vault = DeliveryFixture()
+  var draft = try vault.draft()
+  draft.subject = "Plan"
+  let entry = try await vault.admit(draft)
+  let repository = DraftRepository(vault)
+  let named = try await repository.unsent(of: entry.draft.connection)
+  #expect(named.messages.map(\.subject) == ["Plan"] && named.reviewable)
+  vault.quarantined = [entry.draft.connection]
+  let counted = try await repository.unsent(of: entry.draft.connection)
+  #expect(counted.messages.map(\.subject) == [nil] && !counted.reviewable)
+  // They are still the messages that the person was asked about.
+  #expect(counted.messages == named.messages)
+  _ = try await repository.update {
+    try $0.discardDeliveries(of: entry.draft.connection, counted.messages)
+  }
+  #expect(try await repository.read().document.entries.isEmpty)
+}
+
+// Outlook refused the message, but that could not be saved, so the stored row may have been sent.
+@Test(arguments: [true, false]) @MainActor
+func aRemovalDeletesTheOutlookDraftOfARefusedMessage(refused: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let messageId = try #require(entry.messageId)
+  vault.time = entry.sendAt
+  vault.answer = refused ? .response(GmailReply(status: 429, body: "")) : .unknown
+  vault.onRequest = { vault.interrupt = { _ in true } }
+  let outbox = vault.reopen()
+  await outbox.resume()
+  outbox.pause()
+  vault.onRequest = nil
+  vault.interrupt = nil
+  let connection = entry.draft.connection
+  #expect(try await outbox.repository.read().document.entries.map(\.state) == [.sending])
+  let told = try await outbox.repository.unsent(of: connection, known: outbox.known)
+  #expect(told.messages.map(\.outcome) == [refused ? .waiting : .uncertain])
+
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
+  }
+  await outbox.cleanPrepared(of: connection)
+  #expect(vault.discards == (refused ? [messageId] : []))
+  #expect(vault.document?.contains("deliveryCleanup") == false)
+}
+
+// The removal discards the message while Outlook can still send it, so only its answer tells.
+@Test(arguments: [true, false], [true, false]) @MainActor
+func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) async throws {
+  var vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = refused ? .unavailable : .unknown
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  var outbox = vault.reopen()
+  let sending = Task { [outbox] in await outbox.resume() }
+  try await waitUntil { [vault] in !vault.sentDrafts.isEmpty }
+
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
+    outbox.stopSubmitting(from: connection)
+  }
+  await outbox.cleanPrepared(of: connection)
+  #expect(vault.discards.isEmpty)
+  #expect(try await outbox.repository.read().document.abandoned.isEmpty)
+
+  if replaced {
+    // The mailbox is gone before the answer, and then connected again.
+    let previous = outbox
+    vault = vault.changeMailboxes()
+    vault.time = entry.sendAt
+    outbox = vault.reopen()
+    outbox.keepAnswers(of: previous)
+  }
+  answer.finish()
+  await sending.value
+  await outbox.resume()
+  outbox.pause()
+  #expect(vault.discards == (refused ? [try #require(entry.messageId)] : []))
+  #expect(try await outbox.repository.read().document.abandoned.isEmpty)
+  #expect(try await outbox.repository.read().document.entries.isEmpty)
+}
+
+// What the answer reads is from before the removal, whose write waits or starts over meanwhile.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aRefusalDuringTheRemovalsWriteStillDeletesTheOutlookDraft(startsOver: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = .unavailable
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  let outbox = vault.reopen()
+  let sending = Task { await outbox.resume() }
+  try await waitUntil { !vault.sentDrafts.isEmpty }
+
+  let (removals, removed) = AsyncStream.makeStream(of: Void.self)
+  let refuse = {
+    vault.beforeRead = { for await _ in removals {} }
+    answer.finish()
+    try await waitUntil { vault.beforeRead == nil }
+  }
+  vault.beforeCommit = {
+    guard startsOver else { return try await refuse() }
+    vault.revision += 1
+    vault.beforeRead = refuse
+  }
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
+    outbox.stopSubmitting(from: connection)
+  }
+  removed.finish()
+  await sending.value
+  await outbox.resume()
+  outbox.pause()
+  #expect(vault.discards == [try #require(entry.messageId)])
+  let document = try await outbox.repository.read().document
+  #expect(try document.abandoned.isEmpty && document.entries.isEmpty)
+}
+
+// The app ends after the refusal, before the Outbox that took over did anything.
+@Test @MainActor func aLateRefusalOutlivesTheApp() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = .unavailable
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  let outbox = vault.reopen()
+  let sending = Task { await outbox.resume() }
+  try await waitUntil { !vault.sentDrafts.isEmpty }
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
+    outbox.stopSubmitting(from: connection)
+  }
+
+  let remaining = vault.changeMailboxes()
+  remaining.time = entry.sendAt
+  let next = remaining.reopen()
+  next.keepAnswers(of: outbox)
+  answer.finish()
+  await sending.value
+  next.pause()
+
+  let relaunched = remaining.reopen()
+  #expect(
+    try await relaunched.repository.read().document.abandoned.map(\.messageId) == [
+      entry.messageId
+    ])
+  await relaunched.resume()
+  relaunched.pause()
+  #expect(remaining.discards == [try #require(entry.messageId)])
+}
+
+@Test @MainActor func unsentMailTellsWhatMayHaveBeenSent() async throws {
+  let entry = try await DeliveryFixture().admit()
+  func outcome(_ state: OutboxEntry.State, _ problem: DeliveryFailure? = nil) -> UnsentMail.Outcome
+  {
+    UnsentMail.Message(entry.moving(to: state, problem)).outcome
+  }
+  #expect([.waiting, .queued].map { outcome($0) } == [.waiting, .waiting])
+  // The app does not try it again by itself.
+  #expect(outcome(.failed, .refused) == .failed)
+  // Another device claimed it.
+  #expect(outcome(.failed, .claimed) == .uncertain)
+  #expect([.sending, .unknown].map { outcome($0) } == [.uncertain, .uncertain])
+  // The server accepted it, and only its copy in Sent is missing.
+  #expect(outcome(.filing) == .unfiled)
+  // The provider confirmed the request, and only its receipt could not be saved.
+  var confirmed = entry
+  confirmed.unsubscribe = ListRequest(
+    account: "account", profile: "personal", list: "list", message: "1", identity: nil)
+  #expect(UnsentMail.Message(confirmed.moving(to: .unknown)).outcome == .uncertain)
+  let asked = UnsentMail.Message(confirmed.moving(to: .unknown))
+  confirmed.unsubscribe?.sentAt = 1
+  #expect(UnsentMail.Message(confirmed.moving(to: .unknown)).outcome == .unfiled)
+  // What the person was told is no longer true, unlike when a waiting message fails.
+  #expect(UnsentMail.Message(confirmed.moving(to: .unknown)) != asked)
+  #expect(
+    UnsentMail.Message(entry.moving(to: .failed, .refused))
+      == UnsentMail.Message(entry.moving(to: .waiting)))
+}
+
+@Test @MainActor func removingAMailboxTellsWhatItKnows() {
+  let catalogs = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let catalog = InterfaceCatalog(directory: catalogs, preferred: { ["en"] })
+  func removal(
+    _ messages: [UnsentMail.Message], consent: ConsentProvider? = .gmail, reviewable: Bool = true,
+    opensOutbox: Bool = true
+  ) -> MailPresentation.MailboxRemoval {
+    MailPresentation.MailboxRemoval(
+      SessionMailbox(id: "removed", consent: consent, access: .verified),
+      address: "from@example.org", provider: "Gmail",
+      unsent: UnsentMail(messages, reviewable: reviewable && !messages.isEmpty),
+      opensOutbox: opensOutbox, device: "Mac", catalog: catalog)
+  }
+  let plain = removal([])
+  #expect(!plain.offersReview && plain.action == "Remove Gmail")
+  #expect(!plain.message.contains("Outbox"))
+  #expect(plain.message.contains("including changes still waiting for Gmail"))
+  #expect(
+    removal([], consent: nil).message.contains(
+      "including changes still waiting for the mail server"))
+
+  let sent = UnsentMail.Message(id: "1", subject: "Plan", outcome: .unfiled)
+  let opaque = UnsentMail.Message(id: "2", subject: "", outcome: .unreadable)
+  // The Outbox would open empty and close again.
+  #expect(!removal([opaque], reviewable: false).offersReview)
+  #expect(
+    !removal([opaque], reviewable: false, opensOutbox: false).message.contains("sign in"))
+  let work = removal([sent, opaque])
+  #expect(work.offersReview && work.action == "Discard and Remove Gmail")
+  #expect(work.message.contains("was sent but may be missing from Sent: “Plan”"))
+  #expect(work.message.contains("this version can’t read. It may have been sent."))
+  // A sent message must not read as one to send again.
+  #expect(!removal([sent]).message.contains("trying again"))
+  let closed = removal([sent], opensOutbox: false)
+  #expect(!closed.offersReview && closed.message.contains("sign in to from@example.org again"))
+
+  let unsent = removal(
+    [.waiting, .failed, .failed].enumerated().map {
+      .init(id: "\($0.offset)", subject: "Plan", outcome: $0.element)
+    })
+  #expect(
+    unsent.message.hasPrefix(
+      """
+      1 message waiting to send in the Outbox on this Mac.
+      2 messages in the Outbox on this Mac that were not sent.
+
+      """))
+  #expect(!unsent.message.contains("trying again"))
+
+  let counted = removal(
+    [.uncertain, .unfiled].map { .init(id: "\($0)", subject: nil, outcome: $0) },
+    reviewable: false)
+  #expect(counted.message.contains("1 send with an unknown outcome. It may have been sent."))
+  #expect(counted.message.contains("1 message that was sent but may be missing from Sent.\n"))
+  let withheld = removal([sent, .init(id: "3", subject: nil, outcome: .uncertain)])
+  #expect(withheld.message.contains("missing from Sent: “Plan”"))
+  #expect(withheld.message.contains("1 send with an unknown outcome. It may have been sent."))
+  // One withheld subject hides no other, also of the same outcome.
+  let mixed = removal(
+    [UnsentMail.Outcome.uncertain, .unfiled].flatMap {
+      [
+        .init(id: "named", subject: "Plan", outcome: $0),
+        .init(id: "other", subject: nil, outcome: $0),
+      ]
+    })
+  #expect(
+    mixed.message.hasPrefix(
+      """
+      1 send with an unknown outcome: “Plan” may have been sent.
+      1 send with an unknown outcome. It may have been sent.
+      1 message that was sent but may be missing from Sent: “Plan”.
+      1 message that was sent but may be missing from Sent.
+
+      """))
+
+  #expect(plain.failure(DraftFailure.stale) == nil)
+  // Only this device's own connection is known.
+  #expect(
+    plain.failure(SessionFailure.unavailable)
+      == "Couldn’t remove from@example.org. It is still connected on this Mac. Try again.")
+  #expect(plain.failure(SessionFailure.locked)?.contains("may already be removed") == true)
+}
+
 @MainActor func syntheticSession() -> SessionCoordinator {
   let store = RegistrationStore(
     keys: DeviceKeychain(service: "dev.unwired.send.tests"), deployment: "", clientID: "",
@@ -1836,6 +2480,259 @@ func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   let next = try await vault.admit()
   await second.outbox.processDue()
   #expect(vault.submissions == [entry.message, next.message])
+}
+
+// The send keeps its repository until the provider answers. With `replaced`, a mailbox's removal
+// opened another one meanwhile, which does not have the text yet.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func anUnansweredSendKeepsNoUnsavedTextAfterSignOut(replaced: Bool, whileStoring: Bool) async throws
+{
+  let vault = DeliveryFixture()
+  _ = try await vault.admit()
+  let session = syntheticSession()
+  let outbox = try session.outbox { DraftRepository(vault, automaticSync: false) }
+  let repository = outbox.repository
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let sending = Task { await outbox.resume() }
+  for await _ in submitted {}
+
+  let saved = try vault.draft()
+  _ = try await repository.create(saved, profile: "personal")
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Private"
+  try editor.edit(edit)
+  let text = editor.retire()
+  vault.journalFailures = Array(repeating: DraftFailure.unavailable, count: 9)
+  if replaced {
+    let next = vault.changeMailboxes()
+    let current = try session.outbox { DraftRepository(next, automaticSync: false) }
+    #expect(current !== outbox)
+  }
+  if whileStoring { vault.beforeJournal = { session.accountEnded() } }
+  repository.takeBack(text)
+  if !whileStoring {
+    #expect(await !repository.finishAdopting())
+    session.accountEnded()
+  }
+  #expect(await repository.finishAdopting())
+  #expect(((try? await repository.recovered(profile: "personal")) ?? []).isEmpty)
+  // A window can open too late for the account.
+  repository.takeBack(text)
+  #expect(await repository.finishAdopting())
+  answer.finish()
+  await sending.value
+}
+
+// Removing a mailbox retires the runtime, also while another mailbox's server does not answer.
+@Test(.hangLimit) @MainActor func anUnansweredSendKeepsNoOtherMailAfterARemoval() async throws {
+  let vault = DeliveryFixture()
+  _ = try await vault.admit()
+  var draft = Draft(connection: "removed", from: "from@example.org", updatedAt: 2)
+  draft.to = try vault.draft().to
+  let waiting = try await vault.admit(draft)
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let outbox = try DraftRepository(vault, automaticSync: false).outbox()
+  weak var worker: MailboxWorker?
+  func send() async -> Task<Void, Never> {
+    let removed = MailboxWorker(mailbox: vault.server, profile: "personal")
+    worker = removed
+    let runtime = RefreshCoordinator(
+      outbox: outbox, workers: [removed], hold: { _ in false }, release: {}, route: { _ in nil },
+      reconcile: { _ in })
+    #expect(runtime.workers.count == 1)
+    let sending = Task { _ = await runtime.resumeDelivery(foreground: true) }
+    for await _ in submitted {}
+    #expect(outbox.upcoming.map(\.id) == [waiting.id])
+    runtime.retire()
+    return sending
+  }
+  let sending = await send()
+  #expect(outbox.upcoming.isEmpty)
+  try await waitUntil { worker == nil }
+  answer.finish()
+  await sending.value
+  #expect(vault.submissions.count == 1)
+}
+
+// The answer arrives after the message's mailbox was removed, while another provider does not answer.
+// That request still shares what the account's Outboxes know.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aLateAnswerKeepsNoRemovedMail(signedOut: Bool) async throws {
+  func hold(_ vault: DeliveryFixture) -> (started: AsyncStream<Void>, answer: () -> Void) {
+    let (started, start) = AsyncStream.makeStream(of: Void.self)
+    let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+    vault.duringSubmit = {
+      start.finish()
+      for await _ in answered {}
+    }
+    return (started, { answer.finish() })
+  }
+  let vault = DeliveryFixture()
+  var draft = try vault.draft()
+  draft.subject = "Private"
+  let removed = try await vault.admit(draft)
+  let session = syntheticSession()
+  let first = try session.outbox { DraftRepository(vault, automaticSync: false) }
+  let firstRequest = hold(vault)
+  let sending = Task { await first.resume() }
+  for await _ in firstRequest.started {}
+
+  let next = vault.changeMailboxes()
+  let repository = DraftRepository(next, automaticSync: false)
+  _ = try await repository.update { document in
+    let entry = try #require(try document.entries.first { $0.id == removed.id })
+    try document.replace(entry, with: nil)
+  }
+  _ = try await next.admit()
+  let second = try session.outbox { repository }
+  let secondRequest = hold(next)
+  let waiting = Task { await second.resume() }
+  for await _ in secondRequest.started {}
+  if signedOut { session.accountEnded() }
+
+  firstRequest.answer()
+  await sending.value
+  var kept = ""
+  dump(second.live, to: &kept)
+  #expect(second.live.submitting.count == 1 && !kept.contains("Private"))
+  secondRequest.answer()
+  await waiting.value
+  #expect(next.submissions.count == 1)
+}
+
+// The removal discarded the message, so a refusal names its Outlook draft for deletion. After a
+// sign-out nothing can delete it any more, and another request can keep what the Outbox knows.
+@Test(.hangLimit) @MainActor func aLateRefusalKeepsNothingAfterSignOut() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = .unavailable
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  let session = syntheticSession()
+  let outbox = try session.outbox { DraftRepository(vault, automaticSync: false) }
+  let sending = Task { await outbox.resume() }
+  try await waitUntil { !vault.sentDrafts.isEmpty }
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection, known: outbox.known), known: outbox.known)
+    outbox.stopSubmitting(from: connection)
+  }
+  _ = vault.changeMailboxes()
+  session.accountEnded()
+
+  answer.finish()
+  await sending.value
+  var kept = ""
+  dump(outbox.live, to: &kept)
+  #expect(!kept.contains("from@example.org"))
+  #expect(!kept.contains(try #require(entry.messageId)))
+}
+
+// A removal replaces this Outbox, which a request without an answer can keep. What it last saw then
+// answers for storage that it can no longer read.
+@Test(arguments: [false, true]) @MainActor
+func aReplacedOutboxRemembersNoDiscardedMail(signedOut: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let first = DraftRepository(vault, automaticSync: false)
+  let outbox = try first.outbox()
+  outbox.refuse(entry.draft, DraftFailure.unavailable)
+  #expect(try await first.read().document.entries.count == 1)
+
+  let next = DraftRepository(vault.changeMailboxes(), automaticSync: false)
+  next.keepAssets(of: first)
+  func settled() async -> DraftDocument? {
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    return await first.settled()
+  }
+  #expect(try await settled()?.entries.count == 1)
+  if signedOut {
+    next.accountEnded()
+    // A Try Again can end only now.
+    outbox.refuse(entry.draft, DraftFailure.unavailable)
+    #expect(await settled() == nil)
+    #expect(outbox.sendRefusals.isEmpty)
+  } else {
+    _ = try await next.update { try $0.replace(entry, with: nil) }
+    #expect(try await settled()?.entries.isEmpty == true)
+  }
+}
+
+#if os(macOS)
+  // A removal can discard the message while the Outbox still knows why Try Again did not send it.
+  @Test(arguments: [false, true]) @MainActor
+  func aRefusedTryAgainRemembersNoMail(recipient: Bool) async throws {
+    let vault = DeliveryFixture()
+    vault.answer = .unknown
+    vault.time = try await vault.admit().sendAt
+    let unknown = try #require(try await vault.run())
+    let address = try #require(unknown.draft.to.first).address
+    let outbox = vault.reopen()
+    vault.access = .authorizationRequired
+    var draft = try await outbox.retry(
+      unknown, profile: "personal", acknowledgingUnknown: true
+    ).draft
+    if recipient {
+      vault.uncarried = [address]
+      outbox.refuse(draft, UncarriedAddress.recipients([address]))
+      #expect(outbox.refusal(of: draft) as? UncarriedAddress == .recipients([address]))
+    }
+    #expect(outbox.refusal(of: draft) != nil)
+    var kept = ""
+    dump(outbox.sendRefusals, to: &kept)
+    #expect(!kept.contains(address) && !kept.contains(draft.from))
+    draft.updatedAt += 1
+    #expect(outbox.refusal(of: draft) == nil)
+  }
+#endif
+
+// A refused removal leaves this Outbox in use, and another provider holds its pass up.
+@Test(.hangLimit) @MainActor func aStalledPassForgetsDiscardedMessages() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  vault.time = try await vault.admit().sendAt
+  let unknown = try #require(try await vault.run())
+  try #require(unknown.state == .unknown)
+  let connection = unknown.draft.connection
+  var draft = Draft(connection: "other", from: "from@example.org", updatedAt: 2)
+  draft.to = unknown.draft.to
+  let other = try await vault.admit(draft)
+  let waiting = try await vault.admit()
+  vault.time = waiting.sendAt
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let outbox = vault.reopen()
+  let sending = Task { await outbox.resume() }
+  for await _ in submitted {}
+  _ = try await outbox.retry(unknown, profile: "personal", acknowledgingUnknown: true)
+  #expect(outbox.upcoming.map(\.id) == [waiting.id] && outbox.replaced.count == 1)
+
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(of: connection, $0.unsent(of: connection))
+  }
+  outbox.forgetDiscarded(of: connection)
+  #expect(outbox.upcoming.isEmpty)
+  answer.finish()
+  await sending.value
+  outbox.pause()
+  #expect(vault.submissions.count == 2 && vault.submissions.last == other.message)
 }
 
 enum LateAnswer: CaseIterable {
@@ -2131,9 +3028,7 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
 
   init() { drafts = DraftRepository(vault) }
 
-  func write(_ text: String, in id: Draft.ID? = nil, at time: Double = 0) async throws
-    -> MobileScene
-  {
+  func write(_ text: String, in id: Draft.ID? = nil) async throws -> MobileScene {
     let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
     let scene = MobileScene(
       connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
@@ -2141,11 +3036,7 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
     scenes.insert(scene)
     scene.open(id: id)
     try await waitUntil { scene.composer != nil }
-    let composer = try #require(scene.composer)
-    composer.edit { $0.body = Draft.paragraphs(text) }
-    var edit = composer.draft
-    edit.updatedAt += time
-    try composer.session.edit(edit)
+    try #require(scene.composer).edit { $0.body = Draft.paragraphs(text) }
     return scene
   }
 }
@@ -2182,18 +3073,58 @@ func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: Mai
   withExtendedLifetime(first) {}
 }
 
-@Test(.hangLimit, arguments: [-1.0, 1]) @MainActor
-func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async throws {
+// The mailbox that stays after a removal can need a sign-in, so no window opens before the app ends.
+@Test(.hangLimit) @MainActor func unsavedTextIsSavedWithoutAMailboxToShow() async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
+  let next = DraftRepository(windows.vault)
+  windows.scenes.save(in: next)
+  #expect(scene.composer?.closed == false)
+  windows.scenes.retire(for: nil)
+  windows.scenes.save(in: next)
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+  let relaunched = DraftRepository(windows.vault)
+  #expect(try await relaunched.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+}
+
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func twoWindowsOnOneDraftOfferItsNewestText(firstTypesLast: Bool) async throws {
   let windows = WritingWindows()
   let first = try await windows.write("First")
   let id = try #require(first.composer).draft.id
-  let second = try await windows.write("Second", in: id, at: time * 60_000)
+  let second = try await windows.write("Second", in: id)
+  if firstTypesLast { first.composer?.edit { $0.body = Draft.paragraphs("First again") } }
   let next = DraftRepository(windows.vault)
   windows.scenes.retire(for: next)
   #expect(
     try await next.recovered(profile: "personal").map(\.body.text)
-      == [time > 0 ? "Second" : "First"])
+      == [firstTypesLast ? "First again" : "Second"])
   withExtendedLifetime(second) {}
+}
+
+// A full store keeps the text only in memory, and another mailbox change closes the window while
+// Restore opens it.
+@Test(.hangLimit) @MainActor func restoredTextOutlivesAWindowThatCloses() async throws {
+  let windows = WritingWindows()
+  let vault = windows.vault
+  let scene = try await windows.write("Typed")
+  let id = try #require(scene.composer).draft.id
+  vault.refuseJournal = true
+  let next = DraftRepository(vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").map(\.id) == [id])
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let window = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: next, outbox: vault.reopen(), catalog: InterfaceCatalog())
+  windows.scenes.insert(window)
+  vault.beforeRead = { windows.scenes.retire(for: nil) }
+  window.open(id: id, recovering: true)
+  try await waitUntil { vault.beforeRead == nil && !window.opening }
+  #expect(window.composer == nil)
+  let last = DraftRepository(vault)
+  windows.scenes.retire(for: last)
+  #expect(try await last.recovered(profile: "personal").map(\.body.text) == ["Typed"])
 }
 
 // Another mailbox change can replace the next runtime before or while it journals the text.
@@ -2249,7 +3180,7 @@ func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async thro
   let windows = WritingWindows()
   let first = try await windows.write("Older")
   let id = try #require(first.composer).draft.id
-  let second = try await windows.write("Newest", in: id, at: 60_000)
+  let second = try await windows.write("Newest", in: id)
   if checkpointed { try await second.composer?.session.checkpoint() }
   // The device unlocks after the first write. If the older text were stored too, the last failure
   // would lose the newest.

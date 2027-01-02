@@ -10,10 +10,10 @@ import Synchronization
   public enum Result: Sendable { case synchronized, ignored, failed }
   public enum Action: Sendable { case archive, read }
   public let outbox: OutboxProcessor
-  /// The mailboxes that a Mail Profile shows.
-  public let workers: [MailboxWorker]
+  /// The mailboxes that a Mail Profile shows. None once it is retired.
+  @ObservationIgnored public private(set) var workers: [MailboxWorker]
   /// Also the quarantined ones, which sync and send for no Profile.
-  private let all: [MailboxWorker]
+  @ObservationIgnored private var all: [MailboxWorker]
   package let reminders: (String) async -> [Draft.ID: DraftReminder]
   package let notificationsAllowed: () async -> Bool
   public var outgoingChanged: (() -> Void)?
@@ -106,14 +106,14 @@ import Synchronization
     self.reconcile = reconcile
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
-    previous?.retire(keeping: workers)
     // A push can ask a new worker's mailbox before `takeOver` does, so its work starts here.
     let new = all.filter { worker in previous?.all.contains { $0 === worker } != true }
+    previous?.retire(keeping: workers)
     continuing = (previous?.continuing ?? []).union(
       new.flatMap { [.idle($0.scope.connection.id), .backfill($0.scope.connection.id)] })
     attempts = previous?.attempts ?? []
     self.previous = previous?.passing()
-    outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
+    outbox.activeMailbox = { [weak self] scope in self?.all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.retryRefused = { [weak self] in self?.outgoingChanged?() }
     outbox.sendUnconfirmed = { [weak self] in
@@ -152,6 +152,7 @@ import Synchronization
     finishHold()
     cancelPasses(keeping: kept)
     reconciling?.cancel()
+    workers = []
   }
 
   /// This runtime without the replaced ones whose passes ended, or nil when none is left.
@@ -165,11 +166,18 @@ import Synchronization
       worker.forgetTexts()
       running[worker.scope.connection.id]?.cancel()
     }
+    // A send without an answer can keep this runtime, which must not keep a removed mailbox's mail.
+    all.removeAll { worker in
+      running[worker.scope.connection.id] == nil || !kept.contains { $0 === worker }
+    }
     previous?.cancelPasses(keeping: kept)
   }
 
   private func pending(_ number: Int, _ document: DraftDocument) {
-    guard !retired, number >= revision, let entries = try? document.entries else { return }
+    // While storage may have a newer commit, this can be an older version.
+    guard !retired, number >= revision, outbox.repository.unacknowledged == nil,
+      let entries = try? document.entries
+    else { return }
     revision = number
     queued = entries.contains { $0.state != .failed && $0.state != .unknown }
     refusals.update(entries)
@@ -409,6 +417,7 @@ import Synchronization
     let task = Task<Result, Never> {
       defer {
         running[id] = nil
+        if retired { all.removeAll { $0 === worker } }
         pendingSignal[id] = nil
         _ = requested.withLock { $0.remove(id) }
         progress[id]?.refreshing = false

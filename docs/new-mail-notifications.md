@@ -105,8 +105,11 @@ The settings and navigation below describe the maintained release clients.
 
 Only unread messages genuinely newly arriving in the Inbox notify. For Gmail, these
 are messages that Gmail's history reports as added to the Inbox after the mailbox
-finished its first listing. A Gmail synchronization that commits a
-history page reports that page's new arrivals once, after the commit. Resuming an
+finished its first listing. They are reported once, after the commit of the last page of
+the history, because [Mail Rules](architecture/product/organization.md#mail-rules) run
+then and can file them. If a synchronization is cut short, the next one reports them,
+except those read or filed elsewhere meanwhile. If Gmail has expired the history by then,
+it reports those that this device had saved and the new listing still shows. Resuming an
 interrupted label listing preserves which arrivals were already considered.
 A failed or repeated synchronization therefore reports nothing twice. Listing,
 interrupted backfill, listing again after Gmail expired the history, messages moved
@@ -127,10 +130,11 @@ decides on its own to alert.
   IMAP cannot tell later moved-in mail from delivery. A device clock more than five
   minutes ahead of the server's can miss arrivals. IDLE, polling and activation reach
   the same classification.
-- **Microsoft 365:** each committed delta page reports the unread Inbox messages it
-  names that were not already cached. Mail enters the cache only through the listing
-  that starts a mailbox or follows an expired delta link, which never notifies, and
-  through the delta page that classifies it. When a full cache refills after a change or an archive, move or deletion removes a
+- **Microsoft 365:** each committed delta page finds the unread Inbox messages it
+  names that were not already cached. They are reported after the last page, as for
+  Gmail. Mail also enters the cache through the listing that starts a mailbox or follows
+  an expired delta link, which never notifies. The listing that ends that first round
+  finds what came since. When a full cache refills after a change or an archive, move or deletion removes a
   message from it, it takes only messages no newer than its previous oldest entry and
   leaves newer ones to their delta page, which still classifies them. Once the 200-message cache is full, a message no newer than its
   oldest entry may have been dropped from it, so it is not new either; this covers a

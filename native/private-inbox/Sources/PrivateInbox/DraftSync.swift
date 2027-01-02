@@ -66,6 +66,23 @@ struct BlockedSendersRecord: SyncedRecord, Equatable {
   }
 }
 
+// One Mail Profile's Mail Rules record: each rule's latest version or removal, as JSON naming the
+// Profile, whose identifier is the record's.
+struct MailRulesRecord: SyncedRecord, Equatable {
+  static let kind = "profile-mail-rules"
+  static let field = "rules"
+  static let schemaVersion = 1
+  let id: String
+  let version: Int
+  let rules: String?
+  var content: String? { rules }
+  init(id: String, version: Int, content: String?) {
+    self.id = id
+    self.version = version
+    rules = content
+  }
+}
+
 // One Mail Profile's Inbox presentation preferences record (ADR 0019's
 // `mail-workflow-preferences:inbox`): each field's latest value, as JSON naming the Profile, whose
 // identifier is the record's.

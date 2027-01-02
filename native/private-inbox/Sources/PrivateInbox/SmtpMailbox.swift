@@ -70,6 +70,7 @@ protocol SmtpProvider: Sendable {
         certificateVerificationPolicy: .fullVerification, minimumTLSVersion: .tlsv12)
       do {
         try await server.connect()
+        try await Self.requireAllowed()
         do {
           try await server.login(username: account.username, password: password)
         } catch SMTPError.authenticationFailed {
@@ -81,6 +82,11 @@ protocol SmtpProvider: Sendable {
         try? await server.disconnect()
         throw Self.failure(error)
       }
+    }
+
+    // A removal can end the mailbox's access, or discard the message, while the server answers.
+    private static func requireAllowed() async throws {
+      guard await GmailTransport.submissionAllowed?() != false else { throw SmtpFailure.offline }
     }
 
     // Before the dialogue nothing reached the server; SwiftMail classifies the dialogue itself.
@@ -113,6 +119,7 @@ protocol SmtpProvider: Sendable {
         if let limit = await server.maximumMessageSizeOctets, limit > 0, message.count > limit {
           throw PrivateInboxError.tooLarge
         }
+        try await Self.requireAllowed()
         try await server.sendRawMessage(
           message, from: EmailAddress(address: from), to: to.map { EmailAddress(address: $0) })
       }
@@ -152,16 +159,18 @@ extension RegistrationStore {
 
   // Submits a message TypeScript composed, without its Bcc field, from the connection's address to
   // `recipients`, with each Draft Asset's verified bytes inserted here. Any failure once its end may
-  // have reached the server is deliveryUnknown; nothing here retries a submission.
+  // have reached the server is deliveryUnknown; nothing here retries a submission. Given the operation
+  // gate it holds, the wait for the server releases it.
   func imapSend(
     segments: [Any], recipients: [String], connection id: String, address: String,
-    generation: String, verifying alias: String? = nil, permitted: @MainActor () -> Bool = { true }
+    generation: String, verifying alias: String? = nil,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
-    let product = try mailboxAccount(id)
+    let owner = try mailboxAccount(id).productAccountId
     guard (1...1_000).contains(recipients.count), recipients.allSatisfy(Self.envelopeAddress),
       Self.envelopeAddress(address)
     else { throw RegistrationError.unavailable }
-    let message = try await outgoingMessage(segments: segments, owner: product.productAccountId)
+    let message = try await outgoingMessage(segments: segments, owner: owner)
     guard mailboxGeneration(id).uuidString == generation else {
       throw PrivateInboxError.mailboxInvalidated
     }
@@ -170,16 +179,26 @@ extension RegistrationStore {
       throw PrivateInboxError.mailboxInvalidated
     }
     // A submission requires a current Trusted Device proof, as every provider write does.
-    try await requireTrustedDevice(product)
+    try await requireTrustedDevice(try mailboxAccount(id))
     guard mailboxGeneration(id).uuidString == generation, verifiedMailboxes.contains(id) else {
       throw PrivateInboxError.mailboxInvalidated
     }
     let (account, password) = try smtpConnection(id)
-    _ = try mailboxAccount(id)
+    // The submission can outlive the connection, so it holds no other credential.
+    let device = try mailboxAccount(id).trustedDeviceId
     guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     if let alias, recipients != [alias] { throw RegistrationError.unavailable }
-    try await smtp.send(
-      account, password: password, from: alias ?? address, to: recipients, message: message)
+    let allowed: @MainActor @Sendable () -> Bool = { [self] in
+      mailboxGeneration(id).uuidString == generation && verifiedMailboxes.contains(id)
+        && removedDevice != device
+        && (try? mailboxAccount(id)) != nil && permitted() && deliveryAllowed()
+    }
+    try await GmailTransport.$submissionAllowed.withValue(allowed) {
+      try await outside(gate) {
+        try await smtp.send(
+          account, password: password, from: alias ?? address, to: recipients, message: message)
+      }
+    }
     return ["accepted": true]
   }
 }

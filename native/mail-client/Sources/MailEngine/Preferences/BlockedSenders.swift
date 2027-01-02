@@ -38,7 +38,7 @@ extension PreferenceStore {
   }
 }
 
-struct BlockedSenders {
+struct BlockedSenders: ProfileRecord {
   private struct Entry: Codable {
     let profile: String
     let address, domain: String?

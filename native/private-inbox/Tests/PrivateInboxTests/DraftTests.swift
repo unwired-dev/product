@@ -331,6 +331,26 @@ struct DraftTests {
     try cache.removeComposerRecovery(id: "shared", matching: second)
     #expect(try relaunched.openComposerRecovery(owner: owner).map(\.document) == [document])
 
+    // The save that ends a Draft also removes the text and the files of the records it consumes.
+    _ = try await store.importDraftAsset(
+      owner: owner, id: "spent0001",
+      source: [
+        "kind": "data", "uri": "data:image/png;base64,\(session.bytes.base64EncodedString())",
+      ])
+    _ = try cache.commitDraftDocument(
+      owner: owner, expectedRevision: 2, document: "{}", keep: ["spent0001"])
+    let spent = try ["spent", "other"].map {
+      try cache.writeCheckpoint(owner: owner, id: $0, document: $0, assets: ["spent0001"])
+    }
+    _ = try cache.commitDraftDocument(
+      owner: owner, expectedRevision: 3, document: "{}", consuming: [spent[0]])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
+    #expect(session.exists("draft-assets/spent0001"))
+    _ = try cache.commitDraftDocument(
+      owner: owner, expectedRevision: 4, document: "{}", consuming: [spent[1]])
+    #expect(!session.exists("draft-assets/spent0001"))
+    #expect(try relaunched.openComposerRecovery(owner: owner).map(\.document) == [document])
+
     // While locked a record is neither written nor read, but it is still removed; the next save
     // then drops the asset.
     let locked = PrivateInboxStore(
@@ -343,7 +363,7 @@ struct DraftTests {
     #expect(throws: PrivateInboxError.locked) { _ = try locked.openComposerRecovery(owner: owner) }
     try locked.removeComposerRecovery(id: "draft1")
     #expect(try cache.openComposerRecovery(owner: owner).isEmpty)
-    _ = try await store.commitDrafts(owner: owner, expectedRevision: 2, document: "{}", keep: [])
+    _ = try await store.commitDrafts(owner: owner, expectedRevision: 5, document: "{}", keep: [])
     #expect(!session.exists("draft-assets/plan00001"))
 
     // A record moved to another file name does not open and is removed.
@@ -544,8 +564,20 @@ struct DraftTests {
       _ = try relaunched.openBlockedSenderDocument(owner: owner)
     }
 
+    // Mail Rules are kept the same way, in a file that this document does not open as.
+    _ = try cache.commitMailRuleDocument(owner: owner, expectedRevision: 0, document: document)
+    let rules = session.directory.appending(path: "mail-rules.enc")
+    #expect(try Data(contentsOf: rules).range(of: Data("offers@private.invalid".utf8)) == nil)
+    #expect(try relaunched.openMailRuleDocument(owner: owner) == (1, document))
+    #expect(try relaunched.openMailRuleDocument(owner: "another-account") == (1, nil))
+    try FileManager.default.removeItem(at: rules)
+    try FileManager.default.copyItem(at: file, to: rules)
+    #expect(throws: PrivateInboxError.invalidStore) {
+      _ = try relaunched.openMailRuleDocument(owner: owner)
+    }
+
     _ = try await store.purge(notice: "signed-out")
-    #expect(!session.exists("blocked-senders.enc"))
+    #expect(!session.exists("blocked-senders.enc") && !session.exists("mail-rules.enc"))
   }
 
   // Inbox preferences are kept like Blocked Senders, in their own sealed file that the Blocked

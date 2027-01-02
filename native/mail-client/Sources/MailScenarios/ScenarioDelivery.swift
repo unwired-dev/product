@@ -108,6 +108,20 @@ extension ScenarioDrafts: UnsubscribeOperations, SMTPDelivery {
   }
 }
 
+extension Draft {
+  /// A synthetic message. Its recipient's domain chooses the pilot provider's answer.
+  public static func scenario(
+    _ subject: String, uncertain: Bool, from address: String, of connection: String
+  ) -> Draft {
+    var draft = Draft(
+      connection: .init(stringLiteral: connection), from: address,
+      updatedAt: Date.now.timeIntervalSince1970 * 1000)
+    draft.to = [.init(uncertain ? "ana@unknown.example" : "ana@offline.example", name: nil)]
+    draft.subject = subject
+    return draft
+  }
+}
+
 /// A mail server with an empty Sent folder, so it confirms no response whose delivery is unknown.
 private actor SentFolder: IMAPTransport {
   private let mailbox: any MailboxStore

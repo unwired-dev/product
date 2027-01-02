@@ -603,7 +603,9 @@ yet provide it.
 and excluded from backups. Draft access requires the signed-in, admitted Product
 Account with no removal under way; a save prepared for another account or a stale
 storage revision is refused.
-A pending device or an account being removed has no Drafts. Another account's
+A pending device or an account being removed has no Drafts. In the Swift clients a
+pending device reads only which of its saved mailboxes have a confirmed removal, so
+that it can finish that removal. Another account's
 document reads as empty, and its first save replaces it. A save whose encrypted
 file, with every Draft Asset file and composer recovery record still on the device,
 would exceed the **Outgoing Content Store**'s 100 MB limit is refused rather than evicting anything. An asset
@@ -634,7 +636,8 @@ and it is excluded from backups. Records are never uploaded and never enter the 
 document or Product Sync. Writing and reading need protected data; removing one
 needs no key, so storing, sending or discarding while the device is locked still
 removes it. A save keeps the Draft Assets a record names until the record is
-removed. Records count toward the Outgoing Content Store's 100 MB; the assets a
+removed. In the Swift apps, a save can name records that it consumes: it then removes them, with
+the Draft Assets that no Draft and no other record names any more, and a record whose file stays is never offered. Records count toward the Outgoing Content Store's 100 MB; the assets a
 record names are counted once, as Draft Assets. A record that would exceed the
 limit is refused and leaves the record it would replace
 ([#2054](https://github.com/unwired-dev/product/issues/2054)). Opening the records removes another account's and any that does not open,
@@ -665,6 +668,14 @@ addresses each Profile unblocked, which Private Sync merges
 Blocked Domains and unblocked domains
 ([#2477](https://github.com/unwired-dev/product/issues/2477)); see
 [Mute and blocked senders](architecture/product/organization.md#mute-and-blocked-senders).
+
+The account's **Mail Rules**
+([#852](https://github.com/unwired-dev/product/issues/852)) are kept like its Blocked
+Senders, in their own sealed document, `mail-rules.enc`, that no other document opens as.
+Another account reads none, and every account purge removes it. What a device's rules
+already handled is not in this document: it is saved with each mailbox's encrypted cache,
+in the same commit as the arrivals; see
+[Mail Rules](architecture/product/organization.md#mail-rules).
 
 The account's **Inbox preferences**
 ([#2202](https://github.com/unwired-dev/product/issues/2202)), such as each Mail

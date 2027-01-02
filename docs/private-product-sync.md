@@ -387,6 +387,14 @@ from the Profile's, holding each address's latest block or unblock and when it w
 so sender addresses reach Convex only as ciphertext. Devices merge the changes address
 by address, the later one winning, and write by compare-and-set; a record that does not
 open, or names another Profile, is never adopted or overwritten.
+Each Mail Profile's [Mail Rules](architecture/product/organization.md#mail-rules)
+([#852](https://github.com/unwired-dev/product/issues/852)) synchronize in the same way as
+one sealed `profile-mail-rules.` record, holding each rule's latest version or removal, its
+place in the order and when it was changed, so rule names, conditions and folders reach
+Convex only as ciphertext. Devices merge a rule's text, its place and whether it
+is on separately, so that moving a rule never turns it back on. When two devices edit the same
+text unaware of each other, the later edit wins and the other is kept as a rule that is off.
+A removal is final, and a rule that only a newer app understands is kept as it is.
 Each Mail Profile's Inbox preferences, including its Thread-list density
 ([#2202](https://github.com/unwired-dev/product/issues/2202)) and whether to group
 [messages by Thread](gmail-inbox.md#gmail-mailboxes) (on by default), synchronize as one sealed
@@ -459,7 +467,13 @@ nor replaces it, and an unreadable description cannot acknowledge a removal.
 
 Removing a connection waits on this device until its synchronized removal is
 confirmed, or fresh authorization on another device has already superseded that
-removal. Other Trusted Devices purge the removed connection's credential and
+removal. A mailbox removed, added and removed again before that keeps each removal,
+because the other devices may still have the earlier one, until none of them is live.
+A mailbox added and removed before it ever synchronized also removes the incarnation
+that this device had last read, because the other devices can still have that one.
+In the Swift clients a confirmed removal names the connection by the incarnation it was
+added with, so it still holds after synchronization gives the connection another one.
+Other Trusted Devices purge the removed connection's credential and
 cache before further Gmail access. Interrupted local cleanup remains visible as
 unfinished mailbox changes and retries after relaunch; it never reopens the
 removed connection. Adding the same mailbox back requires fresh consent and

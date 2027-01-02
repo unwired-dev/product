@@ -128,6 +128,7 @@ extension CalendarSnapshot {
   fileprivate var missing: [String] {
     parts.filter { $0.value.contains { $0.read == nil } }.map(\.key.calendar)
   }
+  fileprivate var hasFailed: Bool { parts.values.joined().contains(where: \.hasFailed) }
 }
 
 @Suite final class CalendarLibraryTests {
@@ -198,12 +199,14 @@ extension CalendarSnapshot {
     #expect(google.state.withLock { $0.document?.contains("standup") } == false)
   }
 
-  @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {
+  // The clock can also be set back meanwhile.
+  @Test(arguments: [3600, -120])
+  func offlineShowsSavedEventsWithTheTimeTheyWereRead(after change: Double) async throws {
     let first = library()
     _ = try await connect(first)
     #expect(try await first.refresh(profile: "default", days: days).isEmpty)
     let read = clock.withLock { $0 }
-    clock.withLock { $0 += 3600 }
+    clock.withLock { $0 += change }
     google.state.withLock {
       for name in ["grant-0-default", "mara@example.invalid"] {
         $0.failures[name] = SessionFailure.offline
@@ -214,7 +217,7 @@ extension CalendarSnapshot {
     #expect(try await second.refresh(profile: "default", days: days) == ["grant-0-default"])
     let snapshot = try await second.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2 && snapshot.missing.isEmpty)
-    #expect(snapshot.parts.values.joined().allSatisfy { $0.read?.date == read })
+    #expect(snapshot.parts.values.joined().allSatisfy { $0.read?.date == read && $0.hasFailed })
     // Days that were never read say so instead of looking free.
     let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
     let unread = try await second.cached(profile: "default", days: later)
@@ -297,6 +300,40 @@ extension CalendarSnapshot {
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.map(\.title) == ["moved"])
+  }
+
+  @Test(arguments: [false, true])
+  func aFailureFromBeforeACalendarWasChosenAgainIsNotItsOwn(elsewhere: Bool) async throws {
+    let library = library(), other = elsewhere ? self.library() : library
+    let id = try await connect(library)
+    google.state.withLock {
+      $0.beforeEvents = { [google, days] in
+        try? await other.select([], connection: id)
+        _ = try? await library.cached(profile: "default", days: days)
+        try? await other.select(["mara@example.invalid"], connection: id)
+        google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+      }
+    }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.missing.count == 1 && !snapshot.hasFailed)
+  }
+
+  @Test func aReadSettlesAFailureThoughAnotherCalendarWasUnselectedMeanwhile() async throws {
+    let library = library()
+    let id = try await connect(library)
+    try await library.select(["mara@example.invalid", "team"], connection: id)
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
+    #expect(try await library.cached(profile: "default", days: days).hasFailed)
+    google.state.withLock {
+      $0.failures = [:]
+      $0.beforeEvents = {
+        try? await library.select(["mara@example.invalid"], connection: id)
+      }
+    }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    #expect(try await !library.cached(profile: "default", days: days).hasFailed)
   }
 
   @Test func aCancelledEventStaysGoneWhereTwoBlocksOverlap() async throws {
@@ -578,5 +615,18 @@ extension CalendarSnapshot {
     for days in [days, later] {
       #expect(try await relaunched.cached(profile: "default", days: days).missing.isEmpty)
     }
+  }
+
+  @Test func aFailureStaysWhenAnotherLibrarySavedTheSameDays() async throws {
+    let first = library()
+    let id = try await connect(first)
+    clock.withLock { $0 -= 120 }
+    let second = library()
+    _ = try await second.cached(profile: "default", days: days)
+    #expect(try await first.refresh(profile: "default", days: days).isEmpty)
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    #expect(try await second.refresh(profile: "default", days: days) == [id])
+    let snapshot = try await second.cached(profile: "default", days: days)
+    #expect(snapshot.missing.isEmpty && snapshot.hasFailed)
   }
 }

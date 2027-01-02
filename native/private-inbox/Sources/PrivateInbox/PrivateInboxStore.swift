@@ -82,6 +82,7 @@ public final class PrivateInboxStore: Sendable {
     "dev.unwired.private-inbox.send-reminders.v1".utf8)
   private let blockedSendersAssociatedData = Data(
     "dev.unwired.private-inbox.blocked-senders.v1".utf8)
+  private let mailRulesAssociatedData = Data("dev.unwired.private-inbox.mail-rules.v1".utf8)
   private let inboxPreferencesAssociatedData = Data(
     "dev.unwired.private-inbox.inbox-preferences.v1".utf8)
   private let readingPreferencesAssociatedData = Data(
@@ -591,7 +592,7 @@ public final class PrivateInboxStore: Sendable {
   private func requireEmptyStore() throws {
     for name in [
       "inbox.enc", "drafts.enc", "draft-assets", "composer-recovery", "mail-templates.enc",
-      "send-reminders.enc", "blocked-senders.enc", "inbox-preferences.enc",
+      "send-reminders.enc", "blocked-senders.enc", "mail-rules.enc", "inbox-preferences.enc",
       "reading-preferences.enc", "compose-preferences.enc", "pins.enc",
       "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
       "recent-searches.enc", "calendars.enc", "mailbox.enc", "mailboxes", "bodies",
@@ -627,7 +628,7 @@ public final class PrivateInboxStore: Sendable {
   // asset's bytes are removed, except imports this process has not seen committed yet.
   func commitDraftDocument(
     owner: String, expectedRevision: Int, document: String, keep: [String] = [],
-    consuming: String? = nil,
+    consuming: Set<String> = [],
     closingEmpty: (id: String, tokens: Set<String>)? = nil
   ) throws -> Int {
     try transaction {
@@ -649,12 +650,14 @@ public final class PrivateInboxStore: Sendable {
       {
         return expectedRevision
       }
-      if let consuming { consumed.insert(consuming) }
+      consumed.formUnion(consuming)
       consumed.formIntersection(records.map(\.token))
       var next = DraftStore(revision: expectedRevision + 1, owner: owner, document: document)
       if !consumed.isEmpty { next.consumed = consumed }
       let plaintext = try JSONEncoder().encode(next)
-      let kept = Set(keep).union(records.flatMap { $0.record?.assets ?? [] })
+      let spent = records.filter { consumed.contains($0.token) }
+      let kept = Set(keep).union(
+        records.filter { !consumed.contains($0.token) }.flatMap { $0.record?.assets ?? [] })
       let assets = try files(in: "draft-assets")
       let retained = assets.filter {
         kept.contains($0.id) || Self.importedAssets.contains($0.id)
@@ -673,7 +676,9 @@ public final class PrivateInboxStore: Sendable {
       try write(plaintext, file: "drafts.enc", key: key, authenticating: draftsAssociatedData)
       Self.importedAssets.remove(kept)
       // The document is stored, so removal is best effort: a file that stays is listed again and
-      // removed by a later save, rather than turning this stored save into a refusal.
+      // removed by a later save, rather than turning this stored save into a refusal. A consumed record
+      // that stays is never offered.
+      for record in spent { try? removeAttachmentItem(record.url) }
       for asset in assets where !retained.contains(where: { $0.id == asset.id }) {
         try? removeAttachmentItem(asset.url)
       }
@@ -721,6 +726,18 @@ public final class PrivateInboxStore: Sendable {
   {
     try commitDocument(
       "blocked-senders.enc", authenticating: blockedSendersAssociatedData, owner: owner,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  // The Product Account's Mail Rules, kept like its Blocked Senders.
+  func openMailRuleDocument(owner: String) throws -> (revision: Int, document: String?) {
+    try openDocument("mail-rules.enc", authenticating: mailRulesAssociatedData, owner: owner)
+  }
+
+  func commitMailRuleDocument(owner: String, expectedRevision: Int, document: String) throws -> Int
+  {
+    try commitDocument(
+      "mail-rules.enc", authenticating: mailRulesAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
   }
 
@@ -1213,8 +1230,8 @@ public final class PrivateInboxStore: Sendable {
 
   // Every connection's cache, bodies and Downloaded Attachments, including the cache written
   // before connections, and the account's Drafts, their assets, its composer recovery records, its
-  // Mail Templates, Send Reminders, Blocked Senders, Inbox preferences, Pins, sent unsubscribe
-  // requests, window places, Saved Searches, recent searches and calendars: everything an account purge
+  // Mail Templates, Send Reminders, Blocked Senders, Mail Rules, Inbox preferences, Pins, sent
+  // unsubscribe requests, window places, Saved Searches, recent searches and calendars: everything an account purge
   // removes from this store.
   public func removeMailboxes() throws {
     try unlockedTransaction {
@@ -1222,7 +1239,8 @@ public final class PrivateInboxStore: Sendable {
         [
           "mailboxes", "mailbox.enc", "bodies", "drafts.enc", "draft-assets", "composer-recovery",
           "composer-forgotten", "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
-          "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
+          "mail-rules.enc", "inbox-preferences.enc", "reading-preferences.enc",
+          "compose-preferences.enc",
           "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
           "recent-searches.enc", "calendars.enc",
         ].map { directory.appending(path: $0) } + [attachments, mailExportStaging])
@@ -2086,7 +2104,7 @@ final class ImportedAssets: @unchecked Sendable {
     }
 
     public func commit(
-      _ document: String, expected: Int, keep: [String], consuming: String?,
+      _ document: String, expected: Int, keep: [String], consuming: Set<String>,
       closingEmpty: (id: String, tokens: Set<String>)?
     ) async throws -> Int {
       try await store.perform {

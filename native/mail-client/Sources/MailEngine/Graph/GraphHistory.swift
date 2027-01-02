@@ -260,7 +260,7 @@ extension GraphReader {
       {
         if let page = try await delta(view, link: entry.round ?? entry.link, roles: roles) {
           if entry.link != nil {
-            let rows = try await changed(page.ids, view: view, roles: roles)
+            let rows = try await changed(page.ids, view: view, roles: roles).rows
             entry.history.record(page.ids, rows: rows)
             entry.reconcile(page.ids, final: page.final)
           }

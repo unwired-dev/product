@@ -5,6 +5,9 @@ import Synchronization
 @MainActor public final class RegistrationOperationGate {
   private var active = false
   private(set) var waiting: [CheckedContinuation<Void, Never>] = []
+  private var interrupting = 0
+  private var deadline: ContinuousClock.Instant?
+  private var answers = [UUID: AsyncStream<Void>.Continuation]()
   // Hears of each failed operation.
   var failed: ((any Error) -> Void)?
   public init() {}
@@ -47,6 +50,79 @@ import Synchronization
   func release() {
     if waiting.isEmpty { active = false } else { waiting.removeFirst().resume() }
   }
+
+  // Meanwhile no operation waits here for a provider: a mailbox's removal must not wait behind one
+  // that does not answer.
+  func interruptingProviders<Value>(_ work: () async throws -> Value) async rethrows -> Value {
+    interrupting += 1
+    for answer in answers.values { answer.finish() }
+    defer { interrupting -= 1 }
+    return try await work()
+  }
+
+  // Inside `perform`: all the providers' answers in `work` have to arrive before `deadline`.
+  func answering<Value>(
+    until deadline: ContinuousClock.Instant, _ work: () async throws -> Value
+  ) async rethrows -> Value {
+    self.deadline = deadline
+    defer { self.deadline = nil }
+    return try await work()
+  }
+
+  // Inside `perform`: a provider's answer, which the operation waits for without releasing custody.
+  // An interrupted or overdue one counts as offline, and its late answer changes nothing. `work` can
+  // outlive a removal, so it captures only the credential that it sends, never the registration.
+  func answer<Value>(_ work: @escaping @MainActor () async throws -> Value) async throws -> Value {
+    guard interrupting == 0 else { throw URLError(.timedOut) }
+    let id = UUID()
+    let (interrupted, interrupt) = AsyncStream.makeStream(of: Void.self)
+    answers[id] = interrupt
+    let overdue = deadline.map { deadline in
+      Task {
+        do { try await Task.sleep(until: deadline) } catch { return }
+        interrupt.finish()
+      }
+    }
+    defer {
+      overdue?.cancel()
+      answers[id] = nil
+    }
+    return try await limited(by: { for await _ in interrupted {} }, work)
+  }
+}
+
+// Waits for `work` until `deadline` ends and then only cancels it, because a provider can keep a
+// request, even a cancelled one, for longer than its caller may wait.
+@MainActor func limited<Value>(
+  by deadline: @escaping @MainActor () async -> Void,
+  _ work: @escaping @MainActor () async throws -> Value
+) async throws -> Value {
+  let (ended, end) = AsyncStream.makeStream(of: Void.self)
+  var result: Result<Value, any Error>?
+  let task = Task {
+    let answer: Result<Value, any Error>
+    do { answer = .success(try await work()) } catch { answer = .failure(error) }
+    result = result ?? answer
+    end.finish()
+  }
+  let timer = Task {
+    await deadline()
+    result = result ?? .failure(URLError(.timedOut))
+    end.finish()
+  }
+  defer {
+    task.cancel()
+    timer.cancel()
+  }
+  // A cancelled caller passes that on to `work` and still gets its answer.
+  let first = Task { for await _ in ended {} }
+  await withTaskCancellationHandler {
+    await first.value
+  } onCancel: {
+    task.cancel()
+  }
+  guard let result else { throw CancellationError() }
+  return try result.get()
 }
 
 // Gmail requests and the mailbox cache for TypeScript's Inbox synchronization. TypeScript chooses the
@@ -453,7 +529,7 @@ extension RegistrationStore {
     }
     _ = try mailboxAccount(id)
     guard verifiedMailboxes.contains(id) else { throw RegistrationError.unavailable }
-    let (credential, mailbox) = try connectedMailbox(id)
+    let mailbox = try connectedMailbox(id).1
     // A Microsoft token or an IMAP password never reaches Gmail.
     guard mailbox.mailProvider == .gmail else { throw RegistrationError.unavailable }
     guard mailbox.address == address, generation.uuidString == expectedGeneration else {
@@ -472,32 +548,8 @@ extension RegistrationStore {
       try await requireTrustedDevice(product)
       guard current() else { throw PrivateInboxError.mailboxInvalidated }
     }
-    let identity: GoogleRegistrationIdentity
-    do {
-      identity = try await outside(gate) {
-        try await self.renewedGoogle(id, credential: credential, subject: mailbox.subject)
-      }
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch  where !current() {
-      // The connection changed while its old credential renewed.
-      throw PrivateInboxError.mailboxInvalidated
-    } catch is RegistrationError {
-      throw refused(id)
-    } catch  where (error as NSError).domain == "org.openid.appauth.oauth_token" {
-      throw refused(id)
-    } catch {
-      throw RegistrationError.unavailable
-    }
-    try Task.checkCancellation()
-    guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
-    // Keep a renewed access token unless the connection changed while it was renewed.
-    if identity.credential != credential, var latest = try load(),
-      latest.connection(id)?.credential == credential
-    {
-      latest.update(id) { $0.credential = identity.credential }
-      try save(latest)
-    }
+    let access = try await gmailAccess(id, subject: mailbox.subject, gate: gate, current: current)
+    guard sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     let status: Int
     let data: Data
     if sending {
@@ -526,7 +578,7 @@ extension RegistrationStore {
           try await GmailTransport.$progress.withValue(progress) {
             try await GmailTransport.$source.withValue(source) {
               try await self.provider.gmail(
-                identity, url: url, body: body, contentType: contentType, method: method)
+                access, url: url, body: body, contentType: contentType, method: method)
             }
           }
         }
@@ -550,6 +602,41 @@ extension RegistrationStore {
     }
     guard sending || current() else { throw PrivateInboxError.mailboxInvalidated }
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]
+  }
+
+  // Renews the connection's access token. Separate, so that the request that follows, which can
+  // outlive the connection, does not keep its saved credential.
+  private func gmailAccess(
+    _ id: String, subject: String, gate: RegistrationOperationGate?, current: () -> Bool
+  ) async throws -> GoogleAccess {
+    let credential = try connectedMailbox(id).0
+    let identity: GoogleRegistrationIdentity
+    do {
+      identity = try await outside(gate) {
+        try await self.renewedGoogle(id, credential: credential, subject: subject)
+      }
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch  where !current() {
+      // The connection changed while its old credential renewed.
+      throw PrivateInboxError.mailboxInvalidated
+    } catch is RegistrationError {
+      throw refused(id)
+    } catch  where (error as NSError).domain == "org.openid.appauth.oauth_token" {
+      throw refused(id)
+    } catch {
+      throw RegistrationError.unavailable
+    }
+    try Task.checkCancellation()
+    guard current() else { throw PrivateInboxError.mailboxInvalidated }
+    // Keep a renewed access token unless the connection changed while it was renewed.
+    if identity.credential != credential, var latest = try load(),
+      latest.connection(id)?.credential == credential
+    {
+      latest.update(id) { $0.credential = identity.credential }
+      try save(latest)
+    }
+    return identity.access
   }
 
   func openMailbox(_ id: String) async throws -> [String: Any] {

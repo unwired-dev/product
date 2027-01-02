@@ -319,7 +319,7 @@ extension OutboxProcessor {
         }
         var admitted = entry
         admitted.sendAt = now().rounded(.down) + 10_000
-        try document.replace(nil, with: admitted)
+        try document.admit(admitted, from: mailbox)
         attempted = admitted
         return admitted
       }
@@ -446,7 +446,8 @@ extension OutboxProcessor {
       let (_, history) = try await store.invitationHistory()
       let organizer = entry.draft.to.first?.address
       if let message = answer.message, let organizer {
-        live.organizers[store.scope.connection.answered(message)] = organizer
+        remember(
+          organizer: organizer, as: store.scope.connection.answered(message), in: store.scope)
       }
       var previous: InvitationRecord?, others = [InvitationRecord]()
       for record in history

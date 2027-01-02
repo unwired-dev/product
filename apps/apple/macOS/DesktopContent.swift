@@ -470,6 +470,7 @@ private struct DesktopSettings: View {
   @State private var search = ""
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
+  @State private var ruleEditor: RuleEditor?
   @State private var chosenProfile: String?
   @AppStorage("UnwiredMessageZoom") private var zoom = 100
   @AppStorage("UnwiredFitWideMessages") private var fitWide = true
@@ -477,6 +478,7 @@ private struct DesktopSettings: View {
     ("accounts", [("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop")]),
     ("mail", [("reading", "text.book.closed"), ("calendar", "calendar")]),
     ("composing", [("signatures", "signature"), ("templates", "doc.on.doc")]),
+    ("automation", [("rules", "arrow.triangle.branch")]),
     (
       "application",
       [("appearance", "paintbrush"), ("language", "translate"), ("privacy", "hand.raised")]
@@ -503,7 +505,7 @@ private struct DesktopSettings: View {
 
   /// Whether the page's title and cards start 12pt from the sidebar.
   private var closeToSidebar: Bool {
-    ["signatures", "templates", "appearance", "privacy", "reporting", "calendar"].contains(
+    ["signatures", "templates", "rules", "appearance", "privacy", "reporting", "calendar"].contains(
       destination)
   }
 
@@ -769,6 +771,15 @@ private struct DesktopSettings: View {
         )
         // Mailbox moves replace the workers, but the account still owns this edit.
         .id(ObjectIdentifier(mail.writing))
+      } else if selection == "rules" {
+        RulesPage(
+          writing: mail.writing, catalog: catalog, regular: true,
+          profiles: mail.profiles.list.map { profile in
+            .init(
+              id: profile.id, name: mail.profiles.name(profile.id),
+              connections: mail.connections.filter { mail.profile($0) == profile.id })
+          }, editing: $ruleEditor
+        ).id(ObjectIdentifier(mail.writing))
       } else if selection == "profiles" {
         profileGroups(mail)
       } else if selection == "reading" {
@@ -784,7 +795,8 @@ private struct DesktopSettings: View {
         .id(ObjectIdentifier(mail))
       } else {
         let accounts = mail.profiles.mailboxes
-        if !accounts.isEmpty {
+        let unfinished = host.unfinishedRemoval
+        if !accounts.isEmpty || unfinished != nil {
           group(catalog.text("settings.sections.accounts")) {
             ForEach(accounts) { account in
               let refused = mail.profiles.needsSignIn(account)
@@ -800,6 +812,23 @@ private struct DesktopSettings: View {
                 }.accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
                 if refused, signIn.offers(account.id) { signInButton(account) }
+                Button(catalog.text("settings.remove")) { host.removeMailbox(account) }
+                  .buttonStyle(SetupButton(inSheet: true))
+                  .disabled(host.removing != nil || signIn.signingIn != nil)
+                  .accessibilityLabel(
+                    catalog.text("mailboxes.remove", values: ["address": account.address])
+                  )
+                  .pending(
+                    host.removing == account.id, label: catalog.text("mailboxes.removing"))
+              }.frame(minHeight: 52)
+            }
+            if let unfinished, let notice = unfinished.removalNotice {
+              HStack(spacing: 10) {
+                Text(catalog.text(notice)).foregroundStyle(colors.warning)
+                Spacer(minLength: 0)
+                Button(catalog.text("common.retry")) { host.finishRemoval(of: unfinished.account) }
+                  .buttonStyle(SetupButton(inSheet: true))
+                  .disabled(host.registering || signIn.signingIn != nil)
               }.frame(minHeight: 52)
             }
           }
@@ -813,7 +842,8 @@ private struct DesktopSettings: View {
     return Button(catalog.text(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn")) {
       signIn.start(account.id, in: host)
     }
-    .buttonStyle(SetupButton(inSheet: true)).disabled(signIn.signingIn != nil)
+    .buttonStyle(SetupButton(inSheet: true))
+    .disabled(signIn.signingIn != nil || host.removing != nil)
     .accessibilityLabel(
       catalog.text(
         imap ? "mailboxes.enterPasswordFor" : "mailboxes.signInFor",

@@ -77,6 +77,12 @@ public actor InvitationCalendar {
     self.store = store
   }
 
+  /// Drops what a mailbox that was removed was still to record, also from an addition that still runs.
+  public func forget(_ mailbox: MailboxScope.Connection.ID) async {
+    _ = await last?.result
+    pending[mailbox.rawValue] = nil
+  }
+
   public func changes() async -> AsyncStream<Void> { await device.changes() }
   public func requestAccess() async -> DeviceCalendarAccess { await device.requestAccess() }
   public func calendars() async -> (all: [DeviceCalendar], preferred: DeviceCalendar.ID?) {

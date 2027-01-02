@@ -139,13 +139,19 @@ public struct MailboxProjection: Sendable {
     package internal(set) var changes = [BlockedChange]()
     package var blocked: Bool { !changes.isEmpty }
     package internal(set) var destinations = [GmailLabel]()
+    /// The destinations that a Mail Rule can move mail to.
+    package internal(set) var ruleFolders = [GmailLabel]()
+    /// Whether a Mail Rule can archive.
+    package internal(set) var rulesArchive = false
+    /// Whether a message can have several of the destinations at once.
+    package internal(set) var takesLabels = false
     /// The labels or folders the mailbox's own sidebar section lists: an IMAP server's selectable
     /// folders, with or without MOVE, less the Inbox and those a Unified Mailbox already lists.
     package internal(set) var sectionFolders = [GmailLabel]()
     /// Unread saved mail by folder, as the React Native sidebar counts it: the Inbox, and a Gmail
     /// label's or Microsoft folder's saved view. All Mail, Spam, Trash and IMAP folders have none.
     package internal(set) var unread = [String: Int]()
-    var canArchive = false
+    package internal(set) var canArchive = false
     var canTrash = false
     var canSpam = false
     var canRestore = false

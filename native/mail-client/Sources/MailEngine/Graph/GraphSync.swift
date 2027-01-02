@@ -14,55 +14,82 @@ extension InboxState.Checkpoint {
   }
 }
 
+extension InboxState {
+  /// Opening a folder or moving a message in first saves an Inbox that Microsoft never listed.
+  var unlisted: Bool {
+    checkpoint.kind == "graph-listing" && checkpoint.lists != true && synchronizedAt == nil
+  }
+}
+
 extension GraphReader {
+  struct Step {
+    let done, expired: Bool
+    var arrivals = [InboxMessage]()
+    var changed = Set<String>()
+    /// Mail that was read or has left the Inbox.
+    var left = Set<String>()
+    /// Mail that Microsoft says has left the Inbox. It can be back by now.
+    var removed = Set<String>()
+    /// Microsoft's version of each message that this step read for the Inbox.
+    var versions = [String: String]()
+  }
+
   // A page is published only together with its next cursor. On a conflict
   // the worker discards the entire response and reads the winner's cursor.
-  func advance(_ state: inout InboxState, view: String, roles: Roles, initial: Bool)
-    async throws -> (done: Bool, expired: Bool, arrivals: [InboxMessage], changed: Set<String>)
-  {
+  func advance(_ state: inout InboxState, view: String, roles: Roles) async throws -> Step {
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
     let checkpoint = view == "INBOX" ? state.checkpoint : previous?.checkpoint
+    let unlisted = view == "INBOX" && state.unlisted
     let page =
-      initial || checkpoint == nil
+      unlisted || checkpoint == nil
       ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
     var next = InboxState.Checkpoint(kind: "graph-listing")
     var rows = before, arrivals = [InboxMessage]()
-    var listed = [InboxMessage]()
-    var done = false, ids = Set<String>()
-    if let page, checkpoint?.kind == "graph-current" {
-      let changed = try await changed(page.ids, view: view, roles: roles)
-      ids = page.ids
+    var listed = [InboxMessage](), versions = [String: String]()
+    var done = false, ids = Set<String>(), left = Set<String>()
+    let edge = max(
+      checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
+    func arrived(_ rows: [InboxMessage]) -> [InboxMessage] {
       let known = Set(before.map(\.id))
+      return rows.filter { $0.unread && !known.contains($0.id) && $0.receivedAt > edge }
+    }
+    if let page, checkpoint?.kind == "graph-current" {
+      let changed: [InboxMessage]
+      (changed, versions) = try await self.changed(page.ids, view: view, roles: roles)
+      ids = page.ids
       let merged = before.filter { !page.ids.contains($0.id) } + changed
       rows = Array(merged.sorted(by: InboxMessage.newer).prefix(200))
-      let edge = max(
-        checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
       if view == "INBOX" {
-        arrivals = changed.filter { $0.unread && !known.contains($0.id) && $0.receivedAt > edge }
+        arrivals = arrived(changed)
+        left = ids.subtracting(changed.filter(\.unread).map(\.id))
       }
       state.graphHistory?.record(view, ids: page.ids, rows: changed)
       if !edge.isEmpty && merged.filter({ $0.receivedAt >= edge }).count < 200 {
         // A newer arrival must wait for its own delta page, even after a restart.
         let kept = Set(merged.map(\.id))
         let top = 200 - merged.filter { $0.receivedAt > edge }.count
-        listed = try await listing(view, roles: roles, until: edge, top: top).rows.filter {
-          !kept.contains($0.id) && $0.receivedAt <= edge
-        }
+        let refill = try await listing(view, roles: roles, until: edge, top: top)
+        listed = refill.rows.filter { !kept.contains($0.id) && $0.receivedAt <= edge }
+        for row in listed { versions[row.id] = refill.versions[row.id] }
         rows = Array((merged + listed).sorted(by: InboxMessage.newer).prefix(200))
       }
       next = .init(kind: "graph-current", link: page.link, lists: checkpoint?.lists)
       done = page.ids.isEmpty && page.final
     } else if let page, !page.final {
       next.link = page.link
+      next.lists = checkpoint?.lists
     } else {
       // On first use or expiry, list before and again after the full round.
       // Keep that round's final link to cover mail arriving during the relist.
-      rows = try await listing(view, roles: roles).rows
+      (rows, versions, _) = try await listing(view, roles: roles)
       listed = rows
+      next.lists = view == "INBOX" ? true : nil
       if let page {
-        next = .init(kind: "graph-current", link: page.link, lists: view == "INBOX" ? true : nil)
+        next = .init(kind: "graph-current", link: page.link, lists: next.lists)
+        // No later change names what came since the first of the two lists.
+        if view == "INBOX" { arrivals = arrived(rows) }
       }
     }
     if !listed.isEmpty,
@@ -80,6 +107,8 @@ extension GraphReader {
       guard let index else { throw MailboxFailure.invalidated }
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
-    return (done, page == nil && checkpoint?.kind == "graph-current", arrivals, ids)
+    return Step(
+      done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,
+      changed: ids, left: left, removed: page?.removed ?? [], versions: versions)
   }
 }
