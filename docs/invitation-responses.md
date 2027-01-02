@@ -292,7 +292,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   same UID stays there and never shows on this card. A saved answer names no organizer, so the
   Swift apps read the message it answered from the mail server and keep one answer for each
   organizer. Without that message, an answer counts as this meeting's unless another one is. While the
-  message can't be read, the card reads **Couldn’t check your response** and nothing is sent.
+  message can't be read, the card reads **Couldn’t check your response** and nothing is sent,
+  unless the answer was to an earlier revision than the open one.
   **Not sent** says the mail
   server refused the response and leaves every choice; a response to an organizer
   address the [Outbox](outbox.md) could not send to is refused the same way before
