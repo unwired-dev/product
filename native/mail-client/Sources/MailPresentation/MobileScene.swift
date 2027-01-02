@@ -736,6 +736,8 @@ struct InboxFilter: Equatable {
   @ObservationIgnored private(set) var reopening: Task<Void, Never>?
   @ObservationIgnored private var unsaved: Data?
   @ObservationIgnored private(set) var saving: Task<Void, Never>?
+  /// The last runtime's saves of this window. They end first, so that none replaces a newer place.
+  @ObservationIgnored private let earlierSaving: Task<Void, Never>?
 
   public init(
     connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
@@ -757,6 +759,7 @@ struct InboxFilter: Equatable {
     self.window = window
     self.places = places
     kept = previous?.kept
+    earlierSaving = previous?.saving ?? previous?.earlierSaving
     self.preferences = preferences
     self.writing = writing
     self.drafts = drafts
@@ -974,6 +977,7 @@ struct InboxFilter: Equatable {
         selected: place.reader.map { .init(mailbox: mailbox, id: $0, pages: place.pages) }))
     guard saving == nil else { return }
     saving = Task {
+      await earlierSaving?.value
       while let next = unsaved {
         unsaved = nil
         let saved = (try? await places.save(next, window: window)) != nil

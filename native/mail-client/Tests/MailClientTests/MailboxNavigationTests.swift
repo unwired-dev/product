@@ -48,8 +48,15 @@
     private final class PlaceFile: PlaceOperations {
       var saved = [String: Data]()
       var fails = false
-      func place(window: String) -> Data? { saved[window] }
-      func save(_ place: Data, window: String) throws {
+      /// Holds the next read after it found its place, or the next save before it writes.
+      var reading, writing: Gate?
+      func place(window: String) async -> Data? {
+        let place = saved[window]
+        if let gate = reading.take() { try? await gate.hold() }
+        return place
+      }
+      func save(_ place: Data, window: String) async throws {
+        if let gate = writing.take() { try? await gate.hold() }
         if fails { throw MailboxFailure.unavailable }
         saved[window] = place
       }
@@ -136,6 +143,35 @@
         #expect(file.saved != saved)
         try await opens(scene(workers, window: "one", places: file), at: inbox, nil)
       }
+      // So does one that comes while the earlier place is on its way.
+      file.saved = saved
+      let read = Gate()
+      file.reading = read
+      let late = scene(workers, window: "one", places: file)
+      late.reopen()
+      await read.entered()
+      late.navigate(.list(inbox))
+      await late.saving?.value
+      read.open()
+      await late.reopening?.value
+      #expect(late.destination == inbox)
+
+      // The last runtime can still be saving when the next one saves a newer place.
+      let write = Gate()
+      file.writing = write
+      late.navigate(.list(.allInboxes))
+      late.keepPlace()
+      await write.entered()
+      late.navigate(.list(.pins))
+      late.retire()
+      let newer = scene(workers, window: "one", places: file, replacing: late)
+      newer.navigate(.list(inbox))
+      // Long enough for a save that does not wait.
+      try await Task.sleep(for: .milliseconds(50))
+      write.open()
+      await late.saving?.value
+      await newer.saving?.value
+      try await opens(scene(workers, window: "one", places: file), at: inbox, nil)
       file.saved["one"] = Data(#"{"profile":"work","view":{"unified":"PINS"}}"#.utf8)
       let other = scene(workers, window: "one", places: file)
       other.reopen()
