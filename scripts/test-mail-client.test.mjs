@@ -28,6 +28,8 @@ test('test-mail-client fails unless a matching test ran', (t) => {
   writeFileSync(
     swift,
     `#!/bin/sh
+while [ "$1" != --experimental-maximum-parallelization-width ]; do shift || exit 2; done
+[ "$2" = 12 ] || exit 2
 while [ "$1" != --event-stream-output-path ]; do shift || exit 2; done
 printf '%s' "$EVENTS" > "$2"
 exit "$STATUS"
@@ -35,7 +37,7 @@ exit "$STATUS"
   );
   chmodSync(swift, 0o755);
   const focused = (records, status = 0) =>
-    spawnSync('/bin/zsh', [script, 'name'], {
+    spawnSync('/bin/zsh', ['-f', script, 'name'], {
       encoding: 'utf8',
       env: {
         __ETC_ZSHENV_SOURCED: '1',
@@ -75,3 +77,34 @@ exit "$STATUS"
   // A compiler or test failure keeps Swift's own status.
   assert.equal(focused(passed, 3).status, 3);
 });
+
+test(
+  'a Node fixture exits when its Swift runner disappears',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const monitor = new URL('mail-client-worker.mjs', import.meta.url).href;
+    // Wait for the worker to start before exiting its parent. The worker keeps
+    // stdout open until it exits, so the test observes its exit even after adoption.
+    const worker = `
+    process.on('exit', code => require('node:fs').writeSync(1, String(code)));
+    setTimeout(() => process.exit(0), 5000);
+    process.send('ready');
+  `;
+    const parent = `
+    const child = require('node:child_process').spawn(process.execPath,
+      ['--import', process.argv[1], '-e', process.argv[2]],
+      {stdio: ['ignore', 'inherit', 'inherit', 'ipc']});
+    child.once('message', () => process.exit(0));
+  `;
+    const result = spawnSync(
+      process.execPath,
+      ['-e', parent, monitor, worker],
+      {
+        encoding: 'utf8',
+        timeout: 10_000,
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, '1', result.stderr);
+  },
+);

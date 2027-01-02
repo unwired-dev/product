@@ -192,11 +192,19 @@ API you reach for is the current one.
   and then check the exact count.
   In `MailClientTests`, limit a test that could hang with `.hangLimit`, not a
   shorter time limit: its clock also counts the tests that run beside it. A full
-  run caps those with `--experimental-maximum-parallelization-width 12`. Make
+  run and the filtered script both cap those with
+  `--experimental-maximum-parallelization-width 12`. Make
   sure that no slower app timer can pass the test within that limit.
   Run a child process with the helpers in
   [`ChildProcess.swift`](../../native/mail-client/Tests/MailClientTests/ChildProcess.swift),
   never `waitUntilExit()`, which can wait forever after the child exited.
+  The helpers allow up to 24 Node workers across runs sharing a temporary
+  directory. After opening an Outlook fixture, use `defer { await store.close() }`
+  so the worker releases its slot before the test ends, even on failure.
+  If you see `tooManyNodeWorkers`, first wait for any direct `swift test` runs
+  to finish. They can hold slots without taking the native build lock. Then
+  use the filtered script below or wrap a width-limited run with
+  `zsh scripts/with-native-build-lock.zsh`.
 - **Dependencies:** a new Swift package needs the owner's approval. The vault's
   dependencies are pinned and checked by `scripts/private-inbox-pins.test.mjs`.
 

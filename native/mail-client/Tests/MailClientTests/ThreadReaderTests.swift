@@ -88,7 +88,7 @@
 
     @Test func aMicrosoftThreadLeavesOutDraftsSavedAsSent() async throws {
       let outlook = try Outlook()
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       // The Archive window is from before the app asked for drafts. Its history knows this one.
       let unmarked = message("4", at: 4, ["ARCHIVE"])
       var draft = unmarked
@@ -167,7 +167,7 @@
       let account = UUID().uuidString
       let gmail = Gmail(count: 1, account: account)
       let outlook = try Outlook(account: account)
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       // The Inbox window is from before the app asked for drafts. Its history knows this one.
       let unmarked = message("1", at: 1, ["INBOX", "UNREAD"])
       var draft = unmarked
@@ -229,7 +229,7 @@
 
     @Test(.hangLimit) @MainActor func macAnswersNoPossibleDraft() async throws {
       let outlook = try Outlook(account: UUID().uuidString)
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       let old = message("2", at: 2, ["INBOX"])
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
@@ -278,7 +278,7 @@
 
     @Test func readingASavedMatchAmongTheServersEndsItsUnreadSearch() async throws {
       let outlook = try Outlook()
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX", "UNREAD"])],
         checkpoint: .init(kind: "graph-listing"))
@@ -298,7 +298,7 @@
 
     @Test func archivingASavedMatchAmongTheServersKeepsItInAllMail() async throws {
       let outlook = try Outlook()
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
         views: [.init(label: "ARCHIVE", messages: [])])
@@ -325,7 +325,7 @@
     ])
     func aMicrosoftDraftCountsOnceItIsInSent(order: [String]) async throws {
       let outlook = try Outlook()
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       let views = [
         "ARCHIVE": [2, 3, 5, 6].map { second in
           var draft = message("\(second)", at: second, ["ARCHIVE"])
@@ -370,7 +370,7 @@
     @Test(arguments: [["ARCHIVE", "TRASH"], ["TRASH", "ARCHIVE"]])
     func aMicrosoftReplyInTrashStaysThere(order: [String]) async throws {
       let outlook = try Outlook()
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
         views: order.map { folder in
@@ -415,7 +415,7 @@
     @Test(arguments: [["SPAM", "TRASH"], ["TRASH", "SPAM"]])
     func aMicrosoftMessageIsInTheOneOfSpamAndTrashThatCouldBeRead(order: [String]) async throws {
       let outlook = try Outlook()
-      defer { Task { await outlook.close() } }
+      defer { await outlook.close() }
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
         views: order.map { .init(label: $0, messages: [message("2", at: 2, [$0])]) })

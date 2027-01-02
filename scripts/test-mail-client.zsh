@@ -14,6 +14,7 @@ trap 'rm -f "$events"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 swift test --package-path native/mail-client --force-resolved-versions "--filter=$1" \
+  --experimental-maximum-parallelization-width 12 \
   --event-stream-output-path "$events" --event-stream-version 0
 
 jq -rs '

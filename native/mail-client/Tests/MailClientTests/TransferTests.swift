@@ -1335,9 +1335,9 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
   @Test(.hangLimit) @MainActor
   func dismissedPaletteSupersedesPendingMoveShortcut() async throws {
     let source = try Outlook(moveFolders: false)
-    defer { Task { await source.close() } }
+    defer { await source.close() }
     let destination = try Outlook()
-    defer { Task { await destination.close() } }
+    defer { await destination.close() }
     let worker = MailboxWorker(mailbox: source, profile: "personal")
     try await worker.refresh()
     await destination.grantImport()
@@ -1381,7 +1381,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
         generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let source = MailboxWorker(mailbox: outlook, profile: "personal")
     try await source.refresh()
     let icloud = IMAPFixture(account: account)
@@ -1423,7 +1423,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
         generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let target = MailboxWorker(mailbox: outlook, profile: "personal")
     try await target.refresh()
     #expect(await target.copyFolders().isEmpty)
@@ -1459,7 +1459,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
         generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let target = MailboxWorker(mailbox: outlook, profile: "personal")
     try await target.refresh()
     await outlook.grantImport()
@@ -1485,7 +1485,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
         epoch: "1", generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let target = MailboxWorker(mailbox: outlook, profile: "personal")
     try await target.refresh()
     await outlook.grantImport()
@@ -1509,7 +1509,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
   @Test(.hangLimit) func aMessageThatARuleMovedToTheOutlookFolderIsNotTakenForTheCopy() async throws
   {
     let outlook = try Outlook()
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let target = MailboxWorker(mailbox: outlook, profile: "personal")
     try await target.refresh()
     await outlook.grantImport()
@@ -1541,7 +1541,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
         epoch: "1", generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let target = MailboxWorker(mailbox: outlook, profile: "personal")
     try await target.refresh()
     await outlook.grantImport()
@@ -1578,7 +1578,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
         epoch: "1", generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let target = MailboxWorker(mailbox: outlook, profile: "personal")
     try await target.refresh()
     await outlook.grantImport()
@@ -1597,7 +1597,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
         generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let source = MailboxWorker(mailbox: outlook, profile: "personal")
     try await source.refresh()
     let icloud = IMAPFixture(account: account)
@@ -1624,7 +1624,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
         generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let source = MailboxWorker(mailbox: outlook, profile: "personal")
     try await source.refresh()
     let (gmail, target) = try await gmailDestination(account: account)
@@ -1646,7 +1646,7 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
       scope: MailboxScope(
         account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
         generation: "1"))
-    defer { Task { await outlook.close() } }
+    defer { await outlook.close() }
     let source = MailboxWorker(mailbox: outlook, profile: "personal")
     try await source.refresh()
     let gmail = Gmail(count: 1, account: account)

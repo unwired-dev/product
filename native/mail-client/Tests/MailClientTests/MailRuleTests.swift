@@ -1803,7 +1803,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // Microsoft's delta lists a message that comes back to the Inbox like a new one.
   @Test(.hangLimit) func graphRuleLeavesMailMovedIntoTheInbox() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var itinerary = rule("Itinerary", .read)
     itinerary.conditions = [.init(field: .subject, value: "Itinerary")]
     let worker = Rules([itinerary]).worker(
@@ -1823,7 +1823,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   @Test(.hangLimit, arguments: [true, false])
   func graphRuleLeavesMailThatThePersonTookBack(sent: Bool) async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .move(to: "Projects"))
     arrival.conditions = [.init(field: .subject, value: "New arrival")]
     let worker = Rules([arrival]).worker(
@@ -1850,7 +1850,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // Microsoft forgets a delta that nobody followed for long.
   @Test(.hangLimit) func graphRulesCatchUpAfterTheDeltaExpires() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .read)
     arrival.conditions = [.init(field: .subject, value: "Arrival")]
     let worker = Rules([arrival]).worker(
@@ -1867,7 +1867,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // The Mac quit once its first listing was saved, before it read what came after that.
   @Test(.hangLimit) func graphRuleTakesMailThatCameAfterTheFirstListing() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .archive)
     arrival.conditions = [.init(field: .subject, value: "e")]
     let rules = Rules([arrival])
@@ -1895,7 +1895,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // The first refresh lists the Inbox twice, and no later change names what came in between.
   @Test(.hangLimit) func graphRuleTakesMailThatCameDuringTheFirstListing() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .archive)
     arrival.conditions = [
       .init(field: .subject, value: "Arrival"), .init(field: .subject, value: "e"),
@@ -1913,7 +1913,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // The person opened a folder before the first refresh of the Inbox.
   @Test(.hangLimit) func graphRulesLeaveMailFromBeforeAFolderWasOpened() async throws {
     let store = try Outlook(messages: 4, pageSize: 1)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var all = rule("All", .archive)
     all.conditions = [.init(field: .subject, value: "e")]
     let rules = Rules([all])
@@ -1931,7 +1931,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // As `rulesLeaveMailFromBeforeTheFirstRefreshAfterARestore`, for Microsoft.
   @Test(.hangLimit) func graphRulesLeaveMailFromBeforeTheFirstRefreshAfterARestore() async throws {
     let store = try Outlook(messages: 4, pageSize: 1)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("move")
     try await store.command("picture")
     var picture = rule("Pictures", .archive)
@@ -1959,7 +1959,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   func graphRuleLeavesSavedMailThatReturnsAfterAnInterruptedFirstListing(queued: Bool) async throws
   {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var itinerary = rule("Itinerary", .archive)
     itinerary.conditions = [.init(field: .subject, value: "Itinerary")]
     let now = try Date("2026-09-01T00:05:00Z", strategy: .iso8601)
@@ -2001,7 +2001,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // As `mailThatWasFiledIsNotAnnounced`, for Microsoft.
   @Test(.hangLimit) func graphMailThatWasFiledIsNotAnnounced() async throws {
     let store = try Outlook(messages: 250, pageSize: 300)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let rules = Rules([rule("Receipts", .archive)])
     let now = try Date("2026-09-01T04:12:00Z", strategy: .iso8601)
     try await rules.worker(store, now: now).refresh(allowBackfill: { false })
@@ -2024,7 +2024,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // Each read can take three seconds, and a refresh has a step for every page of every folder.
   @Test(.hangLimit) func aGraphRefreshReadsTheRulesOnce() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let rules = Rules(nil)
     let worker = rules.worker(
       store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
@@ -2039,7 +2039,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // An app from before Mail Rules saved the Inbox, and then Microsoft forgot what changed.
   @Test(.hangLimit) func graphRulesLeaveMailFromBeforeTheUpdate() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var found = rule("Found", .archive)
     found.conditions = [
       .init(field: .subject, value: "Itinerary"), .init(field: .subject, value: "Arrival"),
@@ -2061,7 +2061,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   @Test(.hangLimit, arguments: [false, true])
   func graphMailOfSeveralSendersMatchesNoSender(several: Bool) async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = Rules([rule("Pat", from: "pat@example.org", .archive)]).worker(
       store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
     let inbox = try await worker.open(profile: "personal")
@@ -2077,7 +2077,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   @Test(.hangLimit, arguments: [false, true])
   func graphRuleLeavesWaitingMailThatReturns(readable: Bool) async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .archive)
     arrival.conditions = [.init(field: .subject, value: "New arrival")]
     let rules = Rules(nil)
@@ -2103,7 +2103,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   @Test(.hangLimit, arguments: [false, true])
   func graphRuleLeavesMailThatWasFiledBeforeItWasSeen(racing: Bool) async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .archive)
     arrival.conditions = [.init(field: .subject, value: "New arrival")]
     let worker = Rules([arrival]).worker(
@@ -2127,7 +2127,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // person takes it back.
   @Test(.hangLimit) func graphRulesLeaveMailThatThePersonTookBackDuringANewListing() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .archive)
     arrival.conditions = [.init(field: .subject, value: "Arrival")]
     let rules = Rules([arrival])
@@ -2154,7 +2154,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // does what the rule asks, and the person takes it back.
   @Test(.hangLimit) func graphRuleLeavesMailThatRefilledANewListing() async throws {
     let store = try Outlook(messages: 4, pageSize: 250)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .archive)
     arrival.conditions = [.init(field: .subject, value: "Arrival")]
     let worker = Rules([arrival]).worker(
@@ -2180,7 +2180,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   // Microsoft forgot what changed. Another device files a message between the two lists that follow.
   @Test(.hangLimit) func graphRuleLeavesMailThatLeftDuringANewListing() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .archive)
     arrival.conditions = [.init(field: .subject, value: "Arrival")]
     let worker = Rules([arrival]).worker(
@@ -2203,7 +2203,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   @Test(.hangLimit, arguments: [false, true])
   func graphRuleLeavesReadMailThatThePersonTookBack(returned: Bool) async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .read, .move(to: "Projects"))
     arrival.conditions = [.init(field: .subject, value: "New arrival")]
     let worker = Rules([arrival]).worker(
@@ -2225,7 +2225,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
 
   @Test(.hangLimit) func graphRuleMovesAnArrival() async throws {
     let store = try Outlook(messages: 4, pageSize: 50)
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     var arrival = rule("Arrivals", .move(to: "Projects"), .read)
     arrival.conditions = [.init(field: .subject, match: .begins, value: "new ARRIVAL")]
     let rules = Rules([arrival])

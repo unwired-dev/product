@@ -2680,7 +2680,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     async throws
   {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -2702,7 +2702,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 
   @Test(.hangLimit) @MainActor func microsoftMailOffersNoStar() async throws {
     let store = try Outlook()
-    defer { Task { await store.close() } }
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let model = InboxModel(workers: [worker])
@@ -2715,6 +2715,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 
   @Test func graphSpamSkipsLegacySentDraftAndRefusesLiveDraft() async throws {
     let store = try Outlook(junk: true)
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let owner = MailboxOwner(store.scope, profile: "personal")
@@ -2738,13 +2739,13 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await worker.reconnect()
     #expect(await store.writes == 0)
     await window.close()
-    await store.close()
   }
 
   @Test(arguments: [MailboxSelection.Role.spam, .trash]) func graphRefusedRestoreKeepsTheFolder(
     role: MailboxSelection.Role
   ) async throws {
     let store = try Outlook(junk: true)
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let inbox = try await worker.open(profile: "personal")
@@ -2772,11 +2773,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     }
     #expect(kept?.isDraft == true && kept?.inView(role.rawValue) == true)
     await worker.close(inbox)
-    await store.close()
   }
 
   @Test func graphSpamUndoUsesTheOriginalFolder() async throws {
     let store = try Outlook(junk: true)
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let inbox = try await worker.open(profile: "personal")
@@ -2794,13 +2795,13 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(
       try await worker.folder("ARCHIVE", in: inbox).contains { $0.message.id == row.message.id })
     await worker.close(inbox)
-    await store.close()
   }
 
   @Test(arguments: [MailboxSelection.Role.spam, .trash]) func graphRestoresToTheInbox(
     role: MailboxSelection.Role
   ) async throws {
     let store = try Outlook(junk: true)
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let window = try SearchCoordinator(
@@ -2827,11 +2828,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       #expect(try await window.project(.unified(role)).rows.count == removed)
     }
     await window.close()
-    await store.close()
   }
 
   @Test func graphMoveSupersedesAnotherWindowsRestore() async throws {
     let store = try Outlook()
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let first = try await worker.open(profile: "personal")
@@ -2851,11 +2852,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       try await worker.folder("TRASH", in: second).contains { $0.message.id == row.message.id })
     await worker.close(first)
     await worker.close(second)
-    await store.close()
   }
 
   @Test func graphSearchDisclosesTerminalLimit() async throws {
     let store = try Outlook(messages: 1000, pageSize: 50)
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     let capped = try await worker.providerSearch("Synthetic message", in: inbox)
@@ -2865,11 +2866,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     let below = try await worker.providerSearch("Itinerary", in: inbox)
     #expect(below.rows.count == 1 && !below.limited)
     await worker.close(inbox)
-    await store.close()
   }
 
   @Test func graphHistoryOverridesAnOlderWindow() async throws {
     let store = try Outlook()
+    defer { await store.close() }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let stale = InboxMessage(
       id: "gone", thread: "trip", sender: "Pat", address: "pat@example.org",
@@ -2912,11 +2913,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(try await !#require(store.categories().document).contains("gone"))
     #expect(try await window.project(.inboxes, query: "Trip").rows.isEmpty)
     await window.close()
-    await store.close()
   }
 
   @Test(.hangLimit) func providerMatchesStaySeparateAndScoped() async throws {
     let store = try Outlook()
+    defer { await store.close() }
     let graph = MailboxWorker(mailbox: store, profile: "personal")
     let gmail = Gmail(count: 1, account: "test")
     let imap = MailboxWorker(mailbox: IMAPFixture(account: "test"), profile: "personal")
@@ -2937,7 +2938,6 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(online.online.contains { $0.id.thread.scope == gmail.scope && $0.message.id == "1" })
     #expect(try await window.project(.inboxes, query: "invoice").online.isEmpty)
     await window.close()
-    await store.close()
   }
 #endif
 
@@ -4238,6 +4238,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     async throws
   {
     let outlook = imap ? nil : try Outlook()
+    defer { await outlook?.close() }
     let fixture = IMAPFixture()
     await fixture.allowMoves()
     await fixture.omitThreadHeaders()
@@ -4260,6 +4261,5 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(byThread?.message.id == found.message.id)
     #expect(try await worker.located("missing", thread: false, in: inbox) == nil)
     await worker.close(inbox)
-    await outlook?.close()
   }
 #endif

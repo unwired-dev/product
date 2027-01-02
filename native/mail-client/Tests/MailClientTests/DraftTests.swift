@@ -1008,12 +1008,15 @@ func textOutlivesADiscardInAnotherWindow(synced: Bool, refused: Bool) async thro
   edit.subject = "Unsaved"
   try first.edit(edit)
   try await first.checkpoint()
+  // Discard can retry the first window's checkpoint before the mailbox change.
+  vault.refuseJournal = refused
   try await second.close(discard: true)
   if synced { try await repository.synchronize() }
   let next = DraftRepository(vault, automaticSync: false)
-  if refused { vault.journalFailures = [DraftFailure.unavailable] }
   next.adopt([try #require(first.retire(edit))], replacing: repository)
   #expect(try await next.recovered(profile: "personal") == [edit])
+  if refused { #expect(vault.journalRefusals > 0) }
+  vault.refuseJournal = false
   #expect(await next.finishAdopting())
   let relaunched = DraftRepository(vault, automaticSync: false)
   #expect(try await relaunched.recovered(profile: "personal") == [edit])
@@ -1673,13 +1676,14 @@ func aRestoredCopyKeepsTheRecordOfTheOriginal(removed: Bool) async throws {
     #expect(try await offered() == ["Latest"])
   } else {
     let other = try await replacement.open(id: draft.id, profile: "personal")
-    vault.refuseJournal = false
+    // The Bcc checkpoint can trigger an immediate retry of the restored copy.
     var bcc = draft
     bcc.copies = true
     try other.edit(bcc)
     try await other.checkpoint()
     #expect(other.gaveWay)
     #expect(try await offered() == ["First"])
+    vault.refuseJournal = false
     try await restored.checkpoint()
     try await waitUntil { try await offered() == [bcc.subject, "Latest"] }
     #expect(!other.closed && !restored.closed)

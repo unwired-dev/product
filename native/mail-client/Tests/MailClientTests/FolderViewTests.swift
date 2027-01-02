@@ -229,7 +229,7 @@
 
     @Test func microsoftKeepsTheFolderInTheOtherWindow() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await store.command("folders")
       try await store.command("trip")
       let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -261,7 +261,7 @@
 
     @Test func graphRefreshReachesTheLastFolderInAllMail() async throws {
       let store = try Outlook(messages: 0)
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       try await store.command("manyFolders")
       let worker = MailboxWorker(mailbox: store, profile: "personal")
       try await worker.refresh(allowBackfill: { false })
@@ -350,7 +350,7 @@
 
     @Test func microsoftFolderSavesItsViewAndCountsIt() async throws {
       let store = try Outlook()
-      defer { Task { await store.close() } }
+      defer { await store.close() }
       let worker = MailboxWorker(mailbox: store, profile: "personal")
       let subscription = try await worker.open(profile: "personal")
       try await worker.refresh()
