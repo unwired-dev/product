@@ -111,6 +111,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var failedFolders = Set<String>()
     /// The snoozed Threads that an Inbox leaves out.
     var hidden = Set<String>()
+    /// The mail kept for Snoozed, which a Snooze can change without a new revision.
+    var kept = Set<String>()
     public internal(set) var failure: MailboxFailure?
     /// Whether the view's saved mail could not all be read, so that a missing message may return.
     /// Gmail's history is one pass for every view.

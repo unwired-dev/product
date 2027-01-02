@@ -334,10 +334,10 @@ extension MailboxWorker {
     }
     var departed: String?
     var result = MailboxProjection()
-    let aside = Set(state.imap?.snoozedMail?.map(\.id) ?? state.snoozedMail?.map(\.id) ?? [])
-    let earlier =
-      scan && query != nil
-      ? previous?.scan.flatMap { $0.covers(coverage, aside: aside) ? $0 : nil } : nil
+    coverage.kept = Set(state.imap?.snoozedMail?.map(\.id) ?? state.snoozedMail?.map(\.id) ?? [])
+    let scanned =
+      scan && query != nil ? previous?.scan.flatMap { $0.covers(coverage) ? $0 : nil } : nil
+    let earlier = scanned?.kept == coverage.kept ? scanned : nil
     var candidates: [String: Row]
     if let earlier {
       candidates = earlier.rows
@@ -359,7 +359,7 @@ extension MailboxWorker {
     if scan && query != nil && !coverage.partial {
       result.scan = SavedScan(
         revision: coverage.revision, cacheOnly: coverage.cacheOnly, folders: coverage.folders,
-        aside: aside, rows: candidates, bodies: earlier?.bodies)
+        kept: coverage.kept, rows: candidates, bodies: scanned?.bodies)
     }
     if match != nil || byConversation {
       // Snoozed lists what moved before its new folder does, and opens and reports it from here.
@@ -445,9 +445,9 @@ extension MailboxWorker {
         let writes = BodyWrites.count(in: scope.account)
         let unchanged = previous?.bodyWrites == writes
         result.bodyWrites = writes
-        if let known = earlier?.bodies, unchanged, known.asked.isSuperset(of: ids) {
+        if let known = scanned?.bodies, unchanged, known.asked.isSuperset(of: ids) {
           saved = known.saved
-        } else if locally, let known = earlier?.bodies, unchanged {
+        } else if locally, let known = scanned?.bodies, unchanged {
           // No body was saved since the server's check. Reading those of the mail that a Snooze adds
           // tells which are there.
           read = true
@@ -784,7 +784,8 @@ extension MailboxWorker {
     if !scan, let previous, let prior = previous.coverage.first,
       prior.revision == coverage.revision,
       prior.revealed > 0, prior.cacheOnly == coverage.cacheOnly, prior.folders == folders,
-      prior.failedFolders.isEmpty, prior.hidden.isSubset(of: coverage.hidden)
+      prior.failedFolders.isEmpty, prior.hidden.isSubset(of: coverage.hidden),
+      prior.kept.isSubset(of: coverage.kept)
     {
       start = min(prior.revealed, coverage.revealed)
       for row in previous.rows { candidates[row.message.id] = row.source }
@@ -960,14 +961,13 @@ struct SavedScan: Sendable {
   let revision: Int?
   let cacheOnly: Bool
   let folders: [String]
-  /// What was kept for Snoozed, which a Snooze can change without a new revision.
-  let aside: Set<String>
+  /// What was kept for Snoozed. Only the rows depend on it.
+  let kept: Set<String>
   let rows: [String: MailboxWorker.Row]
   /// Nil once another body may be saved, or one gone.
   var bodies: (asked: Set<String>, saved: Set<String>)?
 
-  func covers(_ coverage: MailboxProjection.Coverage, aside: Set<String>) -> Bool {
+  func covers(_ coverage: MailboxProjection.Coverage) -> Bool {
     revision == coverage.revision && cacheOnly == coverage.cacheOnly && folders == coverage.folders
-      && self.aside == aside
   }
 }

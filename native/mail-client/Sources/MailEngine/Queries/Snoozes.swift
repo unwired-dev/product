@@ -462,7 +462,8 @@ extension MailboxWorker {
   {
     let state: InboxState
     if let shown = snoozeChanges.first(where: { $0.snooze.isSame(as: snooze) })?.state {
-      state = shown
+      // That includes what had just lost its place when it was chosen.
+      state = claimingSnoozed(shown)
     } else {
       state = try await read(displayOnly: true).1
     }

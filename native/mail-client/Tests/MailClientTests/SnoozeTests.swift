@@ -895,10 +895,11 @@ func threadSnoozedWhileASaveTakesItsPlaceReturns(relaunched: Bool) async throws 
 }
 
 /// A mailbox whose oldest message has just lost its place to newer mail. Its Thread is still listed.
-@MainActor private func deviceWithoutAPlaceFor(_ oldest: String, of listed: String) async throws
-  -> (Gmail, Device)
-{
-  let gmail = Gmail(count: 200)
+/// Bodies that other tests save in the same account would have an open search ask the server again.
+@MainActor private func deviceWithoutAPlaceFor(
+  _ oldest: String, of listed: String, account: String = #function
+) async throws -> (Gmail, Device) {
+  let gmail = Gmail(count: 200, account: account)
   for (id, subject) in [(oldest, "Tickets"), (listed, "Lisbon")] {
     await gmail.deliver(id, from: "ana@example.org", subject: subject, thread: "trip")
   }
@@ -952,12 +953,45 @@ func refusedSnoozeAddsNoMailToTheInbox(openingAWindow: Bool) async throws {
 }
 
 @Test(.hangLimit) @MainActor func openSearchFindsAllOfAThreadThatIsSnoozedNow() async throws {
-  let (_, mac) = try await deviceWithoutAPlaceFor("1", of: "200")
+  let (gmail, mac) = try await deviceWithoutAPlaceFor("1", of: "200")
   let row = try await mac.row("200")
   mac.open(.snoozed, query: "Tickets")
   await mac.next { $0.rows.isEmpty && $0.coverage.first?.searchPending == false }
+  let server = Gate()
+  defer { server.open() }
+  await gmail.beforeDeviceCheck { try? await server.hold() }
   try await mac.store.snooze(row, .reply)
   await mac.next { $0.rows.map(\.message.id) == ["1"] }
+  server.open()
+  await mac.close()
+}
+
+@Test(.hangLimit) @MainActor func refusedSnoozeAddsNoMailToAListOfOlderPages() async throws {
+  let gmail = Gmail(count: 700)
+  for id in ["501", "700"] {
+    await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  await mac.worker.adopt(snoozes: mac.vault.open(.snoozes))
+  #expect(try await mac.worker.backfillStep())
+  mac.open(.unified(.all), pages: 1)
+  await mac.next { $0.coverage.first?.revealed == 1 && $0.coverage.first?.listed == true }
+  await gmail.deliver("800", from: "jonas@example.org", subject: "Climbing")
+  try await mac.worker.refresh(allowBackfill: { false })
+  let listed = try #require(await mac.next { $0.rows.contains { $0.message.id == "800" } })
+  #expect(!listed.rows.contains { $0.message.id == "501" })
+  let leaving = await mac.worker.published?.leavingMail?.map(\.id)
+  try #require(leaving == ["501"])
+
+  let row = try #require(listed.rows.first { $0.message.id == "700" }), save = Gate()
+  mac.vault.nextSave = (save, .locked)
+  let snooze = Task { try await mac.store.snooze(row, .reply) }
+  await save.entered()
+  await mac.next { $0.rows.contains { $0.message.id == "501" } }
+  save.open()
+  await #expect(throws: MailboxFailure.locked) { try await snooze.value }
+  await mac.next { !$0.rows.contains { $0.message.id == "501" } }
   await mac.close()
 }
 
