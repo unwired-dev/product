@@ -152,6 +152,7 @@ struct InboxState: Codable, Sendable {
   var transfers: [Transfer]?
   /// The Snoozes that saved mail ended, until the Snooze document says so. The mail can leave first.
   var snoozesAnswered: [ThreadSnooze]?
+  var lateArrivals: LateArrivals?
   /// The preview of each opened message whose provider preview does not match its reader, by ID.
   var previews: [String: String]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
@@ -190,6 +191,7 @@ struct InboxState: Codable, Sendable {
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
             "transfers", "previews", "snoozesAnswered",
+            "lateArrivals",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }

@@ -151,6 +151,9 @@ public actor MailboxWorker {
   // This connection's Snoozes, in the Product Account's own document. No revision until it is read.
   var snoozes: (revision: Int, value: [ThreadSnooze]) = (-1, [])
   var snoozeDue: Task<Void, Never>?
+  /// Saved mail that is older than these Snoozes can have ended them.
+  var snoozesUnexamined = false
+  var examiningSnoozes = false
   // The account's badge, which counts this Inbox.
   nonisolated let snoozeObserver = Mutex<(@Sendable () -> Void)?>(nil)
   var categoryFailure: MailboxFailure?
@@ -759,6 +762,7 @@ public actor MailboxWorker {
           canMove: folderState?.capabilities?.moves ?? (imap == nil),
           canArchive: progress.canArchive, canTrash: progress.canTrash, coverage: progress))
     }
+    if snoozesUnexamined { Task { await examineSnoozes() } }
   }
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
@@ -905,7 +909,7 @@ public actor MailboxWorker {
 
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    rejection: UUID? = nil, absent: Bool = false, added: [GmailArrival] = []
+    rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
@@ -919,7 +923,7 @@ public actor MailboxWorker {
     if latest.revision <= base.revision.number { unsavedPreviews = known }
     if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
-    answerSnoozes(in: &state, files: files ?? [:], added: added)
+    answerSnoozes(in: &state, files: files ?? [:])
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
@@ -1838,7 +1842,7 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
-          try await commit(state, over: base, added: step.added)
+          try await commit(state, over: base)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }

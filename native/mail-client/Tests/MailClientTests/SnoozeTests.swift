@@ -418,7 +418,8 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await mac.close()
 }
 
-@Test @MainActor func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread() async throws {
+@Test(arguments: [false, true]) @MainActor
+func snoozeOfOlderMailWaitsForMailNewerThanItsWholeThread(archiving: Bool) async throws {
   let gmail = Gmail(count: 450)
   for id in ["20", "30"] {
     await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
@@ -427,11 +428,107 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   try await mac.worker.refresh()
   while try await mac.worker.backfillStep() {}
   let rows = try await mac.all()
-  try await mac.store.snooze(#require(rows.first { $0.message.id == "20" }), .reply)
+  if archiving {
+    // A waiting Archive leaves the recent mail one short, which says nothing of older mail.
+    await gmail.failRequests(.unavailable)
+    let inbox = try await mac.worker.open(profile: "personal")
+    let recent = try #require(
+      await mac.worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows.first)
+    _ = try await mac.worker.archive(recent.source, in: inbox)
+  }
+  let older = try #require(rows.first { $0.message.id == "20" })
+  // The Thread's newest message cannot be told without the older mail.
+  await gmail.loseFiles(true)
+  await #expect(throws: MailboxFailure.unavailable) { try await mac.store.snooze(older, .reply) }
+  await gmail.loseFiles(false)
+  try await mac.store.snooze(older, .reply)
   let document = try #require(mac.vault.open(.snoozes).document)
   #expect(try decode(Snoozes.self, document).snoozes.map(\.message) == ["30"])
   #expect(try await mac.ids(.snoozed) == ["30"])
   await mac.close()
+}
+
+@Test @MainActor func laterUnsnoozeWinsOverASnoozeThatReadsOlderMail() async throws {
+  let gmail = Gmail(count: 450)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh()
+  while try await mac.worker.backfillStep() {}
+  let row = try #require(await mac.all().first { $0.message.id == "20" })
+  let gate = await gmail.holdNextSegment()
+  let snoozing = Task { try await mac.store.snooze(row, .reply) }
+  await gate.entered()
+  let ending = Task { try await mac.store.snooze(row, nil) }
+  await Task.yield()
+  gate.open()
+  try await snoozing.value
+  try await ending.value
+  #expect(try await mac.ids(.snoozed).isEmpty)
+  await mac.close()
+}
+
+@Test(arguments: [false, true]) @MainActor func snoozeThatArrivesAfterItsReplyEnds(
+  relaunched: Bool
+) async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.received("9", at: 4)
+  await gmail.deliver("5", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  try await mac.store.snooze(mac.row("5"), .reply)
+  try await mac.store.synchronizeSnoozes()
+  await mac.close()
+
+  // The phone has the reply, with its earlier date, before it has the Snooze.
+  var phone = try Device(gmail)
+  await gmail.deliver("9", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  try await phone.worker.refresh(allowBackfill: { false })
+  await gmail.change(["9"], to: ["INBOX"], event: "labelsRemoved")
+  try await phone.worker.refresh(allowBackfill: { false })
+  if relaunched {
+    await phone.close()
+    phone = try Device(gmail)
+    try await phone.worker.refresh(allowBackfill: { false })
+  }
+  phone.vault.records = mac.vault.records
+  try await phone.store.synchronizeSnoozes()
+  #expect(try await phone.ids(.inboxes) == ["5", "9", "1"])
+  await phone.close()
+}
+
+@Test(arguments: [false, true]) @MainActor func relaunchEndsASnoozeThatOlderMailAnswered(
+  unreadable: Bool
+) async throws {
+  func gmail(_ connection: MailboxScope.Connection.ID?, _ thread: [String]) async throws -> Gmail {
+    let gmail = Gmail(count: 450, connection: connection)
+    for id in thread {
+      await gmail.deliver(id, from: "ana@example.org", subject: "Lisbon", thread: "trip")
+    }
+    let device = try Device(gmail)
+    try await device.worker.refresh()
+    while try await device.worker.backfillStep() {}
+    await device.close()
+    return gmail
+  }
+  let first = try await gmail(nil, ["20"])
+  let mac = try Device(first)
+  try await mac.store.snooze(#require(mac.all().first { $0.message.id == "20" }), .reply)
+  await mac.close()
+
+  // This device has all the mail, with the reply among its older messages, and the Snooze is saved
+  // before the app opens.
+  let second = try await gmail(first.scope.connection.id, ["20", "30"])
+  await second.keep(snoozes: mac.vault.open(.snoozes))
+  await second.loseFiles(unreadable)
+  let phone = try Device(second)
+  _ = try await phone.worker.open(profile: "personal")
+  if unreadable {
+    try await waitUntil { await second.segmentReads > 0 }
+    await second.loseFiles(false)
+    try await phone.worker.refresh(allowBackfill: { false })
+  }
+  try await waitUntil { try await phone.ids(.snoozed).isEmpty }
+  #expect(try await Set(phone.all().map(\.message.id)).isSuperset(of: ["20", "30"]))
+  await phone.close()
 }
 
 @Test @MainActor func newMailWithAnEarlierDateEndsTheSnooze() async throws {
@@ -481,8 +578,10 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   #expect(mac.vault.records[.snoozes] == nil)
   await mac.close()
 
-  func inbox(_ epoch: String, _ profile: String, _ vault: Collections) async throws -> [String] {
-    let gmail = Gmail(count: 2, connection: id, epoch: epoch)
+  func inbox(
+    _ epoch: String, _ profile: String, _ vault: Collections, former: [String] = []
+  ) async throws -> [String] {
+    let gmail = Gmail(count: 2, connection: id, epoch: epoch, formerEpochs: former)
     let device = try Device(gmail, vault: vault, profile: profile)
     try await device.worker.refresh(allowBackfill: { false })
     try await device.store.synchronizeSnoozes()
@@ -490,7 +589,10 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
     await device.close()
     return ids
   }
-  #expect(try await inbox("1", "personal", mac.vault) == ["1"])
+  // Removing it before it was published and adding it again leaves it no earlier epoch.
+  #expect(try await inbox("1", "personal", mac.vault) == ["2", "1"])
+  #expect(mac.vault.records[.snoozes] == nil)
+  #expect(try await inbox("1", "personal", mac.vault, former: [""]) == ["1"])
   #expect(mac.vault.records[.snoozes]?.count == 1)
   // The saved document and the synchronized record agree.
   let phone = Collections(gmail.scope)
@@ -542,11 +644,32 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await mac.close()
 }
 
+@Test func changesOfTheSameMomentSettleTheSameWay() {
+  func snooze(_ change: String, history: String) -> ThreadSnooze {
+    ThreadSnooze(
+      connection: "one", epoch: "1", profile: "personal", thread: "t", message: "m",
+      receivedAt: "2026-10-12T08:12:00Z", history: history, until: nil, changedAt: 1,
+      change: change)
+  }
+  let mac = snooze("a", history: "7"), phone = snooze("b", history: "8")
+  var ended = mac
+  ended.ended = true
+  // An end takes effect on its own Snooze alone.
+  for changes in [[mac, phone, ended], [phone, ended, mac], [ended, mac, phone]] {
+    var snoozes = Snoozes()
+    snoozes.merge(changes)
+    #expect(snoozes.snoozes == [phone])
+  }
+  var snoozes = Snoozes(snoozes: [ended])
+  snoozes.merge([mac])
+  #expect(snoozes.snoozes == [ended])
+}
+
 @Test func snoozeDocumentKeepsItsFormat() throws {
   let text = #"""
-    {"snoozes":[{"beside":["k"],"changedAt":1,"connection":"one","epoch":"1",
+    {"snoozes":[{"beside":["k"],"change":"a","changedAt":1,"connection":"one","epoch":"1",
     "history":"7","message":"m","profile":"personal","receivedAt":"2026-10-12T08:12:00Z","thread":"t","until":2},
-    {"changedAt":3,"connection":"one","ended":true,"message":"n","profile":"personal",
+    {"change":"b","changedAt":3,"connection":"one","ended":true,"message":"n","profile":"personal",
     "receivedAt":"2026-10-12T08:12:00Z","thread":"u"}]}
     """#
   let saved = try decode(Snoozes.self, text).snoozes

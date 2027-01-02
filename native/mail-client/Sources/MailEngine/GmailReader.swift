@@ -37,9 +37,6 @@ private extension MailboxFailure {
   }
 }
 
-/// A message that Gmail added, and the history ID it has for that.
-typealias GmailArrival = (message: InboxMessage, history: UInt64)
-
 struct GmailReader: Sendable {
   let transport: any GmailTransport
   let reads: ReadScheduler
@@ -59,7 +56,7 @@ struct GmailReader: Sendable {
     let id: String
     let ids: Set<String>
     let rows, arrivals: [InboxMessage]
-    /// The messages Gmail added, unlike those that only changed, with the history ID of each.
+    /// The messages Gmail added to the Inbox since `observed`, in the order it did.
     let added: [GmailArrival]
     let more: Bool
   }
@@ -425,7 +422,14 @@ struct GmailReader: Sendable {
       arrivals: rows.filter {
         added[$0.id].map { $0 > boundary } == true && $0.unread && $0.inView("INBOX")
       },
-      added: rows.compactMap { row in added[row.id].map { (row, $0) } }, more: more)
+      added: rows.compactMap { row in
+        guard let history = added[row.id], history > boundary, row.inView("INBOX") else {
+          return nil
+        }
+        return GmailArrival(
+          message: row.id, thread: row.conversation, receivedAt: row.receivedAt, history: history)
+      }
+      .sorted { $0.history < $1.history }, more: more)
   }
 
   func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]?
@@ -456,7 +460,6 @@ extension GmailReader {
     var done = false
     var restart = false
     var arrivals = [InboxMessage]()
-    var added = [GmailArrival]()
     var changed = Set<String>()
     // A view Gmail could not list now. It keeps its saved messages until the next synchronization.
     var failed: String?
@@ -542,13 +545,14 @@ extension GmailReader {
     }
     state.checkpoint = .init(historyId: delta.id)
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
+    state.note(delta.added)
     state.apply(delta.ids, rows: delta.rows)
     let refill =
       state.checkpoint.kind == "backfill"
       || state.views?.contains { $0.listing != nil && !failed.contains($0.label) } == true
     return Step(
       done: !delta.more && !refill,
-      arrivals: delta.arrivals, added: delta.added, changed: delta.ids)
+      arrivals: delta.arrivals, changed: delta.ids)
   }
 }
 

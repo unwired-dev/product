@@ -194,6 +194,7 @@ func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
   }
 
   private(set) var writes = Writes()
+  let snoozeChanges = WaitLine()
   let vault: any CollectionOperations
   let profile: String
   let workers: [MailboxWorker]

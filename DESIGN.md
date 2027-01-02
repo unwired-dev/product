@@ -1326,11 +1326,12 @@ decides for what cannot be customized in a provided control:
   frame for the reader's notice, so it takes the iPad's (98:50673) at the iPhone list notice's 13pt,
   with Regular buttons as on the Mac. The iPad frames draw that text at 1.15 times the size.
 - **Swift Snooze calendar:** Choose Date & Time… has no frame, so it follows #2831's R4 frames
-  (2550:164056, 2550:166773, 2550:172015) with the system's calendar: AppKit's keeps its 139 × 148pt,
-  and SwiftUI's sets its own day size and draws the chosen day black, or white in Dark, whatever the
-  tint. SwiftUI's calendar is also taller, so iPad's popover is 102pt higher than the frame, and the
-  system draws the time in a capsule. The Mac's popover hangs from the toolbar without an arrow, as
-  Message Zoom does. The systems place both popovers and draw their material, corners and shadow.
+  (2550:164056, 2550:166773, 2550:172015) with the system's calendar: AppKit's keeps its 139 × 148pt
+  and marks the chosen day in the Mac's accent color, and SwiftUI's sets its own day size and draws
+  the chosen day black, or white in Dark, whatever the tint. SwiftUI's calendar is also taller, so
+  iPad's popover is 102pt higher than the frame, and the system draws the time in a capsule. The
+  Mac's popover hangs from the toolbar without an arrow, as Message Zoom does. The systems place
+  both popovers and draw their material, corners and shadow.
 - **Swift Snooze sheet:** the system draws the iPhone sheet's grabber and dims the page behind it as
   Swift Calendar says, and scales the sheet to 386/402 of its size. The frame (95:5604) starts
   Choose Date & Time… 4pt after the other labels, because its symbol is wider. The app lines them up.

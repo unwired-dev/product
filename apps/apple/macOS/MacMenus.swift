@@ -224,7 +224,7 @@ extension UnwiredMac: NSMenuItemValidation {
       choices.rows.append((item, title, line))
     }
     // A section title does not shorten itself, and would widen the menu.
-    var subject = inbox.selectedMessage?.subject ?? ""
+    var subject = String((inbox.selectedMessage?.subject ?? "").prefix(120))
     let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
     func title() -> String { catalog.text("snooze.title", values: ["subject": subject]) }
     while title().size(withAttributes: [.font: font]).width > 236 {

@@ -99,6 +99,24 @@ private final class TypingPause: Sendable {
     #expect(await gmail.searches == ["invoice"])
   }
 
+  @Test func serverMatchFollowsASnooze() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["2"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let store = MailCollections(
+      Collections(gmail.scope), profile: "personal", workers: [worker])
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "invoice") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    let row = try #require(model.snapshot?.online.first)
+    try await store.snooze(row, .reply)
+    try await waitUntil { model.snapshot?.online.first?.snooze == .reply }
+    try await store.snooze(row, nil)
+    try await waitUntil { model.snapshot?.online.first.map { $0.snooze == nil } == true }
+  }
+
   @Test func oneFailedServerLeavesTheOtherMatchesAndTriesAgain() async throws {
     let first = Gmail(count: 1), second = Gmail(count: 1)
     for gmail in [first, second] { await gmail.find(["1"]) }

@@ -19,7 +19,8 @@ struct MailboxConnection: Codable {
   // connection was removed and added again, so an authorization from before that is purged.
   var epoch: String?
   // The epochs it had here before it adopted the published one. What this device saved under them
-  // belongs to the same connection, which removing it and adding it again would not say.
+  // belongs to the same connection, which removing it and adding it again would not say. Empty for
+  // none, as a connection from before epochs had.
   var formerEpochs: [String]?
   // This device has read its descriptor back at `epoch`.
   var published: Bool?

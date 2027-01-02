@@ -659,6 +659,11 @@ extension PrivateInboxTests {
     try store.recordMailboxChanges(
       connections: [["id": connection.id, "epoch": NSNull()]], settledRemovals: [])
     #expect(try store.load()?.connections.first?.epoch == nil)
+    try store.recordMailboxChanges(
+      connections: [["id": connection.id, "epoch": "legacy"]], settledRemovals: [])
+    #expect(try store.load()?.connections.first?.formerEpochs?.suffix(2) == ["adopted", ""])
+    try store.recordMailboxChanges(
+      connections: [["id": connection.id, "epoch": NSNull()]], settledRemovals: [])
     let mailbox = try #require(
       ((try syncState(store)["vault"] as? [String: Any])?["mailboxes"] as? [[String: Any]])?.first)
     #expect(mailbox["record"] as? String == record)

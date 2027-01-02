@@ -1307,6 +1307,12 @@ extension SearchCoordinator {
           {
             changed = scope
           }
+          if answers[scope]?.rows.contains(where: {
+            $0.snooze != snapshot.snoozed[$0.message.conversation]
+          }) == true {
+            // Lists the answer again. A Snooze is no commit of the mailbox.
+            answers[scope]?.bodiesChanged = true
+          }
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
           if snapshot.coverage.failure != nil || usesSnapshot {
             parts[scope] = .init(inbox: snapshot, profile: profile)

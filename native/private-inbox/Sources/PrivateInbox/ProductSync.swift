@@ -380,9 +380,7 @@ extension RegistrationStore {
         // A null epoch, as an adopted winner from before epochs carries, clears it.
         if change.keys.contains("epoch") {
           let epoch = change["epoch"] as? String
-          if let former = $0.epoch, former != epoch {
-            $0.formerEpochs = ($0.formerEpochs ?? []) + [former]
-          }
+          if $0.epoch != epoch { $0.formerEpochs = ($0.formerEpochs ?? []) + [$0.epoch ?? ""] }
           $0.epoch = epoch
         }
         if change["published"] as? Bool == true { $0.published = true }
