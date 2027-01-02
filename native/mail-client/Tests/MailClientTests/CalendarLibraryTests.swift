@@ -357,6 +357,89 @@ extension CalendarSnapshot {
     }
   }
 
+  /// Ordinary reads of another process see the move and then the deletion.
+  @Test func anAddedEventThatAnotherProcessSettledDoesNotComeBack() async throws {
+    let library = library()
+    let id = try await connect(library)
+    let new = NewCalendarEvent(
+      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
+      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
+      zone: prague)
+    let moved = try #require(CalendarDate(year: 2027, month: 6, day: 4).interval(in: prague))
+    try await library.add(new, confirming: false)
+    clock.withLock { $0 += 60 }
+    let other = self.library()
+    google.state.withLock {
+      $0.events["mara@example.invalid"]?.append(
+        event("trip", "2027-06-04T09:00:00+02:00", "2027-06-04T10:00:00+02:00"))
+    }
+    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
+    google.state.withLock { _ = $0.events["mara@example.invalid"]?.removeLast() }
+    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
+    let unrelated = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
+    #expect(try await library.refresh(profile: "default", days: unrelated).isEmpty)
+    for library in [library, other, self.library()] {
+      for days in [days, moved] {
+        let events = try await library.cached(profile: "default", days: days).events
+        #expect(!events.contains { $0.id == new.id })
+      }
+    }
+  }
+
+  /// One process reads only the old day, after another one read the new day.
+  @Test func anAddedEventThatMovedStaysWhereAnotherProcessReadIt() async throws {
+    let library = library()
+    let id = try await connect(library)
+    let new = NewCalendarEvent(
+      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
+      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
+      zone: prague)
+    let moved = try #require(CalendarDate(year: 2027, month: 6, day: 4).interval(in: prague))
+    try await library.add(new, confirming: false)
+    clock.withLock { $0 += 60 }
+    let other = self.library()
+    google.state.withLock {
+      $0.events["mara@example.invalid"]?.append(
+        event("trip", "2027-06-04T09:00:00+02:00", "2027-06-04T10:00:00+02:00"))
+    }
+    clock.withLock { $0 += 60 }
+    let last = self.library()
+    #expect(
+      try await last.cached(profile: "default", days: days).events.contains { $0.id == new.id })
+    #expect(try await other.refresh(profile: "default", days: moved).isEmpty)
+    #expect(try await last.refresh(profile: "default", days: days).isEmpty)
+    // The next launch reads other days, and checks what it kept against them.
+    let relaunched = self.library()
+    let unrelated = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
+    #expect(try await relaunched.refresh(profile: "default", days: unrelated).isEmpty)
+    for library in [last, relaunched, self.library()] {
+      for (days, isKept) in [(days, false), (moved, true)] {
+        let events = try await library.cached(profile: "default", days: days).events
+        #expect(events.contains { $0.id == new.id } == isKept)
+      }
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func aCalendarLeavesNoEventThatAnotherProcessAdded(disconnecting: Bool) async throws {
+    let settings = library()
+    let id = try await connect(settings)
+    #expect(try await settings.refresh(profile: "default", days: nil).isEmpty)
+    let calendar = PersonalCalendar.ID(connection: id, calendar: "mara@example.invalid")
+    try await library().add(
+      NewCalendarEvent(
+        id: .init(calendar: calendar, event: "trip"), title: "trip",
+        time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)), zone: prague),
+      confirming: false)
+    #expect(google.state.withLock { $0.document?.contains("trip") } == true)
+    if disconnecting {
+      try await settings.disconnect(id)
+    } else {
+      try await settings.select([], connection: id)
+    }
+    #expect(google.state.withLock { $0.document?.contains("trip") } == false)
+  }
+
   /// The event that replaces it has another ID, so both would show.
   @Test func anEventThatWasDeletedMeanwhileIsNotKept() async throws {
     let library = library()

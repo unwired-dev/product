@@ -63,21 +63,29 @@ public actor CalendarLibrary {
     /// Events that were added here, one in each, until a later read covers their days. Nil in a cache
     /// from before the apps added events.
     var added: [Block]?
-    /// The order of the provider's newest answer to adding each event, also that it was deleted. Another
-    /// process can save an older copy at any time later. Nil in a cache from before the apps added
-    /// events.
+    /// The order of the provider's newest answer to adding each event, also that it was deleted, or of
+    /// the later read that has it. Just after the addition where a later read lacks it. Another process
+    /// can save an older copy at any time later. Nil in a cache from before the apps added events.
     var answered: [CalendarEvent.ID: Date]?
 
     /// Drops the added events that a later read has, or lacks on their days: they were deleted.
     mutating func settle() {
-      let events = events
-      added?.removeAll { added in
-        added.events.allSatisfy { event in
-          (events[event.id.calendar.calendar] ?? [:]).contains { index, block in
-            block.order > added.order
-              && (CalendarLibrary.holds(CalendarLibrary.span(index), event)
-                || block.events.contains { $0.id == event.id })
+      for copy in added ?? [] {
+        for event in copy.events {
+          let later = (events[event.id.calendar.calendar] ?? [:]).filter {
+            $0.value.order > copy.order
           }
+          let having = later.values.filter { $0.events.contains { $0.id == event.id } }
+          guard
+            !having.isEmpty
+              || later.keys.contains(where: {
+                CalendarLibrary.holds(CalendarLibrary.span($0), event)
+              })
+          else { continue }
+          // A read that lacks it says nothing of other days, where an older one can have it.
+          let order = having.map(\.order).max() ?? copy.order + 0.0005
+          answered = (answered ?? [:]).merging([event.id: order]) { max($0, $1) }
+          added?.removeAll { $0.order == copy.order && $0.events.contains { $0.id == event.id } }
         }
       }
     }
@@ -314,6 +322,12 @@ public actor CalendarLibrary {
     }
     let chosen = Set(
       (selected ?? []).map { PersonalCalendar.ID(connection: connection, calendar: $0) })
+    // Another process can have saved events of a calendar that this one never read.
+    let dropped = choices.keys.filter { $0.connection == connection && !chosen.contains($0) }
+    if !dropped.isEmpty {
+      undeleted.formUnion(dropped)
+      unsaved = true
+    }
     choices = choices.filter { $0.key.connection != connection || chosen.contains($0.key) }
     for calendar in chosen where choices[calendar] == nil {
       requests += 1
