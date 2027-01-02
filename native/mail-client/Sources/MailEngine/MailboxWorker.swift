@@ -1938,14 +1938,14 @@ public actor MailboxWorker {
           // follow the last, and history always ends a synchronization.
           let more = rules != nil && !step.done
           versions.merge(step.versions) { first, _ in first }
-          if rules != nil, let moved = step.moved { state.settle(moved: moved) }
+          if rules != nil { state.settle(moved: step.moved) }
           // Gmail forgot what changed since the first listing. What that found is not new.
           if step.expired, since == nil, let began = state.ruleRun?.began {
             state.settle([], recent: Self.arrivalCutoff(began))
           }
           let arrivals = try await runRules(
-            on: step.arrivals, since: since, started: started, versions: versions,
-            relists: step.expired, more: more, in: &state)
+            on: step.arrivals, left: step.left, since: since, started: started,
+            versions: versions, relists: step.expired, more: more, in: &state)
           try await commit(state, over: base)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
@@ -1963,7 +1963,7 @@ public actor MailboxWorker {
   /// while `more` of the refresh follows, so that it reads the rules once. Returns the arrivals to
   /// announce.
   private func runRules(
-    on arrivals: [InboxMessage], since: String?, started: String,
+    on arrivals: [InboxMessage], left: Set<String> = [], since: String?, started: String,
     versions: [String: String] = [:], relists: Bool = false, more: Bool = false,
     in state: inout InboxState
   ) async throws -> [InboxMessage] {
@@ -1988,7 +1988,7 @@ public actor MailboxWorker {
       run.listed = (run.listed ?? [:]).merging(versions) { first, _ in first }
       state.ruleRun = run
     }
-    if !more { state.settleWaiting() }
+    state.settleWaiting(left: left, more: more)
     // By now the rules know of all mail in the Inbox, so none of it is new when it returns, is marked
     // as unread or is listed again.
     defer {
@@ -2591,7 +2591,7 @@ extension MailboxWorker {
         let step: GraphReader.Step
         do {
           step = try await graph.advance(
-            &state, view: view, roles: roles, initial: base.document == nil)
+            &state, view: view, roles: roles)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
@@ -2615,8 +2615,8 @@ extension MailboxWorker {
         var arrivals = [InboxMessage]()
         if view == "INBOX" {
           arrivals = try await runRules(
-            on: step.arrivals, since: since, started: started, versions: versions,
-            relists: step.expired, more: rules != nil && !step.done, in: &state)
+            on: step.arrivals, left: step.left, since: since, started: started,
+            versions: versions, relists: step.expired, more: rules != nil && !step.done, in: &state)
         }
         try await commit(state, over: base)
         // Nothing names the mail that went with a removed folder.

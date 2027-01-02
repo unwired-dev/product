@@ -198,6 +198,8 @@ const GraphCheckpointSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal('graph-listing'),
     link: Schema.optionalKey(GraphDeltaLink),
+    // The Inbox was listed before this round. Without it, opening another folder came first.
+    lists: Schema.optionalKey(Schema.Literal(true)),
   }),
   // Graph's link to the changes after the last applied delta page.
   Schema.Struct({

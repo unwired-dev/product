@@ -670,6 +670,23 @@ func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
   #expect(await gmail.state("11") == ["INBOX", "UNREAD"])
 }
 
+// The Mac saved a new message and quit. Before the next launch the person filed it, and older mail took
+// its place in the full Inbox.
+@Test func mailThatWasFiledIsNotAnnounced() async throws {
+  let gmail = Gmail(count: 250)
+  let rules = Rules([rule("Receipts", .archive)])
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  await gmail.deliver("1000", from: "pat@example.org", subject: "Lunch")
+  await gmail.deliver("1001", from: "pat@example.org", subject: "Dinner")
+  await gmail.beforeCommitReply { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  await gmail.change(["1000"], to: ["UNREAD"], event: "labelsRemoved")
+  try await rules.worker(gmail).refresh(allowBackfill: { false })
+  #expect(rules.announced.withLock { $0 } == ["Dinner"])
+}
+
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.
 @Test func aLateRuleLeavesMailThatWasFiled() async throws {
   let gmail = Gmail(count: 1)
@@ -766,7 +783,7 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   let worker = rules.worker(gmail)
   let inbox = try await worker.open(profile: "personal")
   try await worker.refresh(allowBackfill: { false })
-  #expect(try await snapshot(inbox).pending == 250)
+  #expect(try await snapshot(inbox).pending == (filed ? 249 : 250))
 }
 
 // Connecting the same address again keeps the connection's ID.
@@ -904,6 +921,47 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     let saved = try await snapshot(inbox)
     #expect(saved.pending == 1)
     #expect(!saved.rows.contains { $0.message.subject == "Arrival" })
+  }
+
+  // The person opened a folder before the first refresh of the Inbox.
+  @Test(.hangLimit) func graphRulesLeaveMailFromBeforeAFolderWasOpened() async throws {
+    let store = try Outlook(messages: 4, pageSize: 1)
+    defer { Task { await store.close() } }
+    var all = rule("All", .archive)
+    all.conditions = [.init(field: .subject, value: "e")]
+    let rules = Rules([all])
+    let worker = rules.worker(
+      store, now: try Date("2026-09-01T00:05:00Z", strategy: .iso8601))
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("ARCHIVE", in: inbox)
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.pending == 0)
+    #expect(saved.rows.contains { $0.message.unread })
+    #expect(rules.announced.withLock { $0 }.isEmpty)
+  }
+
+  // As `mailThatWasFiledIsNotAnnounced`, for Microsoft.
+  @Test(.hangLimit) func graphMailThatWasFiledIsNotAnnounced() async throws {
+    let store = try Outlook(messages: 250, pageSize: 300)
+    defer { Task { await store.close() } }
+    let rules = Rules([rule("Receipts", .archive)])
+    let now = try Date("2026-09-01T04:12:00Z", strategy: .iso8601)
+    try await rules.worker(store, now: now).refresh(allowBackfill: { false })
+    try await store.command("refill")
+    await store.raceCommit {
+      await store.raceCommit {
+        await store.raceCommit { throw MailboxFailure.unavailable }
+      }
+    }
+    let worker = rules.worker(store, now: now)
+    await #expect(throws: (any Error).self) {
+      try await worker.refresh(allowBackfill: { false })
+    }
+    #expect(try await worker.read().1.ruleRun?.waiting.map(\.message.subject) == ["New arrival"])
+    try await store.command("fileArrival")
+    try await rules.worker(store, now: now).refresh(allowBackfill: { false })
+    #expect(rules.announced.withLock { $0 }.isEmpty)
   }
 
   // Each read can take three seconds, and a refresh has a step for every page of every folder.

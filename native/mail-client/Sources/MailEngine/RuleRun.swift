@@ -36,7 +36,7 @@ struct RuleRun: Codable, Equatable {
     var original: IMAPState.Message?
     /// The provider's version of it when it came.
     var version: String?
-    /// Whether the person has yet to hear of it, because more of Gmail's history followed.
+    /// Whether the person has yet to hear of it, because more changes followed.
     var unannounced: Bool?
   }
 
@@ -170,10 +170,13 @@ extension InboxState {
     ruleRun = run
   }
 
-  /// Waiting mail that was read or has left the Inbox is no longer new, also if it returns.
-  mutating func settleWaiting() {
+  /// Waiting mail that was read or has left the Inbox is no longer new, also if it returns. `left` is
+  /// what the provider says, because a full window drops new mail too. While `more` changes follow, the
+  /// window can be incomplete.
+  mutating func settleWaiting(left: Set<String>, more: Bool) {
     guard var run = ruleRun, !run.waiting.isEmpty else { return }
-    let new = stillNew(run.waiting)
+    let kept = run.waiting.filter { !left.contains($0.message.id) }
+    let new = more ? kept : stillNew(kept)
     let ids = Set(new.map(\.message.id))
     run.handle(
       run.waiting.filter { !ids.contains($0.message.id) }
