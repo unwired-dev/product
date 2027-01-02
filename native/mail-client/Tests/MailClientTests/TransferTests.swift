@@ -227,9 +227,9 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
 }
 
 // As above, but the folder then becomes one where a move does not look, because the message can be
-// there for another reason.
-@Test(arguments: ["\\Sent", "\\Noselect"])
-func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String) async throws {
+// there for another reason. An `older` app did not save which folders a rule could use.
+@Test(arguments: ["\\Sent", "\\Noselect"], [false, true])
+func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String, older: Bool) async throws {
   let (gmail, source, icloud, target) = try await connections()
   await icloud.loseAppend()
   let (inbox, row) = try await firstRow(source)
@@ -237,6 +237,7 @@ func aFolderThatARuleCanNoLongerUseStopsTheMove(attribute: String) async throws 
   try await source.reconnect()
   await icloud.fileCopies(in: "Saved")
   await icloud.markSaved(as: [attribute])
+  if older { try await source.update { $0.transfers?[0].mark?.folders = nil } }
   try await source.reconnect()
   #expect(try await source.read().1.transfers?.first?.isBlocked == true)
   #expect(await icloud.appended.count == 1)

@@ -432,11 +432,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     }
     for id in ids {
       labels[id] = value
-      versions[id, default: 0] += 1
+      versions[id] = head
     }
     history[head] = ["id": String(head), event: entries]
   }
-  // How often each message changed, which Gmail tells with its metadata.
+  // The history ID of each message's last change, which Gmail tells with its metadata.
   private var versions = [String: Int]()
   /// Gmail then names the last two changes on one page.
   func joinHistory() {
@@ -665,9 +665,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let start = try number(id)
       if start <= expired { return GmailReply(status: 404, body: "") }
       var result: [String: Any] = ["historyId": String(head)]
-      if let next = history[start + 1] {
+      let later = history.keys.filter { $0 > start }.sorted()
+      if let next = later.first.flatMap({ history[$0] }) {
         result["history"] = [next]
-        if start + 1 < head { result["nextPageToken"] = "more" }
+        if later.count > 1 { result["nextPageToken"] = "more" }
       }
       return json(result)
     case .metadata(let target):
@@ -686,11 +687,16 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let new = old.filter { !remove.contains($0) } + add.filter { !old.contains($0) }
       if old != new {
         effects += 1
-        versions[target.id, default: 0] += 1
+        head += 1
+        versions[target.id] = head
       }
       labels[target.id] = new
       if lost { lost = false; throw .unavailable }
-      let reply = try metadata(target.id)
+      // Gmail's reply does not name the history ID.
+      let reply = json([
+        "id": target.id, "threadId": sharedThread ?? threads[target.id] ?? target.id,
+        "labelIds": new,
+      ])
       let delayed = onReply
       onReply = nil
       await delayed?()

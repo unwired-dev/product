@@ -151,6 +151,15 @@ extension GraphReader {
     return (labels, result.isDraft == true, result.changeKey)
   }
 
+  /// When the message was last changed, by anyone.
+  func modified(_ id: String) async throws -> String {
+    struct Change: Decodable { let lastModifiedDateTime: String }
+    let change: Change = try decode(
+      await request(
+        .read(Self.root + "messages/\(id)?$select=id,parentFolderId,lastModifiedDateTime")))
+    return change.lastModifiedDateTime
+  }
+
   private static func kql(_ query: String) -> String {
     if query.contains("\"") { return query }
     var terms = [String](), days = [String]()

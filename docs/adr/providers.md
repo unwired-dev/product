@@ -78,7 +78,8 @@ transaction.
   the server did not list and search every folder, or the destination has more
   than one such copy, the move stops as user-action-required. A rule moves no
   mail to those three. The action also records which folders a rule could use,
-  and stops if one of them has since gone or become one of the three. A copy the
+  and stops if one of them has since gone or become one of the three, or if an
+  app from before Mail Rules recorded none. A copy the
   destination already held, such as the same message delivered to both accounts,
   is never mistaken for it.
   The other destinations follow the same rule

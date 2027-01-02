@@ -1635,19 +1635,26 @@ public actor MailboxWorker {
           if let labels, applied(head.action, to: labels) != labels {
             throw MailboxFailure.unavailable
           }
-          // What a rule still does to the message needs the version that this change made.
-          if let labels, version == nil,
-            prepared.pending?.contains(where: {
-              $0.rule != nil && $0.id != head.id && $0.message.id == head.message.id
-            }) == true,
-            let found = try? await membership(head)
-          {
-            version = Set(found.labels) == Set(labels) ? found.version : seen
-          }
         } else {
           // A label name can be reused. Never redirect a saved action to the new ID.
           labels = nil
         }
+      }
+      // What a rule still does to the message needs the version that this change left. If the message
+      // may have come back to the Inbox meanwhile, it finds the older version and is left alone.
+      if !discarding, head.refused != true, let labels,
+        let old = confirmed ? seen : head.attempts.last?.version, version != old,
+        observed.pending?.contains(where: {
+          $0.rule != nil && $0.id != head.id && $0.message.id == head.message.id
+        }) == true
+      {
+        // Gmail's reply to a change does not name it.
+        if version == nil, let found = try await membership(head),
+          Set(found.labels) == Set(labels)
+        {
+          version = found.version
+        }
+        if try await mayHaveReturned(head, since: old, confirmed: confirmed) { version = old }
       }
       if !discarding && labels == nil && head.refused != true {
         try await update { current in
@@ -1704,7 +1711,7 @@ public actor MailboxWorker {
               }
               current.ruleChanged(head.message.id, to: version)
             }
-          } else if confirmed {
+          } else if confirmed, head.refused != true {
             // The person's own change, from this device.
             current.ruleChanged(head.message.id, from: seen, to: version)
           }
@@ -1755,6 +1762,22 @@ public actor MailboxWorker {
       recovery = nil
       changeOrigins[repeated] = claimedReads.removeValue(forKey: head.id.uuidString)
     }
+  }
+
+  /// Whether someone may have put the message back in the Inbox since the version `old`, around this
+  /// device's own change. Gmail's history tells. Microsoft names the version that a change made, but
+  /// after a lost reply only the time of the last change, which is this device's own if it is close to
+  /// the attempt.
+  private func mayHaveReturned(_ head: Pending, since old: String, confirmed: Bool) async throws
+    -> Bool
+  {
+    guard let graph else {
+      return try await queueRequest { try await $0.mayHaveReturned(head.message.id, after: old) }
+    }
+    guard !confirmed, let attempt = head.attempts.last else { return false }
+    let sent = Date(timeIntervalSince1970: Double(attempt.at) / 1000)
+      .ISO8601Format(.init(includingFractionalSeconds: true))
+    return Self.arrivalCutoff(try await graph.modified(head.message.id)) > sent
   }
 
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
@@ -1954,11 +1977,13 @@ public actor MailboxWorker {
     }
     let cutoff = Self.arrivalCutoff(since)
     state.ruleRun?.imports.removeAll { $0.until < since }
-    if relists {
-      var run = state.ruleRun ?? RuleRun()
-      run.relisting = run.relisting ?? owner.profile
+    var run = state.ruleRun ?? RuleRun()
+    if relists { run.relisting = run.relisting ?? owner.profile }
+    if run.relisting != nil {
+      run.listed = (run.listed ?? [:]).merging(versions) { first, _ in first }
       state.ruleRun = run
     }
+    let versions = run.listed ?? versions
     let known = Set(arrivals.map(\.id))
     let found =
       done

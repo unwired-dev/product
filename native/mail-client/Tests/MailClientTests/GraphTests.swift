@@ -92,7 +92,7 @@
         let deliverAfterDelta = false
         let purged = false
         let draft = false
-        let unsent, arrival, returned = 0
+        let unsent, arrival, returned = 0, modified = '2026-09-01T00:05:00Z'
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
           try {
@@ -127,7 +127,7 @@
                 contentId:'picture',bytes:[1]}]})
             if (command === 'huge') graph.deliver({subject:'Huge',
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
-            if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
+            if (command === 'expire') {graph.expireDelta(); arrival = graph.deliver({subject:'Arrival'})}
             const notes = [{name:'notes.pdf',contentType:'application/pdf',bytes:[1]}]
             const invitation = [{name:'invite.ics',contentType:'text/calendar',bytes:Buffer.from(
               'BEGIN:VCALENDAR\\r\\nMETHOD:REQUEST\\r\\nEND:VCALENDAR')}]
@@ -172,7 +172,9 @@
             }
             if (command === 'move') graph.move(item,'archive')
             if (command === 'moveBack') graph.move(item,'inbox')
-            if (command === 'returnArrival') {graph.restore(arrival); returned++}
+            if (command === 'returnArrival') {
+              graph.restore(arrival); returned++; modified = '2026-09-01T01:00:00Z'
+            }
             if (command === 'junk') graph.move(item,'junkemail')
             if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
@@ -205,8 +207,15 @@
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
             if (url?.includes('changeKey') && result.status === 200) {
-              result.body = JSON.stringify({...JSON.parse(result.body),
-                changeKey:String(graph.modifies.length + returned)})
+              const body = JSON.parse(result.body)
+              const versioned = each => ({...each, changeKey:String(
+                graph.modifies.filter(({message}) => message === each.id).length
+                  + (each.id === arrival ? returned : 0))})
+              result.body = JSON.stringify(
+                body.value ? {...body, value:body.value.map(versioned)} : versioned(body))
+            }
+            if (url?.includes('lastModifiedDateTime') && result.status === 200) {
+              result.body = JSON.stringify({...JSON.parse(result.body),lastModifiedDateTime:modified})
             }
             if (omitDraft && url?.includes('id,body')) {
               result.body = JSON.stringify({...JSON.parse(result.body),isDraft:undefined})

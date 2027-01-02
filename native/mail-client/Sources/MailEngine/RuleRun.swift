@@ -48,6 +48,9 @@ struct RuleRun: Codable, Equatable {
   /// The provider no longer knew what changed, so the Inbox is being listed again for this Profile.
   /// Arrivals are then found in that list.
   var relisting: String?
+  /// The provider's version of each message when that list first showed it. The app can quit before
+  /// the rules run.
+  var listed: [String: String]?
   /// When the first listing of the Inbox began. Until one finishes, mail from before it is not new.
   var began: String?
   var profile: String?
@@ -150,9 +153,11 @@ extension InboxState {
   }
 
   /// Gmail says which mail was put into the Inbox after it came. Only mail that could still be taken
-  /// for an arrival is remembered.
+  /// for an arrival is remembered, which is all mail in the Inbox while that is listed again.
   mutating func settle(moved: Set<String>, among arrivals: [InboxMessage]) {
-    let new = arrivals.map(\.id) + (ruleRun?.waiting ?? []).map(\.message.id)
+    let new =
+      (arrivals + (ruleRun?.waiting ?? []).map(\.message)
+      + (ruleRun?.relisting == nil ? [] : messages)).map(\.id)
     let ids = moved.intersection(new)
     guard !ids.isEmpty else { return }
     var run = ruleRun ?? RuleRun()
@@ -181,6 +186,7 @@ extension InboxState {
   mutating func relisted(since cutoff: String, profile: String) -> [InboxMessage] {
     guard let began = ruleRun?.relisting else { return [] }
     ruleRun?.relisting = nil
+    ruleRun?.listed = nil
     guard began == profile else {
       settle([], recent: cutoff)
       return []
@@ -311,6 +317,7 @@ extension InboxState {
   /// The rest of the rule's work is on the message as this device left it. With `old`, only if
   /// nobody had changed it elsewhere before that.
   mutating func ruleChanged(_ id: String, from old: String? = nil, to version: String?) {
+    guard let version else { return }
     for i in (pending ?? []).indices where pending?[i].message.id == id {
       if let old, pending?[i].rule?.version != old { continue }
       pending?[i].rule?.version = version

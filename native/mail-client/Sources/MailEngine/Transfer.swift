@@ -246,15 +246,17 @@ extension MailboxWorker {
 
   // As for Microsoft's Inbox. This searches every folder that a rule can use. The copy can also be
   // in one that the server did not list, or in one that a rule could use when the copy was made and
-  // that has since gone or become Sent, Drafts or All Mail.
+  // that has since gone or become Sent, Drafts or All Mail. A mark from before Mail Rules does not
+  // tell which folders those were.
   private func mayHoldElsewhere(
     _ messageID: String, _ mark: Transfer.Mark, _ imap: IMAPReader
   ) async throws -> Bool {
-    try await imap.session { session in
+    guard let usable = mark.folders else { return true }
+    return try await imap.session { session in
       let listing = try await session.listing()
       let folders = listing.folders.filter(\.takesRules)
       let searched = Set(folders.map { Data($0.name.utf8) })
-      guard searched.isSuperset(of: (mark.folders ?? []).map { Data($0.utf8) }) else { return true }
+      guard searched.isSuperset(of: usable.map { Data($0.utf8) }) else { return true }
       for folder in folders where folder.name != "INBOX" {
         do {
           let found: IMAPReader.Matches = try await session.read(

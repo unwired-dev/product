@@ -599,27 +599,15 @@ extension GmailReader {
   // The messages with this Message-ID that Gmail added after `start` and still holds. Nil when
   // Gmail no longer keeps that history, or it is too long to read, so nothing can be proven.
   func added(after start: String, messageID: String) async throws -> [Copy]? {
-    var cursor = start
     var ids = Set<String>()
-    while true {
-      let reply = try await transport.request(.history(after: cursor))
-      if reply.status == 404 { return nil }
-      let page: History = try decode(reply)
-      let records = page.history ?? []
-      guard var last = UInt64(cursor), let end = UInt64(page.historyId), end >= last,
-        page.nextPageToken == nil || !records.isEmpty
-      else { throw MailboxFailure.unavailable }
-      for record in records {
-        guard let id = UInt64(record.id), id > last, id <= end else {
-          throw MailboxFailure.unavailable
-        }
-        last = id
-        ids.formUnion((record.messagesAdded ?? []).map(\.message.id))
-      }
-      guard ids.count <= 200 else { return nil }
-      guard page.nextPageToken != nil else { break }
-      cursor = String(last)
-    }
+    guard
+      try await readHistory(
+        after: start,
+        while: {
+          ids.formUnion(($0.messagesAdded ?? []).map(\.message.id))
+          return ids.count <= 200
+        })
+    else { return nil }
     var copies = [Copy]()
     for id in ids.sorted() {
       guard id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil else { throw MailboxFailure.unavailable }
@@ -634,6 +622,41 @@ extension GmailReader {
       copies.append(Copy(id: id, thread: value.threadId))
     }
     return copies
+  }
+
+  /// Whether the message was put into the Inbox after `start`, or Gmail no longer keeps that history.
+  func mayHaveReturned(_ id: String, after start: String) async throws -> Bool {
+    try await !readHistory(
+      after: start,
+      while: {
+        $0.labelsAdded?.contains { $0.message.id == id && $0.labelIds?.contains("INBOX") == true }
+          != true
+      })
+  }
+
+  /// Returns whether Gmail still keeps its history after `start` and `proceed` took all of it.
+  private func readHistory(after start: String, while proceed: (History.Record) -> Bool)
+    async throws -> Bool
+  {
+    var cursor = start
+    while true {
+      let reply = try await transport.request(.history(after: cursor))
+      if reply.status == 404 { return false }
+      let page: History = try decode(reply)
+      let records = page.history ?? []
+      guard var last = UInt64(cursor), let end = UInt64(page.historyId), end >= last,
+        page.nextPageToken == nil || !records.isEmpty
+      else { throw MailboxFailure.unavailable }
+      for record in records {
+        guard let id = UInt64(record.id), id > last, id <= end else {
+          throw MailboxFailure.unavailable
+        }
+        last = id
+        guard proceed(record) else { return false }
+      }
+      guard page.nextPageToken != nil else { return true }
+      cursor = String(last)
+    }
   }
 
   func message(_ id: String) async throws -> InboxMessage? { try await fetch([id]).rows.first }
