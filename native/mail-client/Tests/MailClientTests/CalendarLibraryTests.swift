@@ -128,6 +128,7 @@ extension CalendarSnapshot {
   fileprivate var missing: [String] {
     parts.filter { $0.value.contains { $0.read == nil } }.map(\.key.calendar)
   }
+  fileprivate var hasFailed: Bool { parts.values.joined().contains(where: \.hasFailed) }
 }
 
 @Suite final class CalendarLibraryTests {
@@ -299,6 +300,21 @@ extension CalendarSnapshot {
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.map(\.title) == ["moved"])
+  }
+
+  @Test func aFailureFromBeforeACalendarWasChosenAgainIsNotItsOwn() async throws {
+    let library = library()
+    let id = try await connect(library)
+    google.state.withLock {
+      $0.beforeEvents = { [google] in
+        try? await library.select([], connection: id)
+        try? await library.select(["mara@example.invalid"], connection: id)
+        google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+      }
+    }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.missing.count == 1 && !snapshot.hasFailed)
   }
 
   @Test func aCancelledEventStaysGoneWhereTwoBlocksOverlap() async throws {
@@ -580,5 +596,18 @@ extension CalendarSnapshot {
     for days in [days, later] {
       #expect(try await relaunched.cached(profile: "default", days: days).missing.isEmpty)
     }
+  }
+
+  @Test func aFailureStaysWhenAnotherLibrarySavedTheSameDays() async throws {
+    let first = library()
+    let id = try await connect(first)
+    clock.withLock { $0 -= 120 }
+    let second = library()
+    _ = try await second.cached(profile: "default", days: days)
+    #expect(try await first.refresh(profile: "default", days: days).isEmpty)
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    #expect(try await second.refresh(profile: "default", days: days) == [id])
+    let snapshot = try await second.cached(profile: "default", days: days)
+    #expect(snapshot.missing.isEmpty && snapshot.hasFailed)
   }
 }
