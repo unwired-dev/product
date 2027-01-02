@@ -1217,6 +1217,8 @@ private let sender = Draft.Sender(
     try await first.checkpoint()
     try edit(first, "Only first")
     try? await first.checkpoint()
+    newest.updatedAt += 1
+    try second.edit(newest)
     vault.refusedTexts = []
     try await retryAutosave(first)
     #expect(try await recovered(vault) == ["Shared"])
@@ -1826,6 +1828,7 @@ private let sender = Draft.Sender(
       try peer.edit(draft)
       _ = try await peer.save()
       draft.subject = "Newer unsaved edits"
+      draft.updatedAt = Date.now.timeIntervalSince1970 * 1000
       try peer.edit(draft)
       try await peer.checkpoint()
     }

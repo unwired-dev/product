@@ -136,8 +136,11 @@ public struct UnsavedDraft {
 
   public func edit(_ draft: Draft) throws {
     guard draft.id == value.id else { throw DraftFailure.stale }
-    let isTyping = draft.updatedAt != value.updatedAt && !draft.sameContent(as: base)
-    try apply(isTyping ? repository.dated(draft) : draft)
+    // A clock that was set back can repeat the time of the last edit here, after a later one elsewhere.
+    let isNew =
+      draft.updatedAt != value.updatedAt
+      || !draft.sameContent(as: value) && repository.hasLaterEdit(than: draft)
+    try apply(isNew && !draft.sameContent(as: base) ? repository.dated(draft) : draft)
   }
 
   private func apply(_ draft: Draft) throws {

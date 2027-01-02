@@ -220,6 +220,10 @@ struct Recovery: Codable {
     return edit
   }
 
+  func hasLaterEdit(than edit: Draft) -> Bool {
+    holders.edited[edit.id].map { $0 > edit.updatedAt } ?? false
+  }
+
   func learnDate(of edit: Draft) {
     holders.edited[edit.id] = max(edit.updatedAt, holders.edited[edit.id] ?? edit.updatedAt)
   }

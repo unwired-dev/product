@@ -2904,6 +2904,21 @@ func aClockSetBackKeepsTheOrderOfEdits(removed: Bool) async throws {
   #expect(try await relaunched(vault) == ["Newer"])
 }
 
+@Test @MainActor func aRepeatedTimeKeepsTheOrderOfEdits() async throws {
+  let vault = DraftFixture()
+  let (repository, _, first, second) = try await twoWindows(vault)
+  vault.refuseJournal = true
+  try type("Oldest", at: 100, in: first)
+  try type("Older", at: 40, in: second)
+  try type("Newest", at: 100, in: first)
+  vault.refuseJournal = false
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([first.retire(), second.retire()].compactMap(\.self), replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await relaunched(vault) == ["Newest"])
+}
+
 // The older text waits for the newest one, whose editor holds more input that it cannot report yet.
 @Test @MainActor func moreInputDoesNotHoldUpTheRecordOfNewText() async throws {
   let vault = DraftFixture()
