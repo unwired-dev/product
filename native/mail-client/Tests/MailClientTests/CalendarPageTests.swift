@@ -14,6 +14,11 @@ extension CalendarConnection {
   }
 }
 
+/// Chooses English as Settings does, and saves nothing.
+private final class EnglishDefaults: UserDefaults {
+  override func string(forKey key: String) -> String? { "en" }
+}
+
 @Suite @MainActor final class CalendarPageTests {
   private let google = SyntheticCalendars()
   private nonisolated let clock = Mutex(Date(timeIntervalSince1970: 1_793_800_000))
@@ -53,10 +58,11 @@ extension CalendarConnection {
     return page
   }
 
+  /// English text, dates and lists, whatever this Mac's language and region.
   private var english: InterfaceCatalog {
     let directory = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-    return InterfaceCatalog(directory: directory, preferred: { ["en"] })
+    return InterfaceCatalog(directory: directory, defaults: EnglishDefaults())
   }
 
   private func another(
@@ -1000,7 +1006,7 @@ extension CalendarConnection {
     let names = page.gaps.map { run in
       let ends = [run.first!, run.last!].map { page.format($0) { $0.month(.wide).day() } }
       return run.count == 1 ? ends[0] : "\(ends[0]) to \(ends[1])"
-    }.formatted(.list(type: .and).locale(page.catalog.locale))
+    }.joined(separator: " and ")
     // No other account is there to be shown.
     #expect(
       page.loading(on: page.shownDays) == "mara@example.invalid is still loading for \(names).")
