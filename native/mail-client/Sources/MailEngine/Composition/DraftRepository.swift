@@ -272,7 +272,9 @@ struct Recovery: Codable {
     for draft in gone {
       // The next record of an open window says that its Draft is gone. The last one does not.
       orphans.insert(draft.id)
-      if editors.contains(where: { $0.value?.closed == false && $0.value?.value.id == draft.id }) {
+      if editors.contains(where: {
+        $0.value?.closed == false && $0.value?.ids.contains(draft.id) == true
+      }) {
         retryAutosaves()
       }
       let ended = { (unsaved: Unsaved) in unsaved.edit.id == draft.id && self.isKnown(unsaved) }

@@ -52,14 +52,17 @@ public struct UnsavedDraft {
   }
 
   /// Another window can have left an older record to this one later. Text that the Draft has or had
-  /// gives way to text that it never had.
+  /// gives way to text that it never had. After a move, the text belongs to the conflict copy.
   private var newestRecord: Draft? {
     let versions = (checkpoints + found).map(\.version)
     let current = versions.filter { $0.id == value.id }
-    return (current.isEmpty ? versions : current).max {
+    var newest = (current.isEmpty ? versions : current).max {
       let (isNew, isNextNew) = (repository.isNew($0), repository.isNew($1))
       return isNew == isNextNew ? $0.updatedAt < $1.updatedAt : isNextNew
     }
+    newest?.id = value.id
+    newest?.conflict = value.conflict
+    return newest
   }
 
   /// The text that a retry of this window stores while storage has that record. Another window can have
@@ -270,9 +273,10 @@ public struct UnsavedDraft {
       if let text = text(stored: record.version), text.id == edit.id { edit = text }
     }
     let differs = !edit.sameContent(as: base)
-    // Input can have started since, also after the person undid this text. The record stays until the
-    // editor can report it.
-    if !retrying, !(differs && repository.isNew(edit) && hasNewText), findsText() {
+    // Input can have started since, also after the person undid this text or went back to an older one.
+    // The record stays until the editor can report it.
+    let isCurrent = value.sameContent(as: edit)
+    if !retrying, !(differs && isCurrent && hasNewText), findsText() {
       gaveWay = differs
       return
     }
@@ -520,7 +524,8 @@ public struct UnsavedDraft {
     func isDue(_ version: Draft) -> Bool {
       guard version.id != current else { return false }
       guard let edit else { return busy || current != nil || !findsText() }
-      return stillHas(edit) && !repository.mayBeShared(version, besides: self)
+      return (hasStored(version) || stillHas(edit))
+        && !repository.mayBeShared(version, besides: self)
     }
     while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {
       if let peer = repository.otherEditor(needing: checkpoint.version, besides: self) {

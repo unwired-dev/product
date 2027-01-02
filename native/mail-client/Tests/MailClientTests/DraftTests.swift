@@ -2838,22 +2838,51 @@ func aRetryLeavesATextThatWasUndoneMeanwhile(read: Int) async throws {
 }
 
 // The same during an autosave, while it finds out whether storage kept the refused write.
-@Test @MainActor func anAutosaveLeavesATextThatWasUndoneMeanwhile() async throws {
+// The person can also go back to the text that storage has.
+@Test(arguments: ["", "Kept"]) @MainActor
+func anAutosaveLeavesATextThatWasUndoneMeanwhile(undone: String) async throws {
   let vault = DraftFixture()
-  let (_, draft, first, _) = try await twoWindows(vault)
+  let (_, _, first, _) = try await twoWindows(vault)
   try type("Kept", at: 2, in: first)
   try await first.checkpoint()
   try type("Refused", at: 3, in: first)
   vault.journalFailures = [DraftFailure.unavailable]
   await #expect(throws: DraftFailure.unavailable) { try await first.checkpoint() }
   vault.afterRecoveries = {
-    try first.edit(draft)
+    try type(undone, at: 4, in: first)
     first.collectText = { false }
   }
   try await first.checkpoint()
   #expect(try await relaunched(vault) == ["Kept"])
   try await first.checkpoint()
   #expect(try await relaunched(vault) == ["Kept"])
+}
+
+// The window moved to its conflict copy, undid its text there and holds input that it cannot report.
+// Only the record of the original has the text, and the original can end.
+@Test(arguments: [false, true]) @MainActor
+func aMovedWindowWithMoreInputKeepsItsRecordedText(discards: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(copy, profile: "personal")
+  try type("Kept", at: 2, in: first)
+  try await first.checkpoint()
+  repository.autosaveDelay = .milliseconds(20)
+  first.follow(draft, to: copy)
+  try first.edit(copy)
+  first.collectText = { false }
+  if discards { try await second.close(discard: true) } else { try await first.checkpoint() }
+  let isMoved = { (edit: Draft) in edit.id == copy.id && edit.subject == "Kept" }
+  try await waitUntil {
+    let offered = try await DraftRepository(vault, automaticSync: false)
+      .recovered(profile: "personal")
+    return offered.count == 1 && offered.allSatisfy(isMoved)
+  }
+  first.collectText = { true }
+  try await first.checkpoint()
+  try await waitUntil { vault.recovery.isEmpty }
 }
 
 // The Draft is still there, so only the record tells that the other window has newer text.
