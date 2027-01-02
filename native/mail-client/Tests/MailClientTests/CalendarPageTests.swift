@@ -366,13 +366,21 @@ extension CalendarConnection {
     let week = page.reading.days
     await fail(missing, week, on: page)
     #expect(page.notices.count == 1)
+    // An account that waits for sign-in is not read, and says so itself.
+    google.state.withLock {
+      $0.connections.append(
+        CalendarConnection(
+          id: "other", profile: "personal", address: "work@example.invalid", selected: ["work"],
+          needsSignIn: true))
+    }
     page.layout = .month
     clock.withLock { $0 += 1 }
     await page.refresh()
     page.layout = .week
-    #expect(page.reading.days == week && page.notices.isEmpty && !page.unreadable)
+    #expect(page.reading.days == week && !page.unreadable)
+    #expect(page.notices.map(\.signIn) == [true])
     await fail(missing, week, on: page)
-    #expect(page.notices.count == 1)
+    #expect(page.notices.count == 2)
   }
 
   @Test(arguments: ["mara@example.invalid", "connections"])
@@ -387,7 +395,30 @@ extension CalendarConnection {
     release.finish()
     await month.value
     await page.reload()
-    #expect(page.notices.count == 1 && other.notices.isEmpty)
+    #expect(page.notices.count == 1)
+  }
+
+  @Test func aWeekThatFailsAfterItsMonthWasReadIsSaid() async throws {
+    let page = await page(), other = another(page.calendars), google = google
+    (page.layout, other.layout) = (.week, .month)
+    // Each waits for its list of calendars, the month first.
+    let (listed, month) = AsyncStream<Void>.makeStream()
+    google.state.withLock { $0.beforeList = { for await _ in listed {} } }
+    let first = Task { await other.refresh() }
+    try await until { google.state.withLock { $0.beforeList == nil } }
+    clock.withLock { $0 += 1 }
+    let (asked, week) = AsyncStream<Void>.makeStream()
+    google.state.withLock { $0.beforeList = { for await _ in asked {} } }
+    let second = Task { await page.refresh() }
+    try await until { google.state.withLock { $0.beforeList == nil } }
+    clock.withLock { $0 += 1 }
+    month.finish()
+    await first.value
+    clock.withLock { $0 += 1 }
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    week.finish()
+    await second.value
+    #expect(page.notices.count == 1)
   }
 
   @Test func aMonthThatFailsSettlesOnlyTheWeeksThatItRead() async throws {
@@ -407,7 +438,6 @@ extension CalendarConnection {
     let standup = event("Standup", 9...9.25)
     google.state.withLock {
       $0.events["mara@example.invalid"] = [standup]
-      $0.beforeList = { self.clock.withLock { $0 += 1 } }
       $0.beforeEvents = {
         google.state.withLock {
           $0.beforeEvents = {

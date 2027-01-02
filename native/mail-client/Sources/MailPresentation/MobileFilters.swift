@@ -206,7 +206,8 @@
         if beside {
           rect.size.width = size.width
           rect.origin.x = leading ? anchor.minX - gap - size.width : anchor.maxX + gap
-          rect.origin.y = anchor.midY - height / 2
+          // The frames draw a week's details this much below the middle of their event.
+          rect.origin.y = anchor.midY - height / 2 + 13.5
         } else {
           rect.origin.y = above ? anchor.minY - gap - height : anchor.maxY + gap
           if let inset {

@@ -28,6 +28,8 @@ public struct CalendarSnapshot: Sendable, Equatable {
   public struct Part: Sendable, Equatable {
     public let days: DateInterval
     public let read: Read?
+    /// Whether the newest request for them failed.
+    public let hasFailed: Bool
   }
 
   public let sources: [Source]
@@ -81,6 +83,8 @@ public actor CalendarLibrary {
   private var latest = Date.distantPast
   /// The order of the newest read that had each event, wherever the event was then.
   private var seen: [CalendarEvent.ID: Date] = [:]
+  /// The order of the newest request for each block that failed.
+  private var missed: [PersonalCalendar.ID: [Int: Date]] = [:]
   private var requests = 0
   /// The newest request that answered with each connection's list of calendars.
   private var listed: [String: Int] = [:]
@@ -111,9 +115,12 @@ public actor CalendarLibrary {
       let account = accounts[connection.id]
       for calendar in connection.selected {
         guard let shown else { continue }
+        let id = PersonalCalendar.ID(connection: connection.id, calendar: calendar)
         let kept = account?.events[calendar] ?? [:]
-        parts[.init(connection: connection.id, calendar: calendar)] = blocks.map {
-          .init(days: Self.span($0, margin: 0), read: kept[$0]?.shown)
+        parts[id] = blocks.map {
+          .init(
+            days: Self.span($0, margin: 0), read: kept[$0]?.shown,
+            hasFailed: missed[id]?[$0] ?? .distantPast > kept[$0]?.order ?? .distantPast)
         }
         // An event can be kept with another block than its day's, and is as old as that block.
         for block in kept.values {
@@ -138,6 +145,7 @@ public actor CalendarLibrary {
     var failed: Set<String> = []
     for connection in try await connections()
     where connection.profile == profile && !connection.needsSignIn {
+      let asked = order(now())
       do {
         try await list(connection)
         guard let days else { continue }
@@ -152,10 +160,28 @@ public actor CalendarLibrary {
       } catch is CancellationError {
         throw CancellationError()
       } catch CalendarFailure.removed { continue } catch { failed.insert(connection.id) }
+      try Task.checkCancellation()
+      guard let days, failed.contains(connection.id) else { continue }
+      // What it did read has a later order.
+      for calendar in connection.selected {
+        for block in Self.blocks(days) {
+          miss(.init(connection: connection.id, calendar: calendar), block, asked)
+        }
+      }
     }
     try Task.checkCancellation()
     await save()
     return failed
+  }
+
+  private func miss(_ calendar: PersonalCalendar.ID, _ block: Int, _ order: Date) {
+    missed[calendar, default: [:]][block] = max(order, missed[calendar]?[block] ?? order)
+  }
+
+  /// A place after every request before, whatever the clock was set to.
+  private func order(_ time: Date) -> Date {
+    latest = max(time, latest + 0.001)
+    return latest
   }
 
   /// Deletes what is still saved of connections and calendars that are gone.
@@ -200,6 +226,9 @@ public actor CalendarLibrary {
     seen = seen.filter { event, _ in
       event.calendar.connection != connection
         || selected?.contains(event.calendar.calendar) == true
+    }
+    missed = missed.filter { calendar, _ in
+      calendar.connection != connection || selected?.contains(calendar.calendar) == true
     }
     guard let account = document?.accounts[connection] else { return }
     guard let selected else {
@@ -302,12 +331,17 @@ public actor CalendarLibrary {
   private func read(_ calendar: PersonalCalendar.ID, _ days: DateInterval) async throws {
     for block in Self.blocks(days) {
       let started = now(), instant = instant()
-      latest = max(started, latest + 0.001)
-      let order = latest
+      let order = order(started)
       let span = Self.span(block)
-      let events = try await pages {
-        try GoogleCalendarPages.events(
-          try await operations.events(calendar, in: span, page: $0), calendar: calendar)
+      let events: [CalendarEvent]
+      do {
+        events = try await pages {
+          try GoogleCalendarPages.events(
+            try await operations.events(calendar, in: span, page: $0), calendar: calendar)
+        }
+      } catch {
+        if !Task.isCancelled { miss(calendar, block, order) }
+        throw error
       }
       try await requireCurrent(calendar.connection, selecting: calendar.calendar)
       for event in events { seen[event.id] = max(order, seen[event.id] ?? order) }

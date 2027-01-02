@@ -752,7 +752,8 @@ struct EventChip: View {
         )
         .lineLimit(1).background(colors.eventFill(tint))
         .padding(.leading, height == nil ? 6 * scale : 0)
-        .frame(maxWidth: .infinity, maxHeight: height == nil ? .infinity : nil, alignment: .leading)
+        .frame(maxHeight: height == nil ? .infinity : nil)
+        Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
       .background(

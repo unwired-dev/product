@@ -20,12 +20,6 @@ public typealias CalendarSignIn =
     let choice: Int
   }
 
-  /// The accounts that a read missed, and when it was asked for.
-  struct Failure {
-    let accounts: Set<String>
-    let asked: ContinuousClock.Instant
-  }
-
   private struct Edit {
     let calendar: String
     let selected: Bool
@@ -44,9 +38,6 @@ public typealias CalendarSignIn =
   private(set) var revision = 0
   /// Moves when a connection or its chosen calendars changed. A read from before misses them.
   private(set) var choice = 0
-  /// How the last read of some days failed, by Mail Profile. What other reads brought since can have
-  /// settled it.
-  private var failed: [String: [DateInterval: Failure]] = [:]
   /// When the reads were asked for that last failed before they could open this device's connections.
   private var unopened: [Read: ContinuousClock.Instant] = [:]
   private var reading: [Read: Task<Void, Never>] = [:]
@@ -81,8 +72,6 @@ public typealias CalendarSignIn =
     reading.keys.contains { $0.profile == profile && $0.days == days }
   }
 
-  func failure(_ profile: String, _ days: DateInterval) -> Failure? { failed[profile]?[days] }
-
   /// When the read was asked for that could not open this device's connections.
   func couldNotOpen(_ profile: String, _ days: DateInterval?) -> ContinuousClock.Instant? {
     unopened[Read(profile: profile, days: days, choice: choice)]
@@ -111,19 +100,13 @@ public typealias CalendarSignIn =
       if !force, let elapsed = elapsed(since: read), elapsed < Self.lifetime { return }
       let asked = instant()
       reading[read] = Task {
-        let failures = try? await library.refresh(profile: profile, days: days)
+        let opened = (try? await library.refresh(profile: profile, days: days)) != nil
         // Nobody waits for it, and another read may have taken its place.
         guard !Task.isCancelled else { return }
-        unopened[read] = failures == nil ? asked : nil
-        if let failures, read.choice == choice {
-          if let days {
-            failed[profile, default: [:]][days] =
-              failures.isEmpty ? nil : Failure(accounts: failures, asked: asked)
-          }
-          // Every read has the lists of calendars.
-          let lists = Read(profile: profile, days: nil, choice: choice)
-          if let failed = unopened[lists], failed <= asked { unopened[lists] = nil }
-        }
+        unopened[read] = opened ? nil : asked
+        // Every read has the lists of calendars.
+        let lists = Read(profile: profile, days: nil, choice: read.choice)
+        if opened, let failed = unopened[lists], failed <= asked { unopened[lists] = nil }
         attempts[read] = instant()
         reading[read] = nil
         revision += 1
@@ -342,10 +325,11 @@ public typealias CalendarSignIn =
   public var unreadable: Bool {
     if unheld { return true }
     guard let asked = calendars.couldNotOpen(profile, span) else { return false }
-    let readable = sources.map(\.connection).filter {
-      !$0.needsSignIn && !calendars.selection($0).isEmpty
-    }
-    return readable.isEmpty || !readable.allSatisfy { wasRead($0, since: asked) }
+    // Each of these days was read since, such as with their month, or its account says that it failed.
+    // One that needs sign-in says so itself.
+    let parts = sources.filter { !$0.connection.needsSignIn }.flatMap { spanned($0.connection) }
+    return !holds(span) || parts.isEmpty
+      || !parts.allSatisfy { $0.hasFailed || $0.read?.instant.map { $0 > asked } ?? false }
   }
   /// The read that the person asked for.
   @ObservationIgnored private var asked: Task<Void, Never>?
@@ -765,26 +749,21 @@ public typealias CalendarSignIn =
       values: values.merging(["first": name(days.first), "last": name(days.last)]) { $1 })
   }
 
+  /// The accounts whose newest request for some of these days failed.
   private var failures: Set<String> {
-    guard let span else { return Set(sources.filter(\.isUnlisted).map(\.id)) }
-    guard let failure = calendars.failure(profile, span) else { return [] }
-    return failure.accounts.filter { id in
-      guard let source = sources.first(where: { $0.id == id }) else { return true }
-      return !wasRead(source.connection, since: failure.asked)
-    }
+    Set(
+      sources.filter { source in
+        span == nil || source.connection.selected.isEmpty
+          ? source.isUnlisted : spanned(source.connection).contains(where: \.hasFailed)
+      }.map(\.id))
   }
 
-  /// Whether all that the account shows of these days was asked for later, such as with their month.
-  private func wasRead(_ connection: CalendarConnection, since asked: ContinuousClock.Instant)
-    -> Bool
-  {
-    guard let span, holds(span), known(connection) == calendars.selection(connection) else {
-      return false
-    }
-    let parts = known(connection).flatMap {
+  /// What is known of the days to read for the account's chosen calendars.
+  private func spanned(_ connection: CalendarConnection) -> [CalendarSnapshot.Part] {
+    guard let span else { return [] }
+    return known(connection).flatMap {
       snapshot?.parts[.init(connection: connection.id, calendar: $0)] ?? []
     }.filter { $0.days.start < span.end && $0.days.end > span.start }
-    return !parts.isEmpty && parts.allSatisfy { $0.read?.instant.map { $0 > asked } ?? false }
   }
   public var isReading: Bool { calendars.isReading(profile, span) }
 
