@@ -533,6 +533,14 @@ extension IMAPReader {
         history.below = page.uidNext
       } else if checking == nil && history.saved > page.total {
         history.checking = 0
+      } else if let arrival = state.arrivals?.first(where: {
+        $0.folder.utf8.elementsEqual(folder.utf8) && $0.id == nil && $0.message.messageID != nil
+      }) {
+        // Counts need not show a message that moved here without a new UID. One each step.
+        let copies = try await session {
+          try await $0.copies(of: arrival.message, in: folder, at: page.uidValidity)
+        }
+        state.name(arrival, as: copies)
       } else if let uid = state.arrivals?.lazy.filter({ $0.folder.utf8.elementsEqual(folder.utf8) })
         .compactMap({ $0.uid(at: page.uidValidity) }).first(where: { $0 < history.top })
       {

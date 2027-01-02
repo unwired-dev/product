@@ -595,8 +595,9 @@ the Inbox and eight recent folder windows of up to 200 envelopes each.
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
 Some servers, such as Seznam, count UIDs once for the whole account, so a moved
 message keeps its UID and arrives below the UIDNEXT its new folder last reported.
-History therefore reads the UID that COPYUID names, or that reading the folder finds by
-Message-ID where the server gave none. It also reads the folder again,
+History therefore reads the UID that COPYUID names. Where the server gave none, the next read
+of the folder or of its history finds the message by Message-ID, sender and subject. History
+also reads the folder again,
 newest UID first, when the server counts more messages than were saved. It
 remembers a count that the server never lists, unless the folder changed during
 the reread. The

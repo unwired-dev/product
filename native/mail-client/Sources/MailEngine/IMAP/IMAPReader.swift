@@ -33,11 +33,12 @@ struct IMAPReader: Sendable {
       return Set(reply.capabilities.map { $0.uppercased() })
     }
 
-    /// Up to two UIDs under which the folder has the message, by its Message-ID.
-    func uids(of message: IMAPState.Message, in folder: String, at validity: UInt32) async throws
-      -> [UInt32]
+    /// Up to two copies of the message in the folder. Another message can name the same Message-ID.
+    func copies(of message: IMAPState.Message, in folder: String, at validity: UInt32) async throws
+      -> [IMAPState.Message]
     {
-      // A search takes it without its angle brackets, and the vault refuses some that are valid.
+      // A search opens the folder. It takes the ID without its angle brackets, and the vault refuses
+      // some that are valid.
       guard let id = message.messageID?.dropFirst().dropLast(), id.count <= 300,
         id.wholeMatch(of: /[^\s<>"\\@]+@[^\s<>"\\@]+/) != nil
       else { return [] }
@@ -46,7 +47,11 @@ struct IMAPReader: Sendable {
         matches = try await read(.sent(folder, messageID: String(id)))
       } catch IMAPFailure.rejected { return [] }
       try matches.validate(limit: 2)
-      return matches.uidValidity == validity ? matches.uids : []
+      guard matches.uidValidity == validity, !matches.uids.isEmpty else { return [] }
+      let envelopes: Envelopes = try await read(.envelopes(matches.uids))
+      return try IMAPState.rows(
+        envelopes.messages, folder: folder, validity: validity, limit: 2
+      ).filter(message.names)
     }
   }
 
@@ -255,8 +260,12 @@ struct IMAPReader: Sendable {
       let arrived = Set(
         state.arrivals?.lazy.filter { $0.folder.utf8.elementsEqual(folder.utf8) }
           .compactMap { $0.uid(at: selected.uidValidity) } ?? [])
+      // The server need not say which UID it gave a message that moved here.
+      let unnamed = (state.arrivals ?? []).filter {
+        $0.folder.utf8.elementsEqual(folder.utf8) && $0.uid(at: selected.uidValidity) == nil
+      }
       let missing =
-        !arrived.isSubset(of: merged.keys)
+        !unnamed.isEmpty || !arrived.isSubset(of: merged.keys)
         || state.pass(folder).map { pass in
           pass.complete == true
             && pass.saved + (pass.unlisted ?? 0) + merged.keys.count { $0 >= pass.top }
@@ -327,31 +336,21 @@ struct IMAPReader: Sendable {
           + previous.messages.compactMap { merged[$0.uid] ?? observed[$0.uid] }
           .filter { !listed.contains($0.uid) }
       }
-      // The server need not say which UID it gave a message that moved here.
-      var located = [IMAPState.Arrival]()
-      for arrival in state.arrivals ?? [] {
-        guard arrival.folder.utf8.elementsEqual(folder.utf8),
-          arrival.uid(at: selected.uidValidity) == nil
-        else { located.append(arrival); continue }
-        var uids = messages.filter(arrival.message.names).map(\.uid)
-        if uids.isEmpty && !whole {
-          uids = try await session.uids(of: arrival.message, in: folder, at: selected.uidValidity)
-        }
-        located += uids.map {
-          .init(
-            folder: folder, message: arrival.message, id: "\(selected.uidValidity).\($0).\(folder)")
-        }
+      for arrival in unnamed {
+        let rows = messages.filter(arrival.message.names)
+        state.name(
+          arrival,
+          as: rows.isEmpty && !whole
+            ? try await session.copies(
+              of: arrival.message, in: folder, at: selected.uidValidity) : rows)
       }
-      state.arrivals = state.arrivals == nil ? nil : located
       // An arrival stays until history has read it, as newer mail can push it out of the window.
-      let window = Set(messages.map(\.uid)), oldest = window.min() ?? .max
-      state.arrivals?.removeAll {
-        $0.folder.utf8.elementsEqual(folder.utf8)
-          && $0.uid(at: selected.uidValidity).map {
-            // The window has the newest UIDs, so one that it skips has left again.
-            !window.contains($0) && (whole || $0 > oldest)
-          } == true
-      }
+      let window = Set(messages.map(\.uid))
+      let outside = (state.arrivals ?? []).filter { $0.folder.utf8.elementsEqual(folder.utf8) }
+        .compactMap(\.moved).filter { !window.contains($0.uid) }
+      let found = try await present(outside)
+      let gone = Set(outside.filter { found[$0.uid] == nil }.map(\.id))
+      state.arrivals?.removeAll { $0.id.map(gone.contains) == true }
       // The window can be evicted before history has downloaded what it lists.
       for i in (state.history ?? []).indices
       where state.history?[i].folder.utf8.elementsEqual(folder.utf8) == true {

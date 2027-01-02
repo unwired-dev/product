@@ -288,6 +288,16 @@ struct IMAPState: Codable, Sendable {
     relocations?.removeAll { ids.contains($0.from) }
   }
 
+  /// Gives a message that moved without a new UID the one of each copy that its folder has.
+  mutating func name(_ arrival: Arrival, as copies: [Message]) {
+    arrivals?.removeAll {
+      $0.id == arrival.id && $0.folder == arrival.folder && $0.message.id == arrival.message.id
+    }
+    for copy in copies where arrivals?.contains(where: { $0.id == copy.id }) != true {
+      arrivals?.append(.init(folder: arrival.folder, message: arrival.message, id: copy.id))
+    }
+  }
+
   func cache(_ folder: String) -> Cache? {
     mailboxes.first { $0.name.utf8.elementsEqual(folder.utf8) }?.cache
   }
