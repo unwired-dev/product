@@ -102,6 +102,13 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
     next = uids.upperBound + 1
   }
 
+  private var drafts = Set<UInt32>()
+  /// Another client saves an unsent reply in the Inbox.
+  func draft(_ uid: UInt32, answering message: UInt32) {
+    drafts.insert(uid)
+    deliver(uid...uid, answering: message)
+  }
+
   /// A message that answers another one and that no device has read yet.
   func file(_ uid: UInt32, in folder: String, answering message: UInt32) {
     folders[folder]?.insert(uid)
@@ -240,11 +247,12 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
     func json(_ value: [String: Any]) throws -> Data {
       try JSONSerialization.data(withJSONObject: value)
     }
+    func flags(of uid: UInt32) -> [String] { drafts.contains(uid) ? ["\\Draft"] : [] }
     func rows(_ uids: some Sequence<UInt32>) -> [[String: Any]] {
       uids.map {
         let original = originals[$0] ?? $0
         var row: [String: Any] = [
-          "uid": $0, "flags": [String](), "received": Int(moments[original] ?? original) * 1000,
+          "uid": $0, "flags": flags(of: $0), "received": Int(moments[original] ?? original) * 1000,
           "sender": "Pat", "address": "pat@example.org", "subject": "\(original)",
           "recipients": [String](),
         ]
@@ -290,7 +298,7 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
     case .from(let uid): return try json(["messages": rows(open.filter { $0 >= uid })])
     case .flags(let uids):
       return try json([
-        "flags": uids.filter(open.contains).map { ["uid": $0, "flags": [String]()] }
+        "flags": uids.filter(open.contains).map { ["uid": $0, "flags": flags(of: $0)] }
       ])
     case .sent(let folder, let id):
       // As the vault does, this takes only an ID without its angle brackets.
@@ -1214,6 +1222,20 @@ private func imapSnoozeOutlivesANewUIDOfAnotherMessageOfItsMoment(deep: Bool) as
   await server.holdLookup(gate)
   try await store.snooze(row, nil)
   try await waitUntil { shown.row(id).map { $0.snooze == nil } == true && shown.rows.count == 2 }
+}
+
+@Test @MainActor private func imapSnoozeOutlivesADraftInTheInbox() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [1, 2], "Spam": [], "Trash": [],
+  ])
+  try await store.snooze(worker.row(2, .inboxes, in: inbox), .reply)
+  await server.draft(3, answering: 2)
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1])
+  await server.deliver(4...4, answering: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.inboxes, in: inbox).contains(2))
 }
 
 @Test @MainActor private func imapSnoozeKnowsAReplyThatOnlyHistoryHas() async throws {
