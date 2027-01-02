@@ -2239,7 +2239,10 @@ offered, unless its editor held input that it could not report. The older recove
 the closed windows, also those of a Draft that a window moved from, are removed only once the
 last text of these windows is stored. Until then, text that the original Draft has or had leaves
 such a record alone too. A window that moved to a conflict copy needs the record of the
-original only until the copy has one. If storing the last text fails for another reason than a
+original only until the copy has one. Until then, another window that no longer needs that record
+leaves it to the moved window. A Save or Discard consumes every record of its window that no other
+window needs, in the same commit. If storage refuses to remove a record of a closed window, nothing
+offers it while the app runs, and the next change of a Draft removes it. If storing the last text fails for another reason than a
 lock or a registration change, it is offered from memory. If the app then ends before a later
 write succeeds, that text is lost and the next launch offers the older record. Signing out
 drops the text, and text that its Draft already had goes when that Draft does.

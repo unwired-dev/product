@@ -1669,6 +1669,101 @@ func aRestoredCopyKeepsTheRecordOfTheOriginal(removed: Bool) async throws {
   }
 }
 
+/// A window that moved from `draft` to `copy` and was closed by the removal of a mailbox, while storage
+/// refused its text. It was restored from memory, so a relaunch has only the record of `draft`.
+@MainActor private func restoredCopy() async throws -> (
+  vault: DraftFixture, repository: DraftRepository, window: DraftSession, draft: Draft
+) {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let window = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "First"
+  try window.edit(edit)
+  try await window.checkpoint()
+  repository.follow(draft, to: copy)
+  vault.refuseJournal = true
+  let replacement = DraftRepository(vault, automaticSync: false)
+  replacement.autosaveDelay = .seconds(600)
+  replacement.keepAssets(of: repository)
+  replacement.adopt([try #require(window.retire())], replacing: repository)
+  #expect(await !replacement.finishAdopting())
+  let restored = try await replacement.open(id: copy.id, profile: "personal", restoring: true)
+  #expect(restored.value.subject == "First")
+  return (vault, replacement, restored, draft)
+}
+
+enum OriginalEnd: CaseIterable { case undone, saved, closedEmpty }
+
+// A window of the original had the same text, which replaced the record of the original. Then it no
+// longer needs that record, but the restored copy does.
+@Test(arguments: OriginalEnd.allCases) @MainActor
+func aWindowOfTheOriginalLeavesItsRecordToARestoredCopy(end: OriginalEnd) async throws {
+  let (vault, repository, restored, draft) = try await restoredCopy()
+  let other = try await repository.open(id: draft.id, profile: "personal")
+  vault.refuseJournal = false
+  var edit = draft
+  edit.subject = "First"
+  try other.edit(edit)
+  try await other.checkpoint()
+  // The copy cannot write its own record meanwhile.
+  vault.refuseJournal = true
+  switch end {
+  case .undone:
+    try other.edit(draft)
+    try await other.checkpoint()
+  case .saved:
+    edit.subject = "Second"
+    try other.edit(edit)
+    _ = try await other.save()
+  case .closedEmpty:
+    try other.edit(draft)
+    try await other.close(.empty)
+  }
+  func offered() async throws -> [String] {
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+      .map(\.subject)
+  }
+  #expect(try await offered() == ["First"])
+  vault.refuseJournal = false
+  try await restored.checkpoint()
+  #expect(try await offered() == ["First"])
+  try await restored.close(discard: true)
+  #expect(try await offered().isEmpty)
+}
+
+enum CopyEnd: CaseIterable { case saved, discarded, closed }
+
+// Storage did not remove the record of the original when the restored copy ended.
+@Test(arguments: CopyEnd.allCases) @MainActor
+func textOfARestoredCopyDoesNotReturnAfterItsEnd(end: CopyEnd) async throws {
+  let (vault, repository, restored, _) = try await restoredCopy()
+  vault.refuseJournal = false
+  vault.refuseForget = true
+  switch end {
+  case .saved:
+    let saved = try await restored.save().draft
+    try await restored.close()
+    try await repository.open(id: saved.id, profile: "personal").close(discard: true)
+  case .discarded: try await restored.close(discard: true)
+  case .closed: try await restored.close()
+  }
+  #expect(try await repository.recovered(profile: "personal").isEmpty)
+  vault.refuseForget = false
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([], replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(vault.recovery.isEmpty)
+}
+
 // The first window moved to its conflict copy and stored its text there. It left the record of the
 // original, because the second window had the same text, which that one then undid. It may show Bcc
 // instead. A mailbox can be removed before it stores that, and storage can then refuse the copy.

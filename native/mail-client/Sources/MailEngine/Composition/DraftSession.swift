@@ -307,10 +307,10 @@ public struct UnsavedDraft {
         || version.sameText(as: found.last?.version))
   }
 
-  func needsCheckpoint(_ version: Draft) -> Bool {
-    // Typing can advance past a shared correction before the next write is durable.
-    changed
-      && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
+  /// A relaunch needs the record of this version for the text of this window. After a move, only
+  /// until the conflict copy has a record.
+  func needsRecord(of version: Draft) -> Bool {
+    shares(version) && (value.id == version.id || !isStored)
   }
 
   private func clearCheckpoints(keeping current: Draft.ID? = nil, retrying edit: Draft? = nil)
@@ -324,18 +324,17 @@ public struct UnsavedDraft {
       return stillHas(edit) && !repository.mayBeShared(version, besides: self)
     }
     while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {
-      let id = checkpoint.version.id
-      if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
+      if let peer = repository.otherEditor(needing: checkpoint.version, besides: self) {
         // Only a peer with this unsaved correction needs the record. Keep its own write last.
         peer.checkpoints.insert(checkpoint, at: 0)
       } else {
-        try await repository.vault.forget(id: id, token: checkpoint.token)
+        try await repository.vault.forget(id: checkpoint.version.id, token: checkpoint.token)
       }
       checkpoints.removeAll { $0.token == checkpoint.token }
     }
     // A failure here must not fail a Save or Close. The next change tries again.
     for record in found where isDue(record.version) {
-      if let peer = repository.sharingEditor(of: record.version, besides: self) {
+      if let peer = repository.otherEditor(needing: record.version, besides: self) {
         peer.found.append(record)
       } else {
         do {
@@ -395,15 +394,22 @@ public struct UnsavedDraft {
 
   package var changed: Bool { !base.sameContent(as: value) }
 
-  /// The token of the record that a Save consumes. The cleanup after the commit gives a record that
-  /// another window needs to that window.
-  private func unsharedRecord() -> String? {
-    // A record that another window gave to this one can be newer than its own last write.
-    let record =
-      checkpoints.last { $0.token == repository.newest[$0.version.id] } ?? checkpoints.last
-    return record.flatMap { version, token in
-      repository.otherEditor(of: version.id, besides: self, holding: version) == nil ? token : nil
+  /// The tokens of the records that a Save or Discard consumes, also those of the Drafts that this
+  /// window moved from. The cleanup after the commit gives a record that another window needs to that
+  /// window.
+  private func unsharedRecords() -> Set<String> {
+    Set(records.filter { repository.otherEditor(needing: $1, besides: self) == nil }.keys)
+  }
+
+  /// A closed window does not try again to remove its records.
+  private func leaveRecords() {
+    var left = records
+    for (token, version) in records {
+      guard let peer = repository.otherEditor(needing: version, besides: self) else { continue }
+      peer.found.append((version, token))
+      left[token] = nil
     }
+    repository.take(left, writes: unconfirmed)
   }
 
   package enum SavePolicy { case allowAdoption, displayed, send }
@@ -420,7 +426,7 @@ public struct UnsavedDraft {
     let saved: DraftRevision
     do {
       saved = try await repository.save(
-        value, base: base, profile: profile, consuming: unsharedRecord, policy: policy)
+        value, base: base, profile: profile, consuming: unsharedRecords, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await writeCheckpoint(value, base: base)
@@ -446,7 +452,7 @@ public struct UnsavedDraft {
   package enum Close { case keep, discard, empty, saved }
 
   var emptyClose: EmptyDraftClose {
-    (value.id, Set(checkpoints.filter { $0.version.id == value.id }.map(\.token)))
+    (value.id, unsharedRecords())
   }
 
   package func close(_ action: Close) async throws {
@@ -459,10 +465,12 @@ public struct UnsavedDraft {
       // Discarding the original would leave the copy that replaced it.
       guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
       try await repository.discard(
-        base, profile: profile, ifLastEditor: action == .empty ? self : nil)
+        base, profile: profile, consuming: unsharedRecords,
+        ifLastEditor: action == .empty ? self : nil)
     }
     if action == .saved { try? await clearCheckpoints() } else { try await clearCheckpoints() }
     closed = true
+    leaveRecords()
     repository.resumeAutosaves()
   }
 
