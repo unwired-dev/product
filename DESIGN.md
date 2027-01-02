@@ -1697,7 +1697,8 @@ app follows under the issue named:
     the frames and secondary text stays legible in Dark.
   - iPhone's heading for today says so, and a line below the list tells how old the events are.
     The system's navigation bar places Calendar's title 4pt higher than the frames and draws the
-    Calendars symbol at its own size, about 24pt wide for 18pt.
+    Calendars symbol at its own size and color, about 24pt wide for 18pt and #0D0D0D and #F7F7F7
+    for the frames' #3A3D44 and #C8CBD2, whatever foreground style it gets.
   - The information button beside a calendar is left out, because no frame shows what it opens.
   - Consent and Settings name reading alone, until the app adds events (#1749). Settings
     lists each Mail Profile's calendars with a switch, Disconnect and Connect Calendar.

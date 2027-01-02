@@ -722,6 +722,8 @@ struct EventChip: View {
   var narrow = false
   var focused = false
   @Binding var isOpen: Bool
+  /// iPad's week has narrow days.
+  @ScaledMetric(relativeTo: .caption) private var weekText = 11.5
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
@@ -745,10 +747,12 @@ struct EventChip: View {
           }
         }
         // The hour lines stay out of the text.
-        .font(.caption.weight(.medium)).lineLimit(1).background(colors.eventFill(tint))
+        .font(
+          narrow && scale > 1 ? .system(size: weekText, weight: .medium) : .caption.weight(.medium)
+        )
+        .lineLimit(1).background(colors.eventFill(tint))
         .padding(.leading, height == nil ? 6 * scale : 0)
-        .frame(maxHeight: height == nil ? .infinity : nil)
-        Spacer(minLength: 0)
+        .frame(maxWidth: .infinity, maxHeight: height == nil ? .infinity : nil, alignment: .leading)
       }
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
       .background(

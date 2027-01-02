@@ -337,7 +337,7 @@
       } else {
         VStack(alignment: .leading, spacing: MailSpacing.m) {
           Text(page.format(day) { $0.weekday(.wide).day().month(.wide) }).font(.headline)
-            .accessibilityAddTraits(.isHeader)
+            .frame(minHeight: 23).accessibilityAddTraits(.isHeader)
           VStack(alignment: .leading, spacing: 0) {
             ForEach(events) { event in
               if event.id != events.first?.id { colors.separator.frame(height: 1) }

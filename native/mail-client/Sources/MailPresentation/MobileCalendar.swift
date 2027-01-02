@@ -321,7 +321,7 @@
                 .labelStyle(.iconOnly).frame(width: 46, height: 41)
                 .touchTarget(width: 46, height: 41)
             }
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .modifier(HeaderGlass(interactive: true))
           }
           Button {
             choosing = true
@@ -330,7 +330,7 @@
               .labelStyle(.iconOnly).frame(width: 46, height: 41)
               .touchTarget(width: 46, height: 41)
           }
-          .glassEffect(.regular.interactive(), in: .capsule)
+          .modifier(HeaderGlass(interactive: true))
           .popover(isPresented: $choosing) {
             calendars.background { ArrowlessPopover(above: false, gap: 10) }
           }
@@ -341,7 +341,7 @@
               Spacer(minLength: 0)
               Text(page.zoneTitle).font(.subheadline).lineLimit(1)
                 .padding(.horizontal, MailSpacing.xl).frame(minWidth: 136, minHeight: 41)
-                .glassEffect(.regular, in: .capsule)
+                .modifier(HeaderGlass(interactive: false))
                 .accessibilityLabel(
                   catalog.text("calendar.timeZoneLabel", values: ["zone": page.zoneTitle]))
             }
@@ -357,7 +357,7 @@
             Text(catalog.text("calendar.today")).font(.subheadline)
               .padding(.horizontal, MailSpacing.xl).frame(minHeight: 41).touchTarget(height: 41)
           }
-          .glassEffect(.regular.interactive(), in: .capsule)
+          .modifier(HeaderGlass(interactive: true))
         }
         .buttonStyle(.plain).padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.l)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -452,9 +452,22 @@
           .accessibilityAddTraits(chosen ? .isSelected : [])
         }
       }
-      .padding(4.5).glassEffect(.regular.interactive(), in: .capsule).fixedSize()
+      .padding(4.5).modifier(HeaderGlass(interactive: true)).fixedSize()
       .accessibilityElement(children: .contain)
       .accessibilityLabel(page.catalog.text("calendar.layout"))
+    }
+  }
+
+  /// The glass that the frames give small controls.
+  private struct HeaderGlass: ViewModifier {
+    let interactive: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+      let colors = MailColors(scheme: scheme)
+      content.glassEffect(.regular.tint(colors.glassTint).interactive(interactive), in: .capsule)
+        // The system's glass brings the other half of the frames' shadow.
+        .shadow(color: colors.smallGlassShadow.opacity(0.5), radius: 4, y: 2)
     }
   }
 
