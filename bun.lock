@@ -25,11 +25,11 @@
     },
     "apps/apple": {
       "name": "@private-email/apple",
-      "version": "0.2.0",
+      "version": "0.3.0",
     },
     "apps/macos": {
       "name": "@private-email/macos",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@private-email/draft-editor": "workspace:*",
         "@private-email/localization": "workspace:*",
@@ -67,7 +67,7 @@
     },
     "apps/mobile": {
       "name": "@private-email/mobile",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@expo/log-box": "catalog:mobile",
         "@expo/metro-runtime": "catalog:mobile",
@@ -123,7 +123,7 @@
     },
     "packages/contracts": {
       "name": "@private-email/contracts",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "convex": "catalog:",
         "effect": "catalog:",
@@ -137,7 +137,7 @@
     },
     "packages/convex": {
       "name": "@private-email/convex",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@private-email/contracts": "workspace:*",
         "convex": "catalog:",
@@ -156,7 +156,7 @@
     },
     "packages/draft-editor": {
       "name": "@private-email/draft-editor",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@private-email/mail-core": "workspace:*",
         "effect": "catalog:",
@@ -186,7 +186,7 @@
     },
     "packages/localization": {
       "name": "@private-email/localization",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "effect": "catalog:",
         "i18next": "catalog:",
@@ -200,7 +200,7 @@
     },
     "packages/mail-core": {
       "name": "@private-email/mail-core",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@csstools/css-parser-algorithms": "catalog:",
         "@csstools/css-tokenizer": "catalog:",
