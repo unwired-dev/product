@@ -489,6 +489,31 @@
       try await waitUntil { mobile.inbox.selection?.message == "2" }
     }
 
+    @Test(.hangLimit, arguments: [false, true])
+    func aRefusedSnoozeOpensTheMessageAgain(opensAnother: Bool) async throws {
+      let gmail = Gmail(count: 3), worker = await gmail.worker(), vault = Collections(gmail.scope)
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = MobileScene(
+        connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        pins: MobilePins(vault: vault, workers: [worker]))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 3 }
+      let inbox = mobile.inbox, rows = try #require(inbox.snapshot?.rows), gate = Gate()
+      vault.nextSave = (gate, .locked)
+      inbox.select(rows[1].id)
+      mobile.snooze(rows[1], .reply)
+      await gate.entered()
+      try await waitUntil { inbox.snapshot?.rows.count == 2 }
+      #expect(inbox.selection == nil)
+      if opensAnother { inbox.select(rows[2].id) }
+      gate.open()
+      try await waitUntil { mobile.pinError != nil }
+      #expect(inbox.snapshot?.rows.map(\.id) == rows.map(\.id))
+      #expect(inbox.selection == rows[opensAnother ? 2 : 1].id)
+    }
+
     @Test func unreadableSnoozesCanStillBringBackTheMessage() async throws {
       let gmail = Gmail(count: 2), vault = Collections(gmail.scope)
       let earlier = await gmail.worker()

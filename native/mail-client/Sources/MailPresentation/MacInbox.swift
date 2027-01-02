@@ -435,7 +435,7 @@
       let model = model
       Task {
         do {
-          try await collections.snooze(row, snooze)
+          try await model.snooze(row.id) { try await collections.snooze(row, snooze) }
           catalog.announceSnooze(snooze)
           pinsChanged()
         } catch { model.actionRefused() }

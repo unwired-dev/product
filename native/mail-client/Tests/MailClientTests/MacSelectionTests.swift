@@ -2472,6 +2472,27 @@
       #expect(inbox.selectionCount == (commands == [.selectAll] ? 2 : nil))
     }
 
+    @Test(.hangLimit, arguments: [false, true])
+    func aRefusedSnoozeOpensTheMessageAgain(opensAnother: Bool) async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox, model = inbox.model, vault = Collections(window.gmails[0].scope)
+      inbox.collections = MailCollections(vault, profile: "personal", workers: window.workers)
+      let ids = try #require(model.snapshot?.rows.map(\.id)), gate = Gate()
+      let refusals = model.notices.refusals
+      vault.nextSave = (gate, .locked)
+      model.select(ids[1])
+      inbox.snooze(.reply)
+      await gate.entered()
+      try await waitUntil { model.snapshot?.rows.count == 2 }
+      #expect(model.selection == nil)
+      if opensAnother { model.select(ids[2]) }
+      gate.open()
+      try await waitUntil { model.notices.refusals > refusals }
+      #expect(model.snapshot?.rows.map(\.id) == ids)
+      #expect(model.selection == ids[opensAnother ? 2 : 1])
+    }
+
     @Test func unreadableSnoozesCanStillBringBackTheMessage() async throws {
       let gmail = Gmail(count: 2), vault = Collections(gmail.scope)
       let earlier = await gmail.worker()

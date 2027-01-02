@@ -223,9 +223,10 @@ struct InboxFilter: Equatable {
   /// Hides the Thread from the Inbox, or brings it back with nil.
   func snooze(_ row: MailboxProjection.Row, _ snooze: Snooze?) {
     guard !retired, canSnooze(row), inbox.snapshot?.row(row.id) != nil else { return }
+    let inbox = inbox
     Task {
       do {
-        try await pins.snooze(row, snooze)
+        try await inbox.snooze(row.id) { try await pins.snooze(row, snooze) }
         catalog.announceSnooze(snooze)
       } catch is SnoozeTimePassed {
         pinError = catalog.text("snooze.timePassed")

@@ -2591,6 +2591,8 @@ message's row menu offers it too, while the button is enabled. The button is dis
 the message has no folder or Archive and its mailbox cannot give it to another
 connection. Snooze offers its times in the iPad toolbar's menu and the iPhone's sheet,
 which leaves Tonight to its calendar.
+On every platform a Snooze that cannot be saved opens its message again, unless the person opened
+another one or left the list meanwhile.
 The pilot has no delivery service or access to personal files.
 
 Each iPhone and iPad window saves its place when it changes, in the encrypted
