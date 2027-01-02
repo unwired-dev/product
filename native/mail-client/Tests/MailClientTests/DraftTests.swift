@@ -2639,6 +2639,55 @@ func aDiscardLeavesTheNewestRecordOfUnreportedText(undone: Bool, failing: Bool) 
   #expect(offered == ["Second"])
 }
 
+// The second window recorded another text before the first one left it the record of the same text.
+@Test(arguments: [false, true]) @MainActor
+func aDiscardLeavesTheNewestRecordThatAnotherWindowLeft(undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (_, draft, first, second) = try await twoWindows(vault)
+  try type("Older", at: 2, in: second)
+  try await second.checkpoint()
+  try type("Shared", at: 3, in: first)
+  try await first.checkpoint()
+  try first.edit(draft)
+  try type("Shared", at: 4, in: second)
+  try await first.checkpoint()
+  try type("Discarded", at: 5, in: first)
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 6)
+  vault.beforeCommit = {
+    try second.edit(undone ? draft : shown)
+    second.collectText = { false }
+  }
+  try await first.close(discard: true)
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Shared"])
+}
+
+// Storage refused the newest text of the second window, and recorded it for the first one.
+@Test(arguments: [false, true]) @MainActor
+func aDiscardLeavesTheRecordOfARefusedText(undone: Bool) async throws {
+  let vault = DraftFixture()
+  let (repository, draft, first, second) = try await twoWindows(vault)
+  let third = try await repository.open(id: draft.id, profile: "personal")
+  try type("Older", at: 2, in: second)
+  try await second.checkpoint()
+  try type("Shared", at: 3, in: second)
+  vault.refuseJournal = true
+  await #expect(throws: DraftFailure.stale) { try await second.checkpoint() }
+  vault.refuseJournal = false
+  try type("Shared", at: 4, in: first)
+  try await first.checkpoint()
+  var shown = draft
+  (shown.copies, shown.updatedAt) = (true, 5)
+  try second.edit(undone ? draft : shown)
+  second.collectText = { false }
+  try first.edit(draft)
+  try await first.checkpoint(retrying: true)
+  try await third.close(discard: true)
+  try await second.checkpoint()
+  #expect(try await relaunched(vault) == ["Shared"])
+}
+
 /// What can go on with an adoption that could not read the Drafts.
 enum AdoptionRetry: CaseIterable { case quit, recovery, autosave, signOut }
 

@@ -239,12 +239,16 @@ public struct UnsavedDraft {
     var edit = edit
     if retrying, hidesText, !hasNewText {
       // Storage may have kept newer text than the last record that this window knows.
-      guard unconfirmed.isEmpty else {
-        gaveWay = changed
-        return
+      gaveWay = changed
+      guard unconfirmed.isEmpty, let record = try await repository.idleRecord(of: edit.id)
+      else { return }
+      // Storing the recorded text again tells a relaunch that its Draft is gone. Another window can have
+      // recorded a text of this one later.
+      if let stored = record.version, hasRecorded(stored) {
+        edit = stored
+      } else if let text, text.id == edit.id {
+        edit = text
       }
-      // Storing the recorded text again tells a relaunch that its Draft is gone.
-      if let text, text.id == edit.id { edit = text }
     }
     let differs = !edit.sameContent(as: base)
     // Input can have started since. The record stays until the editor can report it.
@@ -451,6 +455,10 @@ public struct UnsavedDraft {
         || hasFailed(version))
   }
 
+  private func hasRecorded(_ version: Draft) -> Bool {
+    hasFailed(version) || records.values.contains { $0.sameMessage(as: version) }
+  }
+
   private func hasFailed(_ version: Draft) -> Bool {
     guard !failed.isEmpty, let text = version.recordedText else { return false }
     return failed.contains { $0.digest == text.digest }
@@ -482,8 +490,10 @@ public struct UnsavedDraft {
     }
     while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {
       if let peer = repository.otherEditor(needing: checkpoint.version, besides: self) {
-        // Only a peer with this unsaved correction needs the record. Keep its own write last.
-        peer.checkpoints.insert(checkpoint, at: 0)
+        // Only a peer with this unsaved correction needs the record. Its own write of the same text
+        // stays last. One of another text is older.
+        let isSame = checkpoint.version.sameMessage(as: peer.checkpoints.last?.version)
+        peer.checkpoints.insert(checkpoint, at: isSame ? 0 : peer.checkpoints.count)
       } else {
         try await repository.vault.forget(id: checkpoint.version.id, token: checkpoint.token)
       }
