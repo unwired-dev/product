@@ -1896,7 +1896,8 @@ before it sends the event again. Google answers a repeated ID with `duplicate`, 
 as added once the event can be read. Google does not guarantee that it notices two requests
 with one ID at the same moment, so the form sends one at a time. A `404` after a lost answer can
 also mean that the calendar was withdrawn, so the event stays unconfirmed. An event that was
-deleted meanwhile gets a new ID, because Google never takes the old one again. `CalendarLibrary`
+deleted or moved to another calendar meanwhile is not sent again, because Google answers
+both with `cancelled`. `CalendarLibrary`
 keeps an added event apart from the blocks it read, until a read that started later has the event
 or covers its days.
 

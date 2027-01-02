@@ -13,6 +13,9 @@ import MailEngine
     case offline, unsaved, refused
     /// It may have been added. The same event is sent again, so what was entered stays as it is.
     case unconfirmed
+    /// It was added, and then deleted or moved to another calendar. Google tells no difference, so
+    /// the event is not added again.
+    case deleted
   }
 
   /// Another one once the account's mailboxes changed, which replaces what every window shows.
@@ -63,10 +66,7 @@ import MailEngine
   /// Whether the provider can have the event already. Nothing else can be entered then.
   private(set) var isUnconfirmed = false
   // Google takes lowercase hexadecimal digits.
-  private var event = NewEvent.newID
-  private static var newID: String {
-    UUID().uuidString.lowercased().replacing("-", with: "")
-  }
+  private let event = UUID().uuidString.lowercased().replacing("-", with: "")
 
   init(_ page: CalendarPage, now: Date, clock: Calendar? = nil) {
     self.page = page
@@ -120,7 +120,9 @@ import MailEngine
   private var takesEvents: Bool { page.writable.contains { $0.id == calendar } }
 
   /// Whether an unconfirmed event can still be looked for.
-  private var isReachable: Bool { calendar.map(page.isSelected) == true }
+  private var isReachable: Bool {
+    failure != .deleted && calendar.map(page.isSelected) == true
+  }
 
   var isValid: Bool {
     // An event that can be there already is looked for first, also in a calendar that takes no more.
@@ -139,9 +141,14 @@ import MailEngine
 
   /// Why the event is not added, and what helps.
   var message: String? {
-    if needsSignIn { return refusal ?? page.catalog.text("calendar.newEvent.signIn") }
+    if needsSignIn {
+      let message = refusal ?? page.catalog.text("calendar.newEvent.signIn")
+      guard isUnconfirmed else { return message }
+      return page.catalog.text("calendar.newEvent.unconfirmed") + " " + message
+    }
     let key: String? =
       switch failure {
+      case .deleted: "calendar.newEvent.deleted"
       case .unconfirmed where !isReachable: "calendar.newEvent.unreachable"
       case .unconfirmed: "calendar.newEvent.unconfirmed"
       case _ where !takesEvents && !isSaving: "calendar.newEvent.refused"
@@ -215,14 +222,15 @@ import MailEngine
     } catch CalendarFailure.unconfirmed {
       isUnconfirmed = true
       failure = .unconfirmed
+    } catch CalendarFailure.deleted {
+      isUnconfirmed = true
+      failure = .deleted
     } catch CalendarFailure.signInRequired {
       // The account tells that it needs the permission, unless it was given again meanwhile.
       failure = isUnconfirmed ? .unconfirmed : .unsaved
       await page.reload()
     } catch {
       isUnconfirmed = false
-      // Google never takes the ID of a deleted event again.
-      if case CalendarFailure.deleted = error { event = Self.newID }
       switch error {
       case CalendarFailure.refused, CalendarFailure.removed: failure = .refused
       case SessionFailure.offline: failure = .offline

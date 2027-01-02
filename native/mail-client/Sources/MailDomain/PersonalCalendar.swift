@@ -183,7 +183,7 @@ public enum CalendarFailure: Error {
   case refused
   /// The provider may have added the event.
   case unconfirmed
-  /// The event was added and then deleted elsewhere.
+  /// The event was added and then deleted or moved to another calendar elsewhere.
   case deleted
 }
 

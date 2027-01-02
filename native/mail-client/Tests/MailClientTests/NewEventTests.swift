@@ -233,6 +233,8 @@ import Testing
     revoke()
     #expect(!(await event.add()))
     #expect(event.needsSignIn && event.isLocked)
+    let texts = ["unconfirmed", "signIn"].map { page.catalog.text("calendar.newEvent." + $0) }
+    #expect(event.message == texts.joined(separator: " "))
     await event.signIn()
     #expect(event.failure == .unconfirmed && event.isLocked)
     google.state.withLock { $0.failures["add"] = nil }
@@ -259,19 +261,19 @@ import Testing
     #expect(page.day == CalendarDate(year: 2026, month: 11, day: 30))
   }
 
-  /// Google never takes the ID of a deleted event again.
-  @Test func anEventThatWasDeletedMeanwhileIsAddedAsANewOne() async throws {
+  /// Google keeps a cancelled copy also where an event was moved from, so a new one could be a second.
+  @Test func anEventThatWasDeletedOrMovedMeanwhileIsNotAddedAgain() async throws {
     let page = try await page()
     let event = NewEvent(page, now: now)
     google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
     #expect(!(await event.add()))
     google.state.withLock { $0.failures["add"] = CalendarFailure.deleted }
     #expect(!(await event.add()))
-    #expect(event.failure == .unsaved && !event.isLocked)
+    #expect(event.message == page.catalog.text("calendar.newEvent.deleted"))
     google.state.withLock { $0.failures["add"] = nil }
-    #expect(await event.add())
-    let tries = google.state.withLock { $0.tries }
-    #expect(tries[0].id == tries[1].id && tries[1].id != tries[2].id)
+    #expect(event.isLocked && !event.isValid)
+    #expect(!(await event.add()))
+    #expect(google.state.withLock { $0.tries.count } == 2)
   }
 
   /// What helps depends on the chosen calendar, also when another read found the problem.

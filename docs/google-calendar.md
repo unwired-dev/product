@@ -89,7 +89,8 @@ form, choosing a calendar or a date and closing the form contact no one.
 - **Once only:** the event gets its ID when the form opens, and every try sends the same
   one. When no answer arrives, or Google's answer can follow a save, the form says that
   the event may have been added and keeps its fields as they are. Another try first looks
-  for that ID, and sends the event only when Google does not have it.
+  for that ID, and sends the event only when Google does not have it. When the event was
+  deleted or moved to another calendar since, the form says so and does not add it again.
 - **Refused:** nothing is added when the calendar is gone or became read-only, when the
   device is offline, or when Google refuses. The form keeps what was entered. A permission
   that Google withdrew asks the person to sign in again, also from the form.
