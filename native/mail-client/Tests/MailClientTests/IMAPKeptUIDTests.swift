@@ -154,6 +154,8 @@ private actor KeptUIDServer: IMAPBodyStore, IMAPBodyCache, MessageSource, GmailH
   func afterPages(of folder: String, _ next: [Step]) { steps = (folder, next) }
 
   func setReadable(_ value: Bool) { readable = value }
+  /// The history files that list this message can no longer be opened.
+  func damage(_ id: String) { files = files.mapValues { $0.contains("\"\(id)\"") ? "" : $0 } }
   /// These parts of the saved history cannot be read anymore.
   func lose(_ names: [String]) { for name in names { files[name] = nil } }
 
@@ -1552,6 +1554,34 @@ private func imapSnoozeOutlivesALaterDateOfAnOlderMessage(deep: Bool) async thro
   await server.deliver(302...302, answering: 2)
   try await worker.refresh()
   #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
+}
+
+@Test @MainActor private func imapSnoozeEndsAtAReplyWithTheNameOfAnOlderMessage() async throws {
+  let (server, worker, inbox, store) = try await keptUIDs([
+    "INBOX": [1, 2], "Spam": [], "Trash": [],
+  ])
+  await server.deliver(3...3, answering: 2)
+  try await worker.refresh()
+  try await store.snooze(worker.row(3, .inboxes, in: inbox), .reply)
+  #expect(try await worker.uids(.snoozed, in: inbox) == [3])
+  await server.deliver(4...4, answering: 2)
+  await server.share(4, with: 2)
+  try await worker.refresh()
+  #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
+}
+
+@Test @MainActor private func imapSnoozeNeedsNoOlderMail() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Spam": [], "Trash": []])
+  await server.deliver(10...260, answering: 1)
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let row = try await worker.row(260, .inboxes, in: inbox)
+  await server.damage("7.1.INBOX")
+  try await MailCollections(Collections(server.scope), profile: "personal", workers: [worker])
+    .snooze(row, .reply)
+  #expect(try await worker.uids(.snoozed, in: inbox) == [260])
 }
 
 @Test @MainActor private func imapSnoozeKnowsAReplyOfItsMomentBelowMuchNewerMail() async throws {

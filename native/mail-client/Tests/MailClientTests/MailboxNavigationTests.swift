@@ -514,6 +514,30 @@
       #expect(inbox.selection == rows[opensAnother ? 2 : 1].id)
     }
 
+    // Another mail app turns the message into a draft while the picker is open.
+    @Test(.hangLimit) func anOpenPickerSnoozesNoDraft() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = MobileScene(
+        connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        pins: MobilePins(vault: Collections(gmail.scope), workers: [worker]))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      let inbox = mobile.inbox
+      try await waitUntil { inbox.snapshot?.rows.count == 2 }
+      let rows = try #require(inbox.snapshot?.rows)
+      await gmail.change([rows[0].message.id], to: ["INBOX", "DRAFT"], event: "labelsAdded")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        inbox.snapshot?.row(rows[0].id)?.message.labels.contains("DRAFT") == true
+      }
+      mobile.snooze(rows[0], .reply)
+      mobile.snooze(rows[1], .reply)
+      try await waitUntil { inbox.snapshot?.row(rows[1].id) == nil }
+      #expect(inbox.snapshot?.rows.map(\.id) == [rows[0].id])
+    }
+
     @Test func unreadableSnoozesCanStillBringBackTheMessage() async throws {
       let gmail = Gmail(count: 2), vault = Collections(gmail.scope)
       let earlier = await gmail.worker()

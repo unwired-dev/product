@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MailDomain
 
@@ -72,6 +73,14 @@ struct IMAPState: Codable, Sendable {
     /// Whether both name the same Message-ID, which a server can also give to another message.
     func names(_ other: Self) -> Bool {
       messageID != nil && messageID == other.messageID && repeats(other)
+    }
+
+    /// What `names` compares, for a record that has no row to compare with.
+    var identity: String? {
+      messageID.map { name in
+        let text = [name, address, subject].joined(separator: "\n")
+        return Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
+      }
     }
 
     /// The rows of each message together, first by Message-ID. A folder never holds a copy of its

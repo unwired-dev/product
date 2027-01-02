@@ -899,8 +899,9 @@ change that is still being saved. The badge counts this device's files alone, an
 Snooze changed is read from them too, so neither a Snooze nor a due instant waits for the server
 check of a refresh. A newer message in the Inbox, or another one of the same moment, ends the Snooze
 at once, and so does mail that Gmail adds later with an earlier date. An IMAP message that returns
-to the Inbox gets another UID and can get a later date, so the record keeps the Message-IDs of the
-Thread's saved Inbox messages, and one with such an ID is not new. A returning message without a Message-ID, or
+to the Inbox gets another UID and can get a later date, so the record keeps a hash of the
+Message-ID, sender and subject of each of the Thread's saved Inbox messages, and one that matches is
+not new. The Message-ID alone can name another message. A returning message without a Message-ID, or
 whose Message-ID this device did not know when it was snoozed, ends the Snooze when it returns: it
 cannot be told from a reply, which must not stay hidden. The commit that saves such a message also
 notes the end in the mailbox's

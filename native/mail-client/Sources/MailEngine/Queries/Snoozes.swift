@@ -13,8 +13,8 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
   /// The Thread's newest Inbox message when it was snoozed. A later one ends the Snooze.
   var message, receivedAt: String
   /// The Thread's other saved Inbox messages, which are not new either. Gmail can still report older
-  /// ones as added. IMAP's Message-IDs are here too, also that of `message`, because a message that
-  /// returns to the Inbox gets another ID and can get a later date.
+  /// ones as added. IMAP mail has its `identity` here, also `message`, because a message that returns
+  /// to the Inbox gets another ID and can get a later date.
   var beside: [String]?
   /// Gmail's history ID then. What Gmail added after it is new, whenever it was dated.
   var history: String?
@@ -518,10 +518,12 @@ extension MailboxWorker {
     }
     // Later mail cannot tell what was new then, so this fails once that mail is gone. A draft is no
     // part of it, so the mail can be older than that. Older IMAP mail can return with a later date.
-    let (mail, whole) = try await inboxMail(
-      of: state,
-      since: state.imap != nil || state.historyAhead == true || message.isDraft
-        ? nil : message.receivedAt)
+    let since = state.historyAhead == true || message.isDraft ? nil : message.receivedAt
+    var (mail, whole) = try await inboxMail(of: state, since: state.imap == nil ? since : nil)
+    // What cannot be read of older mail only ends the Snooze early when it returns.
+    if !whole, state.imap != nil, since != nil {
+      whole = try await inboxMail(of: state, since: since).whole
+    }
     guard whole else { throw MailboxFailure.unavailable }
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
     let thread = mail.filter {
@@ -529,8 +531,8 @@ extension MailboxWorker {
     }
     guard let newest = thread.first?.message else { return (message, nil, history) }
     let beside =
-      [thread.first?.imap?.messageID].compactMap(\.self)
-      + thread.dropFirst().flatMap { [$0.message.id, $0.imap?.messageID].compactMap(\.self) }
+      [thread.first?.imap?.identity].compactMap(\.self)
+      + thread.dropFirst().map { $0.imap?.identity ?? $0.message.id }
     return (newest, beside.isEmpty ? nil : beside, history)
   }
 }
@@ -568,8 +570,8 @@ private struct SnoozeMail {
   /// without a Message-ID cannot tell, and hiding a reply is worse than listing the Thread early.
   private func returned(_ message: InboxMessage, to snooze: ThreadSnooze) -> Bool {
     let saved = (imap?.cache("INBOX")?.messages ?? []) + (imap?.snoozedMail ?? []) + history
-    let name = saved.first { $0.id == message.id }?.messageID
-    return name.map { snooze.beside?.contains($0) == true } == true
+    let identity = saved.first { $0.id == message.id }?.identity
+    return identity.map { snooze.beside?.contains($0) == true } == true
   }
 }
 

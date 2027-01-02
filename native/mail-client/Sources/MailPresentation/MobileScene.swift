@@ -222,7 +222,8 @@ struct InboxFilter: Equatable {
 
   /// Hides the Thread from the Inbox, or brings it back with nil.
   func snooze(_ row: MailboxProjection.Row, _ snooze: Snooze?) {
-    guard !retired, canSnooze(row), inbox.snapshot?.row(row.id) != nil else { return }
+    // A refresh can change the message while the picker is open.
+    guard !retired, let row = inbox.snapshot?.row(row.id), canSnooze(row) else { return }
     let inbox = inbox
     Task {
       do {
