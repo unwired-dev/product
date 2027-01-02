@@ -58,6 +58,23 @@ public actor CalendarLibrary {
   private struct Account: Codable {
     var calendars: [PersonalCalendar]
     var events: [String: [Int: Block]] = [:]
+    /// Events that were added here, one in each, until a later read covers their days. Nil in a cache
+    /// from before the apps added events.
+    var added: [Block]?
+
+    /// Drops the added events that a later read has, or lacks on their days: they were deleted.
+    mutating func settle() {
+      let events = events
+      added?.removeAll { added in
+        added.events.allSatisfy { event in
+          (events[event.id.calendar.calendar] ?? [:]).contains { index, block in
+            block.order > added.order
+              && (CalendarLibrary.holds(CalendarLibrary.span(index), event)
+                || block.events.contains { $0.id == event.id })
+          }
+        }
+      }
+    }
   }
 
   private struct Document: Codable {
@@ -109,6 +126,8 @@ public actor CalendarLibrary {
     var reads: [CalendarEvent.ID: CalendarSnapshot.Read] = [:]
     let sources = connections.filter { $0.profile == profile }.map { connection in
       let account = accounts[connection.id]
+      let added = account?.added ?? []
+      let new = Set(added.flatMap(\.events).map(\.id))
       for calendar in connection.selected {
         guard let shown else { continue }
         let kept = account?.events[calendar] ?? [:]
@@ -117,7 +136,14 @@ public actor CalendarLibrary {
         }
         // An event can be kept with another block than its day's, and is as old as that block.
         for block in kept.values {
-          for event in block.events where Self.holds(shown, event) {
+          for event in block.events where Self.holds(shown, event) && !new.contains(event.id) {
+            events.append(event)
+            reads[event.id] = block.shown
+          }
+        }
+        for block in added {
+          for event in block.events
+          where event.id.calendar.calendar == calendar && Self.holds(shown, event) {
             events.append(event)
             reads[event.id] = block.shown
           }
@@ -158,26 +184,28 @@ public actor CalendarLibrary {
     return failed
   }
 
-  /// Adds an event to its calendar, and to what this device holds of the days around it. Only the
-  /// provider's answer that it has the event ends this without an error.
+  /// Adds an event to its calendar and to what this device holds. Only the provider's answer that it
+  /// has the event ends this without an error.
   public func add(_ event: NewCalendarEvent, confirming: Bool) async throws {
     let calendar = event.id.calendar
     let answer = try await operations.add(
       try GoogleCalendarPages.body(event), as: event.id, confirming: confirming)
-    // It was added, whatever happens here: the next read shows it.
-    guard let added = try? GoogleCalendarPages.event(answer, calendar: calendar),
-      (try? await requireCurrent(calendar.connection, selecting: calendar.calendar)) != nil,
-      var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar]
-    else { return }
-    // Days that were never read keep it with the newest read of others, until they are.
-    let holding = blocks.keys.filter { Self.holds(Self.span($0), added) }
-    let newest = blocks.max { $0.value.order < $1.value.order }.map { [$0.key] } ?? []
-    for index in holding.isEmpty ? newest : holding {
-      blocks[index]?.events.removeAll { $0.id == added.id }
-      blocks[index]?.events.append(added)
-      seen[added.id] = max(seen[added.id] ?? .distantPast, blocks[index]?.order ?? .distantPast)
+    let found: CalendarEvent?
+    do { found = try GoogleCalendarPages.event(answer, calendar: calendar) } catch {
+      throw CalendarFailure.unconfirmed
     }
-    document?.accounts[calendar.connection]?.events[calendar.calendar] = reconciled(blocks)
+    guard let added = found else { throw CalendarFailure.deleted }
+    // It was added, whatever happens here: the next read shows it.
+    try? await open()
+    guard (try? await requireCurrent(calendar.connection, selecting: calendar.calendar)) != nil
+    else { return }
+    let read = now()
+    latest = max(read, latest + 0.001)
+    var account = document?.accounts[calendar.connection] ?? Account(calendars: [])
+    account.added =
+      (account.added ?? []).filter { $0.events.allSatisfy { $0.id != added.id } }
+      + [Block(read: read, order: latest, events: [added], instant: instant())]
+    document?.accounts[calendar.connection] = account
     unsaved = true
     await save()
   }
@@ -231,13 +259,14 @@ public actor CalendarLibrary {
       unsaved = true
       return
     }
-    let kept = account.events.filter { selected.contains($0.key) }
-    guard kept.count != account.events.count else { return }
-    undeleted.formUnion(
-      account.events.keys.filter { kept[$0] == nil }.map {
-        .init(connection: connection, calendar: $0)
-      })
-    document?.accounts[connection]?.events = kept
+    let added = (account.added ?? []).flatMap(\.events).map(\.id.calendar.calendar)
+    let gone = Set(account.events.keys).union(added).subtracting(selected)
+    guard !gone.isEmpty else { return }
+    undeleted.formUnion(gone.map { .init(connection: connection, calendar: $0) })
+    document?.accounts[connection]?.events = account.events.filter { selected.contains($0.key) }
+    document?.accounts[connection]?.added?.removeAll {
+      $0.events.contains { gone.contains($0.id.calendar.calendar) }
+    }
     unsaved = true
   }
 
@@ -264,15 +293,17 @@ public actor CalendarLibrary {
       stored.document.flatMap { try? JSONDecoder().decode(Document.self, from: Data($0.utf8)) }
       ?? Document()
     let time = now(), instant = instant()
-    for (id, account) in document.accounts {
-      for (calendar, blocks) in account.events {
-        for (index, block) in blocks {
-          latest = max(latest, block.order)
-          guard block.read <= time else { continue }
-          document.accounts[id]?.events[calendar]?[index]?.instant =
-            instant - .seconds(time.timeIntervalSince(block.read))
-        }
-      }
+    func restored(_ block: Block) -> Block {
+      latest = max(latest, block.order)
+      guard block.read <= time else { return block }
+      var block = block
+      block.instant = instant - .seconds(time.timeIntervalSince(block.read))
+      return block
+    }
+    document.accounts = document.accounts.mapValues {
+      Account(
+        calendars: $0.calendars, events: $0.events.mapValues { $0.mapValues(restored) },
+        added: $0.added?.map(restored))
     }
     return document
   }
@@ -342,6 +373,7 @@ public actor CalendarLibrary {
         blocks[block] = Block(read: started, order: order, events: events, instant: instant)
       }
       document?.accounts[calendar.connection]?.events[calendar.calendar] = reconciled(blocks)
+      document?.accounts[calendar.connection]?.settle()
       unsaved = true
     }
   }
@@ -380,6 +412,11 @@ public actor CalendarLibrary {
         mine.events[calendar] = reconciled(
           blocks.merging(mine.events[calendar] ?? [:]) { $0.order > $1.order ? $0 : $1 })
       }
+      let known = Set((mine.added ?? []).flatMap(\.events).map(\.id))
+      mine.added =
+        (mine.added ?? [])
+        + (theirs.added ?? []).filter { $0.events.allSatisfy { !known.contains($0.id) } }
+      mine.settle()
       document?.accounts[id] = mine
     }
   }
@@ -423,7 +460,8 @@ public actor CalendarLibrary {
       let deleted = undeleted
       undeleted = []
       document.accounts = document.accounts.mapValues {
-        Account(calendars: $0.calendars, events: $0.events.mapValues(Self.newest))
+        Account(
+          calendars: $0.calendars, events: $0.events.mapValues(Self.newest), added: $0.added)
       }
       do {
         let data = try JSONEncoder().encode(document)

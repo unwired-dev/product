@@ -105,7 +105,11 @@ import Testing
       page.calendar.date(bySettingHour: 23, minute: 0, second: 0, of: event.start))
     event.end = event.start + 3_600
     event.allDay = true
-    #expect(page.calendar.isDate(event.start, inSameDayAs: event.end))
+    #expect(page.calendar.isDate(event.start, inSameDayAs: event.end) && event.isValid)
+    event.allDay = false
+    #expect(event.end == event.start + 3_600)
+    event.end = event.start
+    #expect(!event.isValid)
   }
 
   @Test func aFailureKeepsWhatWasEnteredAndCanBeTriedAgain() async throws {
@@ -144,6 +148,21 @@ import Testing
     let tries = google.state.withLock { $0.tries }
     #expect(Set(tries.map(\.id)).count == 1)
     #expect(tries.map(\.confirming) == [false, true, true])
+  }
+
+  /// Google never takes the ID of a deleted event again.
+  @Test func anEventThatWasDeletedMeanwhileIsAddedAsANewOne() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
+    #expect(!(await event.add()))
+    google.state.withLock { $0.failures["add"] = CalendarFailure.deleted }
+    #expect(!(await event.add()))
+    #expect(event.failure == .unsaved && !event.isLocked)
+    google.state.withLock { $0.failures["add"] = nil }
+    #expect(await event.add())
+    let tries = google.state.withLock { $0.tries }
+    #expect(tries[0].id == tries[1].id && tries[1].id != tries[2].id)
   }
 
   /// What helps depends on the chosen calendar, also when another read found the problem.

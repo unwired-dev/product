@@ -206,7 +206,7 @@ struct CalendarGrant: Codable {
         do { (status, data) = try await send(events, body) } catch RegistrationError.unavailable {
           // The request never left this device.
           _ = try current()
-          throw RegistrationError.unavailable
+          throw URLError(.notConnectedToInternet)
         } catch {
           mayExist = true
           throw error
@@ -215,15 +215,17 @@ struct CalendarGrant: Codable {
         if status == 409 {
           mayExist = true
           let (status, data) = try await send(events + "/" + event)
-          guard status == 200 else { throw Failure.unconfirmed }
+          guard status == 200 else { throw Self.failure(status, data) }
           return data
         }
-        // A server error can come after the event was saved. Google also answers 404 for a calendar
-        // that was withdrawn, which says nothing about an earlier request.
-        mayExist = status >= 500 || (confirming && status == 404)
-        throw Self.refusesEvents(status, data) ? Failure.refused : Self.failure(status, data)
+        // A server error can come after the event was saved. The lookup's 404 can also mean that the
+        // calendar was withdrawn, so only an answer about a calendar that can be read settles an
+        // earlier request.
+        let readOnly = Self.isReadOnly(status, data)
+        mayExist = status >= 500 || (confirming && !readOnly)
+        throw readOnly || status == 404 ? Failure.refused : Self.failure(status, data)
       }
-    } catch Failure.authorizationRequired {
+    } catch Failure.authorizationRequired where confirming || !mayExist {
       throw Failure.authorizationRequired
     } catch { throw mayExist ? Failure.unconfirmed : error }
   }
@@ -390,11 +392,9 @@ struct CalendarGrant: Codable {
       ? Failure.authorizationRequired : RegistrationError.unavailable
   }
 
-  // The calendar is gone, or the account may only read it now.
-  private static func refusesEvents(_ status: Int, _ data: Data) -> Bool {
-    status == 404
-      || (status == 403
-        && !reasons(data).isDisjoint(with: ["forbidden", "requiredAccessLevel"]))
+  // The account may only read the calendar now.
+  private static func isReadOnly(_ status: Int, _ data: Data) -> Bool {
+    status == 403 && !reasons(data).isDisjoint(with: ["forbidden", "requiredAccessLevel"])
   }
 
   private static func reasons(_ data: Data) -> Set<String> {

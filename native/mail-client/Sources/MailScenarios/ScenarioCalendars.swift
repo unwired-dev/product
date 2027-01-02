@@ -17,7 +17,7 @@ public actor ScenarioCalendars: CalendarOperations {
   private var document: StoredPreferences = (0, nil)
   private var renewed = false
   /// The events that were added, as Google's JSON, by calendar and ID.
-  private var added: [String: [String: String]] = [:]
+  private var added: [PersonalCalendar.ID: [String: String]] = [:]
   private var adds = 0
 
   /// The state comes from the launch argument `-CalendarFixture`.
@@ -56,7 +56,10 @@ public actor ScenarioCalendars: CalendarOperations {
     return id
   }
 
-  public func disconnect(_ connection: String) { grants.removeAll { $0.id == connection } }
+  public func disconnect(_ connection: String) {
+    grants.removeAll { $0.id == connection }
+    added = added.filter { $0.key.connection != connection }
+  }
 
   public func select(_ calendars: Set<String>, connection: String) {
     grants = grants.map {
@@ -106,7 +109,7 @@ public actor ScenarioCalendars: CalendarOperations {
       }
       day = local.date(byAdding: .day, value: 1, to: day) ?? span.end
     }
-    items += (added[calendar.calendar] ?? [:]).values
+    items += (added[calendar] ?? [:]).values
     return Data(#"{"items":[\#(items.joined(separator: ","))]}"#.utf8)
   }
 
@@ -124,7 +127,7 @@ public actor ScenarioCalendars: CalendarOperations {
       throw CalendarFailure.signInRequired
     default: break
     }
-    added[event.calendar.calendar, default: [:]][event.event] = String(
+    added[event.calendar, default: [:]][event.event] = String(
       decoding: body, as: UTF8.self)
     if state == .unconfirmed, adds == 1 { throw CalendarFailure.unconfirmed }
     return body

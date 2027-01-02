@@ -174,6 +174,8 @@ public enum CalendarFailure: Error {
   case refused
   /// The provider may have added the event.
   case unconfirmed
+  /// The event was added and then deleted elsewhere.
+  case deleted
 }
 
 /// Calendar access, separate from every mailbox's permission. Provider answers are the

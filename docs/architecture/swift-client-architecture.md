@@ -1877,7 +1877,10 @@ a failure that can follow a save, it throws `unconfirmed`, and the next try read
 before it sends the event again. Google answers a repeated ID with `duplicate`, which counts
 as added once the event can be read. Google does not guarantee that it notices two requests
 with one ID at the same moment, so the form sends one at a time. A `404` after a lost answer can
-also mean that the calendar was withdrawn, so the event stays unconfirmed.
+also mean that the calendar was withdrawn, so the event stays unconfirmed. An event that was
+deleted meanwhile gets a new ID, because Google never takes the old one again. `CalendarLibrary`
+keeps an added event apart from the blocks it read, until a read that started later has the event
+or covers its days.
 
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed

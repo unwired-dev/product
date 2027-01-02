@@ -199,14 +199,29 @@ import Testing
         return answer(url, body)
       }
       await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: false) }
-      // The calendar was withdrawn with the event in it.
-      google.gmailReply = { _, _ in (404, self.refusal("notFound")) }
-      await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: true) }
+      // The calendar was withdrawn with the event in it, whatever Google answers to the next request.
+      for (status, reason) in [(404, "notFound"), (429, "rateLimitExceeded"), (400, "invalid")] {
+        google.gmailReply = { _, body in
+          body == nil ? (404, self.refusal("notFound")) : (status, self.refusal(reason))
+        }
+        await #expect(throws: CalendarAccess.Failure.unconfirmed) {
+          try await add(confirming: true)
+        }
+      }
       // The calendar can still be read, and the event is not there.
       google.gmailReply = { _, body in
         body == nil ? (404, Data()) : (403, self.refusal("requiredAccessLevel"))
       }
       await #expect(throws: CalendarAccess.Failure.refused) { try await add(confirming: true) }
+      // The ID is taken, and the account lost its permission before the event was read.
+      google.gmailReply = { _, body in
+        body == nil ? (401, Data()) : (409, self.refusal("duplicate"))
+      }
+      await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: false) }
+      #expect(try await access.connections().first?.authorizationNeeded == true)
+      await #expect(throws: CalendarAccess.Failure.authorizationRequired) {
+        try await add(confirming: true)
+      }
     }
   }
 
@@ -226,7 +241,13 @@ import Testing
         } catch { return error as? CalendarAccess.Failure }
       }
       #expect(await failure { _, _ in (500, Data()) } == .unconfirmed)
-      #expect(await failure { _, _ in throw RegistrationError.unavailable } == nil)
+      // The transport's answer for a request that never left this device.
+      google.gmailReply = { _, _ in throw GmailTransport.failure(URLError(.notConnectedToInternet))
+      }
+      await #expect {
+        _ = try await access.add(
+          event, event: "e1", to: calendar, connection: id, confirming: false)
+      } throws: { SessionVault.isOffline($0) }
       #expect(await failure { _, _ in (400, Data()) } == nil)
       #expect(await failure { _, _ in (403, self.refusal("rateLimitExceeded")) } == nil)
       #expect(await failure { _, _ in (403, self.refusal("requiredAccessLevel")) } == .refused)

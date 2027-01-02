@@ -22,6 +22,8 @@ final class SyntheticCalendars: CalendarOperations {
     /// Every request to add an event, and those that were added.
     var tries: [(id: CalendarEvent.ID, confirming: Bool)] = []
     var added: [(id: CalendarEvent.ID, body: Data)] = []
+    /// Replaces the answer that an event was added.
+    var answer: Data?
     /// Runs once, before the next event is added.
     var beforeAdd: (@Sendable () async -> Void)?
     /// Whether a window presents sign-in. Nil needs none.
@@ -107,7 +109,7 @@ final class SyntheticCalendars: CalendarOperations {
     return try state.withLock {
       if let failure = $0.failures["add"] { throw failure }
       $0.added.append((event, body))
-      return body
+      return $0.answer ?? body
     }
   }
 
@@ -266,6 +268,53 @@ extension CalendarSnapshot {
       // The rest of the day is still unknown.
       #expect(snapshot.parts.values.allSatisfy { $0.allSatisfy { $0.read == nil } })
     }
+  }
+
+  /// Settings lists an account's calendars before any of their events were read.
+  @Test func anEventAddedBeforeTheFirstReadIsKeptUntilOneCoversIt() async throws {
+    let library = library()
+    let id = try await connect(library)
+    let event = NewCalendarEvent(
+      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
+      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
+      zone: prague)
+    func titles(_ library: CalendarLibrary) async throws -> [String?] {
+      try await library.cached(profile: "default", days: days).events.events(on: friday, in: prague)
+        .map(\.title)
+    }
+    try await library.add(event, confirming: false)
+    for library in [library, self.library()] { #expect(try await titles(library) == ["trip"]) }
+    // A read that Google answers from before the event was added does not take it away.
+    google.state.withLock { $0.beforeEvents = { try? await library.add(event, confirming: true) } }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    #expect(try await titles(library) == ["trip", "standup", "review"])
+    // Nor does a later read of other days.
+    clock.withLock { $0 += 60 }
+    let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
+    #expect(try await library.refresh(profile: "default", days: later).isEmpty)
+    #expect(try await titles(library) == ["trip", "standup", "review"])
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    #expect(try await titles(library) == ["standup", "review"])
+    try await library.add(event, confirming: true)
+    try await library.select([], connection: id)
+    #expect(google.state.withLock { $0.document?.contains("trip") } == false)
+  }
+
+  @Test func onlyAnEventThatGoogleStillHasCountsAsAdded() async throws {
+    let library = library()
+    let id = try await connect(library)
+    let event = NewCalendarEvent(
+      id: .init(calendar: .init(connection: id, calendar: "mara@example.invalid"), event: "trip"),
+      title: "trip", time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)),
+      zone: prague)
+    for (answer, failure) in [
+      (#"{"id":"trip","status":"cancelled"}"#, CalendarFailure.deleted),
+      ("{}", .unconfirmed),
+    ] {
+      google.state.withLock { $0.answer = Data(answer.utf8) }
+      await #expect(throws: failure) { try await library.add(event, confirming: true) }
+    }
+    #expect(try await library.cached(profile: "default", days: days).events.isEmpty)
   }
 
   @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {

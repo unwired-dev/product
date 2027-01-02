@@ -52,7 +52,7 @@ struct NewEventForm: View {
       .presentationDragIndicator(phone ? .visible : .hidden)
       // A little lower than the largest sheet, it stays inset from the screen's edges.
       .presentationDetents(phone && !type.isAccessibilitySize ? [.fraction(0.985)] : [.large])
-      // The panel does not reach the home indicator, whose room iPad adds below it.
+      // The panel does not reach the home indicator.
       .ignoresSafeArea(.container, edges: phone ? [] : .bottom)
       .presentationSizing(.form.fitted(horizontal: !phone, vertical: !phone))
     #endif
@@ -79,6 +79,8 @@ struct NewEventForm: View {
     }
     .padding(MailSpacing.xxl * scale)
     #if os(iOS)
+      // The system adds the 20pt of its home indicator to the height of an iPad sheet.
+      .padding(.bottom, -20)
       // A narrow window leaves it less.
       .frame(idealWidth: 552, maxWidth: 552)
     #endif
@@ -275,7 +277,8 @@ struct NewEventForm: View {
   @ViewBuilder private var choice: some View {
     let chosen = event.calendars.first { $0.id == event.calendar }.map(name) ?? ""
     let label = HStack(spacing: MailSpacing.m * scale) {
-      Text(chosen).fontWeight(phone ? .regular : .medium).lineLimit(1).truncationMode(.middle)
+      Text(chosen).fontWeight(phone ? .regular : .medium)
+        .lineLimit(type.isAccessibilitySize ? nil : 1).truncationMode(.middle)
         .foregroundStyle(phone || event.isLocked ? ink : colors.secondary)
       let size: CGFloat = phone ? 22 : 16 * scale
       Image(systemName: "chevron.up.chevron.down")

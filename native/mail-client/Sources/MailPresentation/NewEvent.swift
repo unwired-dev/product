@@ -22,12 +22,16 @@ import MailEngine
   var title = ""
   var allDay = false {
     didSet {
+      guard allDay != oldValue else { return }
       // An event until midnight does not take up the day that begins then.
-      if allDay, end > start, end == clock.startOfDay(for: end) {
-        end = max(start, clock.date(byAdding: .day, value: -1, to: end) ?? start)
+      if allDay { untilMidnight = end > start && end == clock.startOfDay(for: end) }
+      if untilMidnight {
+        end = clock.date(byAdding: .day, value: allDay ? -1 : 1, to: end) ?? end
       }
     }
   }
+  /// Whether the hours of an all-day event end at the midnight after its last day.
+  private var untilMidnight = false
   /// Moves the end along, so that the event keeps its length.
   var start: Date {
     didSet {
@@ -57,7 +61,10 @@ import MailEngine
   /// The calendars that cannot be chosen, also while their account needs its permission again.
   private let readOnly: [String]
   // Google takes lowercase hexadecimal digits.
-  private let event = UUID().uuidString.lowercased().replacing("-", with: "")
+  private var event = NewEvent.newID
+  private static var newID: String {
+    UUID().uuidString.lowercased().replacing("-", with: "")
+  }
 
   init(_ page: CalendarPage, now: Date) {
     self.page = page
@@ -98,7 +105,7 @@ import MailEngine
   var isValid: Bool {
     // An event that can be there already is looked for first, also in a calendar that takes no more.
     guard isUnconfirmed || takesEvents else { return false }
-    return allDay ? day(start) <= day(end) : start <= end
+    return allDay ? day(start) <= day(end) : start < end
   }
 
   #if os(macOS)
@@ -174,6 +181,8 @@ import MailEngine
       failure = .signIn
     } catch {
       isUnconfirmed = false
+      // Google never takes the ID of a deleted event again.
+      if case CalendarFailure.deleted = error { event = Self.newID }
       switch error {
       case CalendarFailure.refused, CalendarFailure.removed: failure = .refused
       case SessionFailure.offline: failure = .offline
