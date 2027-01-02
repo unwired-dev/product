@@ -70,7 +70,8 @@ struct ThreadMessageView<Document: View>: View {
               attachmentNotice
               if promptLeads { imagePrompt }
             }
-            .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+            .padding(.horizontal, -16).padding(.top, snoozed && leads ? -12 : 12)
+            .padding(.bottom, snoozed ? 21 : 22)
           }
         }
       }

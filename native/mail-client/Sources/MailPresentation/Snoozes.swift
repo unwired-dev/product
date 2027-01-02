@@ -140,10 +140,12 @@ struct SnoozeNotice<Change: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: compact ? MailSpacing.xs : 5) {
           symbol.font(.footnote).foregroundStyle(colors.secondary)
             .frame(width: compact ? 14.5 : nil)
-          Text(catalog.snoozedUntil(snooze)).fontWeight(.medium)
+          Text(catalog.snoozedUntil(snooze)).fontWeight(.semibold)
         }
+        // The frame's first line takes only its letters' height.
+        .padding(.vertical, compact ? -1.3 : 0)
         detail.lineHeight(.multiple(factor: compact ? 16.0 / 13 : 18.0 / 15))
-          .padding(.top, compact ? -1 : -2.5)
+          .padding(.top, compact ? 0 : -2.5)
         actions.fontWeight(.semibold)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
