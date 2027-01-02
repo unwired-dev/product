@@ -200,17 +200,21 @@
   }
 
   /// A sheet as high as its content, with Close beside its title.
-  private struct CalendarSheet<Content: View>: View {
+  struct CalendarSheet<Content: View>: View {
     let title: String
     let catalog: InterfaceCatalog
+    var spacing = MailSpacing.l
+    /// From the sheet's own edge, and not from the home indicator.
+    var bottom: CGFloat?
     @ViewBuilder let content: Content
     @State private var height: CGFloat = 0
+    @State private var indicator: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       ScrollView {
-        VStack(alignment: .leading, spacing: MailSpacing.l) {
+        VStack(alignment: .leading, spacing: spacing) {
           Text(title).font(.headline).multilineTextAlignment(.center)
             .padding(.horizontal, 52).frame(maxWidth: .infinity, minHeight: 44)
             .accessibilityAddTraits(.isHeader)
@@ -224,13 +228,15 @@
             }
           content
         }
-        .padding(MailSpacing.l).padding(.top, 13)
+        .padding([.horizontal, .top], MailSpacing.l).padding(.top, 13)
+        .padding(.bottom, bottom.map { $0 - indicator } ?? MailSpacing.l)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
           height = $0
         }
       }
+      .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.bottom) { indicator = $0 }
       .scrollBounceBehavior(.basedOnSize)
       .foregroundStyle(MailColors(scheme: scheme).primary)
       .presentationDetents(height > 0 ? [.height(height)] : [.medium])

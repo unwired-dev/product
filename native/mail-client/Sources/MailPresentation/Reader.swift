@@ -41,6 +41,7 @@ struct Reader<Document: View>: View {
   private var colors: MailColors { MailColors(scheme: scheme) }
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
+    private var dates: DateLookup? { mobile?.dates }
     @State private var actionAnchor = UIView()
     // The compact subject's 44pt command target starts 4pt under the bar, as its text sits in the frames.
     private var topInset: CGFloat { compact ? -4 : 28 }
@@ -51,6 +52,8 @@ struct Reader<Document: View>: View {
     private func gap(leads: Bool) -> CGFloat { compact ? 14 : leads ? 13.8 : 18.4 }
     private var separatorGap: CGFloat { compact ? 22 : 18.4 }
   #else
+    @Environment(MacInbox.self) private var desktop: MacInbox?
+    private var dates: DateLookup? { desktop?.dates }
     private let topInset: CGFloat = 21
     private let inset: CGFloat = 40
     private let subjectSize: CGFloat = 20
@@ -126,13 +129,15 @@ struct Reader<Document: View>: View {
       place.follow(shown)
     }
     .onAppear { place.anchor = open.id }
+    // Which calendars are connected decides whether dates lead anywhere.
+    .task(id: dates?.page.holding) { await dates?.page.reload() }
     .foregroundStyle(colors.primary)
     .background(colors.content.ignoresSafeArea())
     #if os(iOS)
       .background {
         if let mobile, UIDevice.current.userInterfaceIdiom == .pad,
           !mobile.palette, !mobile.account, !mobile.draftList, !mobile.editingFilters,
-          !mobile.searchFocused, !mobile.failure,
+          !mobile.searchFocused, !mobile.failure, !mobile.showsCalendar,
           mobile.composer == nil, !mobile.opening, let row = model.selected
         {
           if model.canArchive {

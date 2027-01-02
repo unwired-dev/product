@@ -67,6 +67,7 @@ import Testing
     "31/11/2026 and 30 February", "Version 10.11.12 or 1.12.", "He may 12 times",
     "Call 2026-11-12-334 or https://example.com/2026/11/12/post", "It costs $12.11.",
     "next week, or in November", "a week on Thursday", "the Sun of 5 mar",
+    "Room 12\n \nNovember report",
   ])
   func leavesOtherTextUnmarked(text: String) throws {
     #expect(marks(text, try read(text)) == [])

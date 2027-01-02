@@ -269,7 +269,9 @@ private struct Words {
       case .relative:
         before + #"(?<relative>\#(any(relative.keys)))\b"# + part + beside + after
       }
+    // No phrase goes on after an empty line, or in the next cell of a table.
     return "\(left)(?:\(core))\(right)"
+      .replacing(#"\s"#, with: #"(?:(?!\n[^\S\n]*\n)\s)"#)
   }
 
   /// Whether a day and a month without a year or a name stand for a date.

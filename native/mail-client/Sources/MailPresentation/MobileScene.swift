@@ -201,8 +201,13 @@ struct InboxFilter: Equatable {
   private let calendarSignIn: CalendarSignIn?
   /// The active Profile's calendar. Nil where the account has no calendar access to offer.
   private(set) var calendar: CalendarPage?
-  /// Whether the calendar stands in for the list and the reader.
-  var showsCalendar = false
+  /// What the dates in messages lead to.
+  private(set) var dates: DateLookup?
+  /// Whether the calendar stands in for the list and the reader. A message that led there stays open
+  /// behind it.
+  var showsCalendar = false {
+    didSet { inbox.readerCovered = showsCalendar }
+  }
   var pinError: String?
 
   func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
@@ -291,7 +296,7 @@ struct InboxFilter: Equatable {
   private var composing: Bool { composer != nil || opening || undoing }
 
   var moveShortcutTarget: MailboxProjection.ID? {
-    guard !retired, !account, !draftList, !editingFilters, !searchFocused, !palette,
+    guard !retired, !account, !showsCalendar, !draftList, !editingFilters, !searchFocused, !palette,
       !composing, !inbox.saving, !inbox.readOnly, readerMailbox != nil
     else { return nil }
     return inbox.selected?.id
@@ -543,6 +548,7 @@ struct InboxFilter: Equatable {
     }
     inbox.transfer = transfer
     inbox.openings = openings
+    inbox.readerCovered = showsCalendar
   }
 
   var searchAll = false {
@@ -810,6 +816,14 @@ struct InboxFilter: Equatable {
     #if os(iOS)
       if UIDevice.current.userInterfaceIdiom == .pad { calendar?.layout = .week }
     #endif
+    dates = calendar.map { page in
+      DateLookup(page) { [weak self] day in
+        page.day = day
+        page.layout = .day
+        self?.showsCalendar = true
+        self?.keepPlace()
+      }
+    }
   }
 
   /// The Google address that a Profile's calendar sign-in suggests.
@@ -1356,6 +1370,7 @@ struct InboxFilter: Equatable {
       }
     }
     cancelReveal(for: route)
+    let returns = showsCalendar && !searching
     account = false
     showSendingIdentities = false
     draftList = false
@@ -1375,9 +1390,9 @@ struct InboxFilter: Equatable {
       switchTo(.allInboxes, in: owner.worker.scope)
       // Its mailboxes replace the last Profile's where the person chose it.
       showsMailboxes = shown
-    case .allInboxes: list(.allInboxes)
-    case .inbox: list(.mailbox(selection, folder: nil))
-    case .list(let next): list(next)
+    case .allInboxes: list(.allInboxes, returning: returns)
+    case .inbox: list(.mailbox(selection, folder: nil), returning: returns)
+    case .list(let next): list(next, returning: returns)
     case .search:
       searching = true
       inbox.select(nil)
@@ -1412,8 +1427,9 @@ struct InboxFilter: Equatable {
     showsMailboxes = false
   }
 
-  private func list(_ next: MailboxDestination) {
-    inbox.select(nil)
+  /// `returning` from the calendar to the list that is behind it also returns to its open message.
+  private func list(_ next: MailboxDestination, returning: Bool) {
+    if !returning || next != destination { inbox.select(nil) }
     covered = nil
     restored = nil
     restoredPages = 0

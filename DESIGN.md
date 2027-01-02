@@ -1746,6 +1746,13 @@ app follows under the issue named:
     does, pushed on iPhone and over the step on iPad.
   - In the consent, SwiftUI moves one word to the last line, so that “mail access.” stays together
     where the frame leaves “access.” alone. The line count stays the same.
+- **Date in a message:** for the #1748 frames (Mac 4240:404149, iPad 4241:10640, iPhone
+  4241:17514), the system places the Mac popover centered below the date, with its arrow, and draws
+  its corners and shadow, as it does for a calendar event. The popover has `surface/panel` at 75%
+  over the system's glass. On iPad the popover has the system's corners, stays 10pt inside the
+  window, where the frames leave 16pt, and its 8pt gap starts at the letters of the date and not at
+  their line. iPhone's sheet has the grabber, dim and scale of the calendar's sheets above. Dates
+  and times follow the region, such as “Monday, January 4” and “9:00 AM”.
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131;
   in the Swift clients it also waits for System Categorization (#4469). The
   approved frames select All Messages.

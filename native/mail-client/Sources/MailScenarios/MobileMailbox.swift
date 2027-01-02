@@ -11,13 +11,15 @@ public enum MobileMailbox: String, Sendable {
     case series, meeting, ambiguous
     // The same invitation in the iCloud mailbox, which sends its responses through the Outbox.
     case response
+    // The approved D1, D2 and D3 messages of #1748, whose dates count from today.
+    case dates
 
     var invites: Bool { [.invitation, .series, .meeting, .ambiguous].contains(self) }
   }
 
   private enum Sender: Int {
     case tomas, ana, booking, jonas, mum, apple, lukas, notes
-    case klara, ben, invoice, petr, lena
+    case klara, ben, invoice, petr, lena, marek
 
     var example: (String, String, String) {
       switch self {
@@ -41,6 +43,7 @@ public enum MobileMailbox: String, Sendable {
           "Lindqvist Studio", "Invoice 2026-114",
           "Thanks for the quick turnaround on the brand review. The invoice for October is attached."
         )
+      case .marek: ("Marek Dvořák", "Signed lease and floor plan", "")
       case .petr: ("Petr Dvořák", "Climbing on Saturday?", "I can bring the spare harness.")
       default: PilotTrace.examples[rawValue]
       }
@@ -154,6 +157,13 @@ public enum MobileMailbox: String, Sendable {
           "Hi Mara,\n\nLet’s go through the Q4 roadmap before planning week. I’ll share the agenda on Wednesday."
         body.removeValue(forKey: "html")
       }
+      if sample == .dates, id == "either" {
+        body["text"] = "Hi Mara,\n\n\(text)\n\nMarek"
+        body.removeValue(forKey: "html")
+      } else if sample == .dates, example == .marek {
+        let quote = id == "zone" ? "<blockquote>See you on 12 November.</blockquote>" : ""
+        body["html"] = "<p>Hi Mara,</p><p>\(text)</p><p>Marek</p>\(quote)"
+      }
       bodies[id] = try json(body)
     }
 
@@ -164,6 +174,20 @@ public enum MobileMailbox: String, Sendable {
       try add(
         "travel", .jonas, 5, 15, 20, subject: "Lisbon train tickets",
         preview: "Our tickets are ready.")
+    } else if sample == .dates {
+      let ahead = calendar.date(byAdding: .day, value: 2, to: now) ?? now
+      let weekday = ahead.formatted(
+        .dateTime.weekday(.wide).locale(Locale(identifier: "en_US")))
+      let month = calendar.component(.month, from: now) % 12 + 1
+      try add(
+        "lease", .marek, 0, 9, 12,
+        preview: "Both are attached. Can you confirm \(weekday) at 17:00 for the keys?")
+      try add(
+        "either", .marek, 0, 9, 11,
+        preview: "Both are attached. Are you free on \(month % 12 + 1)/\(month) for the keys?")
+      try add(
+        "zone", .marek, 0, 9, 10,
+        preview: "Both are attached. Can we talk on \(weekday) at 8 PM PST?")
     } else if sample == .reading {
       try add("offsite", .klara, 0, 9, 41)
       try add("toolbar", .ben, 0, 9, 12)

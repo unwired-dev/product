@@ -58,12 +58,13 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     var pages: [Page] {
       get {
         var pages = [Page]()
-        if showsCalendar {
-          pages.append(.calendar)
-        } else if !showsMailboxes {
+        // Back leads from the calendar to the message whose date opened it.
+        let covers = showsCalendar && inbox.selected == nil
+        if !covers, !showsMailboxes {
           pages.append(.list)
           if inbox.selected != nil { pages.append(.reader) }
         }
+        if showsCalendar { pages.append(.calendar) }
         if account, UIDevice.current.userInterfaceIdiom == .phone { pages.append(.settings) }
         return pages
       }
@@ -74,7 +75,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         if left.contains(.reader) { inbox.select(nil) }
         if left.contains(.list) { showsMailboxes = true }
         if left.contains(.calendar) {
-          showsMailboxes = true
+          if inbox.selected == nil { showsMailboxes = true }
           showsCalendar = false
         }
       }
@@ -1368,7 +1369,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       .onAppear {
         let move = scene.requestedMove
         scene.requestedMove = nil
-        target = move?.target ?? inbox.selection
+        target = move?.target ?? (scene.showsCalendar ? nil : inbox.selection)
         removed = inbox.removed
         targets = move?.peers ?? []
         moving = move != nil

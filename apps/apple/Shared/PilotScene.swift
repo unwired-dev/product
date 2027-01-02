@@ -125,7 +125,7 @@ import SwiftUI
     #if os(iOS)
       let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
       if mode == nil, let sample = MobileWindow.mode,
-        ["invitation", "response", "unsubscribe"].contains(sample)
+        ["invitation", "response", "unsubscribe", "dates"].contains(sample)
       {
         // Its mailboxes stay apart from the interactive pilot's, which has the same identifier.
         let name = identifier + "." + sample
@@ -160,15 +160,17 @@ import SwiftUI
       let environment = ProcessInfo.processInfo.environment
       // Xcode previews take no launch settings, so they show the design's mail.
       let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-      if environment["UNWIRED_MAC_DESIGN"] == "invitation" {
-        let name = identifier + ".design-invitation"
+      if let sample = environment["UNWIRED_MAC_DESIGN"].flatMap(MobileMailbox.Sample.init),
+        [.invitation, .dates].contains(sample)
+      {
+        let name = identifier + ".design-" + sample.rawValue
         let folder = URL.applicationSupportDirectory.appending(path: name)
         try await createDirectory(folder)
         let fixture = MobileMailbox.gmail
-        let seed = try fixture.seed(tablet: true, sample: .invitation)
+        let seed = try fixture.seed(tablet: true, sample: sample)
         let store = PilotMailbox(
           provider: try fixture.provider(
-            account: "mac-invitation", directory: folder, unread: seed.unread),
+            account: "mac-" + sample.rawValue, directory: folder, unread: seed.unread),
           directory: folder, identifier: name, slot: 0)
         try await store.prepare(seed: seed.document, bodies: seed.bodies)
         await store.reconnect()

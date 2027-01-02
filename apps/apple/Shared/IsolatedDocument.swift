@@ -19,6 +19,7 @@
     @Environment(\.documentViewport) private var viewport
     @Environment(\.receivedMessageScale) private var scale
     @Environment(\.linkChoice) private var linkChoice
+    @Environment(\.dateMarks) private var dateMarks
     @Environment(\.openURL) private var openURL
     @Environment(\.remoteImageAccess) private var remoteImages
     @Environment(\.remoteImageLabel) private var imageLabel
@@ -40,6 +41,7 @@
         var ready = false
       #endif
       let links = MessageLinks()
+      let dates = DocumentDates()
       var rich: ReaderBody.Rich?
       weak var linkChoice: LinkChoice?
       var openURL: OpenURLAction?
@@ -56,6 +58,7 @@
       func attach(to view: WKWebView, in viewport: DocumentViewport?) {
         layout.attach(to: view, in: viewport)
         links.attach(to: view)
+        dates.attach(to: view)
         links.pointed = { [weak self] link in
           if let self, let rich { linkChoice?.point(at: link, in: rich) }
         }
@@ -80,7 +83,12 @@
         #endif
         loaded = true
         measure(view)
-        if let rich { Task { await links.offer(rich, naming: openLabel) } }
+        if let rich {
+          Task {
+            await links.offer(rich, naming: openLabel)
+            dates.load()
+          }
+        }
         Task { await images.observe(label: label) }
       }
 
@@ -95,6 +103,7 @@
         measuring?.cancel()
         layout.stop()
         links.stop()
+        dates.stop()
         images.stop()
       }
 
@@ -220,6 +229,7 @@
       // The links of the same document can lead elsewhere after another read.
       context.coordinator.rich = rich
       context.coordinator.update(view, scale: scale, fitWide: fitWide)
+      context.coordinator.dates.marks = dateMarks
       context.coordinator.label = imageLabel
       context.coordinator.openLabel = openLabel
       context.coordinator.images.update(remoteImages)

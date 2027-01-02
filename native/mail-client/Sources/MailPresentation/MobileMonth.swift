@@ -253,8 +253,8 @@
       ) {
         // Many events or attendees scroll.
         ViewThatFits(in: .vertical) {
-          MonthDay(page: page, day: day, events: events, showDay: showDay)
-          ScrollView { MonthDay(page: page, day: day, events: events, showDay: showDay) }
+          DayCard(page: page, day: day, showDay: showDay)
+          ScrollView { DayCard(page: page, day: day, showDay: showDay) }
         }
         .frame(width: 360).frame(maxHeight: 640)
         // The frames start it 22pt into the day, and not centered on it.
@@ -319,66 +319,6 @@
 
     func makeBody(configuration: Configuration) -> some View {
       configuration.label.background(configuration.isPressed ? pressed : .clear)
-    }
-  }
-
-  /// A day's events over the month, and the details of the one that was chosen there.
-  private struct MonthDay: View {
-    let page: CalendarPage
-    let day: CalendarDate
-    let events: [CalendarEvent]
-    let showDay: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-      let colors = MailColors(scheme: scheme)
-      if let opened = page.opened {
-        EventDetails(page: page, event: opened).padding(.horizontal, MailSpacing.l)
-          .padding(.vertical, 14)
-      } else {
-        VStack(alignment: .leading, spacing: MailSpacing.m) {
-          Text(page.format(day) { $0.weekday(.wide).day().month(.wide) }).font(.headline)
-            .frame(minHeight: 23).accessibilityAddTraits(.isHeader)
-          VStack(alignment: .leading, spacing: 0) {
-            ForEach(events) { event in
-              if event.id != events.first?.id { colors.separator.frame(height: 1) }
-              row(event, colors: colors)
-            }
-            if events.isEmpty || page.isIncomplete(on: day) {
-              Text(page.summary(of: day)).font(.subheadline).foregroundStyle(colors.secondary)
-                .frame(minHeight: 44)
-            }
-          }
-          Button(action: showDay) {
-            Text(page.catalog.text("calendar.showDay")).font(.footnote.weight(.semibold))
-              .foregroundStyle(colors.ink).frame(maxWidth: .infinity, minHeight: 44)
-              .background(colors.quiet, in: .rect(cornerRadius: 18)).contentShape(.rect)
-          }
-          .buttonStyle(.plain)
-        }
-        .foregroundStyle(colors.primary).padding([.horizontal, .bottom], MailSpacing.l)
-        .padding(.top, MailSpacing.m)
-      }
-    }
-
-    private func row(_ event: CalendarEvent, colors: MailColors) -> some View {
-      Button {
-        page.open = event.id
-      } label: {
-        HStack(spacing: MailSpacing.m) {
-          RoundedRectangle(cornerRadius: 2).fill(page.calendar(of: event)?.tint ?? .gray)
-            .frame(width: 4).padding(.vertical, 10)
-          VStack(alignment: .leading, spacing: 0) {
-            Text(page.title(event)).font(.subheadline).lineLimit(2)
-            Text(page.time(event, on: day)).font(.footnote).foregroundStyle(colors.secondary)
-          }
-          .padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-          Image(systemName: "chevron.forward").foregroundStyle(colors.ink)
-            .accessibilityHidden(true)
-        }
-        .frame(minHeight: 54).fixedSize(horizontal: false, vertical: true).contentShape(.rect)
-      }
-      .buttonStyle(.plain).accessibilityLabel(page.spoken(event, on: day))
     }
   }
 #endif

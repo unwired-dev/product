@@ -145,6 +145,27 @@ shows the month before or after, on the same day of it or the last one of a shor
 - **VoiceOver:** each day is a button that says its events, that it has none or that it is not
   loaded.
 
+## From a date in a message
+
+A date in an open message has a dotted underline
+([#1748](https://github.com/unwired-dev/product/issues/1748)). Choosing it shows that day's events
+over the message, where an event opens its details and Show Day continues to the day in the
+calendar. The message stays open behind the calendar, and the way back to its list, or Back on
+iPhone, returns to it. Nothing here adds an event.
+
+- **When:** only while the Mail Profile's calendar shows events. Without a connected and selected
+  calendar, dates are ordinary text.
+- **How dates are read:** fixed rules on the device, without a model. They know numeric dates,
+  month names in English and the device's languages, English weekdays, and words such as tomorrow.
+  A weekday or a relative date counts from the day on which the sender wrote, in the time zone of
+  the message's `Date` header.
+- **More than one meaning:** the person chooses between the days, and the app does not guess. This
+  is so for 11/12, for next Thursday, and for a time zone name that several places share.
+- **Another time zone:** a stated time and zone lead to the day on which that moment falls on this
+  device, and a line says so when it is another day than the message names.
+- **Left as text:** quoted older mail, whose dates count from another day, links, phrases that repeat
+  or span days by weekday, impossible dates, and dates that contradict their weekday.
+
 ## Checks
 
 The pilot's fixture answers like Google and contacts no server. Launch it with

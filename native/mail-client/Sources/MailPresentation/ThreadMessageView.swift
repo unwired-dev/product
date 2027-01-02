@@ -60,6 +60,16 @@ struct ThreadMessageView<Document: View>: View {
     private var promptFill: Color { colors.banner }
   #endif
 
+  /// Where dates lead. Nil without a connected calendar.
+  private var dates: DateLookup? {
+    #if os(iOS)
+      let lookup = mobile?.dates
+    #else
+      let lookup = desktop?.dates
+    #endif
+    return lookup?.isConnected == true ? lookup : nil
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       if compact {
@@ -264,12 +274,14 @@ struct ThreadMessageView<Document: View>: View {
       Group {
         if message.near { document(rich).id(message.admissions) } else { Color.clear }
       }
+      .modifier(DatePresentation(lookup: dates, message: message, compact: compact))
       .frame(height: message.viewport.height ?? 1)
       .overlay(alignment: .topLeading) {
         if message.viewport.height == nil { ProgressView() }
       }
     } else {
-      Text(plainText(body))
+      DatedText(text: plainText(body), lookup: dates, message: message)
+        .modifier(DatePresentation(lookup: dates, message: message, compact: compact))
         #if os(iOS)
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
         #endif
@@ -297,6 +309,7 @@ struct ThreadMessageView<Document: View>: View {
       .opacity(viewport.height == nil ? 0 : 1)
       .environment(\.documentViewport, viewport)
       .environment(\.linkChoice, message.links)
+      .environment(\.dateMarks, dates.map { DateMarks(lookup: $0, message: message) })
       .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
       .environment(\.remoteImageAccess, model.remoteImages(for: message))
       .environment(\.remoteImageLabel, catalog.text("messageBody.imageNotLoaded"))

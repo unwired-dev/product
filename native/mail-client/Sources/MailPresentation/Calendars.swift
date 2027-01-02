@@ -362,6 +362,13 @@ public typealias CalendarSignIn =
     self.now = now
   }
 
+  /// A page of the same calendars, which shows a day of its own.
+  func another() -> CalendarPage {
+    CalendarPage(
+      calendars, profile: profile, name: name, suggesting: suggested, catalog: catalog,
+      present: present, now: now)
+  }
+
   // MARK: Dates
 
   /// Google's dates are Gregorian. The week starts where the region starts it.
@@ -465,6 +472,13 @@ public typealias CalendarSignIn =
   func format(_ day: CalendarDate, _ style: (Date.FormatStyle) -> Date.FormatStyle) -> String {
     date(day).formatted(
       style(Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone)))
+  }
+  /// Names a day on its own, with its year only when that is another one.
+  func title(_ day: CalendarDate) -> String {
+    format(day) {
+      let style = $0.weekday(.wide).day().month(.wide)
+      return day.year == today.year ? style : style.year()
+    }
   }
   var monthTitle: String { format(day) { $0.month(.wide).year() } }
   /// A line of the day: 14:00, or 2 PM where a clock has twelve hours. Minutes show only where a
@@ -1029,8 +1043,16 @@ extension InterfaceCatalog {
   func zoneTitle(_ zone: TimeZone, at date: Date) -> String {
     let name = zoneName(zone, at: date)
     guard zone.identifier.contains("/"), !zone.identifier.hasPrefix("Etc/") else { return name }
-    let style = Date.FormatStyle(locale: locale, timeZone: zone).timeZone(.exemplarLocation)
-    return text("calendar.timeZone", values: ["place": date.formatted(style), "zone": name])
+    return text("calendar.timeZone", values: ["place": place(zone, at: date), "zone": name])
+  }
+
+  /// A zone's place, such as Prague. Zones such as GMT have only their name.
+  func place(_ zone: TimeZone, at date: Date) -> String {
+    guard zone.identifier.contains("/"), !zone.identifier.hasPrefix("Etc/") else {
+      return zoneName(zone, at: date)
+    }
+    return date.formatted(
+      Date.FormatStyle(locale: locale, timeZone: zone).timeZone(.exemplarLocation))
   }
 
   /// A time, with its zone's name in an hour that clocks repeat: 2:15 CEST, and then 2:15 CET.

@@ -49,8 +49,11 @@ public actor MessageReader {
   public nonisolated let invitation: Invitation?
   /// The source of the invitation, for a reader that takes over but could not load it.
   package nonisolated let calendar: String?
-  // Presentation reads the parsed event without depending on MailContent.
+  // Presentation reads the parsed event and dates without depending on MailContent.
   public typealias Event = Invitation
+  package typealias Mention = MentionedDate
+  /// The `Date` header.
+  private nonisolated let sent: String?
   public nonisolated let unreadableInvitation: Bool
   public nonisolated let unsubscribe: UnsubscribeOffer?
   private var presenting = false
@@ -88,6 +91,7 @@ public actor MessageReader {
   ) {
     binding = Mutex(Binding(context: context, downloads: downloads, validate: validate))
     messageID = headers?.messageId.flatMap { isMessageID($0) ? $0 : nil }
+    sent = headers?.date
     self.calendar = calendar
     let invitation = try? calendar.map(Invitation.init)
     self.invitation = invitation
@@ -118,6 +122,13 @@ public actor MessageReader {
     self.allowance = allowance
     self.returned = returned
     self.lost = lost
+  }
+
+  /// The dates that a text of this message names, as this device counts them.
+  @concurrent package nonisolated func dates(in text: String, received: Date) async -> [Mention] {
+    Mention.all(
+      in: text, sent: sent, received: received, zone: .current,
+      languages: Locale.preferredLanguages.map(Locale.init(identifier:)) + [.current])
   }
 
   /// Whether a new request for missing files shows this reader. An invitation other than the one on

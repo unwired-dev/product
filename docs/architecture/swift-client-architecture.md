@@ -1452,6 +1452,9 @@ only its saved history holds.
 The [calendar test](../../apps/apple/Tests/PilotCalendarTests.swift) runs on iPhone and iPad.
 It opens an event from Calendar and returns to the Inbox, connects a first calendar, and signs in
 again for an expired one. `-CalendarFixture` chooses the [state](../google-calendar.md#checks).
+The [date test](../../apps/apple/Tests/PilotDateTests.swift) runs on iPhone and iPad. It launches with
+`-MobileFixture dates`, opens the day that a message names and returns to the message, chooses between
+two days, and checks a time in another zone and a message without a connected calendar.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
@@ -2242,7 +2245,8 @@ Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders a
 whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
 Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
 leave Work without a mailbox and check Manage Profiles. `UNWIRED_MAC_DESIGN=invitation` opens the
-iPad invitation frames' Gmail mailbox, and `-DeviceCalendarFixture` picks the
+iPad invitation frames' Gmail mailbox, `UNWIRED_MAC_DESIGN=dates` the messages of the
+[date test](../../apps/apple/Tests/PilotDateTests.swift), and `-DeviceCalendarFixture` picks the
 [device calendar's state](../invitation-responses.md#add-to-calendar). With `UNWIRED_MAC_DESIGN=sign-in`
 the iCloud mailbox's server refuses the password, and Email Accounts also lists a refused IMAP and a
 refused Microsoft mailbox. The password form refuses every password. The pilot uses synthetic provider

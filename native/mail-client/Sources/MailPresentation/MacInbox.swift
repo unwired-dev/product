@@ -202,6 +202,8 @@
     public let outgoing: Outgoing?
     /// Nil where the account has no calendar access to offer.
     let calendar: CalendarPage?
+    /// What the dates in messages lead to.
+    private(set) var dates: DateLookup?
     /// Whether the calendar stands in for the list and the reader.
     public private(set) var showsCalendar = false {
       didSet { model.readerCovered = coversMail }
@@ -572,6 +574,13 @@
         model.readerCovered = coversMail
       }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(nil) }
+      dates = calendar.map { page in
+        DateLookup(page) { [weak self] day in
+          page.day = day
+          page.layout = .day
+          self?.showCalendar()
+        }
+      }
       outgoing?.openInvitation = { [weak self] in self?.open($1, of: $0) }
     }
 

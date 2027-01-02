@@ -43,7 +43,6 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
   /// Call once the document has loaded. The name is for a link that shows only images without a
   /// description. VoiceOver would read the app's own address instead.
   public func offer(_ rich: ReaderBody.Rich, naming unnamed: String) async {
-    guard !rich.linkRuns.isEmpty else { return }
     _ = try? await view?.callAsyncJavaScript(
       """
       // As hasVisibleText.
@@ -78,15 +77,20 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
         }
         link.replaceWith(text);
       }
-      // Copied text would carry the app's own addresses.
+      // Copied text would carry the app's own addresses, and the lines under its dates.
       document.oncopy = () => {
         const links = [...document.querySelectorAll('a[data-link]')];
+        const dates = [...document.querySelectorAll('unwired-date')];
         for (const link of links) link.removeAttribute('href');
-        setTimeout(() => { for (const link of links) link.href = address + link.dataset.link; });
+        for (const date of dates) date.style.textDecoration = '';
+        setTimeout(() => {
+          for (const link of links) link.href = address + link.dataset.link;
+          for (const date of dates) date.style.textDecoration = date.dataset.line;
+        });
       };
       // The document takes its whole height, so only the reader can scroll to the focused link.
       document.addEventListener('focusin', ({ target }) => {
-        if (!target.matches('a:focus-visible')) return;
+        if (!target.matches('a:focus-visible, unwired-date:focus-visible')) return;
         const { left, top, width, height } = target.getBoundingClientRect();
         // Where the link is on the page, which a pinch lets a person scroll.
         const page = document.documentElement.getBoundingClientRect();

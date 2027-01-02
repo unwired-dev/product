@@ -3,9 +3,9 @@ import MailDomain
 
 // Same projection as the v2 body cache. Never discover a request in body text.
 package struct ActionHeaders: Codable, Equatable, Sendable {
-  package var from, messageId, listId, listUnsubscribe, listUnsubscribePost: String?
+  package var date, from, messageId, listId, listUnsubscribe, listUnsubscribePost: String?
 
-  private var replyTo, to, cc, date, inReplyTo, references: String?
+  private var replyTo, to, cc, inReplyTo, references: String?
 
   // Older Swift v2 entries retained From and Message-ID only. A complete parse
   // can legitimately have no To, Cc or Reply-To, so record the distinction.
