@@ -305,6 +305,39 @@ func replyArchivedElsewhereBeforeARefreshEndsTheSnooze(inOnePart: Bool) async th
   for device in [mac, phone, relaunched] { await device.window.close() }
 }
 
+@Test(arguments: [nil, tonight]) @MainActor
+func newTimeFromADeviceWithOlderMailKeepsTheSnooze(until: Date?) async throws {
+  let gmail = Gmail(count: 1, connection: "shared"), earlier = Gmail(count: 1, connection: "shared")
+  for mailbox in [gmail, earlier] {
+    await mailbox.deliver("2", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  }
+  await gmail.deliver("3", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  // The phone did not read the latest message yet.
+  let mac = try Device(gmail), phone = try Device(earlier)
+  for device in [mac, phone] { try await device.worker.refresh(allowBackfill: { false }) }
+  try await mac.store.snooze(mac.row("3"), .until(tonight.addingTimeInterval(3600)))
+  try await mac.store.synchronizeSnoozes()
+  phone.vault.records = mac.vault.records
+  try await phone.store.synchronizeSnoozes()
+  try await phone.store.snooze(
+    phone.row("2", in: .snoozed), until.map(Snooze.until) ?? .reply)
+  try await phone.store.synchronizeSnoozes()
+  mac.vault.records = phone.vault.records
+  try await mac.store.synchronizeSnoozes()
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.row("3", in: .snoozed).snooze == until.map(Snooze.until) ?? .reply)
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await earlier.deliver("3", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  try await phone.worker.refresh(allowBackfill: { false })
+  #expect(try await phone.ids(.snoozed) == ["3"])
+
+  // A new message still ends it.
+  await gmail.deliver("4", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed).isEmpty)
+  for device in [mac, phone] { await device.close() }
+}
+
 @Test @MainActor func unreadableSnoozeIsLeftToTheDeviceThatWroteIt() async throws {
   let gmail = Gmail(count: 2)
   let mac = try Device(gmail)

@@ -63,6 +63,20 @@ struct ThreadSnooze: Codable, Equatable, Sendable {
       && arrival.message != message && beside?.contains(arrival.message) != true
   }
 
+  /// Keeps what the Snooze that this one replaces knew. Another device can have made that with newer
+  /// mail than this device has, which is not new either.
+  mutating func adopt(mailOf prior: Self) {
+    let (newer, older) = prior.receivedAt > receivedAt ? (prior, self) : (self, prior)
+    history = [history, prior.history].compactMap { $0.flatMap(UInt64.init) }.max().map(String.init)
+    var known = newer.beside ?? []
+    if history != nil || older.receivedAt == newer.receivedAt {
+      known += [older.message] + (older.beside ?? [])
+    }
+    (message, receivedAt) = (newer.message, newer.receivedAt)
+    let others = Set(known).subtracting([message]).sorted()
+    beside = others.isEmpty ? nil : others
+  }
+
   /// The later change wins. A new message ends a Snooze without a time of its own, so that it ends
   /// only that Snooze and not a later one from another device.
   func replaces(_ other: Self) -> Bool {
@@ -589,8 +603,12 @@ extension MailCollections {
       let prior = snoozes.snoozes.first {
         $0.belongs(to: worker) && $0.thread == change.thread
       }
-      change.changedAt = max(change.changedAt, (prior?.changedAt ?? 0) + 1)
-      snoozes.merge([change])
+      var next = change
+      if let prior {
+        next.changedAt = max(next.changedAt, prior.changedAt + 1)
+        if next.ended != true { next.adopt(mailOf: prior) }
+      }
+      snoozes.merge([next])
     }
   }
 
