@@ -63,6 +63,9 @@ public actor InvitationCalendar {
   /// What the searches for changes read, so that a change that waits is not read again.
   private var read: [MessageKey: Invitation?] = [:]
   private var failures: [MessageKey: Int] = [:]
+  /// The organizers with a message that could not be read, by the mailbox that has it. It can be their
+  /// last version, so a synchronization of this mailbox or of one beside it changes nothing of them.
+  private var unread: [String: Set<String>] = [:]
 
   private struct MessageKey: Hashable {
     let scope: MailboxScope
@@ -157,7 +160,10 @@ public actor InvitationCalendar {
       organizers[meeting.organizer] = min(organizers[meeting.organizer] ?? from, from)
       searched.insert(meeting)
     }
-    guard !organizers.isEmpty else { return }
+    guard !organizers.isEmpty else {
+      self.unread[mailbox] = nil
+      return
+    }
     // A mailbox that was connected again can give its messages the names of earlier ones.
     func stays(_ key: MessageKey) -> Bool {
       key.scope == scope || key.scope.connection.id != scope.connection.id
@@ -168,8 +174,6 @@ public actor InvitationCalendar {
     var mails: [(mail: Mail, message: InboxMessage)] = []
     /// The first message of each organizer that is to be tried again.
     var waiting: [String: String] = [:]
-    /// The organizers with a message that could not be read, which can have their last version.
-    /// Nothing of them is changed, and all of it is looked at again at the next synchronization.
     var unread: Set<String> = []
     func wait(for message: InboxMessage) {
       let sender = message.address.lowercased()
@@ -214,6 +218,7 @@ public actor InvitationCalendar {
       )
     }
     mails.sort { rank($0.mail, $0.message) < rank($1.mail, $1.message) }
+    self.unread[mailbox] = unread
     // Also those that a later version replaces, because what waits is made before that one.
     do {
       _ = try await inTurn { [self, mails] in
@@ -222,13 +227,14 @@ public actor InvitationCalendar {
         try await settle(&saved, at: scope)
         return .nowhere
       }
+      for beside in try await read(scope).keys { unread.formUnion(self.unread[beside] ?? []) }
     } catch { return }
     var last: [Meeting: Int] = [:]
     for (index, (mail, _)) in mails.enumerated() { last[Meeting(mail.invitation)] = index }
     for index in last.values.sorted() {
       guard !Task.isCancelled else { return }
       let (mail, message) = mails[index]
-      guard !unread.contains(message.address.lowercased()) else { continue }
+      let waits = unread.contains(message.address.lowercased())
       // Nothing tells which of these the organizer wrote last, so the calendar keeps what it has.
       let others = mails.filter {
         Meeting($0.mail.invitation) == Meeting(mail.invitation) && $0.mail.contradicts(mail)
@@ -236,11 +242,14 @@ public actor InvitationCalendar {
       guard others.isEmpty else {
         for (_, message) in others + [mails[index]] { wait(for: message) }
         _ = try? await inTurn { [self] in
+          // What waits is made before these, but not while another message can contradict it.
+          if !waits { try await finish(at: scope) { $0.shares(mail.invitation) } }
           try await holdBack(others.map(\.mail) + [mail], at: scope)
           return .nowhere
         }
         continue
       }
+      guard !waits else { continue }
       do {
         let place = try await inTurn { [self] in try await place(of: mail, at: scope) }
         switch place {
@@ -262,7 +271,11 @@ public actor InvitationCalendar {
         saved[mailbox]?.records[index].searched = to
       }
       try await settle(&saved, at: scope)
-      try await finish(at: scope) { !unread.contains($0.organizer.lowercased()) }
+      // What only another mailbox recorded waits for a synchronization of that one.
+      let own = Set(saved[mailbox]?.records.map(\.event) ?? [])
+      try await finish(at: scope) {
+        own.contains($0.event) && !unread.contains($0.organizer.lowercased())
+      }
       return .nowhere
     }
   }
@@ -493,7 +506,6 @@ public actor InvitationCalendar {
   private func holdBack(_ mails: [Mail], at scope: MailboxScope) async throws {
     guard let mail = mails.first(where: { !$0.invitation.cancelled }) ?? mails.first else { return }
     let invitation = mail.invitation
-    try await finish(at: scope) { $0.shares(invitation) }
     var saved = try await read(scope)
     for record in saved.values.flatMap(\.records)
     where record.concerns(invitation) && record.has(invitation)
@@ -541,6 +553,25 @@ public actor InvitationCalendar {
 
   /// Makes a change that is recorded. Returns where the event is, or nil once it is cancelled.
   private func make(
+    _ change: InvitationChange, to record: InvitationEvent, among saved: inout [String: Saved],
+    at scope: MailboxScope
+  ) async throws -> DeviceEvent.Found? {
+    do { return try await save(change, to: record, among: &saved, at: scope) } catch let error
+      as DeviceCalendarFailure
+    {
+      // These calendars refused it before they saved anything. An earlier try can have saved it.
+      if [.calendarUnavailable, .accessOff].contains(error), record.change(change.meeting) != change
+      {
+        var held = change
+        held.held = true
+        Self.each(record.event, in: &saved) { $0.record(held) }
+        try? await settle(&saved, at: scope)
+      }
+      throw error
+    }
+  }
+
+  private func save(
     _ change: InvitationChange, to record: InvitationEvent, among saved: inout [String: Saved],
     at scope: MailboxScope
   ) async throws -> DeviceEvent.Found? {
@@ -593,8 +624,10 @@ public actor InvitationCalendar {
     Self.each(event, in: &saved) { $0.record(change) }
     do { try await settle(&saved, at: scope) } catch {
       // The calendar was not changed, so the record must not say later that it may have been.
+      // Some mailboxes can have written it before another one failed.
       for (mailbox, now) in before {
-        pending[mailbox] = now.records == now.written ? nil : (now.files, now.records)
+        pending[mailbox] =
+          now.records == saved[mailbox]?.written ? nil : (now.files, now.records)
       }
       throw error
     }

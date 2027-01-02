@@ -6877,8 +6877,10 @@ func openingOneOfTwoVersionsThatArrivedTogetherMakesNeither(sent: [String]) asyn
 }
 
 /// The organizer's last version has the title that was added, and only another one was never made.
-@Test(.hangLimit, arguments: ["Retro", "Mine"]) @MainActor
-func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson(sent: String) async throws {
+@Test(.hangLimit, arguments: ["Retro", "Mine"], [false, true]) @MainActor
+func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson(
+  sent: String, readOnly: Bool
+) async throws {
   let mail = OpenedInvitations()
   let device = ScenarioDeviceCalendars(.allowed)
   let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
@@ -6889,7 +6891,7 @@ func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson(sent: String) async t
     to: DeviceEvent(
       title: "Mine", location: before.event.location, start: before.event.start,
       end: before.event.end, timeZone: before.event.timeZone))
-  await device.set(.off)
+  if readOnly { await device.setWritable(false) } else { await device.set(.off) }
   for title in [sent, "Planning"] {
     _ = try? await calendar.place(
       of: mail.open(
@@ -6897,6 +6899,7 @@ func aTitleThatWasNeverMadeDoesNotReplaceTheOneOfThePerson(sent: String) async t
           .replacing("SUMMARY:Project review", with: "SUMMARY:\(title)")))
   }
   await device.set(.on)
+  await device.setWritable(true)
   _ = try await calendar.place(of: mail.open(revised(invitation, sequence: 3)))
   let now = try #require(await device.events[event]?.event)
   #expect(now.title == "Mine")
@@ -6972,6 +6975,124 @@ func aWaitingChangeIsNotMadeBeforeEveryMessageIsRead() async throws {
   await letters.setAvailable(true, day: 3)
   await calendar.catchUp(worker, offline: false)
   #expect(await device.events[event]?.event == before.event)
+}
+
+/// The mailbox beside it has the event too, or another event of the organizer after a relaunch.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anotherMailboxDoesNotMakeAChangeBeforeEveryMessageIsRead(shared: Bool) async throws {
+  let (reader, _, letters, observing) = try await openInvitation(invitation)
+  let (beside, _, _, watching) = try await openInvitation(
+    shared ? invitation : invitation.replacing("UID:event-1", with: "UID:event-2"), in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let worker = try #require(reader.context).worker
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  if shared {
+    _ = try await calendar.place(of: beside)
+  } else {
+    _ = try await calendar.add(beside, titled: "Project review", to: "work")
+  }
+  await device.setWritable(false)
+  for (index, version) in [cancelled(invitation), revised(invitation)].enumerated() {
+    await letters.receive(stamped(version, 1), day: 2 + index, from: "pat@example.org")
+    await letters.commitUnrelated()
+    _ = try await worker.open(profile: "personal")
+    await letters.setAvailable(false, day: 3)
+    await calendar.catchUp(worker, offline: false)
+  }
+  await device.setWritable(true)
+  let later = shared ? calendar : InvitationCalendar(device, store: store)
+  await later.catchUp(try #require(beside.context).worker, offline: false)
+  #expect(await device.events[event]?.event == before.event)
+}
+
+/// The app read both versions, and only a third message is missing.
+@Test(.hangLimit) @MainActor
+func openingOneOfTwoVersionsMakesNeitherWhileAnotherCouldNotBeRead() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(invitation)
+  defer { observing.cancel() }
+  let worker = try #require(reader.context).worker
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let versions = [stamped(cancelled(invitation), 1), stamped(revised(invitation), 1)]
+  for (index, version) in (versions + [invitation]).enumerated() {
+    await letters.receive(version, day: 2 + index, from: "pat@example.org")
+  }
+  await letters.commitUnrelated()
+  _ = try await worker.open(profile: "personal")
+  await letters.setAvailable(false, day: 4)
+  await calendar.catchUp(worker, offline: false)
+  let mail = OpenedInvitations()
+  for version in versions {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.place(of: mail.open(version))
+    }
+  }
+  #expect(await device.saves == 0)
+}
+
+/// One mailbox recorded that the change is about to be saved, and the one beside it could not. That
+/// one leaves the Mail Profile.
+@Test(.hangLimit) @MainActor
+func aTitleThatOnlyOneMailboxRecordedDoesNotReplaceTheOneOfThePerson() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(mail.open(invitation), titled: "Project review", to: "work")
+  _ = try await calendar.place(of: mail.open(invitation, in: .microsoft))
+  let (event, before) = try #require(await device.events.first)
+  await device.edit(
+    event,
+    to: DeviceEvent(
+      title: "Mine", location: before.event.location, start: before.event.start,
+      end: before.event.end, timeZone: before.event.timeZone))
+  let renamed = try await mail.open(
+    revised(invitation).replacing("SUMMARY:Project review", with: "SUMMARY:Mine"))
+  await device.set(.off)
+  _ = try? await calendar.place(of: renamed)
+  await device.set(.on)
+  await store.saved.refuse(after: 1)
+  await store.fail(after: 2)
+  _ = try? await calendar.place(of: renamed)
+  #expect(await device.saves == 0)
+  let scope = try #require(renamed.context).scope
+  let held = try await store.invitationEvents(beside: scope)
+    .filter { $0.value.document?.contains(#""held""#) == true }.keys
+  #expect(held.count == 1)
+  let left = try #require(held.first)
+  await store.move(left)
+  let last = try await mail.open(
+    revised(invitation, sequence: 3), in: left == "gmail" ? .microsoft : .gmail)
+  await device.set(.off)
+  _ = try? await calendar.place(of: last)
+  await device.set(.on)
+  _ = try await calendar.place(of: last)
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.title == "Mine")
+  #expect(now.start.at == before.event.start.at + 27 * hour)
+}
+
+/// Opening the earlier message of a meeting again does not make it as new as its series.
+@Test(.hangLimit) @MainActor
+func aMeetingIsCancelledWithItsSeriesAfterItsEarlierChangeIsOpenedAgain() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let moved = stamped(movedMeeting, 1)
+  let longer = stamped(
+    weekly.replacing("SEQUENCE:1", with: "SEQUENCE:2").replacing("COUNT=3", with: "COUNT=4"), 3)
+  for version in [moved, longer, moved] { _ = try await calendar.place(of: mail.open(version)) }
+  #expect(await device.saves == 2)
+  _ = try await calendar.place(of: mail.open(stamped(cancelled(movedMeeting), 3)))
+  #expect(
+    await device.events[event]?.event.skipped == [before.event.start.at + 168 * hour])
 }
 
 /// The app could not record that it was about to save the first change, so it did not.

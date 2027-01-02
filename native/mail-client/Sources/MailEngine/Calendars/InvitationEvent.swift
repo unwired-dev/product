@@ -62,7 +62,8 @@ struct InvitationChange: Codable, Equatable {
   /// The organizer sent another change that nothing tells apart from this one. It is not made, but
   /// gives way to a newer one.
   var unclear: Bool?
-  /// True until a calendar is asked to save it, so the calendar certainly does not have it.
+  /// True while the calendar certainly does not have it, because it was not asked to save it or
+  /// refused to.
   var held: Bool?
   /// Whether it was found when the mailbox could be reached again.
   let offline: Bool?
@@ -207,7 +208,9 @@ extension InvitationEvent {
   mutating func renew(_ invitation: Invitation) {
     guard let stamp = invitation.stamp else { return }
     let meeting = meeting(for: invitation)
-    let latest = max(version(of: meeting).stamp ?? stamp, stamp)
+    // The version of one meeting can be older than that of its series, and stays so.
+    let known = change(meeting).map(\.stamp) ?? version(of: meeting).stamp
+    let latest = max(known ?? stamp, stamp)
     if var change = change(meeting) {
       (change.sequence, change.stamp) = (invitation.sequence, latest)
       changes = (changes ?? []).map { $0.meeting == meeting ? change : $0 }

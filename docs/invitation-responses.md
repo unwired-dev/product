@@ -451,7 +451,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   also one that a push starts, for messages in the Inbox that were not opened. Unwired then reads
   only mail from the organizers of added events that arrived since it last looked. Only the last
   version of a meeting is applied. While a message of an organizer could not be read, the other
-  updates of that organizer wait, because it can have the last version. They are still applied when
+  updates of that organizer wait in every mailbox of the Mail Profile, because it can have the last
+  version. They are still applied when
   a card with one opens. A message that could not be read, or a change that could not be made, is
   tried again at the next synchronization, and a message that the provider cannot give is not asked
   for again after three times until the app starts again. Without background activity, such as after
