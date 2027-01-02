@@ -197,6 +197,8 @@ struct IMAPState: Codable, Sendable {
   var history: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
+  // As for Gmail.
+  var endings: [UUID]?
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }

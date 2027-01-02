@@ -226,6 +226,74 @@ struct CalendarGrant: Codable {
     }
   }
 
+  /// A mailbox as an open message knew it.
+  public struct Mailbox: Sendable {
+    let id: String
+    let epoch: String?
+    let generation: String
+    let profile: String?
+
+    public init(id: String, epoch: String?, generation: String, profile: String?) {
+      self.id = id
+      self.epoch = epoch
+      self.generation = generation
+      self.profile = profile
+    }
+  }
+
+  /// The mailboxes of the Mail Profile that has this one. Throws once this one was removed,
+  /// connected again or given to another Mail Profile.
+  private func connections(beside mailbox: Mailbox) throws -> [MailboxConnection] {
+    let saved = try saved()
+    guard let connection = saved.connection(mailbox.id), connection.epoch == mailbox.epoch,
+      store.mailboxGeneration(mailbox.id).uuidString == mailbox.generation,
+      try store.profile(of: connection, saved: saved) == mailbox.profile
+    else { throw PrivateInboxError.mailboxInvalidated }
+    return try saved.connections.filter {
+      try store.ownership(of: $0, saved: saved).profile == mailbox.profile
+    }
+  }
+
+  /// What this device recorded of the events added from invitations, for each mailbox of the Mail
+  /// Profile that has this one. `files` changes only when a mailbox and its records are removed,
+  /// and `mail` whenever the mailbox or the Outbox was written, which have its responses.
+  public func invitationEvents(beside mailbox: Mailbox) async throws
+    -> [String: (files: UUID?, mail: [String], revision: Int, document: String?)]
+  {
+    try await gate.perform {
+      let mailboxes = try connections(beside: mailbox).map {
+        ($0.id, store.mailboxFiles(of: $0.id), $0.receipt.subject)
+      }
+      return try await store.draftWork { store, _ in
+        try Dictionary(
+          uniqueKeysWithValues: mailboxes.map { id, files, subject in
+            let saved = try store.readInvitationEvents(connection: id, subject: subject)
+            return (
+              id,
+              (files, try store.mailWrites(connection: id), saved.revision, saved.document)
+            )
+          })
+      }.1
+    }
+  }
+
+  /// Saves what the mailbox `id` recorded, which is `mailbox` or one beside it. Throws once it was
+  /// removed, also when it was connected again since `files` was read.
+  public func saveInvitationEvents(
+    _ document: String, of id: String, files: UUID?, beside mailbox: Mailbox, expected: Int
+  ) async throws -> Int {
+    try await gate.perform {
+      guard let receipt = try connections(beside: mailbox).first(where: { $0.id == id })?.receipt,
+        store.mailboxFiles(of: id) == files
+      else { throw PrivateInboxError.mailboxInvalidated }
+      return try await store.draftWork { store, _ in
+        try store.writeInvitationEvents(
+          connection: id, address: receipt.address, subject: receipt.subject,
+          expectedRevision: expected, document: document)
+      }.1
+    }
+  }
+
   private static func component(_ value: String) -> String {
     value.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
   }

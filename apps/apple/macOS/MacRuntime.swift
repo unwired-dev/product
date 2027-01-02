@@ -37,12 +37,15 @@ import Observation
           // Synthetic mail has no Private Sync service. Its local Drafts are the source of truth.
           let repository = DraftRepository(storage, automaticSync: false)
           let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"]
-          let delivery = design == "delivery"
+          let delivery = design == "delivery" || design == "selection"
           if delivery, try await storage.read().document == nil {
             for draft in MacInboxFixture.drafts {
               _ = try await repository.create(draft, profile: "personal")
             }
-            for draft in try await MacInboxFixture.outbox(storage) {
+            let outbox =
+              design == "selection"
+              ? MacInboxFixture.selectionOutbox : try await MacInboxFixture.outbox(storage)
+            for draft in outbox {
               let saved = try await repository.create(draft, profile: "personal")
               _ = try await repository.outbox().admit(saved, profile: "personal")
             }
@@ -98,7 +101,7 @@ import Observation
                 }),
             startupProfile: "personal", places: storage.places, reading: sampleReading,
             writing: sampleWriting,
-            collections: storage, calendars: Calendars(ScenarioCalendars(profile: "personal")),
+            collections: storage, calendars: sampleCalendars(),
             assistance: sampleAssistance)
           // The populated frames show two Saved Searches in Personal.
           if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],

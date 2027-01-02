@@ -10,7 +10,27 @@ package enum UncarriedAddress: Error, Equatable {
 }
 
 /// Storage did not say whether the Outbox has the message. If it does, the message is sent on time.
-package struct UnconfirmedSend: Error {}
+package struct UnconfirmedSend: Error { package let entry: OutboxEntry }
+
+/// Storage did not say whether it deleted these, or returned one of them to Drafts as `restored`.
+package struct UnconfirmedSave: Error {
+  let deleted: [Draft]
+  /// Every message that storage held before a deletion.
+  var known = Set<Draft.ID>()
+  package var restored: Draft?
+  package var removed: Set<Draft.ID> { Set(deleted.map(\.id)) }
+
+  func isSaved(in document: DraftDocument) throws -> Bool {
+    let removed = removed
+    guard try !removed.contains(where: document.hasDelivery) else { return false }
+    if let restored { return document.drafts.contains(restored) }
+    // Another window can have returned one to Drafts under a new ID, so it was not deleted.
+    return try !document.messages.contains { left in
+      removed.contains(left.id)
+        || !known.contains(left.id) && deleted.contains { $0.sameText(as: left) }
+    }
+  }
+}
 
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
@@ -37,6 +57,13 @@ package struct UnconfirmedSend: Error {}
     @ObservationIgnored var responding = [
       [String]: (sequence: Int, choice: InvitationChoice, task: Task<InvitationStatus, any Error>)
     ]()
+    @ObservationIgnored var sendRefusals = [Draft.ID: (draft: Draft, reason: any Error)]() {
+      didSet { if ended { sendRefusals = [:] } }
+    }
+    /// The attempts of each message that someone undid, and whether storage is known to have that.
+    @ObservationIgnored var undone = [Draft.ID: [String: Bool]]() {
+      didSet { if ended { undone = [:] } }
+    }
     /// The messages being handed to their provider, each until its answer is saved or held.
     @ObservationIgnored var submitting = [UUID: OutboxEntry]()
     /// Those that may not start their request any more, because a removal discarded their message.
@@ -68,12 +95,13 @@ package struct UnconfirmedSend: Error {}
     @ObservationIgnored var organizers = [[String]: String?]() {
       didSet { if ended { organizers = [:] } }
     }
+    @ObservationIgnored var readingOrganizers = [[String]: SharedWork<String?>]()
     /// The account is gone. A request without an answer can outlive it, and then keeps nothing here.
     @ObservationIgnored private var ended = false
     func accountEnded() {
       ended = true
       (confirmedMessages, answers, unsent) = ([], [:], [])
-      (spoken, organizers) = ([:], [:])
+      (spoken, organizers, sendRefusals, undone) = ([:], [:], [:], [:])
       reopen = nil
     }
   }
@@ -129,6 +157,12 @@ package struct UnconfirmedSend: Error {}
   }
   /// Keyed by the Try Again, because a new attempt can keep its original's Draft ID.
   private(set) var replaced = [UUID: Replaced]()
+  /// The Drafts that Try Again returned and Send refused on the Mac, and why. Any window that opens
+  /// one says so.
+  package var sendRefusals: [Draft.ID: (draft: Draft, reason: any Error)] {
+    get { live.sendRefusals }
+    set { live.sendRefusals = newValue }
+  }
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
@@ -315,7 +349,7 @@ package struct UnconfirmedSend: Error {}
       repository.unacknowledged = UUID()
       sendUnconfirmed?()
       guard let entries = try? await repository.read().document.entries else {
-        throw UnconfirmedSend()
+        throw UnconfirmedSend(entry: entry)
       }
       guard entries.contains(where: { entry.matches($0) }) else { throw error }
       return entry
@@ -326,6 +360,9 @@ package struct UnconfirmedSend: Error {}
 
   private func admitted(_ entry: OutboxEntry, retrying key: UUID?) {
     retryAt[entry.id] = nil
+    sendRefusals[entry.id] = nil
+    // It was a Draft again, so what undid its earlier attempts was saved.
+    live.undone[entry.id] = live.undone[entry.id]?.mapValues { _ in true }
     schedule(at: entry.sendAt)
     guard let key else { return }
     replaced[key]?.attempt = entry.fingerprint
@@ -357,15 +394,23 @@ package struct UnconfirmedSend: Error {}
         }
         document.drafts.append(restored)
         attempted = restored
+        if live.undone[entry.id]?[entry.attempt] == nil {
+          live.undone[entry.id, default: [:]][entry.attempt] = false
+        }
       }
     } catch {
-      guard let restored = attempted, let document = try? await repository.read().document,
-        (try? vault.profile(restored.connection)) == profile,
-        (try? document.hasDelivery(entry.id)) == false, document.drafts.contains(restored)
+      guard let restored = attempted, (try? vault.profile(restored.connection)) == profile
       else { throw error }
+      // The Outbox had it, so what storage said of its Send before is settled.
+      sendRefusals[entry.id] = nil
+      let save = UnconfirmedSave(deleted: [entry.draft], restored: restored)
+      guard let document = try? await repository.read().document else { throw save }
+      guard (try? save.isSaved(in: document)) == true else { throw error }
     }
     guard let restored = attempted else { throw DraftFailure.stale }
     retryAt[entry.id] = nil
+    sendRefusals[entry.id] = nil
+    live.undone[entry.id, default: [:]][entry.attempt] = true
     repository.scheduleSync()
     if entry.messageId != nil { schedule(at: now()) }
     return restored
@@ -396,8 +441,13 @@ package struct UnconfirmedSend: Error {}
       draft = try await undo(entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
     } catch {
       replaced[key] = nil
-      retryRefused?()
-      throw error
+      defer { retryRefused?() }
+      guard let save = error as? UnconfirmedSave, let restored = save.restored else { throw error }
+      // If storage did return the message, it waits in Drafts and was not sent again.
+      #if os(macOS)
+        sendRefusals[restored.id] = (restored, DraftFailure.unavailable)
+      #endif
+      return (restored, .failure(save))
     }
     do {
       // An edit made since the message returned no longer matches, so it is not sent.
@@ -407,9 +457,65 @@ package struct UnconfirmedSend: Error {}
     } catch {
       // An attempt that storage may hold stays, so that finding the original withdraws it.
       if replaced[key]?.attempt == nil { replaced[key] = nil }
+      var reason = error
+      // A missing mailbox is refused first, which must not hide the recipients to correct.
+      if !(error is UncarriedAddress || error is UnconfirmedSend), entry.state == .failed,
+        let known = uncarried(entry), known != .sender
+      {
+        reason = known
+      }
+      #if os(macOS)
+        // Before any window lists the Draft again. One whose Send is unconfirmed is listed only if
+        // that Send was not saved.
+        sendRefusals[draft.id] = (
+          draft, reason is UnconfirmedSend ? DraftFailure.unavailable : reason
+        )
+      #endif
       retryRefused?()
-      return (draft, .failure(error))
+      return (draft, .failure(reason))
     }
+  }
+
+  /// Why Try Again did not send the message, or nil if it did. The reason stays unconfirmed while
+  /// storage cannot be read. So does one of a Send of which storage has neither this attempt nor
+  /// its Draft, because another window can have sent the same Draft meanwhile, and one of a message
+  /// that did not return to Drafts.
+  package func outcome(of reason: any Error) async -> (any Error)? {
+    if let save = reason as? UnconfirmedSave {
+      return await confirms(save) ? DraftFailure.unavailable : save
+    }
+    guard let send = reason as? UnconfirmedSend, let document = await repository.settled()
+    else { return reason }
+    if document.drafts.contains(send.entry.draft) { return DraftFailure.unavailable }
+    return (try? document.entries.contains { send.entry.matches($0) }) == true ? nil : send
+  }
+
+  /// Whether storage proves to have what it did not confirm.
+  package func confirms(_ save: UnconfirmedSave) async -> Bool {
+    guard let document = await repository.settled(),
+      (try? save.isSaved(in: document)) == true
+    else { return false }
+    for id in save.removed { retryAt[id] = nil }
+    repository.scheduleSync()
+    schedule(at: now())
+    return true
+  }
+
+  /// Whether someone undid this attempt, also if its Draft was sent again since. Without a reply to
+  /// that Undo, storage shows whether it was saved.
+  package func undid(_ attempt: OutboxEntry) async -> Bool {
+    guard let saved = live.undone[attempt.id]?[attempt.attempt] else { return false }
+    if saved { return true }
+    guard let document = await repository.settled() else { return false }
+    return (try? document.entries.contains { attempt.matches($0) }) == false
+      && (try? document.sent.contains { $0.id == attempt.id }) == false
+  }
+
+  /// Whether the Draft is still as Send refused it, and no composer has said why or has it open.
+  package func refuses(_ draft: Draft) async -> Bool {
+    let document = await repository.settled()
+    return sendRefusals[draft.id]?.draft == draft && !repository.isOpen(draft.id)
+      && document?.drafts.contains(draft) != false
   }
 
   /// Delete. Removes a message that was not sent, or may not have been, and keeps no Draft.
@@ -419,13 +525,13 @@ package struct UnconfirmedSend: Error {}
     guard entry.editable,
       entry.state == .failed || (entry.state == .unknown && acknowledgingUnknown)
     else { throw DraftFailure.unavailable }
-    _ = try await repository.update { document in
+    try await repository.delete { document in
       guard try vault.profile(entry.draft.connection) == profile, !isAccepted(entry)
       else { throw DraftFailure.stale }
       try document.replace(entry, with: nil)
+      return [entry.id]
     }
     retryAt[entry.id] = nil
-    repository.scheduleSync()
     if entry.messageId != nil { schedule(at: now()) }
   }
 

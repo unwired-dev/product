@@ -74,8 +74,10 @@ extension MailboxScope.Connection {
 }
 
 extension MailboxStore {
-  func invitationHistory() async throws -> (MailboxDocument, [InvitationRecord]) {
-    let base = try await read()
+  func invitationHistory(locally: Bool = false) async throws -> (
+    MailboxDocument, [InvitationRecord]
+  ) {
+    let base = try await locally ? readLocally() : read()
     guard base.revision.scope == scope, let text = base.document,
       let fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       fields["version"] as? Int == 1
@@ -178,29 +180,46 @@ extension OutboxProcessor {
     return status
   }
 
+  /// Whether a newer version of the meeting was answered. Throws when that cannot be told now.
+  public func answeredNewer(_ reader: MessageReader) async throws -> Bool {
+    guard let context = reader.context, let event = reader.invitation else { return false }
+    // A response is saved before it leaves the Outbox, so the Outbox is read first.
+    if let sender = try vault.sender(context.scope.connection.id),
+      newer(than: event, in: try await waiting(event, in: context, from: sender)) != nil
+    {
+      return true
+    }
+    return try await latestAnswer(
+      to: event, in: context, after: event.sequence, forCalendar: true) != nil
+  }
+
+  /// The responses to the meeting that the Outbox keeps.
+  private func waiting(
+    _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
+  ) async throws -> [OutboxEntry] {
+    guard sender.provider == .imap else { return [] }
+    return try await list(profile: context.profile).filter {
+      $0.draft.connection == sender.connection && $0.epoch == sender.epoch
+        && $0.invitation?.matches(event, in: context.row.message.id) == true
+        && $0.answers(organizer: event.organizer)
+    }
+  }
+
+  private func newer(than event: Invitation, in waiting: [OutboxEntry]) -> InvitationRecord? {
+    waiting.filter { $0.state != .failed }.compactMap(\.invitation)
+      .filter { $0.sequence > event.sequence }.max { $0.sequence < $1.sequence }
+  }
+
   private func recordedStatus(
     _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
   ) async throws -> InvitationStatus {
     guard event.invites(sender.address) else { return .unavailable }
-    let message = context.row.message.id
     let latest = try await latestAnswer(to: event, in: context)
     if let latest, latest.sequence > event.sequence { return .older(latest) }
-    if sender.provider == .imap {
-      let entries = try await list(profile: context.profile).filter {
-        $0.draft.connection == sender.connection && $0.epoch == sender.epoch
-          && $0.invitation?.matches(event, in: message) == true
-          && $0.answers(organizer: event.organizer)
-      }
-      if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: {
-        $0.sequence < $1.sequence
-      }),
-        newer.sequence > event.sequence
-      {
-        return .older(newer)
-      }
-      if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
-        return .pending(shown(pending))
-      }
+    let entries = try await waiting(event, in: context, from: sender)
+    if let newer = newer(than: event, in: entries) { return .older(newer) }
+    if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
+      return .pending(shown(pending))
     }
     guard let latest else { return .unanswered }
     if latest.sequence == event.sequence {
@@ -219,15 +238,20 @@ extension OutboxProcessor {
 
   /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID,
   /// and an answer whose organizer is not known counts only without one that is this meeting's.
+  /// `forCalendar` also tells them apart where the mailbox keeps one answer for all of them. It asks
+  /// the backend nothing, because every change of the device's calendars looks again.
   private func latestAnswer(
-    to event: Invitation, in context: MessageReader.Context
+    to event: Invitation, in context: MessageReader.Context, after sequence: Int = -1,
+    forCalendar: Bool = false
   ) async throws -> InvitationRecord? {
     let message = context.row.message.id, mailbox = context.worker.mailbox
-    var left = try await mailbox.invitationHistory().1.filter { $0.matches(event, in: message) }
+    var left = try await mailbox.invitationHistory(locally: forCalendar).1.filter {
+      $0.sequence > sequence && $0.matches(event, in: message)
+    }
     while let sequence = left.map(\.sequence).max() {
       var unproven: InvitationRecord?
       for record in left where record.sequence == sequence {
-        if context.row.imap == nil || record.message == message { return record }
+        if record.message == message || !forCalendar && context.row.imap == nil { return record }
         let organizer = try await organizer(of: record, in: mailbox)
         if organizer?.lowercased() == event.organizer.lowercased() { return record }
         if organizer == nil, unproven == nil { unproven = record }
@@ -246,7 +270,22 @@ extension OutboxProcessor {
     guard let message = record.message else { return nil }
     let key = mailbox.scope.connection.answered(message)
     if let known = live.organizers[key] { return known }
-    var calendar = try await CachedBody.read(mailbox, id: message, readOnly: true)?.calendar
+    // A change of the calendars can ask again during the download, which then serves both.
+    let live = live, reading = key + [mailbox.scope.generation]
+    if let work = live.readingOrganizers[reading], work.join() { return try await work.value() }
+    let work = SharedWork(
+      Task { try await readOrganizer(of: message, in: mailbox, for: key) })
+    live.readingOrganizers[reading] = work
+    defer { if live.readingOrganizers[reading] === work { live.readingOrganizers[reading] = nil } }
+    return try await work.value()
+  }
+
+  private func readOrganizer(
+    of message: String, in mailbox: any MailboxStore, for key: [String]
+  ) async throws -> String? {
+    // Asks the backend nothing. Every change of the device's calendars can come here.
+    var calendar = CachedBody.decode(
+      try await (mailbox as? any MailExportSource)?.exportBody(id: message), id: message)?.calendar
     if calendar == nil {
       guard let store = mailbox as? any IMAPBodyStore,
         let id = IMAPMessageID(message, scope: mailbox.scope)

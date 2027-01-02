@@ -142,13 +142,15 @@ import Testing
   }
 
   var primaryAddress = "from@example.org"
+  // The provider of each connection that is not at `provider`.
+  var providers = [MailboxScope.Connection.ID: DeliveryProvider]()
   var onSender: (() throws -> Void)?
   func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
     try onSender?()
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
       connection: connection, address: primaryAddress, epoch: epoch, firstEpoch: firstEpoch,
-      generation: generation, provider: provider, access: access)
+      generation: generation, provider: providers[connection] ?? provider, access: access)
   }
 
   var verifiedAliases = [String]()
@@ -2636,6 +2638,36 @@ func aLateAnswerKeepsNoRemovedMail(signedOut: Bool) async throws {
   dump(outbox.live, to: &kept)
   #expect(!kept.contains("from@example.org"))
   #expect(!kept.contains(try #require(entry.messageId)))
+}
+
+// A removal replaces this Outbox, which a request without an answer can keep. What it last saw then
+// answers for storage that it can no longer read.
+@Test(arguments: [false, true]) @MainActor
+func aReplacedOutboxRemembersNoDiscardedMail(signedOut: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let first = DraftRepository(vault, automaticSync: false)
+  let outbox = try first.outbox()
+  outbox.sendRefusals[entry.id] = (entry.draft, DraftFailure.unavailable)
+  #expect(try await first.read().document.entries.count == 1)
+
+  let next = DraftRepository(vault.changeMailboxes(), automaticSync: false)
+  next.keepAssets(of: first)
+  func settled() async -> DraftDocument? {
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    return await first.settled()
+  }
+  #expect(try await settled()?.entries.count == 1)
+  if signedOut {
+    next.accountEnded()
+    // A Try Again can end only now.
+    outbox.sendRefusals[entry.id] = (entry.draft, DraftFailure.unavailable)
+    #expect(await settled() == nil)
+    #expect(outbox.sendRefusals.isEmpty)
+  } else {
+    _ = try await next.update { try $0.replace(entry, with: nil) }
+    #expect(try await settled()?.entries.isEmpty == true)
+  }
 }
 
 // A refused removal leaves this Outbox in use, and another provider holds its pass up.

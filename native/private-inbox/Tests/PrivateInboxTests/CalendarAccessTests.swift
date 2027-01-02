@@ -232,4 +232,165 @@ import Testing
       await #expect(throws: PrivateInboxError.mailboxInvalidated) { _ = try await access.cache() }
     }
   }
+
+  private func opened(
+    _ connection: MailboxConnection, in store: RegistrationStore, profile: String = "default"
+  ) -> CalendarAccess.Mailbox {
+    .init(
+      id: connection.id, epoch: connection.epoch,
+      generation: store.mailboxGeneration(connection.id).uuidString, profile: profile)
+  }
+
+  @Test func addedInvitationsAreEncryptedAndLeaveWithTheirMailbox() async throws {
+    try await registered { store, access in
+      let mailbox = opened(try #require(try store.saved().connections.first), in: store)
+      let files = try #require(
+        try await access.invitationEvents(beside: mailbox)[mailbox.id]?.files)
+      #expect(
+        try await access.saveInvitationEvents(
+          "Private event", of: mailbox.id, files: files, beside: mailbox, expected: 0) == 1)
+      await #expect(throws: PrivateInboxError.conflict) {
+        try await access.saveInvitationEvents(
+          "Older", of: mailbox.id, files: files, beside: mailbox, expected: 0)
+      }
+      let saved = try await access.invitationEvents(beside: mailbox)
+      #expect(saved[mailbox.id]?.document == "Private event")
+      let file = directory.appending(path: "mailboxes/\(mailbox.id)/invitation-events.enc")
+      #expect(try Data(contentsOf: file).range(of: Data("Private event".utf8)) == nil)
+      // The mailbox was connected again, so an open message of the earlier one records nothing.
+      let earlier = CalendarAccess.Mailbox(
+        id: mailbox.id, epoch: mailbox.epoch, generation: UUID().uuidString,
+        profile: mailbox.profile)
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.invitationEvents(beside: earlier)
+      }
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.saveInvitationEvents(
+          "Other", of: mailbox.id, files: files, beside: earlier, expected: 1)
+      }
+      // The provider gives the same account another address.
+      google.address = "renamed@example.invalid"
+      _ = try await store.authorizeGmail()
+      let connection = try #require(try store.saved().connections.first)
+      #expect(connection.id == mailbox.id && connection.receipt.address == google.address)
+      let renamed = try await access.invitationEvents(beside: opened(connection, in: store))
+      #expect(renamed[mailbox.id]?.document == "Private event")
+      // Product Sync adopts the epoch of another device, and the mailbox was not removed.
+      try store.recordMailboxChanges(
+        connections: [["id": mailbox.id, "epoch": "adopted"]], settledRemovals: [])
+      let adopted = opened(try #require(try store.saved().connections.first), in: store)
+      #expect(adopted.epoch == "adopted")
+      #expect(try await access.invitationEvents(beside: adopted)[mailbox.id]?.files == files)
+      // The deletion of the account was refused, so its mailboxes and their files stay.
+      try store.recordRemoval(.deletion)
+      store.forgetMailboxAccess()
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.invitationEvents(beside: adopted)
+      }
+      try store.recordRemoval(nil)
+      let kept = opened(try #require(try store.saved().connections.first), in: store)
+      #expect(try await access.invitationEvents(beside: kept)[mailbox.id]?.files == files)
+      // What was read before the mailbox was removed is not written once it is connected again.
+      try await store.forgetConnection(mailbox.id)
+      let again = opened(try #require(try store.saved().connections.first), in: store)
+      #expect(try await access.invitationEvents(beside: again)[mailbox.id]?.revision == 0)
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.saveInvitationEvents(
+          "Earlier", of: mailbox.id, files: files, beside: again, expected: 0)
+      }
+      let latest = try await access.invitationEvents(beside: again)[mailbox.id]?.files
+      _ = try await access.saveInvitationEvents(
+        "Later", of: mailbox.id, files: latest, beside: again, expected: 0)
+      try await store.purge(notice: "signed-out")
+      #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+  }
+
+  /// A response is saved in the mailbox, or first in the Outbox. Both can wait behind a request.
+  @Test func addedInvitationsTellWhenAResponseCanBeNew() async throws {
+    try await registered { store, access in
+      let mailbox = opened(try #require(try store.saved().connections.first), in: store)
+      @MainActor func mail() async throws -> [String] {
+        try #require(try await access.invitationEvents(beside: mailbox)[mailbox.id]).mail
+      }
+      let first = try await mail()
+      _ = try await access.saveInvitationEvents(
+        "Private event", of: mailbox.id, files: store.mailboxFiles(of: mailbox.id), beside: mailbox,
+        expected: 0)
+      #expect(try await mail() == first)
+      var known: Set = [first]
+      for revision in 0..<2 {
+        _ = try await store.commitMailbox(
+          connection: mailbox.id, address: google.address, expectedRevision: revision,
+          document: "{}", generation: mailbox.generation)
+        #expect(known.insert(try await mail()).inserted)
+        let owner = try #require(try await store.openDrafts()["owner"] as? String)
+        _ = try await store.commitDrafts(
+          owner: owner, expectedRevision: revision, document: "{}")
+        #expect(known.insert(try await mail()).inserted)
+      }
+    }
+  }
+
+  @Test func addedInvitationsAreReadWithinOneMailProfile() async throws {
+    try await registered { store, access in
+      let account = try #require(try store.saved().product?.productAccountId)
+      google.subject = "synthetic-other-mailbox"
+      _ = try await store.authorizeGmail()
+      let vault = try ProductSyncVault(
+        productAccountId: account, ring: .create(), published: true, recoveryKeyConfirmed: true)
+      try store.saveVault(vault)
+      let mailboxes = try store.saved().connections
+      try #require(mailboxes.count == 2)
+      for mailbox in mailboxes {
+        _ = try await access.saveInvitationEvents(
+          mailbox.id, of: mailbox.id, files: store.mailboxFiles(of: mailbox.id),
+          beside: opened(mailbox, in: store), expected: 0)
+      }
+      let both = mailboxes.map { opened($0, in: store) }
+      let files = store.mailboxFiles(of: both[1].id)
+      let moved = opened(mailboxes[1], in: store, profile: "work")
+      #expect(try await access.invitationEvents(beside: both[0]).count == 2)
+      #expect(
+        try await access.saveInvitationEvents(
+          "Moved", of: both[1].id, files: files, beside: both[0], expected: 1) == 2)
+      #expect(
+        try await access.invitationEvents(beside: both[1])[both[1].id]?.document == "Moved")
+      @MainActor func move(to definition: [String: Any]) throws {
+        try store.recordProfiles([
+          "profiles": [definition.merging(["id": "work", "updatedAt": 1.0]) { $1 }],
+          "owners": [
+            [
+              "record": vault.ring.identifier("mailbox", mailboxes[1].receipt.account),
+              "epoch": mailboxes[1].epoch as Any, "version": 1, "profile": "work",
+              "updatedAt": 1.0,
+            ]
+          ],
+        ])
+      }
+      try move(to: ["name": "Work", "version": 1])
+      for mailbox in [both[0], moved] {
+        #expect(try await access.invitationEvents(beside: mailbox).map(\.key) == [mailbox.id])
+      }
+      // A message that was opened in the earlier Profile reads and records nothing in the new one.
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.invitationEvents(beside: both[1])
+      }
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.saveInvitationEvents(
+          "Other", of: both[1].id, files: files, beside: both[1], expected: 2)
+      }
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.saveInvitationEvents(
+          "Other", of: both[1].id, files: files, beside: both[0], expected: 2)
+      }
+      // Another device removes the Profile, so its mailbox waits for a new one.
+      try move(to: ["name": "Work", "version": 1, "pendingRemoval": true])
+      #expect(
+        try await access.invitationEvents(beside: both[0]).map(\.key) == [both[0].id])
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.invitationEvents(beside: moved)
+      }
+    }
+  }
 }

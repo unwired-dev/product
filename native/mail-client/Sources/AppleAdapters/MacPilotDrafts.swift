@@ -141,13 +141,17 @@
     public func submit(
       _ message: FrozenMessage, prepared: String?, from mailbox: DeliveryMailbox,
       permitted: @escaping @MainActor () -> Bool
-    ) -> Submission {
+    ) async -> Submission {
       guard permitted(), (try? sender(mailbox.connection)) == mailbox else { return .unavailable }
       // A recipient's domain chooses a problem to show.
       let headers = message.segments.first?.text ?? ""
       if headers.contains("@too-large.example") { return .tooLarge }
       if headers.contains("@unknown.example") { return .unknown }
       if headers.contains("@offline.example") { return .unavailable }
+      if headers.contains("@sending.example") {
+        try? await Task.sleep(for: .seconds(600))
+        return .unavailable
+      }
       return .response(GmailReply(status: 200, body: #"{"id":"\#(UUID().uuidString)"}"#))
     }
 

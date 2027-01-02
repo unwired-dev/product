@@ -144,12 +144,14 @@ struct CommandPanel: View {
     let go = catalog.text("commands.navigation")
     if let inbox = host.inbox {
       let message = inbox.selectedMessage
-      let target = inbox.selectedID
+      let target = inbox.selectedID, picked = inbox.selectedIDs
       let section =
         message.map { catalog.text("commands.selectionWith", values: ["subject": $0.subject]) }
+        ?? inbox.selectionCount.map { catalog.text("selection.selected", count: $0) }
         ?? catalog.text("commands.selection")
       let reason = catalog.text(
-        message == nil ? "commands.selectConversation" : "commands.unavailable")
+        message == nil && inbox.selectionCount == nil
+          ? "commands.selectConversation" : "commands.unavailable")
       func command(
         _ action: MacInbox.Command, _ key: String, _ hint: String, _ word: String?,
         in group: String? = nil, always: Bool = false, run: (() -> Void)? = nil
@@ -169,7 +171,7 @@ struct CommandPanel: View {
           picker: action == .moveTo
         ) {
           guard host.inbox === inbox, host.allows(action),
-            group != nil || inbox.selectedID == target
+            group != nil || (inbox.selectedID == target && inbox.selectedIDs == picked)
           else { return }
           if let run { run() } else { host.run(action) }
         }
@@ -184,7 +186,7 @@ struct CommandPanel: View {
       }
       command(.delete, "native.delete", "⌫", "trash")
       command(.moveTo, "commands.move", "V", "move", always: true)
-      let unread = message?.unread == true
+      let unread = inbox.hasUnread
       command(
         .toggleRead, unread ? "message.markRead" : "message.markUnread", "⇧⌘U",
         unread ? "read" : "unread",
@@ -409,6 +411,7 @@ struct CommandPanel: View {
       if let selection = host.moveSelection { await host.inbox?.loadMoveTargets(for: selection) }
     }
     .onChange(of: host.inbox?.selectedID) { moved = true }
+    .onChange(of: host.inbox?.selectedIDs) { moved = true }
     .onChange(of: host.inbox?.removed) { moved = true }
     .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
     .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }

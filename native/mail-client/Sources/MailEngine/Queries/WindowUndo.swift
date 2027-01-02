@@ -23,6 +23,9 @@ package actor WindowUndo {
   private var moved: Move?
   private var change = UUID()
   private var undoing = false
+  /// Whether the person discarded part of the latest change, or Undo returned only part of it. It
+  /// then did less than it said.
+  package private(set) var reduced = false
   private var workers = [MailboxScope: MailboxWorker]()
 
   package init() {}
@@ -42,10 +45,11 @@ package actor WindowUndo {
   }
 
   /// A new change ends the last one's Undo. Only the latest change can then offer its own.
-  func begin() -> UUID {
+  @discardableResult func begin(_ change: UUID = UUID()) -> UUID {
     receipts = [:]
     moved = nil
-    change = UUID()
+    reduced = false
+    self.change = change
     return change
   }
 
@@ -59,6 +63,10 @@ package actor WindowUndo {
 
   /// Between two searches the window has no coordinator to report a removed device.
   package func offered() async -> Bool {
+    let change = change
+    for worker in workers.values where await worker.reducedChanges.contains(change) {
+      if self.change == change { reduced = true }
+    }
     let account = scopes.first?.account
     do { return try await permitted() } catch {
       if let account { await SearchCoordinator.revokeWindows(of: account) }
@@ -82,12 +90,27 @@ package actor WindowUndo {
       guard source, target || !sent else { return false }
       return try await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
-    let ids = receipts.mapValues(\.undo.id)
-    guard !ids.isEmpty else { return false }
-    for receipt in receipts.values {
-      guard try await receipt.worker.permits(receipt.undo, in: receipt.inbox) else { return false }
+    let asked = receipts
+    var permitted = true
+    // One that forbids Undo does not hide that the person discarded part of another.
+    for (scope, receipt) in asked {
+      let allowed = try await receipt.worker.permits(receipt.undo, in: receipt.inbox)
+      if await !dropIfEmpty(receipt, of: scope), !allowed { permitted = false }
     }
-    return ids == receipts.mapValues(\.undo.id)
+    // Another check can drop an empty one meanwhile, but a newer change was not asked about.
+    return permitted && !receipts.isEmpty
+      && receipts.allSatisfy { asked[$0]?.undo.id == $1.undo.id }
+  }
+
+  /// A mailbox can find at any time that all its messages were already gone. Undo then belongs to
+  /// the other mailboxes. One that the person emptied by discarding still reduced the change.
+  private func dropIfEmpty(_ receipt: Receipt, of scope: MailboxScope) async -> Bool {
+    let excluded = await receipt.worker.exclusions(of: receipt.undo, in: receipt.inbox)
+    if receipts[scope]?.undo.id == receipt.undo.id {
+      if excluded.discarded { reduced = true }
+      if excluded.all { receipts[scope] = nil }
+    }
+    return excluded.all
   }
 
   /// `report` hears which mailbox permanently refused it, also once every list has closed.
@@ -114,9 +137,15 @@ package actor WindowUndo {
         if receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
       } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked
-      } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
+      } catch {
+        if await dropIfEmpty(receipt, of: scope) { continue }
+        outcome.failures[scope] = error as? MailboxFailure ?? .unavailable
+      }
     }
+    // Nothing is left that Undo could return.
+    guard outcome.changed > 0 || !outcome.failures.isEmpty else { throw MailboxFailure.unavailable }
     outcome.hasUndo = !receipts.isEmpty
+    if outcome.changed > 0, outcome.hasUndo { reduced = true }
     return outcome
   }
 }
