@@ -2383,7 +2383,10 @@ public actor MailboxWorker {
     versions: [String: String] = [:], relists: Bool = false, more: Bool = false,
     in state: inout InboxState
   ) async throws -> [InboxMessage] {
-    guard let rules, !quarantined else { return arrivals }
+    guard let rules, !quarantined else {
+      state.settleWaiting(left: left, more: more)
+      return arrivals
+    }
     // Mail that came after the first listing began is new, also if that refresh was cut short. Microsoft
     // and IMAP report mail that was moved in like new mail. Gmail's history tells, and it names mail
     // that came while the Inbox was being listed.

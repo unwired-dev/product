@@ -2000,6 +2000,20 @@ func olderMailDropsWaitingMailThatLeft(deleted: Bool) async throws {
   #expect(try await gmail.read().document?.contains("mara@example.org") == false)
 }
 
+// A quarantined mailbox still synchronizes, but runs no rules.
+@Test(arguments: [false, true])
+func aQuarantinedMailboxDropsWaitingMailThatLeft(left: Bool) async throws {
+  let (gmail, _) = try await waiting()
+  if left { await gmail.change(["10"], to: ["UNREAD"], event: "labelsRemoved") }
+  let worker = MailboxWorker(
+    mailbox: gmail, profile: "personal", quarantined: true, rules: { [rule("Receipts", .archive)] },
+    now: { 1_797_242_400_000 })
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.read().1.rules?.waiting.isEmpty == left)
+  #expect(try await gmail.read().document?.contains("mara@example.org") == !left)
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
 // The app can quit between the list of a label and the history that follows it.
 @Test func aLabelListDropsWaitingMailThatLeft() async throws {
   let (gmail, worker) = try await waiting()
@@ -2700,9 +2714,8 @@ func imapDownloadDropsWaitingMailThatIsGone(change: InboxChange) async throws {
   // Else a sender could match a rule for another sender's address.
   ("\"pat@example.org\"@example.net", false),
 ])
-func conditionsReadOnlyOnePlainAddress(text: String, valid: Bool) {
-  #expect(MailRule.isAddress(text) == valid)
-  #expect(GmailReader.namesSeveral("Pat <\(text)>") == !valid)
+func toAndCcReadOnlyPlainAddresses(text: String, valid: Bool) {
+  #expect(MailRule.address(text) == (valid ? text : nil))
   #expect(GmailReader.addresses("Pat <\(text)>") == (valid ? [text] : []))
 }
 

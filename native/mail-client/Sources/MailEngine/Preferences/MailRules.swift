@@ -86,19 +86,20 @@ public struct MailRule: Codable, Hashable, Identifiable, Sendable {
     let plain = text.replacing(#/^"((?:\\.|[^"\\])*+)"@/#) {
       $0.1.replacing(#/\\(.)/#) { $0.1 } + "@"
     }
-    return isAddress(plain) ? plain : nil
-  }
-
-  /// A quoted part before the @ is refused, because a sender can put another address in it, such as
-  /// "pat@example.org"@example.net. Providers do deliver mail with odd dots before the @.
-  static func isAddress(_ text: String) -> Bool {
-    text.wholeMatch(
+    // Other quoted parts are refused, because a sender can put another address in one, such as
+    // "pat@example.org"@example.net. Providers do deliver mail with odd dots before the @.
+    let whole = plain.wholeMatch(
       of:
         #/
         [^\s\p{Cc},;:<>"@()\[\]\\]+ @
         (?: [^\s\p{Cc},;:<>"@()\[\]\\.]+ (?: \. [^\s\p{Cc},;:<>"@()\[\]\\.]+ )*
           | \[ [^\s\p{Cc},;<>"@()\[\]\\]+ \] )
-      /#) != nil
+      /#)
+    return whole == nil ? nil : plain
+  }
+
+  static func isAddress(_ text: String) -> Bool {
+    text.wholeMatch(of: #/[^\s,;:<>"@]+@[^\s,;:<>"@]+/#) != nil
   }
 
   /// `oneSender` is false for mail whose reader kept only the first of several senders.

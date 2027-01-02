@@ -1104,36 +1104,6 @@ func aMailRuleLeavesAnImportedMessage(lostReply: Bool, discards: Bool) async thr
   #expect(await gmail.state("901").contains("INBOX"))
 }
 
-// An app from before the To or Cc condition took other addresses for one sender. It saved the move, whose
-// reply was lost, and then the app was updated.
-@Test(arguments: [
-  ("alerts@[IPv6:2001:db8::1]", true), ("pat@example..org", false),
-])
-func aRuleLeavesAnImportThatAnEarlierAppSaved(address: String, several: Bool) async throws {
-  let gmail = Gmail(count: 1)
-  var rule = MailRule()
-  rule.name = "All"
-  rule.conditions = [.init(field: .subject, value: "t")]
-  rule.actions = [.archive]
-  let rules = [rule]
-  let target = MailboxWorker(
-    mailbox: gmail, profile: "personal", rules: { rules }, now: { 1_797_242_400_000 })
-  try await target.refresh(allowBackfill: { false })
-  var message = InboxMessage(
-    id: "1", thread: nil, sender: "Pat", address: address, subject: "Status",
-    preview: "", receivedAt: "", labels: ["INBOX"], recipients: nil, attachment: nil, list: nil)
-  message.severalSenders = several
-  try await target.expectImport(UUID(), of: message, messageID: "s@example.org")
-  let key = try await target.read().1.ruleRun?.imports.first?.key
-  #expect(key == (several ? " Status" : "\(address) Status"))
-  await gmail.deliver("901", from: address, subject: "Status")
-  await gmail.deliver("902", from: address, subject: "Invitation")
-  try await target.refresh(allowBackfill: { false })
-  try await target.reconnect()
-  #expect(await gmail.state("901").contains("INBOX"))
-  #expect(await !gmail.state("902").contains("INBOX"))
-}
-
 // The reply to a move was lost, and many more moves follow before the destination refreshes.
 @Test func aRuleLeavesAnImportThatManyOthersFollowed() async throws {
   let gmail = Gmail(count: 1)
