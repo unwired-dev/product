@@ -39,7 +39,7 @@ does not provision accounts or grant automation access.
    `openid`, `https://www.googleapis.com/auth/userinfo.email`,
    `https://www.googleapis.com/auth/userinfo.profile` and
    `https://www.googleapis.com/auth/gmail.modify`. Do not broaden Gmail scopes.
-   [Google Calendar](google-calendar.md) checks also need its two read-only scopes.
+   [Google Calendar](google-calendar.md) checks also need its two scopes.
 4. If the project is in **Testing**, list the designated accounts as test users.
    Gmail grants in this mode expire after seven days; schedule reauthorization
    accordingly. A verified **In production** External project can also authorize

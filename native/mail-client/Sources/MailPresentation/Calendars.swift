@@ -162,6 +162,13 @@ public typealias CalendarSignIn =
     return id
   }
 
+  /// Adds an event and lets every window read its days again.
+  func add(_ event: NewCalendarEvent, confirming: Bool) async throws {
+    // A refused permission changes what the account can do.
+    defer { chosen() }
+    try await library.add(event, confirming: confirming)
+  }
+
   func disconnect(_ connection: CalendarConnection) async throws {
     defer { chosen() }
     try await library.disconnect(connection.id)
@@ -321,6 +328,7 @@ public typealias CalendarSignIn =
   /// The day of the week that the details are beside. An event past midnight stands on two.
   var openDay: CalendarDate?
   var request: CalendarRequest?
+  var newEvent: NewEvent?
   /// What an alert says about a change that failed.
   var refusal: String?
   /// The account that the person is asked about before it is disconnected.
@@ -533,6 +541,17 @@ public typealias CalendarSignIn =
     sources.first { $0.id == calendar.connection }
       .map { calendars.selection($0.connection).contains(calendar.calendar) } ?? false
   }
+
+  /// The calendars on screen, without those of an account that needs its permission again.
+  private var usable: [PersonalCalendar] {
+    sources.filter { !$0.connection.needsSignIn }.flatMap(\.calendars)
+      .filter { isSelected($0.id) }
+  }
+  /// The calendars on screen that the person can add events to.
+  var writable: [PersonalCalendar] { usable.filter(\.isWritable) }
+  var readOnly: [PersonalCalendar] { usable.filter { !$0.isWritable } }
+
+  func compose() { newEvent = NewEvent(self, now: now()) }
 
   /// The event whose details are open, while its calendar shows.
   var opened: CalendarEvent? {
@@ -774,10 +793,14 @@ public typealias CalendarSignIn =
       calendars, profile: profile, address: suggested, present: present)
   }
 
-  func signIn(to connection: CalendarConnection) async {
-    let request = CalendarRequest(
+  func renewal(of connection: CalendarConnection) -> CalendarRequest {
+    CalendarRequest(
       calendars, profile: profile, address: connection.address, renewing: connection.id,
       present: present)
+  }
+
+  func signIn(to connection: CalendarConnection) async {
+    let request = renewal(of: connection)
     if await !request.ask() { refusal = request.message(catalog) }
   }
 

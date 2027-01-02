@@ -18,12 +18,17 @@ public struct PersonalCalendar: Identifiable, Hashable, Codable, Sendable {
   public let account: String
   /// The provider's `#rrggbb` color.
   public let color: String?
+  /// Nil in a list that was saved before the apps added events.
+  private let writable: Bool?
+  /// Whether the account may add events to it.
+  public var isWritable: Bool { writable == true }
 
-  public init(id: ID, name: String, account: String, color: String?) {
+  public init(id: ID, name: String, account: String, color: String?, isWritable: Bool = false) {
     self.id = id
     self.name = name
     self.account = account
     self.color = color
+    writable = isWritable
   }
 }
 
@@ -125,7 +130,24 @@ extension Sequence where Element == CalendarEvent {
   }
 }
 
-/// A Google account that one Mail Profile may read calendars from.
+/// An event that the person is about to add. Its ID stays the same however often it is sent, so a
+/// calendar never gets it twice.
+public struct NewCalendarEvent: Sendable {
+  public let id: CalendarEvent.ID
+  public let title: String
+  public let time: CalendarEvent.Time
+  /// The zone that the person saw a timed event's hours in.
+  public let zone: TimeZone
+
+  public init(id: CalendarEvent.ID, title: String, time: CalendarEvent.Time, zone: TimeZone) {
+    self.id = id
+    self.title = title
+    self.time = time
+    self.zone = zone
+  }
+}
+
+/// A Google account that one Mail Profile may read calendars from and add events to.
 public struct CalendarConnection: Identifiable, Hashable, Sendable {
   public let id: String
   public let profile: String
@@ -149,9 +171,13 @@ public enum CalendarFailure: Error {
   case signInRequired, accountChanged, removed
   /// Another writer saved the cache first.
   case conflict
+  /// The calendar takes no events from this account. Nothing was added.
+  case refused
+  /// The provider may have added the event.
+  case unconfirmed
 }
 
-/// Read-only calendar access, separate from every mailbox's permission. Provider answers are the
+/// Calendar access, separate from every mailbox's permission. Provider answers are the
 /// Google Calendar API's own JSON pages.
 public protocol CalendarOperations: Sendable {
   /// Every Mail Profile's connections.
@@ -164,6 +190,9 @@ public protocol CalendarOperations: Sendable {
   func calendars(_ connection: String, page: String?) async throws -> Data
   func events(_ calendar: PersonalCalendar.ID, in span: DateInterval, page: String?) async throws
     -> Data
+  /// Adds an event, given as the provider's own JSON, and returns it as saved. After an unconfirmed
+  /// answer `confirming` first looks whether it is there.
+  func add(_ body: Data, as event: CalendarEvent.ID, confirming: Bool) async throws -> Data
   func cache() async throws -> StoredPreferences
   func saveCache(_ document: String, expected: Int) async throws -> Int
 }

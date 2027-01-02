@@ -1,15 +1,17 @@
 # Google Calendar
 
 The Swift apps for iPhone, iPad and Mac read Google calendars beside mail
-([#1703](https://github.com/unwired-dev/product/issues/1703)). Access is
-read-only: nothing here adds, changes or answers an event. The Expo and React
-Native clients have no calendar.
+([#1703](https://github.com/unwired-dev/product/issues/1703)) and add events to them
+([#1749](https://github.com/unwired-dev/product/issues/1749)). Nothing here changes,
+deletes or answers an event. The Expo and React Native clients have no calendar.
 
 ## Permission
 
 Connect Calendar asks Google for its own permission, with the two scopes in the
 [authorization inventory](google-registration.md#what-the-hosts-request). It
 suggests the Mail Profile's Gmail address, but any Google account can connect.
+One consent covers reading and adding events. A grant from before the apps added
+events only reads, so its account asks to sign in again once.
 
 - A **Calendar grant** belongs to one Google account in one Mail Profile. Other
   Profiles do not see its calendars or events. Removing the Profile, here or on
@@ -72,6 +74,31 @@ Notices take at most two fifths of the pane and scroll beyond that. One calendar
 failure does not hide the others. Events that the person declined
 do not show. Times use the device's time zone; an all-day event keeps its dates.
 
+## Adding an event
+
+An event is timed, all-day or covers several days. Only **Add** sends it: opening the
+form, choosing a calendar or a date and closing the form contact no one.
+
+- **Calendars:** the form offers the calendars that are shown and that Google says the
+  account can add events to. It names those that are only readable. An account that
+  needs its permission again offers none.
+- **Dates and zone:** an all-day event is sent as dates without a time zone, so its days
+  are the same everywhere. Its last day is part of it. A timed event is sent with the
+  zone of the device from when the form opened.
+- **People:** an event has no guests, and each request tells Google to mail no one.
+- **Once only:** the event gets its ID when the form opens, and every try sends the same
+  one. When no answer arrives, or Google's answer can follow a save, the form says that
+  the event may have been added and keeps its fields as they are. Another try first looks
+  for that ID, and sends the event only when Google does not have it.
+- **Refused:** nothing is added when the calendar is gone or became read-only, when the
+  device is offline, or when Google refuses. The form keeps what was entered. A permission
+  that Google withdrew asks the person to sign in again, also from the form.
+- **Disconnected meanwhile:** an account that is disconnected, or a calendar that is no
+  longer selected, before the request starts receives nothing.
+
+The saved event shows at once and stays visible offline. The next read decides what
+Google has.
+
 ## Where it is
 
 Calendar follows Pins in the sidebar and in iPhone's Mailboxes. iPhone shows a
@@ -86,8 +113,7 @@ After the last mailbox is removed they open Settings no more, so the page that a
 one offers Calendar, which selects and disconnects calendars as Settings does.
 
 [#1746](https://github.com/unwired-dev/product/issues/1746) owns the multi-day and month views on
-iPhone and iPad,
-[#1749](https://github.com/unwired-dev/product/issues/1749) creating events, and
+iPhone and iPad, and
 [#1754](https://github.com/unwired-dev/product/issues/1754) the display settings.
 
 ## The Mac week
@@ -126,8 +152,9 @@ Settings › Calendar.
 ## Checks
 
 The pilot's fixture answers like Google and contacts no server. Launch it with
-`-CalendarFixture` and `connected`, `unconnected`, `expired` or `offline`. It does
-not show that Google accepts the scopes. Check that with a
+`-CalendarFixture` and `connected`, `unconnected`, `expired` or `offline`. With `unsaved`,
+`unconfirmed` or `revoked` the first new event fails that way. The fixture does
+not show that Google accepts the scopes or the events. Check that with a
 [test account](gmail-provider-test-tenant.md) and the testing project, which needs
 the Google Calendar API enabled beside the scopes. Those grants expire after seven
 days.

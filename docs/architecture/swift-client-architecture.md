@@ -1871,6 +1871,12 @@ they show one selection and run one read of the same days. Each window has its o
 `CalendarPage` for its Profile and day. While the calendar shows, the window treats
 its reader as covered, as for the Outbox.
 
+A new event is a write without an Outbox: the person waits for Google's answer in the form.
+`NewEvent` makes the event's ID once, and `CalendarAccess.add` sends it with every try. After
+a failure that can follow a save, it throws `unconfirmed`, and the next try reads that ID
+before it sends the event again. Google refuses a second event with the same ID, so a late
+first request adds none either.
+
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed
 live-account journeys and upgrade and rollback qualification remain separate

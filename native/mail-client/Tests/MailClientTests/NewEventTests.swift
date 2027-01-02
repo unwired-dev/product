@@ -1,0 +1,150 @@
+import Foundation
+import MailDomain
+import Synchronization
+import Testing
+
+@testable import MailEngine
+@testable import MailPresentation
+
+/// Adds events through the page's own library to calendars that answer like Google.
+@Suite(.serialized) @MainActor final class NewEventTests {
+  private let google = SyntheticCalendars()
+  private let own = "mara@example.invalid"
+  private let now = Date(timeIntervalSince1970: 1_793_959_500)
+
+  private func page(
+    _ day: CalendarDate = CalendarDate(year: 2026, month: 11, day: 27)
+  ) async throws -> CalendarPage {
+    let calendars = Calendars(google)
+    let id = try await calendars.connect(profile: "default", suggesting: nil)
+    google.state.withLock {
+      $0.lists[id] = [
+        #"{"id":"family","summary":"Family","accessRole":"writer"}"#,
+        #"{"id":"mara@example.invalid","summary":"Mara","accessRole":"owner"}"#,
+        #"{"id":"holidays","summary":"Team holidays","accessRole":"reader"}"#,
+        #"{"id":"other","summary":"Not shown","accessRole":"owner"}"#,
+      ]
+    }
+    try await google.select(["family", own, "holidays"], connection: id)
+    let now = now
+    let page = CalendarPage(
+      calendars, profile: "default", name: { "Personal" }, suggesting: nil,
+      catalog: InterfaceCatalog(), present: { try await $0() }, now: { now })
+    page.day = day
+    await page.refresh()
+    return page
+  }
+
+  private func sent() throws -> [[String: Any]] {
+    try google.state.withLock { $0.added }.map {
+      try #require(try JSONSerialization.jsonObject(with: $0.body) as? [String: Any])
+    }
+  }
+
+  @Test func offersOnlyShownCalendarsThatTakeEvents() async throws {
+    let page = try await page()
+    page.compose()
+    let event = try #require(page.newEvent)
+    #expect(event.calendars.map(\.name) == ["Family", "Mara"])
+    #expect(event.calendar?.calendar == own)
+    #expect(page.readOnly.map(\.name) == ["Team holidays"])
+    // Opening the form asks the provider for nothing.
+    #expect(google.state.withLock { $0.added.isEmpty })
+  }
+
+  /// The dates stay the same whatever zone the device or the calendar is in, and the last one is
+  /// part of the event.
+  @Test func anEventOfSeveralDaysKeepsItsDates() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    event.title = " Weekend in Brno "
+    event.allDay = true
+    event.end = try #require(page.calendar.date(byAdding: .day, value: 2, to: event.start))
+    #expect(await event.add())
+    let body = try #require(try sent().first)
+    #expect(body["summary"] as? String == "Weekend in Brno")
+    #expect(body["start"] as? [String: String] == ["date": "2026-11-27"])
+    #expect(body["end"] as? [String: String] == ["date": "2026-11-30"])
+    #expect(body["attendees"] == nil)
+    await page.reload()
+    let days = (26...30).map { CalendarDate(year: 2026, month: 11, day: $0) }
+    #expect(
+      days.map { page.events(on: $0).map(\.title) }
+        == [[], ["Weekend in Brno"], ["Weekend in Brno"], ["Weekend in Brno"], []])
+  }
+
+  @Test func aTimedEventNamesTheZoneOfItsHours() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    event.title = "Dentist"
+    #expect(await event.add())
+    let start = try #require(try sent().first?["start"] as? [String: String])
+    #expect(start["timeZone"] == TimeZone.current.identifier)
+    #expect(try Date(#require(start["dateTime"]), strategy: .iso8601) == event.start)
+    #expect(page.calendar.component(.hour, from: event.start) == 9)
+  }
+
+  @Test func movingTheStartKeepsTheLength() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    let length = event.end.timeIntervalSince(event.start)
+    event.start += 86_400 + 1_800
+    #expect(event.end.timeIntervalSince(event.start) == length)
+    event.end = event.start - 60
+    #expect(!event.isValid)
+    #expect(!(await event.add()))
+    #expect(try sent().isEmpty)
+    // An hour before midnight is one day, not two.
+    event.start = try #require(
+      page.calendar.date(bySettingHour: 23, minute: 0, second: 0, of: event.start))
+    event.end = event.start + 3_600
+    event.allDay = true
+    #expect(page.calendar.isDate(event.start, inSameDayAs: event.end))
+  }
+
+  @Test func aFailureKeepsWhatWasEnteredAndCanBeTriedAgain() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    event.title = "Dentist"
+    for (error, failure) in [
+      (SessionFailure.offline as any Error, NewEvent.Failure.offline),
+      (SessionFailure.unavailable, .unsaved), (CalendarFailure.refused, .refused),
+      (CalendarFailure.signInRequired, .signIn),
+    ] {
+      google.state.withLock { $0.failures["add"] = error }
+      #expect(!(await event.add()))
+      #expect(event.failure == failure && !event.isLocked && event.title == "Dentist")
+    }
+    google.state.withLock { $0.failures["add"] = nil }
+    #expect(await event.add())
+    #expect(try sent().count == 1)
+  }
+
+  @Test func aLostAnswerLocksTheEventAndSendsTheSameOne() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    event.title = "Dentist"
+    google.state.withLock { $0.failures["add"] = CalendarFailure.unconfirmed }
+    #expect(!(await event.add()))
+    #expect(event.failure == .unconfirmed && event.isLocked)
+    // Signing in again does not settle whether it was added.
+    google.state.withLock { $0.failures["add"] = CalendarFailure.signInRequired }
+    #expect(!(await event.add()))
+    #expect(event.failure == .signIn && event.isLocked)
+    await event.signIn()
+    #expect(event.failure == .unconfirmed && event.isLocked)
+    google.state.withLock { $0.failures["add"] = nil }
+    #expect(await event.add())
+    let tries = google.state.withLock { $0.tries }
+    #expect(Set(tries.map(\.id)).count == 1)
+    #expect(tries.map(\.confirming) == [false, true, true])
+  }
+
+  @Test func aSecondPressSendsNothing() async throws {
+    let page = try await page()
+    let event = NewEvent(page, now: now)
+    google.state.withLock { $0.beforeAdd = { _ = await event.add() } }
+    #expect(await event.add())
+    #expect(google.state.withLock { $0.tries.count } == 1)
+  }
+}

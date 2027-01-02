@@ -19,6 +19,11 @@ final class SyntheticCalendars: CalendarOperations {
     var beforeEvents: (@Sendable () async -> Void)?
     /// The same before the next list of calendars.
     var beforeList: (@Sendable () async -> Void)?
+    /// Every request to add an event, and those that were added.
+    var tries: [(id: CalendarEvent.ID, confirming: Bool)] = []
+    var added: [(id: CalendarEvent.ID, body: Data)] = []
+    /// Runs once, before the next event is added.
+    var beforeAdd: (@Sendable () async -> Void)?
     /// Whether a window presents sign-in. Nil needs none.
     var presented: Bool?
   }
@@ -89,6 +94,20 @@ final class SyntheticCalendars: CalendarOperations {
       if let failure = $0.failures[calendar.calendar] { throw failure }
       return Self.page(
         ($0.events[calendar.calendar] ?? []).filter { Self.overlaps($0, span) }, page)
+    }
+  }
+
+  func add(_ body: Data, as event: CalendarEvent.ID, confirming: Bool) async throws -> Data {
+    let before = state.withLock { state in
+      state.tries.append((event, confirming))
+      defer { state.beforeAdd = nil }
+      return state.beforeAdd
+    }
+    await before?()
+    return try state.withLock {
+      if let failure = $0.failures["add"] { throw failure }
+      $0.added.append((event, body))
+      return body
     }
   }
 
@@ -196,6 +215,35 @@ extension CalendarSnapshot {
     // An unselected calendar leaves the device at once.
     try await library.select(["family"], connection: id)
     #expect(google.state.withLock { $0.document?.contains("standup") } == false)
+  }
+
+  /// The provider's answer shows at once, in every kept block that has its days, and offline later.
+  @Test func anAddedEventShowsBeforeTheNextRead() async throws {
+    let library = library()
+    let id = try await connect(library)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    let calendar = PersonalCalendar.ID(connection: id, calendar: "mara@example.invalid")
+    func new(_ id: String) -> NewCalendarEvent {
+      NewCalendarEvent(
+        id: .init(calendar: calendar, event: id), title: id,
+        time: .allDay(start: friday, end: .init(year: 2026, month: 11, day: 8)), zone: prague)
+    }
+    try await library.add(new("trip"), confirming: false)
+    try await library.add(new("trip"), confirming: true)
+    google.state.withLock { $0.failures["add"] = SessionFailure.offline }
+    await #expect(throws: SessionFailure.offline) {
+      try await library.add(new("unsent"), confirming: false)
+    }
+    for library in [library, self.library()] {
+      let snapshot = try await library.cached(profile: "default", days: days)
+      #expect(
+        snapshot.events.events(on: friday, in: prague).map(\.title)
+          == ["trip", "standup", "review"])
+    }
+    // Google is the authority: once a read lacks it, it was deleted there.
+    clock.withLock { $0 += 60 }
+    #expect(try await self.library().refresh(profile: "default", days: days).isEmpty)
+    #expect(google.state.withLock { $0.document?.contains("trip") } == false)
   }
 
   @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {

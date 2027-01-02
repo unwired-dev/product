@@ -215,12 +215,12 @@ Google requirements below were checked on 2026-10-25.
 
 ### What the hosts request
 
-| Request                | Scopes                                                                                                                                                                                                                                                                            | Google classification |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| Product Sign-In        | `email` and `profile`, which GoogleSignIn 10.0.0 adds to every sign-in, and the OpenID ID token                                                                                                                                                                                   | Non-sensitive         |
-| Gmail mailbox consent  | The same sign-in plus `https://www.googleapis.com/auth/gmail.modify` (`RegistrationStore.gmailScope`)                                                                                                                                                                             | Restricted            |
-| Gmail settings consent | Gmail mailbox consent plus `https://www.googleapis.com/auth/gmail.settings.basic` (`RegistrationStore.gmailSettingsScope`), only when the person edits [Out of Office](gmail-inbox.md#out-of-office)                                                                              | Restricted            |
-| Calendar consent       | The same sign-in plus `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.events.readonly` (`RegistrationStore.calendarScopes`), only when the person chooses [Connect Calendar](google-calendar.md) in the Swift apps | Sensitive             |
+| Request                | Scopes                                                                                                                                                                                                                                                                   | Google classification |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| Product Sign-In        | `email` and `profile`, which GoogleSignIn 10.0.0 adds to every sign-in, and the OpenID ID token                                                                                                                                                                          | Non-sensitive         |
+| Gmail mailbox consent  | The same sign-in plus `https://www.googleapis.com/auth/gmail.modify` (`RegistrationStore.gmailScope`)                                                                                                                                                                    | Restricted            |
+| Gmail settings consent | Gmail mailbox consent plus `https://www.googleapis.com/auth/gmail.settings.basic` (`RegistrationStore.gmailSettingsScope`), only when the person edits [Out of Office](gmail-inbox.md#out-of-office)                                                                     | Restricted            |
+| Calendar consent       | The same sign-in plus `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.events` (`RegistrationStore.calendarScopes`), only when the person chooses [Connect Calendar](google-calendar.md) in the Swift apps | Sensitive             |
 
 Google's consent screen lists these as `openid`, `.../auth/userinfo.email`,
 `.../auth/userinfo.profile` and `.../auth/gmail.modify`, the four scopes the
@@ -233,9 +233,10 @@ is a fifth scope that the verified production authorization does not list yet.
 Until the owner adds it to the consent screen and Google verifies it, each
 TestFlight archive's findings record reports it as an `unverified-google-scope`.
 
-The two read-only Calendar scopes ([#1703](https://github.com/unwired-dev/product/issues/1703))
-are not in the verified production authorization either. The testing project lists
-both. Do not release Connect Calendar outside the test users before the owner adds
+The two Calendar scopes ([#1703](https://github.com/unwired-dev/product/issues/1703),
+[#1749](https://github.com/unwired-dev/product/issues/1749)) are not in the verified production
+authorization either. The testing project must list both; it was set up with
+`calendar.events.readonly`, which `calendar.events` replaces. Do not release Connect Calendar outside the test users before the owner adds
 them to the production consent screen and Google verifies them. An archive of the
 Swift apps reports them the same way.
 

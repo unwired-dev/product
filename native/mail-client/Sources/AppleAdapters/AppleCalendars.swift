@@ -17,6 +17,8 @@ extension AppleSession {
       case .authorizationRequired: throw CalendarFailure.signInRequired
       case .accountChanged: throw CalendarFailure.accountChanged
       case .removed: throw CalendarFailure.removed
+      case .refused: throw CalendarFailure.refused
+      case .unconfirmed: throw CalendarFailure.unconfirmed
       }
     } catch PrivateInboxError.conflict { throw CalendarFailure.conflict } catch {
       throw AppleSession.sessionFailure(error)
@@ -59,6 +61,14 @@ extension AppleSession {
     try await run {
       try await access.events(
         calendar.connection, calendar: calendar.calendar, in: span, page: page)
+    }
+  }
+
+  func add(_ body: Data, as event: CalendarEvent.ID, confirming: Bool) async throws -> Data {
+    try await run {
+      try await access.add(
+        body, event: event.event, to: event.calendar.calendar,
+        connection: event.calendar.connection, confirming: confirming)
     }
   }
 

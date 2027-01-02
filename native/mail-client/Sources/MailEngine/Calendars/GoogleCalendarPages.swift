@@ -1,7 +1,7 @@
 import Foundation
 import MailDomain
 
-/// Decodes pages of Google Calendar's `calendarList.list` and `events.list`.
+/// Decodes pages of Google Calendar's `calendarList.list` and `events.list`, and encodes new events.
 enum GoogleCalendarPages {
   struct Page<Item> {
     let items: [Item]
@@ -14,6 +14,7 @@ enum GoogleCalendarPages {
       let summary: String?
       let summaryOverride: String?
       let backgroundColor: String?
+      let accessRole: String?
     }
     let items: [Item]?
     let nextPageToken: String?
@@ -54,7 +55,8 @@ enum GoogleCalendarPages {
         PersonalCalendar(
           id: .init(connection: connection.id, calendar: $0.id),
           name: $0.summaryOverride ?? $0.summary ?? $0.id, account: connection.address,
-          color: $0.backgroundColor)
+          color: $0.backgroundColor,
+          isWritable: ["owner", "writer"].contains($0.accessRole))
       }, next: page.nextPageToken)
   }
 
@@ -64,6 +66,42 @@ enum GoogleCalendarPages {
       items: try (page.items ?? []).filter { $0.status != "cancelled" }.map {
         try event($0, calendar)
       }, next: page.nextPageToken)
+  }
+
+  /// A single event, or nil for one that was deleted.
+  static func event(_ data: Data, calendar: PersonalCalendar.ID) throws -> CalendarEvent? {
+    let item = try JSONDecoder().decode(Events.Item.self, from: data)
+    return item.status == "cancelled" ? nil : try event(item, calendar)
+  }
+
+  static func body(_ event: NewCalendarEvent) throws -> Data {
+    struct Moment: Encodable {
+      var date: String?
+      var dateTime: String?
+      var timeZone: String?
+    }
+    struct Item: Encodable {
+      let id, summary: String
+      let start, end: Moment
+    }
+    let moments: (Moment, Moment)
+    switch event.time {
+    case .allDay(let start, let end):
+      // No time zone: the dates are the same everywhere.
+      func moment(_ day: CalendarDate) -> Moment {
+        Moment(date: String(format: "%04d-%02d-%02d", day.year, day.month, day.day))
+      }
+      moments = (moment(start), moment(end))
+    case .timed(let start, let end):
+      func moment(_ time: Date) -> Moment {
+        Moment(
+          dateTime: time.formatted(Date.ISO8601FormatStyle(timeZone: event.zone)),
+          timeZone: event.zone.identifier)
+      }
+      moments = (moment(start), moment(end))
+    }
+    return try JSONEncoder().encode(
+      Item(id: event.id.event, summary: event.title, start: moments.0, end: moments.1))
   }
 
   private static func event(_ item: Events.Item, _ calendar: PersonalCalendar.ID) throws

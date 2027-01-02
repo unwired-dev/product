@@ -7,6 +7,8 @@ public actor ScenarioCalendars: CalendarOperations {
   public enum State: String, Sendable {
     /// `expired` and `offline` keep the events that were read before.
     case connected, unconnected, expired, offline
+    /// The first new event is not saved, is saved without an answer, or needs another sign-in.
+    case unsaved, unconfirmed, revoked
   }
 
   private let state: State
@@ -14,6 +16,9 @@ public actor ScenarioCalendars: CalendarOperations {
   private var grants: [CalendarConnection]
   private var document: StoredPreferences = (0, nil)
   private var renewed = false
+  /// The events that were added, as Google's JSON, by calendar and ID.
+  private var added: [String: [String: String]] = [:]
+  private var adds = 0
 
   /// The state comes from the launch argument `-CalendarFixture`.
   public init(profile: String) {
@@ -64,9 +69,9 @@ public actor ScenarioCalendars: CalendarOperations {
     try answer()
     return Data(
       ##"""
-      {"items":[{"id":"mara","summary":"Mara Novak","backgroundColor":"#007aff"},
-      {"id":"family","summary":"Family","backgroundColor":"#33bd59"},
-      {"id":"work","summary":"Work","backgroundColor":"#b052de"}]}
+      {"items":[{"id":"mara","summary":"Mara Novak","backgroundColor":"#007aff","accessRole":"owner"},
+      {"id":"family","summary":"Family","backgroundColor":"#33bd59","accessRole":"writer"},
+      {"id":"work","summary":"Work","backgroundColor":"#b052de","accessRole":"reader"}]}
       """##.utf8)
   }
 
@@ -101,7 +106,28 @@ public actor ScenarioCalendars: CalendarOperations {
       }
       day = local.date(byAdding: .day, value: 1, to: day) ?? span.end
     }
+    items += (added[calendar.calendar] ?? [:]).values
     return Data(#"{"items":[\#(items.joined(separator: ","))]}"#.utf8)
+  }
+
+  public func add(_ body: Data, as event: CalendarEvent.ID, confirming: Bool) async throws -> Data {
+    adds += 1
+    // Long enough to see that it saves.
+    try? await Task.sleep(for: .milliseconds(600))
+    switch state {
+    case .offline: throw SessionFailure.offline
+    case .unsaved where adds == 1: throw SessionFailure.unavailable
+    case .revoked where !renewed:
+      grants = grants.map {
+        Self.grant($0.id, $0.profile, $0.address, $0.selected, needsSignIn: true)
+      }
+      throw CalendarFailure.signInRequired
+    default: break
+    }
+    added[event.calendar.calendar, default: [:]][event.event] = String(
+      decoding: body, as: UTF8.self)
+    if state == .unconfirmed, adds == 1 { throw CalendarFailure.unconfirmed }
+    return body
   }
 
   public func cache() -> StoredPreferences { document }

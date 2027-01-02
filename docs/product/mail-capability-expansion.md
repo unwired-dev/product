@@ -350,8 +350,8 @@ remain release prerequisites, with unavailable checks recorded as deferred.
   authorization, such as Graph's
   [event acceptance API](https://learn.microsoft.com/en-us/graph/api/event-accept?view=graph-rest-1.0).
   Mailbox consent requests no Calendar scopes and never allows calendar reads by
-  itself. The Swift apps read Google calendars through a
-  [separate read-only grant](../google-calendar.md).
+  itself. The Swift apps read Google calendars, and add events to them,
+  through a [separate grant](../google-calendar.md).
 - Microsoft Graph supports native delegated access to work/school shared mail
   with additional shared-mail scopes and existing Exchange mailbox permissions.
   Permission to read a mailbox does not grant Send As or Send on behalf. Personal

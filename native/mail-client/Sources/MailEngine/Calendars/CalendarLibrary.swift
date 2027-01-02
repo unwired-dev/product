@@ -158,6 +158,27 @@ public actor CalendarLibrary {
     return failed
   }
 
+  /// Adds an event to its calendar, and to what this device holds of the days around it. Only the
+  /// provider's answer that it has the event ends this without an error.
+  public func add(_ event: NewCalendarEvent, confirming: Bool) async throws {
+    let calendar = event.id.calendar
+    let answer = try await operations.add(
+      try GoogleCalendarPages.body(event), as: event.id, confirming: confirming)
+    // It was added, whatever happens here: the next read shows it.
+    guard let added = try? GoogleCalendarPages.event(answer, calendar: calendar),
+      (try? await requireCurrent(calendar.connection, selecting: calendar.calendar)) != nil,
+      var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar]
+    else { return }
+    for index in blocks.keys where Self.holds(Self.span(index), added) {
+      blocks[index]?.events.removeAll { $0.id == added.id }
+      blocks[index]?.events.append(added)
+      seen[added.id] = max(seen[added.id] ?? .distantPast, blocks[index]?.order ?? .distantPast)
+    }
+    document?.accounts[calendar.connection]?.events[calendar.calendar] = reconciled(blocks)
+    unsaved = true
+    await save()
+  }
+
   /// Deletes what is still saved of connections and calendars that are gone.
   public func clean() async throws {
     _ = try await connections()

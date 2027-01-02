@@ -1,8 +1,9 @@
 import Foundation
 
-// A Google account's separate permission to read calendars in one Mail Profile. Google merges the
-// permissions an account gave this app, so a mailbox credential can also carry calendar scopes and
-// this one Gmail's. Only this record gives access to calendars, and it never opens mail.
+// A Google account's separate permission to read calendars and add events in one Mail Profile.
+// Google merges the permissions an account gave this app, so a mailbox credential can also carry
+// calendar scopes and this one Gmail's. Only this record gives access to calendars, and it never
+// opens mail.
 struct CalendarGrant: Codable {
   // New for every connection, so nothing cached for a removed one is read again.
   let id: String
@@ -14,6 +15,10 @@ struct CalendarGrant: Codable {
   var selected: [String]
   // Google refused the grant; nothing reaches it until the person signs in again.
   var authorizationNeeded: Bool?
+  // Nil for a grant from before the apps added events, which only reads.
+  var addsEvents: Bool?
+
+  var needsSignIn: Bool { authorizationNeeded == true || addsEvents != true }
 }
 
 /// The calendar grants of one account on this device. Credentials stay inside.
@@ -26,7 +31,13 @@ struct CalendarGrant: Codable {
     public let authorizationNeeded: Bool
   }
 
-  public enum Failure: Error { case authorizationRequired, removed, accountChanged }
+  public enum Failure: Error {
+    case authorizationRequired, removed, accountChanged
+    /// The calendar takes no events from this account. Nothing was added.
+    case refused
+    /// Google may have added the event.
+    case unconfirmed
+  }
 
   private let store: RegistrationStore
   private let gate: RegistrationOperationGate
@@ -76,7 +87,7 @@ struct CalendarGrant: Codable {
       try (saved().calendars ?? []).map {
         Connection(
           id: $0.id, profile: $0.profile, address: $0.address, selected: $0.selected,
-          authorizationNeeded: $0.authorizationNeeded == true)
+          authorizationNeeded: $0.needsSignIn)
       }
     }
   }
@@ -119,13 +130,14 @@ struct CalendarGrant: Codable {
         grants[known].credential = identity.credential
         grants[known].address = address
         grants[known].authorizationNeeded = nil
+        grants[known].addsEvents = true
         connection = grants[known].id
       } else {
         connection = UUID().uuidString
         grants.append(
           CalendarGrant(
             id: connection, profile: profile, subject: identity.subject, address: address,
-            credential: identity.credential, selected: [address]))
+            credential: identity.credential, selected: [address], addsEvents: true))
       }
       saved.calendars = grants
       try store.save(saved)
@@ -164,16 +176,87 @@ struct CalendarGrant: Codable {
       ], selected: calendar)
   }
 
+  /// Adds an event to a selected calendar and returns it as Google saved it. The event names its own
+  /// `event` ID, so that a repeated request never adds a second one. After an unconfirmed answer
+  /// `confirming` first looks whether it is there.
+  public func add(
+    _ body: Data, event: String, to calendar: String, connection id: String, confirming: Bool
+  ) async throws -> Data {
+    let events = "calendars/\(Self.component(calendar))/events"
+    /// Whether Google can have the event although this call fails.
+    var mayExist = confirming
+    do {
+      return try await request(id, selected: calendar) { identity, current in
+        @MainActor func send(_ path: String, _ body: Data? = nil) async throws -> (Int, Data) {
+          // No one is invited, and Google mails nobody.
+          let url = Self.url(path, body == nil ? [:] : ["sendUpdates": "none"])
+          return try await gate.released {
+            // The person can have disconnected or unselected it until the request starts.
+            try await GmailTransport.$submissionAllowed.withValue({ (try? current()) != nil }) {
+              try await store.provider.gmail(identity, url: url, body: body)
+            }
+          }
+        }
+        if confirming {
+          let (status, data) = try await send(events + "/" + event)
+          if status == 200 { return data }
+          guard status == 404 else { throw Self.failure(status, data) }
+          mayExist = false
+        }
+        let status: Int, data: Data
+        do { (status, data) = try await send(events, body) } catch RegistrationError.unavailable {
+          // The request never left this device.
+          _ = try current()
+          throw RegistrationError.unavailable
+        } catch {
+          mayExist = true
+          throw error
+        }
+        if status == 200 { return data }
+        if status == 409 {
+          mayExist = true
+          let (status, data) = try await send(events + "/" + event)
+          guard status == 200 else { throw Failure.unconfirmed }
+          return data
+        }
+        // A server error can come after the event was saved.
+        mayExist = status >= 500
+        throw Self.refusesEvents(status, data) ? Failure.refused : Self.failure(status, data)
+      }
+    } catch Failure.authorizationRequired {
+      throw Failure.authorizationRequired
+    } catch { throw mayExist ? Failure.unconfirmed : error }
+  }
+
   private func read(
     _ id: String, path: String, page: String?, query: [String: String], selected: String? = nil
   ) async throws -> Data {
     var query = query
     query["pageToken"] = page
     let url = Self.url(path, query)
-    func current() throws -> CalendarGrant {
+    return try await request(id, selected: selected) { identity, current in
+      let (status, data) = try await gate.released {
+        try await store.provider.gmail(identity, url: url, body: nil)
+      }
+      _ = try current()
+      guard status == 200 else { throw Self.failure(status, data) }
+      return data
+    }
+  }
+
+  /// Runs work with a renewed token of the grant, which `current` returns while it still holds.
+  private func request(
+    _ id: String, selected: String?,
+    _ work:
+      @MainActor (
+        _ identity: GoogleRegistrationIdentity,
+        _ current: @escaping @MainActor @Sendable () throws -> CalendarGrant
+      ) async throws -> Data
+  ) async throws -> Data {
+    let current: @MainActor @Sendable () throws -> CalendarGrant = { [self] in
       let grant = try grant(id)
       if let selected, !grant.selected.contains(selected) { throw Failure.removed }
-      guard grant.authorizationNeeded != true else { throw Failure.authorizationRequired }
+      guard !grant.needsSignIn else { throw Failure.authorizationRequired }
       return grant
     }
     return try await gate.perform {
@@ -194,12 +277,7 @@ struct CalendarGrant: Codable {
           try update(id) { $0.credential = renewed.credential }
           credential = renewed.credential
         }
-        let (status, data) = try await gate.released {
-          try await store.provider.gmail(renewed, url: url, body: nil)
-        }
-        _ = try current()
-        guard status == 200 else { throw Self.failure(status, data) }
-        return data
+        return try await work(renewed, current)
       } catch Failure.authorizationRequired {
         if let grant = try? grant(id), grant.credential == credential {
           try update(id) { $0.authorizationNeeded = true }
@@ -308,6 +386,18 @@ struct CalendarGrant: Codable {
   // Only a refused token or a missing permission needs a sign-in. Any other answer is a failure of
   // Google's, not a lost connection.
   private static func failure(_ status: Int, _ data: Data) -> any Error {
+    status == 401 || (status == 403 && reasons(data).contains("insufficientPermissions"))
+      ? Failure.authorizationRequired : RegistrationError.unavailable
+  }
+
+  // The calendar is gone, or the account may only read it now.
+  private static func refusesEvents(_ status: Int, _ data: Data) -> Bool {
+    status == 404
+      || (status == 403
+        && !reasons(data).isDisjoint(with: ["forbidden", "requiredAccessLevel"]))
+  }
+
+  private static func reasons(_ data: Data) -> Set<String> {
     struct Answer: Decodable {
       struct Failure: Decodable {
         struct Reason: Decodable { let reason: String }
@@ -315,10 +405,8 @@ struct CalendarGrant: Codable {
       }
       let error: Failure
     }
-    let reasons = (try? JSONDecoder().decode(Answer.self, from: data))?.error.errors ?? []
-    let refused = reasons.contains { $0.reason == "insufficientPermissions" }
-    return status == 401 || (status == 403 && refused)
-      ? Failure.authorizationRequired : RegistrationError.unavailable
+    return Set(
+      (try? JSONDecoder().decode(Answer.self, from: data))?.error.errors?.map(\.reason) ?? [])
   }
 }
 

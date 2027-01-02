@@ -131,6 +131,138 @@ import Testing
     }
   }
 
+  private let event = Data(#"{"id":"e1","summary":"Dentist"}"#.utf8)
+  private nonisolated func refusal(_ reason: String) -> Data {
+    Data(#"{"error":{"errors":[{"reason":"\#(reason)"}]}}"#.utf8)
+  }
+
+  @Test func anEventIsAddedOnceToASelectedCalendarAndMailsNobody() async throws {
+    try await registered { _, access in
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      let first = google.gmailRequests.count
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        try await access.add(event, event: "e1", to: "family", connection: id, confirming: false)
+      }
+      #expect(google.gmailRequests.count == first)
+      google.gmailReply = { _, body in (200, body ?? Data()) }
+      let saved = try await access.add(
+        event, event: "e1", to: "mara@example.invalid", connection: id, confirming: false)
+      #expect(saved == event)
+      #expect(google.gmailRequests.count == first + 1)
+      let request = try #require(google.gmailRequests.last)
+      #expect(
+        request.absoluteString
+          == "https://www.googleapis.com/calendar/v3/calendars/mara%40example%2Einvalid/events?sendUpdates=none"
+      )
+      #expect(google.gmailMethods.last == "POST")
+    }
+  }
+
+  /// Google can have saved the event although no answer arrived. Another try finds it.
+  @Test func aLostAnswerNeverAddsASecondEvent() async throws {
+    try await registered { _, access in
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      var calendar: [String: Data] = [:]
+      var posts = 0
+      @MainActor func add(confirming: Bool) async throws -> Data {
+        try await access.add(
+          event, event: "e1", to: "mara@example.invalid", connection: id, confirming: confirming)
+      }
+      func answer(_ url: URL, _ body: Data?) -> (Int, Data) {
+        guard let body else { return calendar["e1"].map { (200, $0) } ?? (404, Data()) }
+        posts += 1
+        guard calendar["e1"] == nil else { return (409, refusal("duplicate")) }
+        calendar["e1"] = body
+        return (200, body)
+      }
+      google.gmailReply = {
+        _ = answer($0, $1)
+        throw GmailRequestInterrupted()
+      }
+      await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: false) }
+      // While Google cannot be asked, nobody knows.
+      google.refreshFailure = URLError(.notConnectedToInternet)
+      await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: true) }
+      google.refreshFailure = nil
+      google.gmailReply = answer
+      #expect(try await add(confirming: true) == event)
+      #expect(posts == 1)
+      // Google answers that the ID is taken, and the event is the one that was sent.
+      #expect(try await add(confirming: false) == event)
+      #expect(calendar.count == 1)
+      // It never arrived, so it is sent again.
+      calendar = [:]
+      #expect(try await add(confirming: true) == event)
+      // The ID is taken, and the event cannot be read.
+      google.gmailReply = { url, body in
+        if body == nil { throw RegistrationError.unavailable }
+        return answer(url, body)
+      }
+      await #expect(throws: CalendarAccess.Failure.unconfirmed) { try await add(confirming: false) }
+    }
+  }
+
+  @Test func onlyAnAnswerThatCanFollowASaveIsUnconfirmed() async throws {
+    try await registered { _, access in
+      let calendar = "mara@example.invalid"
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      @MainActor func failure(_ reply: @escaping (URL, Data?) throws -> (Int, Data)) async
+        -> CalendarAccess.Failure?
+      {
+        google.gmailReply = reply
+        do {
+          _ = try await access.add(
+            event, event: "e1", to: calendar, connection: id, confirming: false)
+          Issue.record("It was added")
+          return nil
+        } catch { return error as? CalendarAccess.Failure }
+      }
+      #expect(await failure { _, _ in (500, Data()) } == .unconfirmed)
+      #expect(await failure { _, _ in throw RegistrationError.unavailable } == nil)
+      #expect(await failure { _, _ in (400, Data()) } == nil)
+      #expect(await failure { _, _ in (403, self.refusal("rateLimitExceeded")) } == nil)
+      #expect(await failure { _, _ in (403, self.refusal("requiredAccessLevel")) } == .refused)
+      #expect(await failure { _, _ in (404, self.refusal("notFound")) } == .refused)
+      #expect(try await access.connections().first?.authorizationNeeded == false)
+      #expect(
+        await failure { _, _ in (403, self.refusal("insufficientPermissions")) }
+          == .authorizationRequired)
+      #expect(try await access.connections().first?.authorizationNeeded == true)
+      // Nothing is sent until the person signs in again.
+      let sent = google.gmailRequests.count
+      #expect(await failure { _, _ in (200, Data()) } == .authorizationRequired)
+      #expect(google.gmailRequests.count == sent)
+    }
+  }
+
+  @Test func disconnectingBeforeTheRequestStartsAddsNothing() async throws {
+    try await registered { _, access in
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      google.beforeGmail = { try? await access.disconnect(id) }
+      google.gmailReply = { _, _ in
+        Issue.record("The event was sent")
+        return (200, Data())
+      }
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        try await access.add(
+          event, event: "e1", to: "mara@example.invalid", connection: id, confirming: false)
+      }
+    }
+  }
+
+  /// Grants from before the apps added events had another scope.
+  @Test func aGrantThatOnlyReadsAsksToSignInOnce() async throws {
+    try await registered { store, access in
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      var saved = try store.saved()
+      saved.calendars?[0].addsEvents = nil
+      try store.save(saved)
+      #expect(try await access.connections().first?.authorizationNeeded == true)
+      #expect(try await access.connect(profile: "default", renewing: id, suggesting: nil) == id)
+      #expect(try await access.connections().first?.authorizationNeeded == false)
+    }
+  }
+
   @Test func disconnectingWhileReadingKeepsGmailAndAnswersNothing() async throws {
     try await registered { store, access in
       let mailbox = try #require(try store.saved().connections.first)

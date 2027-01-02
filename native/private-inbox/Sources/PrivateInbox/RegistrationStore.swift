@@ -211,7 +211,7 @@ extension ProductRegistrationReceipt {
 @MainActor protocol GoogleRegistrationProvider {
   // An interactive sign-in; `mail` asks for Gmail and `settings` also for its settings scope.
   func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity
-  // An interactive sign-in that asks only for reading calendars.
+  // An interactive sign-in that asks only for reading calendars and adding events to them.
   func signInCalendar(hint: String?) async throws -> GoogleRegistrationIdentity
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity
   func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
@@ -400,7 +400,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Asked for only by Connect Calendar, never with a mailbox.
   static let calendarScopes: Set = [
     "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-    "https://www.googleapis.com/auth/calendar.events.readonly",
+    "https://www.googleapis.com/auth/calendar.events",
   ]
   let keychain: DeviceKeychain
   let deployment: String
