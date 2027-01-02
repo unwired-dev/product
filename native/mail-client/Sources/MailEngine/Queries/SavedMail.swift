@@ -839,7 +839,9 @@ extension MailboxWorker {
           }
           saved[row.id] = row
         }
-        for row in folder == "INBOX" ? current.snoozedMail ?? [] : [] where saved[row.id] == nil {
+        // History can still say that one that is back had left.
+        for row in folder == "INBOX" ? current.snoozedMail ?? [] : []
+        where saved[row.id].map({ $0.left == true }) != false {
           saved[row.id] = row
         }
         for original in saved.values {

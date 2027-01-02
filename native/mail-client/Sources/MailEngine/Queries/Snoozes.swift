@@ -471,11 +471,15 @@ extension MailboxWorker {
     } else {
       state = try await read(displayOnly: true).1
     }
-    // Later mail cannot tell what was new then, so this fails once that mail is gone.
+    // Later mail cannot tell what was new then, so this fails once that mail is gone. A draft is no
+    // part of it, so the mail can be older than that.
     let mail = try await inboxMail(
-      of: state, since: state.historyAhead == true ? nil : message.receivedAt)
+      of: state,
+      since: state.historyAhead == true || message.isDraft ? nil : message.receivedAt)
     let history = state.notificationHistoryId ?? state.checkpoint.historyId
-    let thread = mail.filter { $0.message.conversation == message.conversation }
+    let thread = mail.filter {
+      $0.message.conversation == message.conversation && !$0.message.isDraft
+    }
     guard let newest = thread.first?.message else { return (message, nil, history) }
     let beside =
       [thread.first?.imap?.messageID].compactMap(\.self)

@@ -311,14 +311,14 @@ struct IMAPReader: Sendable {
           + previous.messages.compactMap { merged[$0.uid] ?? observed[$0.uid] }
           .filter { !listed.contains($0.uid) }
       }
-      // History still has to read one that is below what it read before.
+      // History still has to read one that is below this window, or below what it read before.
       let top = state.pass(folder)?.top ?? 0
       let window = Set(messages.map(\.uid)), oldest = window.min() ?? .max
       state.arrivals?.removeAll {
         $0.folder.utf8.elementsEqual(folder.utf8)
           && $0.uid(at: selected.uidValidity).map {
             // The window has the newest UIDs, so one that it skips has left again.
-            $0 >= top || !window.contains($0) && (whole || $0 > oldest)
+            window.contains($0) ? $0 >= top : whole || $0 > oldest
           } != false
       }
       // The window can be evicted before history has downloaded what it lists.
