@@ -2232,7 +2232,8 @@ the Mac runtime and closes every open composer. Their last text stays in memory
 until a runtime of the same account journals it, even if the device locks or further
 changes replace that runtime first, and the key Inbox offers it in the
 same way. If storing it fails for another reason, it is offered from memory, and is lost if the
-app ends before a later write succeeds. Signing out drops it, and a Draft being discarded is not offered again.
+app ends before a later write succeeds. Signing out drops it, and a Draft is not offered again
+once its Discard completes.
 Other windows observe the same committed
 changes without starting another delivery processor. Removing the Profile’s
 last mailbox leaves local Drafts and recovery available. The editor keeps
