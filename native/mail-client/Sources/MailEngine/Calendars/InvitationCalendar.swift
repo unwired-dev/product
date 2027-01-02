@@ -246,7 +246,13 @@ public actor InvitationCalendar {
     } catch { return }
     var last: [Meeting: Int] = [:]
     for (index, (mail, _)) in mails.enumerated() { last[Meeting(mail.invitation)] = index }
-    for index in last.values.sorted() {
+    // A meeting without a time stamp comes after its series of the same version, which can add it.
+    let turns = last.values.map { index in
+      let invitation = mails[index].mail.invitation
+      let follows = invitation.recurrence != nil && invitation.stamp == nil
+      return (invitation.sequence, follows ? 1 : 0, index)
+    }
+    for (_, _, index) in turns.sorted(by: <) {
       guard !Task.isCancelled else { return }
       let (mail, message) = mails[index]
       let waits = unread.contains(message.address.lowercased())
@@ -467,8 +473,7 @@ public actor InvitationCalendar {
 
   /// A copy of the version that the calendar has keeps out what was written before that copy.
   private func renew(
-    _ known: (records: [InvitationEvent], live: Bool, age: InvitationEvent.Age), by mail: Mail,
-    among saved: inout [String: Saved], at scope: MailboxScope
+    _ known: Known, by mail: Mail, among saved: inout [String: Saved], at scope: MailboxScope
   ) async throws {
     let invitation = mail.invitation
     guard known.age == .same, mail.counts,
@@ -501,20 +506,39 @@ public actor InvitationCalendar {
     return .nowhere
   }
 
+  private typealias Known = (records: [InvitationEvent], live: Bool, age: InvitationEvent.Age)
+
   /// What the mailboxes recorded of the meeting, those first that a calendar still has. Only the
   /// newest version counts, but every event that is still there must get it.
   private static func known(_ invitation: Invitation, in saved: [String: Saved])
-    -> (records: [InvitationEvent], live: Bool, age: InvitationEvent.Age)
+    -> Known
   {
     let all = saved.sorted { $0.key < $1.key }.flatMap(\.value.records)
       .filter { $0.concerns(invitation) }
-    let live = all.filter { $0.has(invitation) }
-    let records = live.isEmpty ? all : live
-    let ages = records.map { $0.age(of: invitation) }
-    let order: [InvitationEvent.Age] =
-      live.isEmpty ? [.older, .same, .newer] : [.older, .newer, .same]
-    let age = order.first(where: ages.contains) ?? .newer
-    return (records.filter { $0.age(of: invitation) == age }, !live.isEmpty, age)
+    // Meetings that were added alone have their own versions, also when the series is cancelled.
+    let meetings = Set(all.map { invitation.recurrence ?? $0.recurrence })
+    let known: [Known] = meetings.sorted { $0 ?? 0 < $1 ?? 0 }.map { meeting in
+      let own = all.filter {
+        invitation.recurrence != nil || $0.recurrence == nil || $0.recurrence == meeting
+      }
+      let live = own.filter { $0.has(invitation) }
+      let records = live.isEmpty ? own : live
+      let ages = records.map { $0.age(of: invitation) }
+      let order: [InvitationEvent.Age] =
+        live.isEmpty ? [.older, .same, .newer] : [.older, .newer, .same]
+      let age = order.first(where: ages.contains) ?? .newer
+      return (records.filter { $0.age(of: invitation) == age }, !live.isEmpty, age)
+    }
+    // What this version is to change comes first, then what it changed.
+    let order: [(live: Bool, age: InvitationEvent.Age)] = [
+      (true, .newer), (true, .same), (false, .same), (false, .newer), (true, .older),
+      (false, .older),
+    ]
+    for (live, age) in order {
+      let records = known.filter { $0.live == live && $0.age == age }.flatMap(\.records)
+      if !records.isEmpty { return (records, live, age) }
+    }
+    return ([], false, .newer)
   }
 
   /// What waits in the calendars' stead is not made once another version contradicts it.
@@ -588,12 +612,12 @@ public actor InvitationCalendar {
     do { return try await save(change, to: record, among: &saved, at: scope) } catch let error
       as DeviceCalendarFailure
     {
-      // These calendars refused it before they saved anything. An earlier try can have saved it.
-      if [.calendarUnavailable, .accessOff].contains(error), record.change(change.meeting) != change
-      {
-        var held = change
-        held.held = true
-        Self.each(record.event, in: &saved) { $0.record(held) }
+      if [.calendarUnavailable, .accessOff, .notSaved].contains(error) {
+        // Nothing was saved now, so the person can still delete meetings before the next try.
+        var unmade = change
+        // These calendars refused it before they saved anything. An earlier try can have saved it.
+        if error != .notSaved, record.change(change.meeting) != change { unmade.held = true }
+        Self.each(record.event, in: &saved) { $0.record(unmade) }
         try? await settle(&saved, at: scope)
       }
       throw error

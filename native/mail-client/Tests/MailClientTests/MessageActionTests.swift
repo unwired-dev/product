@@ -7355,6 +7355,76 @@ func aContradictedChangeWithoutATimeStampStaysUnmade() async throws {
   #expect(await device.saves == 1)
 }
 
+/// Two changes of a meeting that only comes with a longer series of the same version.
+@Test(.hangLimit) @MainActor
+func aContradictedChangeOfAMeetingThatItsSeriesAddsStaysUnmade() async throws {
+  let (reader, _, letters, observing) = try await openInvitation(stamped(weekly, 1))
+  defer { observing.cancel() }
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let moved = movedMeeting.replacing("20261110", with: "20261124")
+  let moves = [moved, moved.replacing("T150000", with: "T170000")]
+  let longer = stamped(
+    weekly.replacing("SEQUENCE:1", with: "SEQUENCE:2").replacing("COUNT=3", with: "COUNT=4"), 2)
+  for (index, version) in (moves + [longer]).enumerated() {
+    await letters.receive(version, day: 2 + index, from: "pat@example.org")
+  }
+  await letters.commitUnrelated()
+  let worker = try #require(reader.context).worker
+  _ = try await worker.open(profile: "personal")
+  await calendar.catchUp(worker, offline: false)
+  let (event, now) = try #require(await device.events.first)
+  #expect(now.event.starts?.count == 4)
+  for version in moves { _ = try? await calendar.place(of: mail.open(version)) }
+  #expect(await device.meetings[event]?.isEmpty != false)
+}
+
+/// Each meeting that was added alone has its own version, which can be newer than the cancellation.
+@Test(.hangLimit) @MainActor
+func aSeriesIsCancelledOnlyForTheMeetingsThatAreOlder() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(
+    mail.open(meeting("20261110T120000")), titled: "Project review", to: "work")
+  let first = try #require(await device.events.keys.first)
+  let third = meeting("20261117T120000").replacing("SEQUENCE:1", with: "SEQUENCE:3")
+  _ = try await calendar.add(mail.open(third), titled: "Project review", to: "work")
+  for _ in 0..<2 {
+    guard case .update(.removed) = try await calendar.place(of: mail.open(cancelled(weekly)))
+    else {
+      Issue.record("The card does not say that the meeting was removed")
+      return
+    }
+    #expect(await device.events.count == 1)
+    #expect(await device.events[first] == nil)
+  }
+}
+
+/// The calendar did not save the shorter series, and the person deletes its last meeting before the
+/// next try.
+@Test(.hangLimit) @MainActor
+func aMeetingDeletedBeforeTheNextTryStaysDeleted() async throws {
+  let mail = OpenedInvitations()
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(mail.open(weekly), titled: "Project review", to: "work")
+  let (event, before) = try #require(await device.events.first)
+  let shorter = weekly.replacing("COUNT=3", with: "COUNT=2")
+    .replacing("SEQUENCE:1", with: "SEQUENCE:2")
+  await device.refuseNext()
+  _ = try await calendar.place(of: mail.open(shorter))
+  #expect(await device.events[event]?.event.starts?.count == 3)
+  let third = before.event.start.at + 336 * hour
+  await device.delete(third, of: event)
+  _ = try await calendar.place(of: mail.open(shorter))
+  _ = try await calendar.place(of: mail.open(weekly.replacing("SEQUENCE:1", with: "SEQUENCE:3")))
+  let now = try #require(await device.events[event]?.event)
+  #expect(now.starts?.count == 3 && now.skipped == [third])
+}
+
 /// The person deletes the last meeting of a series, which the organizer then leaves out and brings
 /// back, maybe at another time.
 @Test(.hangLimit, arguments: [false, true]) @MainActor

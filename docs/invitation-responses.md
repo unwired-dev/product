@@ -445,7 +445,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   those that were changed alone, which keep their own title, place, notes and alerts. When the
   series only gets more or fewer meetings, those stay as they are, and a meeting that the person
   added on its own is left out of it, also when they deleted it. A meeting that was added on its own
-  follows only its own updates, and the cancellation of the whole series.
+  follows only its own updates, and a cancellation of the whole series that is newer than its own
+  version.
 - Only what the organizer changed is written: the title, the place or the time. A title or a place
   that the person edited stays until the organizer changes that one too. Alerts, notes and invited
   people are not touched, nor are the gaps of meetings that the person deleted from a series. A

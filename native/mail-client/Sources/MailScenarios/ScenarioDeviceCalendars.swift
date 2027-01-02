@@ -115,6 +115,9 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   /// A series keeps the meetings that it was to leave out, as when its calendar became read-only.
   public func keepSkipped() { keepsSkipped = true }
 
+  /// The calendar does not save the next change.
+  public func refuseNext() { state = .unsaved }
+
   private func requireWritable(_ calendar: DeviceCalendar.ID) throws(DeviceCalendarFailure) {
     guard permission == .on else { throw .accessOff }
     guard state != .readOnly, writable.contains(where: { $0.id == calendar }) else {
