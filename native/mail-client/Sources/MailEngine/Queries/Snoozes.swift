@@ -217,6 +217,7 @@ extension MailboxWorker {
   func begin(_ snooze: ThreadSnooze) {
     snoozeChanges.append((snooze, published))
     republish()
+    snoozesChanged()
   }
 
   /// Leaves a change to the document, which has it unless it could not be saved. Later ones stay.

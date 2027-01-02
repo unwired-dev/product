@@ -432,12 +432,11 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await next(3)
   try await woken.store.snooze(woken.row("1"), .reply)
   await next(2)
-  // The badge can be counted while a change is saved that then fails.
+  // The badge follows a change before it is saved, and goes back when it fails.
   let row = try await woken.row("3"), gate = Gate()
   mac.vault.nextSave = (gate, .locked)
   let refused = Task { try await woken.store.snooze(row, .reply) }
   await gate.entered()
-  await runtime.updateNotifications()
   await next(1)
   gate.open()
   await #expect(throws: MailboxFailure.locked) { try await refused.value }
