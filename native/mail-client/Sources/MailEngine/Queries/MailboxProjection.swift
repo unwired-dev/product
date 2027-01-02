@@ -238,8 +238,10 @@ extension InboxState {
     case .snoozed:
       // A snoozed Thread can leave the Inbox, and it stays in Snoozed.
       if let folders {
-        return folders.filter { Set($0.roles).isDisjoint(with: ["junk", "trash", "flagged"]) }
-          .map(\.name)
+        return folders.filter {
+          $0.name == "INBOX"
+            || Set($0.roles).isDisjoint(with: ["junk", "trash", "flagged", "drafts"])
+        }.map(\.name)
       }
       guard isGraph else { return ["ALL_MAIL"] }
       return ["INBOX"] + offered.subtracting(["INBOX", "SPAM", "TRASH"]).sorted()

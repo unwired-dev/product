@@ -41,6 +41,8 @@ struct GmailHistory: Codable, Sendable {
   var reconcilingThrough, held: Int?
   var folding: Fold?
   var bodies, reconciling: [String]?
+  /// Whether it can have mail that Gmail still reports as added.
+  var ahead: Bool?
 
   var displayed: Pass { previous ?? current }
 
@@ -145,6 +147,7 @@ struct GmailHistory: Codable, Sendable {
     record(changed, rows: rows.filter { changed.contains($0.id) })
     current.segments += try write(Array(rows.dropFirst(overlap.count)), into: &files)
     advance(ids: ids, token: page.next)
+    ahead = true
     return files
   }
 

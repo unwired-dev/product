@@ -340,6 +340,16 @@ private let soon = Date(timeIntervalSince1970: Double(start) / 1000 + 0.3)
   await next(3)
   try await woken.store.snooze(woken.row("1"), .reply)
   await next(2)
+  // The badge can be counted while a change is saved that then fails.
+  let row = try await woken.row("3"), gate = Gate()
+  mac.vault.nextSave = (gate, .locked)
+  let refused = Task { try await woken.store.snooze(row, .reply) }
+  await gate.entered()
+  await runtime.updateNotifications()
+  await next(1)
+  gate.open()
+  await #expect(throws: MailboxFailure.locked) { try await refused.value }
+  await next(2)
   runtime.retire()
   await woken.close()
 }
@@ -483,20 +493,21 @@ func laterUnsnoozeWinsOverASnoozeThatReadsOlderMail(failing: Bool) async throws 
   await mac.close()
 }
 
-@Test @MainActor func snoozeKnowsAReplyThatOnlyHistoryHas() async throws {
+@Test(arguments: ["4", "6"]) @MainActor
+func snoozeKnowsAReplyThatOnlyHistoryHas(reply: String) async throws {
   let gmail = Gmail(count: 2)
-  await gmail.deliver("3", from: "ana@example.org", subject: "Lisbon", thread: "trip")
+  await gmail.deliver("5", from: "ana@example.org", subject: "Lisbon", thread: "trip")
   let mac = try Device(gmail)
   try await mac.worker.refresh(allowBackfill: { false })
-  // It comes after the window was read and before history is.
-  await gmail.deliver("4", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  // It comes after the window was read and before history is, perhaps with an earlier date.
+  await gmail.deliver(reply, from: "jonas@example.org", subject: "Lisbon", thread: "trip")
   while try await mac.worker.backfillStep() {}
-  try await mac.store.snooze(mac.row("3"), .reply)
+  try await mac.store.snooze(mac.row("5"), .reply)
   try await mac.worker.refresh()
   #expect(try await mac.ids(.inboxes) == ["2", "1"])
-  await gmail.deliver("5", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
+  await gmail.deliver("7", from: "jonas@example.org", subject: "Lisbon", thread: "trip")
   try await mac.worker.refresh()
-  #expect(try await mac.ids(.inboxes) == ["5", "4", "3", "2", "1"])
+  #expect(try await Set(mac.ids(.inboxes)) == ["7", reply, "5", "2", "1"])
   await mac.close()
 }
 
@@ -536,6 +547,15 @@ func laterUnsnoozeWinsOverASnoozeThatReadsOlderMail(failing: Bool) async throws 
   // No history has it yet, and Gmail does not answer.
   await gmail.failRequests(.unavailable)
   _ = try await mac.worker.archive(row.source, in: inbox)
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  // Gmail then confirms it, still before older mail is read.
+  await gmail.failRequests(nil)
+  try await mac.worker.reconnect()
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(await gmail.state("2").contains("INBOX") == false)
+  #expect(try await mac.ids(.snoozed) == ["2"])
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  while try await mac.worker.backfillStep() {}
   #expect(try await mac.ids(.snoozed) == ["2"])
   await mac.close()
 }

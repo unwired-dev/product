@@ -182,7 +182,10 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     case .open: return try json(["session": UUID().uuidString])
     case .capabilities: return try json(["capabilities": ["MOVE", "UIDPLUS"]])
     case .list:
-      let roles = ["Archive": "\\Archive", "Spam": "\\Junk", "Trash": "\\Trash"]
+      let roles = [
+        "Archive": "\\Archive", "Spam": "\\Junk", "Trash": "\\Trash",
+        "Drafts": "\\Drafts",
+      ]
       return try json([
         "folders": folders.keys.sorted().map {
           ["name": $0, "attributes": roles[$0].map { [$0] } ?? []]
@@ -286,10 +289,46 @@ extension MailboxWorker {
   #expect(try await worker.uids(.inboxes, in: inbox, pages: .max) == Array(1...260))
 }
 
-@Test @MainActor private func imapSnoozedListsAnArchivedMessage() async throws {
-  let server = KeptUIDServer(["INBOX": [1, 4], "Archive": [2], "Spam": [], "Trash": []])
+@Test(.hangLimit) @MainActor
+private func imapReplyThatComesAndLeavesWhileASnoozeIsSavedEndsIt() async throws {
+  let server = KeptUIDServer(["INBOX": [1, 2], "Archive": [], "Spam": [], "Trash": []])
   let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let vault = Collections(server.scope)
+  let store = MailCollections(vault, profile: "personal", workers: [worker])
+  let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+  let row = try #require(rows.first { $0.source.imap?.uid == 2 })
+  let gate = Gate()
+  vault.nextSave = (gate, nil)
+  let snoozing = Task { try await store.snooze(row, .reply) }
+  await gate.entered()
+
+  await server.deliver(3...3, answering: 2)
+  let refreshing = Task {
+    try await worker.refresh()
+    await server.move(3, from: "INBOX", to: "Archive")
+    try await worker.refresh()
+  }
+  // Long enough for both, had they not waited.
+  try await Task.sleep(for: .milliseconds(300))
+  gate.open()
+  try await snoozing.value
+  try await refreshing.value
+  #expect(try await worker.uids(.inboxes, in: inbox) == [1, 2])
+  #expect(try await worker.uids(.snoozed, in: inbox).isEmpty)
+}
+
+@Test @MainActor private func imapSnoozedListsAnArchivedMessage() async throws {
+  let server = KeptUIDServer([
+    "INBOX": [1, 4], "Archive": [2], "Drafts": [], "Spam": [], "Trash": [],
+  ])
+  // Another client saved a reply without the flag of a draft.
+  await server.deliver(5...5, answering: 4)
+  await server.move(5, from: "INBOX", to: "Drafts")
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  while try await worker.backfillStep() {}
   let inbox = try await worker.open(profile: "personal")
   let store = MailCollections(
     Collections(server.scope), profile: "personal", workers: [worker])

@@ -818,6 +818,7 @@ struct MailWindow<Document: View, Settings: View>: View {
   private var subtitle: String {
     let unread = catalog.text("inbox.unread", count: model.unread)
     let snoozed = catalog.text("snooze.count", count: model.snapshot?.rows.count ?? 0)
+    let snoozesFailed = model.snapshot.map(snoozesFailed) == true
     #if os(macOS)
       if let desktop, !model.blockedChanges.isEmpty {
         return desktop.recoverySubtitle(unread: unread)
@@ -837,7 +838,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         // A mailbox that could not be searched may still have matches.
         return search.scope
       }
-      if listsSnoozed { return catalog.text("snooze.status", values: ["snoozed": snoozed]) }
+      if listsSnoozed {
+        return snoozesFailed ? "" : catalog.text("snooze.status", values: ["snoozed": snoozed])
+      }
       if let desktop, desktop.outgoing != nil {
         let unread = model.unread == 0 ? catalog.text("inbox.noUnread") : unread
         if let updated = desktop.updatedAt,
@@ -853,6 +856,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       if let mobile {
         if let outbox = mobile.shownOutbox { return outbox.summary }
         if listsSnoozed {
+          if snoozesFailed { return compact ? mobile.profile(mobile.activeProfile).name : "" }
           return compact
             ? catalog.text(
               "inbox.subtitleLabel",
@@ -871,6 +875,11 @@ struct MailWindow<Document: View, Settings: View>: View {
     return catalog.text(
       "inbox.subtitleLabel",
       values: ["scope": current.name(catalog), "status": unread])
+  }
+
+  /// An empty list then does not say that nothing is snoozed.
+  private func snoozesFailed(_ snapshot: MailboxProjection) -> Bool {
+    snapshot.rows.isEmpty && snapshot.coverage.contains { $0.snoozeFailure != nil }
   }
 
   /// Snoozed rows show when they return, in the order they arrived and without day headings.
@@ -1236,9 +1245,13 @@ struct MailWindow<Document: View, Settings: View>: View {
           #endif
           .overlay {
             if listsSnoozed, !searching, !model.isSearch, snapshot.rows.isEmpty {
-              let unread = snapshot.coverage.contains { $0.snoozeFailure != nil }
-              emptyList(
-                "clock", catalog.text(unread ? "snooze.listFailed" : "snooze.emptyDetail"))
+              if snoozesFailed(snapshot) {
+                emptyList(
+                  "exclamationmark.triangle", catalog.text("snooze.listFailed"),
+                  title: catalog.text("mailboxes.snoozed"))
+              } else {
+                emptyList("clock", catalog.text("snooze.emptyDetail"))
+              }
             }
           }
         }
@@ -1309,17 +1322,17 @@ struct MailWindow<Document: View, Settings: View>: View {
     }
   }
 
-  private func emptyList(_ symbol: String, _ detail: String) -> some View {
+  private func emptyList(_ symbol: String, _ detail: String, title: String? = nil) -> some View {
+    let title = title ?? catalog.text("inbox.empty")
     #if os(macOS)
-      VStack(spacing: 7) {
+      return VStack(spacing: 7) {
         Image(systemName: symbol).font(.system(size: 26)).padding(.bottom, 11)
           .accessibilityHidden(true)
-        Text(catalog.text("inbox.empty")).font(.system(size: 15, weight: .semibold))
+        Text(title).font(.system(size: 15, weight: .semibold))
         Text(detail).multilineTextAlignment(.center).padding(.horizontal, MailSpacing.l)
       }.foregroundStyle(colors.secondary).padding(.top, 35)
     #else
-      ContentUnavailableView(
-        catalog.text("inbox.empty"), systemImage: symbol, description: Text(detail))
+      return ContentUnavailableView(title, systemImage: symbol, description: Text(detail))
     #endif
   }
 

@@ -153,7 +153,14 @@ public actor MailboxWorker {
   /// Why they could not be read last. The ones before stay in force.
   var snoozeFailure: MailboxFailure?
   /// Changes that are being saved, oldest first, with the mail each was chosen for.
-  var snoozeChanges = [(snooze: ThreadSnooze, state: InboxState?)]()
+  var snoozeChanges = [(snooze: ThreadSnooze, state: InboxState?)]() {
+    didSet {
+      guard snoozeChanges.isEmpty else { return }
+      for commit in awaitingSnoozes { commit.resume() }
+      awaitingSnoozes = []
+    }
+  }
+  private var awaitingSnoozes = [CheckedContinuation<Void, Never>]()
   var snoozeDue: Task<Void, Never>?
   /// Saved mail that is older than these Snoozes can have ended them.
   var snoozesUnexamined = false
@@ -923,6 +930,11 @@ public actor MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
     defer { endCommit() }
+    // A Snooze that is being saved still reads the mail it was chosen for, and this could bring its
+    // answer. Saving one asks no server.
+    while !snoozeChanges.isEmpty {
+      await withCheckedContinuation { awaitingSnoozes.append($0) }
+    }
     var state = state
     let cached = state.cachedIDs
     let adopted = previews
@@ -1703,7 +1715,8 @@ public actor MailboxWorker {
           if graph != nil && draft { row.draft = true }
           return row
         }
-        current.apply([head.message.id], rows: row.map { [$0] } ?? [])
+        current.apply(
+          [head.message.id], rows: row.map { [$0] } ?? [], snoozed: snoozed(in: current).keys)
         followed = current.changed.contains(head.message.id)
         return true
       }
@@ -1837,7 +1850,8 @@ public actor MailboxWorker {
           if catalog == nil { catalog = try await gmail.labels() }
           if let catalog { state.adopt(catalog) }
           let step = try await gmail.advance(
-            &state, initial: base.document == nil, skipping: failedFolders)
+            &state, initial: base.document == nil, skipping: failedFolders,
+            snoozed: snoozed(in: state).keys)
           if let failed = step.failed {
             // A single unavailable view leaves its saved rows readable.
             failedFolders.insert(failed)
@@ -2031,7 +2045,7 @@ public actor MailboxWorker {
           files = try await history.fold(from: store)
         } else {
           guard history.current.complete != true else { return finished() }
-          if state.history == nil { history.total = try await gmail.profile().messagesTotal }
+          if history.total == nil { history.total = try await gmail.profile().messagesTotal }
           if let page = try await gmail.page(label: nil, token: history.current.pageToken) {
             files = try await history.append(page, from: store)
           } else {

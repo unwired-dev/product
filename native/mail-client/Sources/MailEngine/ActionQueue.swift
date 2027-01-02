@@ -253,13 +253,22 @@ struct InboxState: Codable, Sendable {
     messages = rows
   }
 
-  mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
+  /// `snoozed` names the Threads that stay in Snoozed when they leave the Inbox.
+  mutating func apply(_ ids: Set<String>, rows: [InboxMessage], snoozed: some Sequence<String>) {
     func merge(_ before: [InboxMessage], view: String) -> (rows: [InboxMessage], refill: Bool) {
       let next = before.filter { !ids.contains($0.id) } + rows.filter { $0.inView(view) }
       // An older changed row can mask a gap at the edge of a full window.
       let retained = Set(next.map(\.id))
       let refill = before.count == 200 && before.contains { !retained.contains($0.id) }
       return (Array(next.sorted(by: InboxMessage.newer).prefix(200)), refill)
+    }
+    // Gmail has no older mail here at first, and only that keeps what leaves the Inbox.
+    if !isGraph, history == nil,
+      rows.contains(where: { row in
+        !row.inView("INBOX") && row.inView("ALL_MAIL") && snoozed.contains(row.conversation)
+      })
+    {
+      history = GmailHistory()
     }
     let inbox = merge(messages, view: "INBOX")
     if inbox.refill && isGraph { checkpoint.refillUntil = messages.last?.receivedAt }

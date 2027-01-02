@@ -2776,7 +2776,7 @@
     "listFailed": "Snoozed mail couldn’t be read on this device. It’s read again when your mail next updates.",
     "failed": "This Thread couldn’t be snoozed",
     "endFailed": "This Thread couldn’t be unsnoozed",
-    "ended": "Back in the Inbox"
+    "ended": "No longer snoozed"
   },
   "pins": {
     "listFailed": "Pins couldn’t be read on this device. They’re read again when your mail next updates.",
