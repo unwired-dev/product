@@ -377,12 +377,14 @@ extension RegistrationStore {
     for change in connections {
       guard let id = change["id"] as? String else { throw RegistrationError.unavailable }
       saved.update(id) {
+        let first = $0.firstEpoch
         // A null epoch, as an adopted winner from before epochs carries, clears it.
         if change.keys.contains("epoch") {
           let epoch = change["epoch"] as? String
           if $0.epoch != epoch { $0.formerEpochs = ($0.formerEpochs ?? []) + [$0.epoch ?? ""] }
           $0.epoch = epoch
         }
+        if $0.firstEpoch != first { $0.originalEpoch = first }
         if change["published"] as? Bool == true { $0.published = true }
       }
     }

@@ -22,6 +22,10 @@ struct MailboxConnection: Codable {
   // belongs to the same connection, which removing it and adding it again would not say. Empty for
   // none, as a connection from before epochs had.
   var formerEpochs: [String]?
+  // The epoch it was connected with, once synchronization gave it another one. A confirmed removal
+  // names the connection by it, because nothing can correct one that cannot be read meanwhile.
+  var originalEpoch: String?
+  var firstEpoch: String { originalEpoch ?? epoch ?? "legacy" }
   // This device has read its descriptor back at `epoch`.
   var published: Bool?
   // Recognition for replies only. A matching address still needs live authorization.

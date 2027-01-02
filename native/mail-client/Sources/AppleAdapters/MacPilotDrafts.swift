@@ -65,6 +65,10 @@
       try Self.profile(connection, in: draftScopes)
     }
 
+    public func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool {
+      draftScopes.contains { $0.connection.id == connection }
+    }
+
     public func assignment(_ connection: MailboxScope.Connection.ID) throws -> String {
       try profile(connection)
     }
@@ -80,7 +84,7 @@
     public func read() async throws -> (revision: Int, document: String?) { try await store.read() }
 
     public func commit(
-      _ document: String, expected: Int, keep: [String], consuming: String?,
+      _ document: String, expected: Int, keep: [String], consuming: Set<String>,
       closingEmpty: EmptyDraftClose?
     ) async throws -> Int {
       do {

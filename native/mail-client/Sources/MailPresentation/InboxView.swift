@@ -610,7 +610,7 @@ struct MailWindow<Document: View, Settings: View>: View {
           page: page,
           showSidebar: visibility == .detailOnly ? { withAnimation { visibility = .all } } : nil
         )
-        .calendarPage(page)
+        .calendarPage(page).onAppear { page.isList = false }
       }
       .navigationSplitViewStyle(.balanced)
       .onAppear { visibility = .all }

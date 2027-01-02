@@ -444,12 +444,16 @@ struct MiniMonth: View {
         ForEach(page.month, id: \.first) { week in
           HStack(spacing: 0) {
             ForEach(week, id: \.self) { day in
-              cell(day, shown: shown.contains(day), touch: touch, colors: colors)
+              // A month is on screen as a whole, and keeps one day selected.
+              cell(
+                day, shown: page.layout == .month ? day == page.day : shown.contains(day),
+                touch: touch, colors: colors)
             }
           }
           .background {
             if page.layout == .week, week.contains(page.day) {
-              colors.quiet.frame(height: 20).clipShape(.rect(cornerRadius: 5))
+              colors.quiet.frame(height: touch ? 32 : 20)
+                .clipShape(.rect(cornerRadius: touch ? 7 : 5))
             }
           }
         }
@@ -718,6 +722,8 @@ struct EventChip: View {
   var narrow = false
   var focused = false
   @Binding var isOpen: Bool
+  /// iPad's week has narrow days.
+  @ScaledMetric(relativeTo: .caption) private var weekText = 11.5
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
@@ -736,10 +742,15 @@ struct EventChip: View {
           if size >= 34 * scale {
             Text(narrow ? page.start(event, on: day) : page.time(event, on: day))
               .foregroundStyle(colors.eventTime(tint))
+              // Half of a day on iPad has no room for 10:00 AM.
+              .minimumScaleFactor(narrow && scale > 1 ? 0.75 : 1)
           }
         }
         // The hour lines stay out of the text.
-        .font(.caption.weight(.medium)).lineLimit(1).background(colors.eventFill(tint))
+        .font(
+          narrow && scale > 1 ? .system(size: weekText, weight: .medium) : .caption.weight(.medium)
+        )
+        .lineLimit(1).background(colors.eventFill(tint))
         .padding(.leading, height == nil ? 6 * scale : 0)
         .frame(maxHeight: height == nil ? .infinity : nil)
         Spacer(minLength: 0)
@@ -763,7 +774,7 @@ struct EventChip: View {
       }
     #endif
     .accessibilityLabel(page.spoken(event, on: day))
-    .popover(isPresented: $isOpen, arrowEdge: narrow ? .trailing : .top) {
+    .popover(isPresented: $isOpen, arrowEdge: arrowEdge) {
       // Many attendees scroll.
       ViewThatFits(in: .vertical) {
         details
@@ -774,9 +785,21 @@ struct EventChip: View {
         // Over the system's glass, which is too light in Dark for secondary text.
         .presentationBackground(colors.panel.opacity(0.75))
       #else
-        .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
+        .background {
+          ArrowlessPopover(
+            above: nil, gap: narrow ? MailSpacing.m : MailSpacing.s, beside: narrow)
+        }
       #endif
     }
+  }
+
+  private var arrowEdge: Edge {
+    #if os(macOS)
+      narrow ? .trailing : .top
+    #else
+      // Without an arrow at its top or bottom, ArrowlessPopover leaves no room for the last line.
+      .trailing
+    #endif
   }
 
   private var details: some View {
@@ -886,7 +909,7 @@ struct CalendarFreshness: View {
   }
 }
 
-/// The hours of one day, or of a week on the Mac, with whatever needs the person's attention above
+/// The hours of one day or of a week, with whatever needs the person's attention above
 /// them, or the message that stands in for them.
 struct CalendarDay: View {
   let page: CalendarPage
@@ -901,9 +924,7 @@ struct CalendarDay: View {
         // The frames' iPad pane ends before the window does.
         DayGrid(page: page, scale: scale).padding(.trailing, scale == 1 ? 0 : MailSpacing.s)
       } else {
-        #if os(macOS)
-          WeekGrid(page: page)
-        #endif
+        WeekGrid(page: page, scale: scale).padding(.trailing, scale == 1 ? 0 : MailSpacing.s)
       }
     }
   }
@@ -916,6 +937,7 @@ struct CalendarPane<Content: View>: View {
   @ViewBuilder let content: Content
   @State private var height: CGFloat = 0
   @State private var noticesHeight: CGFloat = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let notices = page.notices
@@ -942,6 +964,7 @@ struct CalendarPane<Content: View>: View {
     } action: {
       height = $0
     }
-    .animation(.default, value: notices).animation(.default, value: noticesHeight)
+    .animation(reduceMotion ? nil : .default, value: notices)
+    .animation(reduceMotion ? nil : .default, value: noticesHeight)
   }
 }

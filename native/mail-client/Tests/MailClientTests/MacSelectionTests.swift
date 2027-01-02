@@ -2564,7 +2564,8 @@
       var edited = drafts[2]
       edited.subject = "Dinner"
       _ = try await store.save(
-        edited, base: drafts[2], profile: "personal", consuming: { nil }, policy: .allowAdoption)
+        edited, base: drafts[2], profile: "personal", consuming: { _ in [] },
+        policy: .allowAdoption)
       await outgoing.reload()
       #expect(outgoing.selecting?.chosen.count == 3)
       if unread { window.failReadsAfterAction() }

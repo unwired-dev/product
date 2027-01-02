@@ -39,20 +39,24 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
       if let failure { throw failure }
     }
   }
+  var duringVerify: (@MainActor @Sendable () async -> Void)?
   func verify(_ account: ImapAccount, password: String) async throws {
     try record("verify", password)
+    await duringVerify?()
     if account.username == refusedUsername { throw ImapFailure.authentication }
   }
   // Sessions opened, in order; with `holdFolders`, a session's folder listing waits for its close.
   var holdFolders = false
   var sentFolder = false
   var didMove: (@MainActor @Sendable () throws -> Void)?
+  var duringAppend: (@MainActor @Sendable () async -> Void)?
   private var opened: [ControlledImapSession] = []
   func sessions() -> [ControlledImapSession] { lock.withLock { opened } }
   func open(_ account: ImapAccount, password: String) async throws -> any ImapSession {
     try record("open", password)
     let session = ControlledImapSession(
       hold: holdFolders, sentFolder: sentFolder, inbox: inbox, didMove: didMove)
+    session.duringAppend = duringAppend
     lock.withLock { opened.append(session) }
     return session
   }
@@ -145,9 +149,11 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
     let copies = lock.withLock { stored.filter { $0.range(of: Data(messageId.utf8)) != nil } }
     return ImapMatches(uidValidity: 7, uids: [], total: copies.count)
   }
+  var duringAppend: (@MainActor @Sendable () async -> Void)?
   func append(_ folder: String, message: Data, flags: [ImapStoredFlag], date: Date?) async throws
     -> ImapCopy?
   {
+    await duringAppend?()
     lock.withLock { stored.append(message) }
     return nil
   }
@@ -214,20 +220,27 @@ final class ControlledSmtp: SmtpProvider, @unchecked Sendable {
   private var verified: [(SmtpAccount, String)] = []
   private var submitted: [Submission] = []
   var failure: (any Error)?
+  // Runs before the server has the message.
+  var beforeSend: (@MainActor @Sendable () async -> Void)?
   var duringSend: (@MainActor @Sendable () async -> Void)?
 
   func logins() -> [(SmtpAccount, String)] { lock.withLock { verified } }
   func submissions() -> [Submission] { lock.withLock { submitted } }
 
+  var duringVerify: (@MainActor @Sendable () async -> Void)?
   func verify(_ account: SmtpAccount, password: String) async throws {
     try lock.withLock {
       verified.append((account, password))
       if let failure { throw failure }
     }
+    await duringVerify?()
   }
   func send(
     _ account: SmtpAccount, password: String, from: String, to: [String], message: Data
   ) async throws {
+    await beforeSend?()
+    // The real client checks this once the server is ready for the message.
+    guard await GmailTransport.submissionAllowed?() != false else { throw SmtpFailure.offline }
     await duringSend?()
     try lock.withLock {
       if let failure { throw failure }
@@ -553,6 +566,33 @@ extension PrivateInboxTests {
     #expect(try store.saved().connection(id)?.credential == Data("new-password".utf8))
     #expect(
       try store.saved().connection(id)?.receipt.account == "imap:imap.example.invalid:993:alex")
+  }
+
+  // The server refuses the password, but its answer arrives after the launch stopped waiting for it.
+  @Test(.timeLimit(.minutes(1))) @MainActor func aLateRefusalStillEndsAccess() async throws {
+    let imap = ControlledImap()
+    let (store, cleanup) = try await imapStore(imap, google: SyntheticGoogleRegistrationProvider())
+    defer { cleanup() }
+    let vault = SessionVault(store)
+    let connected = try await store.connectImap(
+      address: "alex@example.invalid",
+      account: ImapAccount(host: "imap.example.invalid", port: 993, username: "alex"),
+      password: "synthetic",
+      smtp: SmtpAccount(host: "smtp.example.invalid", port: 465, startTLS: false, username: "alex"),
+      smtpPassword: nil)
+    let id = try #require(connected["connection"] as? String)
+    let access = store.accessLosses(of: id), losses = LossCount(access)
+    imap.refusedUsername = "alex"
+    var held: CheckedContinuation<Void, Never>?
+    imap.duringVerify = { await withCheckedContinuation { held = $0 } }
+    let launch = Task { try await vault.verify(id, bounded: true) }
+    try await waitUntil { held != nil }
+    await vault.gate.interruptingProviders {}
+    await #expect(throws: URLError.self) { try await launch.value }
+    #expect(losses.count == 0)
+    try #require(held).resume()
+    try await waitUntil { losses.count > 0 }
+    #expect(losses.count == 1)
   }
 
   // A session answers one command at a time, only for the connection generation that opened it, and

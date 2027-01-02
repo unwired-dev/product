@@ -415,6 +415,43 @@ extension PrivateInboxTests {
   }
 }
 
+extension PrivateInboxTests {
+  enum LateRefusal: CaseIterable { case gmail, outlook, otherAccount }
+
+  // The renewed grant no longer reads this mailbox, but the provider says so after the launch
+  // stopped waiting for it.
+  @Test(.timeLimit(.minutes(1)), arguments: LateRefusal.allCases)
+  @MainActor func aLateRefusalOfTheMailTellsItsMailbox(refusal: LateRefusal) async throws {
+    let mailboxes = try await TwoMailboxes()
+    defer { mailboxes.clear() }
+    let (google, microsoft) = (mailboxes.google, mailboxes.microsoft)
+    let (refused, other) =
+      refusal == .gmail
+      ? (mailboxes.gmailLosses, mailboxes.outlookLosses)
+      : (mailboxes.outlookLosses, mailboxes.gmailLosses)
+    let provider = refusal == .gmail ? MailProvider.gmail : .microsoftGraph
+    let id = try #require(
+      try mailboxes.store.saved().connections.first { $0.receipt.mailProvider == provider }?.id)
+    let vault = SessionVault(mailboxes.store)
+    var held: CheckedContinuation<Void, Never>?
+    let hold = { await withCheckedContinuation { held = $0 } }
+    (google.beforeVerify, microsoft.beforeVerify) = (hold, hold)
+    switch refusal {
+    case .gmail: google.gmailAvailable = false
+    case .outlook: microsoft.mailboxAvailable = false
+    case .otherAccount: microsoft.subject = "another-account"
+    }
+    let launch = Task { try await vault.verify(id, bounded: true) }
+    try await waitUntil { held != nil }
+    await vault.gate.interruptingProviders {}
+    await #expect(throws: URLError.self) { try await launch.value }
+    #expect(refused.count == 0)
+    try #require(held).resume()
+    try await waitUntil { refused.count > 0 }
+    #expect(refused.count == 1 && other.count == 0)
+  }
+}
+
 /// Answers with the status that the URL names and one byte more than a limit of 1, and then loses
 /// the connection. Without a type, URLSession holds the answer back to guess one from its text.
 private final class CutOffHTTP: URLProtocol, @unchecked Sendable {

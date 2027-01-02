@@ -49,6 +49,11 @@ import Synchronization
     return try store.profile(of: mailbox, saved: saved)
   }
 
+  public func isConnected(_ connection: String) throws -> Bool {
+    try validate()
+    return try store.saved().connection(connection) != nil
+  }
+
   /// The Mail Profile a connection is assigned to, also while it is quarantined.
   public func assignment(_ connection: String) throws -> String {
     try validate()
@@ -241,7 +246,7 @@ import Synchronization
   }
 
   public func commit(
-    _ document: String, expected: Int, keep: [String], consuming: String?,
+    _ document: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: (id: String, tokens: Set<String>)? = nil
   ) async throws -> Int {
     try await local {
@@ -595,7 +600,7 @@ extension DraftAccess {
           _ = try await access.store.imapSend(
             segments: [["text": text]], recipients: [alias],
             connection: connection, address: address, generation: generation, verifying: alias,
-            permitted: permitted)
+            permitted: permitted, gate: access.gate)
         case .microsoftGraph:
           let reply = try await access.store.graphSend(
             segments: [["text": text]],
@@ -687,15 +692,16 @@ extension DraftAccess {
   }
 
   public func sender(_ id: String) throws -> (
-    address: String, epoch: String, generation: String, verified: Bool, refused: Bool,
-    provider: MailProvider
+    address: String, epoch: String, firstEpoch: String, generation: String, verified: Bool,
+    refused: Bool, provider: MailProvider
   )? {
     try validate()
     guard let mailbox = try store.saved().connection(id) else { return nil }
     guard mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil else { return nil }
     return (
-      mailbox.receipt.address, mailbox.epoch ?? "legacy", store.mailboxGeneration(id).uuidString,
-      store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true,
+      mailbox.receipt.address, mailbox.epoch ?? "legacy", mailbox.firstEpoch,
+      store.mailboxGeneration(id).uuidString, store.verifiedMailboxes.contains(id),
+      mailbox.authorizationNeeded == true,
       mailbox.receipt.mailProvider
     )
   }
@@ -832,11 +838,12 @@ extension DraftAccess {
         }
         reply = try await store.graphPrepare(
           segments: values(segments), messageId: messageId,
-          files: attachments, connection: connection, address: address, generation: generation)
+          files: attachments, connection: connection, address: address, generation: generation,
+          gate: gate)
       case .discard(let messageId):
         reply = try await store.graphDiscard(
           messageId: messageId, connection: connection,
-          address: address, generation: generation)
+          address: address, generation: generation, gate: gate)
       case .sent(let url):
         try await store.prepareMailbox(connection)
         _ = try verified(connection, generation: generation, provider: .microsoftGraph)
@@ -912,8 +919,11 @@ extension DraftAccess {
       do {
         _ = try await store.imapSend(
           segments: values(segments), recipients: recipients,
-          connection: connection, address: address, generation: generation, permitted: permitted)
+          connection: connection, address: address, generation: generation, permitted: permitted,
+          gate: gate)
       } catch SmtpFailure.authentication {
+        // A new password can replace the refused one while the server answers.
+        _ = try verified(connection, generation: generation, provider: .imap)
         throw RegistrationError.gmailUnavailable
       } catch SmtpFailure.rejected { throw Refusal.rejected }
     }
@@ -929,7 +939,8 @@ extension DraftAccess {
       let address = try verified(connection, generation: generation, provider: .imap)
       _ = try await store.imapAppend(
         connection: connection, address: address, generation: generation,
-        session: session, folder: folder, segments: values(segments), permitted: permitted)
+        session: session, folder: folder, segments: values(segments), permitted: permitted,
+        gate: gate)
     }
   }
 }

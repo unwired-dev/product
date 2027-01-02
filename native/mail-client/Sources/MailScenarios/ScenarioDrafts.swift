@@ -50,9 +50,10 @@ import MailDomain
   }
 
   public func profile(_ connection: MailboxScope.Connection.ID) throws -> String { "personal" }
+  public func isConnected(_ connection: MailboxScope.Connection.ID) throws -> Bool { true }
   public func read() async throws -> (revision: Int, document: String?) { (revision, document) }
   public func commit(
-    _ document: String, expected: Int, keep: [String], consuming: String?,
+    _ document: String, expected: Int, keep: [String], consuming: Set<String>,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int {
     guard revision == expected else { throw DraftFailure.stale }
@@ -61,7 +62,7 @@ import MailDomain
     {
       return expected
     }
-    if let consuming { journals = journals.filter { $0.value.token != consuming } }
+    journals = journals.filter { !consuming.contains($0.value.token) }
     self.document = document
     revision += 1
     return revision

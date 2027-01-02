@@ -9,12 +9,13 @@
     public struct Account: Identifiable {
       public let mailbox: SessionMailbox
       public let address: String
-      let profile: String
+      /// Nil while it is quarantined. Only Settings lists it then, so that it can be removed.
+      public let profile: String?
       /// The catalog key of the provider's name.
-      let provider: String
+      public let provider: String
       public var id: MailboxScope.Connection.ID { mailbox.id }
 
-      public init(mailbox: SessionMailbox, address: String, profile: String, provider: String) {
+      public init(mailbox: SessionMailbox, address: String, profile: String?, provider: String) {
         self.mailbox = mailbox
         self.address = address
         self.profile = profile
@@ -75,9 +76,9 @@
       accounts.filter { $0.profile == id }.map { catalog.text($0.provider) }
     }
 
-    /// The mailboxes in Settings, in their Profiles' order.
+    /// The mailboxes in Settings, in their Profiles' order. Those of no Profile come last.
     public var mailboxes: [Account] {
-      list.flatMap { profile in accounts.filter { $0.profile == profile.id } }
+      (list.map(\.id) + [nil]).flatMap { id in accounts.filter { $0.profile == id } }
     }
 
     public func needsSignIn(_ account: Account) -> Bool {
@@ -86,7 +87,11 @@
 
     /// The line under a mailbox's address in Settings.
     public func detail(_ account: Account) -> String {
-      var values = ["provider": catalog.text(account.provider), "profile": name(account.profile)]
+      guard let profile = account.profile else {
+        return catalog.text(
+          needsSignIn(account) ? "mailboxes.states.needsSignIn" : account.provider)
+      }
+      var values = ["provider": catalog.text(account.provider), "profile": name(profile)]
       guard needsSignIn(account) else {
         return catalog.text("mailboxes.connectedProfile", values: values)
       }

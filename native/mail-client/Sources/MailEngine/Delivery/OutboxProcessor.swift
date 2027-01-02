@@ -40,7 +40,7 @@ package struct UnconfirmedSave: Error {
   private static var filing = Set<String>()
   // Keep a second account lifetime from replacing a prepared Outlook
   // draft between the native upload and the durable handoff.
-  private static var preparing = Set<String>()
+  private(set) static var preparing = Set<String>()
   public let repository: DraftRepository
   let vault: any DeliveryOperations
   /// False once the account, its mailboxes or their Profiles changed.
@@ -50,22 +50,35 @@ package struct UnconfirmedSave: Error {
   /// whose answer is still to come nor misses that answer.
   @Observable @MainActor final class LiveRequests {
     @ObservationIgnored var confirming = Set<[String]>()
-    @ObservationIgnored var confirmedMessages = Set<[String]>()
+    @ObservationIgnored var confirmedMessages = Set<[String]>() {
+      didSet { if ended { confirmedMessages = [] } }
+    }
     /// The response that each meeting is getting, with the revision that it answers.
     @ObservationIgnored var responding = [
       [String]: (sequence: Int, choice: InvitationChoice, task: Task<InvitationStatus, any Error>)
     ]()
-    @ObservationIgnored var sendRefusals = [Draft.ID: (draft: Draft, reason: any Error)]()
+    @ObservationIgnored var sendRefusals = [Draft.ID: Refusal]() {
+      didSet { if ended { sendRefusals = [:] } }
+    }
     /// The attempts of each message that someone undid, and whether storage is known to have that.
-    @ObservationIgnored var undone = [Draft.ID: [String: Bool]]()
+    @ObservationIgnored var undone = [Draft.ID: [String: Bool]]() {
+      didSet { if ended { undone = [:] } }
+    }
     /// The messages being handed to their provider, each until its answer is saved or held.
     @ObservationIgnored var submitting = [UUID: OutboxEntry]()
+    /// Those that may not start their request any more, because a removal discarded their message.
+    @ObservationIgnored var stopped = Set<UUID>()
     /// The answers that are not saved yet.
-    @ObservationIgnored var answers = [
-      Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)
-    ]()
+    @ObservationIgnored var answers = [Draft.ID: Answer]() {
+      didSet { if ended { answers = [:] } }
+    }
+    /// The provider drafts of discarded messages that a late answer tells were not sent, until the
+    /// Outbox lists them as abandoned.
+    @ObservationIgnored var unsent = [DeliveryCleanup]() { didSet { if ended { unsent = [] } } }
     /// The latest Outbox, the only one that can still save an answer after a mailbox change.
     @ObservationIgnored weak var latest: OutboxProcessor?
+    /// Opens the Drafts with the access that is left once a removal ended this Outbox's own.
+    @ObservationIgnored var reopen: (() throws -> DraftRepository)?
     var undoRefused = Set<Draft.ID>()
     var unconfirmed = Set<Draft.ID>()
     var checking = Set<Draft.ID>()
@@ -75,10 +88,41 @@ package struct UnconfirmedSave: Error {
     @ObservationIgnored var delivering = Set<Draft.ID>()
     /// The messages under check whose receipt was saved, also when it cannot be read back.
     @ObservationIgnored var receipted = Set<Draft.ID>()
-    @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
+    @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]() {
+      didSet { if ended { spoken = [:] } }
+    }
     /// Whose meeting each answered message was about, or nil for one that is gone.
-    @ObservationIgnored var organizers = [[String]: String?]()
+    @ObservationIgnored var organizers = [[String]: String?]() {
+      didSet { if ended { organizers = [:] } }
+    }
     @ObservationIgnored var readingOrganizers = [[String]: SharedWork<String?>]()
+    /// The account is gone. A request without an answer can outlive it, and then keeps nothing here.
+    @ObservationIgnored private var ended = false
+    func accountEnded() {
+      ended = true
+      (confirmedMessages, answers, unsent) = ([], [:], [])
+      (spoken, organizers, sendRefusals, undone) = ([:], [:], [:], [:])
+      reopen = nil
+    }
+  }
+  /// It knows its message only by a fingerprint. An answer can arrive after a removal or a sign-out,
+  /// and another request can then keep it in memory.
+  struct Answer {
+    private let message: Data
+    let state: OutboxEntry.State
+    let answer: DeliveryAnswer
+    let at: Double
+    init(_ answer: DeliveryAnswer, to message: Data, in state: OutboxEntry.State, at: Double) {
+      (self.message, self.state) = (message, state)
+      (self.answer, self.at) = (answer, at)
+    }
+    func matches(_ entry: OutboxEntry) -> Bool { entry.fingerprint == message }
+  }
+  /// It knows its Draft only by a digest and leaves out the refused recipients, because a removal can
+  /// discard that message meanwhile.
+  package struct Refusal {
+    fileprivate let draft: Data?
+    fileprivate let reason: any Error
   }
   private(set) var live = LiveRequests()
   /// The account's refused messages, which outlive this Outbox.
@@ -106,24 +150,42 @@ package struct UnconfirmedSave: Error {
   private var needsPass = false
   private var active = false
   private var generation = 0
+  /// The messages that wait for their turn in the current pass. A request without an answer can hold
+  /// that pass up after its account or a mailbox is gone, so `pause` drops them.
+  private(set) var upcoming = [OutboxEntry]()
   /// A message that Try Again replaced. A Sent lookup that was already running can still find it.
   /// Held until that pass ends or, once the lookup finds it, until the new attempt is withdrawn.
+  /// It knows both messages only by their fingerprints, because a removal can discard them meanwhile.
   struct Replaced {
-    let original: OutboxEntry
-    var attempt: OutboxEntry?
+    let original: Data
+    var attempt: Data?
     var sent: (message: String?, at: Double)?
   }
   /// Keyed by the Try Again, because a new attempt can keep its original's Draft ID.
   private(set) var replaced = [UUID: Replaced]()
   /// The Drafts that Try Again returned and Send refused on the Mac, and why. Any window that opens
   /// one says so.
-  package var sendRefusals: [Draft.ID: (draft: Draft, reason: any Error)] {
+  package var sendRefusals: [Draft.ID: Refusal] {
     get { live.sendRefusals }
     set { live.sendRefusals = newValue }
+  }
+  func refuse(_ draft: Draft, _ reason: any Error) {
+    var reason = reason
+    if case .recipients = reason as? UncarriedAddress { reason = UncarriedAddress.recipients([]) }
+    sendRefusals[draft.id] = Refusal(draft: draft.digest, reason: reason)
+  }
+  /// Why Send refused the Draft, unless it changed since.
+  package func refusal(of draft: Draft) -> (any Error)? {
+    guard let refusal = sendRefusals[draft.id], let digest = draft.digest, refusal.draft == digest
+    else { return nil }
+    guard case .recipients = refusal.reason as? UncarriedAddress else { return refusal.reason }
+    return UncarriedAddress.recipients(uncarriedRecipients(of: draft))
   }
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
+  /// How long a mailbox's removal waits for its provider drafts to be deleted.
+  var cleanupLimit = Duration.seconds(5)
   /// Told when Try Again fails. No commit reports it to a window that waited for it.
   var retryRefused: (() -> Void)?
   /// Told when storage did not say whether it holds a sent message, which may have to be delivered.
@@ -145,6 +207,41 @@ package struct UnconfirmedSave: Error {
     live = previous.live
     live.latest = self
     replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
+    previous.replaced = [:]
+  }
+
+  /// Drops the messages that it keeps in memory, except the one being sent.
+  func accountEnded() {
+    upcoming = []
+    replaced = [:]
+    live.accountEnded()
+  }
+
+  /// Keeps the attempts of a mailbox that is being removed from starting a request, such as one that
+  /// waits for a new access token. An answer to a request that started is still recorded.
+  func stopSubmitting(from connection: MailboxScope.Connection.ID) {
+    live.stopped.formUnion(
+      live.submitting.filter { $0.value.draft.connection == connection }.keys)
+  }
+
+  /// Drops what the current pass keeps of a mailbox's discarded messages, because another mailbox's
+  /// provider can hold that pass up. A message that stays gets its turn in the next pass.
+  /// Also drops what it knows of the mailbox's meetings.
+  func forgetDiscarded(of connection: MailboxScope.Connection.ID) {
+    upcoming.removeAll { $0.draft.connection == connection }
+    forgetMeetings { $0 == connection.rawValue }
+    needsPass = true
+  }
+
+  /// The same after any removal, also one that another device began or that was tried again.
+  func forgetMeetings(besides connections: [MailboxScope.Connection.ID]) {
+    let kept = Set(connections.map(\.rawValue))
+    forgetMeetings { !kept.contains($0) }
+  }
+
+  private func forgetMeetings(of isGone: (String) -> Bool) {
+    live.spoken = live.spoken.filter { !isGone($0.key[0]) }
+    live.organizers = live.organizers.filter { !isGone($0.key[0]) }
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
@@ -168,13 +265,7 @@ package struct UnconfirmedSave: Error {
   }
 
   public func list(profile: String) async throws -> [OutboxEntry] {
-    let entries = try await repository.read().document.entries
-    let owned = try repository.connections(of: entries.map(\.draft), ownedBy: profile)
-    return entries.filter {
-      owned.contains($0.draft.connection)
-        && ($0.unsubscribe == nil
-          || ($0.unsubscribe?.profile == profile && $0.unsubscribe?.account == vault.accountID))
-    }
+    try repository.listed(await repository.read().document.entries, in: profile)
   }
 
   package func aliases(in scope: MailboxScope) async throws -> (
@@ -213,8 +304,13 @@ package struct UnconfirmedSave: Error {
   private func uncarried(_ draft: Draft, from address: String) -> UncarriedAddress? {
     guard let smtp = vault as? any SMTPDelivery else { return nil }
     guard smtp.carries(address) else { return .sender }
-    let refused = (draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) }
-    return refused.isEmpty ? nil : .recipients(Set(refused))
+    let refused = uncarriedRecipients(of: draft)
+    return refused.isEmpty ? nil : .recipients(refused)
+  }
+
+  private func uncarriedRecipients(of draft: Draft) -> Set<String> {
+    guard let smtp = vault as? any SMTPDelivery else { return [] }
+    return Set((draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) })
   }
 
   package func uncarried(_ entry: OutboxEntry) -> UncarriedAddress? {
@@ -264,7 +360,7 @@ package struct UnconfirmedSave: Error {
           let index = document.drafts.firstIndex(of: draft), try !document.hasDelivery(draft.id)
         else { throw DraftFailure.stale }
         document.drafts.remove(at: index)
-        try document.replace(nil, with: entry)
+        try document.admit(entry, from: mailbox)
         attempted = true
       }
     } catch {
@@ -273,7 +369,7 @@ package struct UnconfirmedSave: Error {
       guard attempted else { throw error }
       admitted(entry, retrying: key)
       // The app can close during this read. The next read that succeeds settles the background time.
-      repository.unacknowledged = true
+      repository.unacknowledged = UUID()
       sendUnconfirmed?()
       guard let entries = try? await repository.read().document.entries else {
         throw UnconfirmedSend(entry: entry)
@@ -292,7 +388,7 @@ package struct UnconfirmedSave: Error {
     live.undone[entry.id] = live.undone[entry.id]?.mapValues { _ in true }
     schedule(at: entry.sendAt)
     guard let key else { return }
-    replaced[key]?.attempt = entry
+    replaced[key]?.attempt = entry.fingerprint
     if replaced[key]?.sent != nil { schedule(at: now()) }
     if running == nil { releaseUnconfirmed() }
   }
@@ -357,12 +453,12 @@ package struct UnconfirmedSave: Error {
     guard [.failed, .unknown].contains(entry.state), entry.problem != .claimed,
       !isAccepted(entry),
       // Another window may have retried it already. That attempt keeps its link to the original.
-      !replaced.values.contains(where: { $0.original.matches(entry) })
+      !replaced.values.contains(where: { $0.original == entry.fingerprint })
     else { throw DraftFailure.unavailable }
     retries += 1
     defer { retries -= 1 }
     let key = UUID()
-    replaced[key] = Replaced(original: entry)
+    replaced[key] = Replaced(original: entry.fingerprint)
     let draft: Draft
     do {
       draft = try await undo(entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
@@ -372,7 +468,7 @@ package struct UnconfirmedSave: Error {
       guard let save = error as? UnconfirmedSave, let restored = save.restored else { throw error }
       // If storage did return the message, it waits in Drafts and was not sent again.
       #if os(macOS)
-        sendRefusals[restored.id] = (restored, DraftFailure.unavailable)
+        refuse(restored, DraftFailure.unavailable)
       #endif
       return (restored, .failure(save))
     }
@@ -394,9 +490,7 @@ package struct UnconfirmedSave: Error {
       #if os(macOS)
         // Before any window lists the Draft again. One whose Send is unconfirmed is listed only if
         // that Send was not saved.
-        sendRefusals[draft.id] = (
-          draft, reason is UnconfirmedSend ? DraftFailure.unavailable : reason
-        )
+        refuse(draft, reason is UnconfirmedSend ? DraftFailure.unavailable : reason)
       #endif
       retryRefused?()
       return (draft, .failure(reason))
@@ -441,7 +535,7 @@ package struct UnconfirmedSave: Error {
   /// Whether the Draft is still as Send refused it, and no composer has said why or has it open.
   package func refuses(_ draft: Draft) async -> Bool {
     let document = await repository.settled()
-    return sendRefusals[draft.id]?.draft == draft && !repository.isOpen(draft.id)
+    return refusal(of: draft) != nil && !repository.isOpen(draft.id)
       && document?.drafts.contains(draft) != false
   }
 
@@ -533,6 +627,7 @@ package struct UnconfirmedSave: Error {
   public func pause() {
     active = false
     generation += 1
+    upcoming = []
     wake?.cancel()
     wake = nil
     nextWake = nil
@@ -564,99 +659,125 @@ package struct UnconfirmedSave: Error {
   /// The latest pass delivered nothing because the store could not be read.
   private(set) var readFailed = false
 
+  /// Reads the messages of a pass into `upcoming`. Returns whether provider drafts may need cleaning,
+  /// or nil when the pass may not go on. Separate, so that the pass itself keeps no copy of them.
+  private func startPass(permitted: @MainActor () -> Bool) async throws -> Bool? {
+    readFailed = true
+    // Only an attempt admitted before this read is certain to appear in it, and only a message
+    // answered before it is certain to appear as sending.
+    let confirmed = replaced.filter { $0.value.sent != nil && $0.value.attempt != nil }
+    let answered = Set(live.answers.keys)
+    try? await keepUnsent()
+    let document = try await repository.read().document
+    readFailed = false
+    let entries = try document.entries
+    guard permitted() else { return nil }
+    let abandoned = try document.abandoned
+    let ids = Set(entries.map(\.id) + abandoned.map(\.id))
+    retryAt = retryAt.filter { ids.contains($0.key) }
+    // A write can commit and lose its acknowledgement. Once queued again,
+    // the entry follows its normal deadline instead of replaying the answer.
+    live.answers = live.answers.filter { id, value in
+      !answered.contains(id)
+        || entries.contains {
+          $0.id == id
+            && ($0.state == .sending || $0.state == .unknown
+              || ($0.state == .filing && value.state == .filing))
+            && value.matches($0)
+        }
+    }
+    // The new attempt may be gone, or its receipt saved without an acknowledgement.
+    for (id, value) in confirmed
+    where !entries.contains(where: {
+      $0.state == .waiting && value.attempt == $0.fingerprint
+    }) {
+      replaced[id] = nil
+    }
+    upcoming = entries
+    return !abandoned.isEmpty
+      || entries.contains {
+        $0.message.size > FrozenMessage.graphMessageLimit && $0.messageId != nil
+      }
+  }
+
   private func pass(_ start: Int) async {
     wake?.cancel()
     wake = nil
     nextWake = nil
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
-      readFailed = true
-      // Only an attempt admitted before this read is certain to appear in it, and only a message
-      // answered before it is certain to appear as sending.
-      let confirmed = replaced.filter { $0.value.sent != nil && $0.value.attempt != nil }
-      let answered = Set(live.answers.keys)
-      let document = try await repository.read().document
-      readFailed = false
-      let entries = try document.entries
-      guard permitted() else { return }
-      let abandoned = try document.abandoned
-      let ids = Set(entries.map(\.id) + abandoned.map(\.id))
-      retryAt = retryAt.filter { ids.contains($0.key) }
-      // A write can commit and lose its acknowledgement. Once queued again,
-      // the entry follows its normal deadline instead of replaying the answer.
-      live.answers = live.answers.filter { id, value in
-        !answered.contains(id)
-          || entries.contains {
-            ($0.state == .sending || $0.state == .unknown
-              || ($0.state == .filing && value.entry.state == .filing)) && $0.matches(value.entry)
-          }
-      }
-      // The new attempt may be gone, or its receipt saved without an acknowledgement.
-      for (id, value) in confirmed
-      where !entries.contains(where: {
-        $0.state == .waiting && value.attempt?.matches($0) == true
-      }) {
-        replaced[id] = nil
-      }
-      for entry in entries {
+      guard let cleaning = try await startPass(permitted: permitted) else { return }
+      while !upcoming.isEmpty {
         guard permitted() else { return }
-        // The Outbox that this one replaced still waits for the answer, and then starts a pass here.
-        if entry.state == .sending, live.submitting.values.contains(where: { $0.matches(entry) }) {
-          continue
-        }
-        let original = replaced.first { $0.value.attempt?.matches(entry) == true }
-        let sent = original?.value.sent
-        // A timer services only its due work. It must not bypass another
-        // message's backoff or repeat a completed, inconclusive Sent check.
-        if sent == nil, let date = retryAt[entry.id], date > now() {
-          schedule(at: date)
-          continue
-        }
-        retryAt[entry.id] = nil
-        do {
-          if let original, let sent, entry.state == .waiting {
-            // The message that this attempt repeats was sent after all.
-            live.delivering.insert(entry.id)
-            _ = try await repository.update {
-              try $0.replace(
-                entry, with: nil,
-                receipt: SentReceipt(id: entry.id, message: sent.message, sentAt: sent.at))
-            }
-            replaced[original.key] = nil
-            repository.scheduleSync()
-          } else if let at = entry.unsubscribe?.sentAt {
-            try await completeRequest(entry, at: at)
-          } else if let known = live.answers[entry.id] {
-            try await record(known.answer, for: known.entry, permitted: permitted)
-          } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
-            schedule(at: entry.sendAt)
-          } else if entry.state == .sending || entry.state == .unknown {
-            try await reconcile(entry, permitted: permitted)
-          } else if entry.state == .filing {
-            try await file(entry, permitted: permitted)
-          } else if entry.state != .failed {
-            try await deliver(entry, permitted: permitted)
-          }
-        } catch {
-          if permitted() { retry(entry.id) }
+        guard let lookup = await attemptNext(permitted: permitted) else { continue }
+        do { try await reconcile(lookup, permitted: permitted) } catch {
+          if permitted() { retry(lookup.id) }
         }
       }
-      if permitted(),
-        !abandoned.isEmpty
-          || entries.contains(where: {
-            $0.message.size > FrozenMessage.graphMessageLimit && $0.messageId != nil
-          })
-      {
-        try await cleanPrepared(permitted: permitted)
-      }
+      if permitted(), cleaning { try await cleanPrepared(permitted: permitted) }
     } catch { schedule(at: now() + 30_000) }
+  }
+
+  /// Does what the next message of the pass needs, except for a Sent lookup, which it returns.
+  /// Separate, so that the pass keeps no copy of the message while the provider answers the lookup.
+  private func attemptNext(permitted: @escaping @MainActor () -> Bool) async -> Lookup? {
+    let entry = upcoming.removeFirst()
+    // The Outbox that this one replaced still waits for the answer, and then starts a pass here.
+    if entry.state == .sending, live.submitting.values.contains(where: { $0.matches(entry) }) {
+      return nil
+    }
+    let original = replaced.first { $0.value.attempt == entry.fingerprint }
+    let sent = original?.value.sent
+    // A timer services only its due work. It must not bypass another
+    // message's backoff or repeat a completed, inconclusive Sent check.
+    if sent == nil, let date = retryAt[entry.id], date > now() {
+      schedule(at: date)
+      return nil
+    }
+    retryAt[entry.id] = nil
+    do {
+      if let original, let sent, entry.state == .waiting {
+        // The message that this attempt repeats was sent after all.
+        live.delivering.insert(entry.id)
+        _ = try await repository.update {
+          try $0.replace(
+            entry, with: nil,
+            receipt: SentReceipt(id: entry.id, message: sent.message, sentAt: sent.at))
+        }
+        replaced[original.key] = nil
+        repository.scheduleSync()
+      } else if let at = entry.unsubscribe?.sentAt {
+        try await completeRequest(entry, at: at)
+      } else if let known = live.answers[entry.id] {
+        // The answer can be newer than this pass's copy of the message.
+        guard
+          let answered = try await repository.read().document.entries.first(where: {
+            $0.id == entry.id && known.matches($0)
+          })
+        else { throw DraftFailure.stale }
+        try await record(
+          known.answer, for: answered.moving(to: known.state), permitted: permitted)
+      } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
+        schedule(at: entry.sendAt)
+      } else if entry.state == .sending || entry.state == .unknown {
+        return try await lookup(entry)
+      } else if entry.state == .filing {
+        try await file(entry, permitted: permitted)
+      } else if entry.state != .failed {
+        try await deliver(entry, permitted: permitted)
+      }
+    } catch {
+      if permitted() { retry(entry.id) }
+    }
+    return nil
   }
 
   private func transition(_ entry: OutboxEntry, to next: OutboxEntry) async throws {
     _ = try await repository.update { try $0.replace(entry, with: next) }
   }
 
-  private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
+  /// The provider of the message's mailbox, which has to be the one that the message was made for.
+  private func requiredProvider(_ entry: OutboxEntry) throws -> DeliveryProvider {
     if let request = entry.unsubscribe {
       guard request.account == vault.accountID,
         try vault.assignment(entry.draft.connection) == request.profile
@@ -668,13 +789,16 @@ package struct UnconfirmedSave: Error {
       entry.invitation == nil || provider == .imap,
       (provider == .gmail) == (entry.messageId == nil)
     else { throw DeliveryFailure.mailbox }
+    return provider
+  }
+
+  private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
+    let provider = try requiredProvider(entry)
     let expected = entry.state == .queued ? (entry.mailboxAddress ?? entry.draft.from) : nil
     let mailbox = try await verified(
       entry.draft.connection, address: expected, epoch: entry.epoch, provider: provider)
     if mailbox.address != entry.draft.from {
-      guard entry.editable, entry.epoch == mailbox.epoch,
-        entry.message.segments.first?.text?.hasPrefix("From: " + entry.draft.from + "\r\n") == true
-      else { throw DeliveryFailure.mailbox }
+      guard entry.canUseAlias, entry.epoch == mailbox.epoch else { throw DeliveryFailure.mailbox }
       if entry.state == .queued, !(try await allows(entry.draft.from, on: mailbox)) {
         throw DeliveryFailure.mailbox
       }
@@ -705,7 +829,7 @@ package struct UnconfirmedSave: Error {
 
   func confirmedAt(_ entry: OutboxEntry) -> Double? {
     if let held = entry.unsubscribe?.sentAt { return held }
-    guard let known = live.answers[entry.id], known.entry.matches(entry), case .sent = known.answer
+    guard let known = live.answers[entry.id], known.matches(entry), case .sent = known.answer
     else { return nil }
     return known.at
   }
@@ -713,10 +837,30 @@ package struct UnconfirmedSave: Error {
   /// Whether the provider is known to have this message while the stored row still waits for
   /// that answer. Returning or deleting it then could send it twice or lose its receipt.
   private func isAccepted(_ entry: OutboxEntry) -> Bool {
-    guard let known = live.answers[entry.id], known.entry.matches(entry) else { return false }
+    guard let known = live.answers[entry.id], known.matches(entry) else { return false }
     return switch known.answer {
     case .accepted, .sent: true
     case .failed, .queued, .unknown: false
+    }
+  }
+
+  /// The message as its provider's answer leaves it, also while the stored row still waits for that
+  /// answer.
+  func known(_ entry: OutboxEntry) -> OutboxEntry {
+    // Sent has the message that this attempt repeats.
+    if entry.state == .waiting,
+      replaced.values.contains(where: { $0.sent != nil && $0.attempt == entry.fingerprint })
+    {
+      return entry.moving(to: .filing)
+    }
+    guard [.sending, .unknown].contains(entry.state), let known = live.answers[entry.id],
+      known.matches(entry)
+    else { return entry }
+    return switch known.answer {
+    case .accepted, .sent: entry.moving(to: .filing)
+    case .failed(let reason): entry.moving(to: .failed, reason)
+    case .queued(let reason): entry.moving(to: .queued, reason)
+    case .unknown: entry
     }
   }
 
@@ -813,10 +957,28 @@ package struct UnconfirmedSave: Error {
     }
   }
 
-  private func cleanPrepared(permitted: @escaping @MainActor () -> Bool) async throws {
-    for intent in try await repository.read().document.abandoned {
+  /// Deletes the provider drafts of a mailbox's discarded messages, which only its access allows.
+  /// One that stays is deleted once the mailbox is connected again. Returns after `cleanupLimit` at the
+  /// latest, because a provider that does not answer must not hold up the removal.
+  func cleanPrepared(of connection: MailboxScope.Connection.ID) async {
+    await wait(atMost: cleanupLimit) { [self] in
+      try? await cleanPrepared(of: connection) { [self] in isCurrent && !Task.isCancelled }
+    }
+  }
+
+  private func cleanPrepared(
+    of connection: MailboxScope.Connection.ID? = nil,
+    permitted: @escaping @MainActor () -> Bool
+  ) async throws {
+    for intent in try await repository.read().document.abandoned
+    where connection == nil || intent.connection == connection {
       guard permitted() else { return }
-      if let date = retryAt[intent.id], date > now() {
+      // Nothing can delete the draft of a removed mailbox. A removal does not verify its mailbox
+      // first, because that holds the registration while the provider answers.
+      guard let mailbox = try vault.sender(intent.connection),
+        connection == nil || mailbox.access == .verified
+      else { continue }
+      if connection == nil, let date = retryAt[intent.id], date > now() {
         schedule(at: date)
         continue
       }
@@ -907,6 +1069,7 @@ package struct UnconfirmedSave: Error {
     live.submitting[request] = sending
     defer {
       live.submitting[request] = nil
+      live.stopped.remove(request)
       if let latest = live.latest, latest !== self {
         latest.retryAt[entry.id] = nil
         latest.schedule(at: latest.now())
@@ -936,7 +1099,8 @@ package struct UnconfirmedSave: Error {
     let result: Submission
     if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
       let allowed = { @MainActor [self] in
-        permitted() && !knownSent(entry) && (try? vault.sender(mailbox.connection)) == mailbox
+        permitted() && !live.stopped.contains(request) && !knownSent(entry)
+          && (try? vault.sender(mailbox.connection)) == mailbox
       }
       if let envelope {
         guard let smtp = vault as? any SMTPDelivery else { throw DraftFailure.invalid }
@@ -950,7 +1114,45 @@ package struct UnconfirmedSave: Error {
       result = .unavailable
     }
     let answer = DeliveryAnswer(result, provider: mailbox.provider)
-    try await record(answer, for: sending, permitted: permitted)
+    if prepared != nil, let messageId = entry.messageId, answer.isRefusal,
+      live.stopped.contains(request)
+    {
+      // The removal that discarded the message left its provider draft alone, as it could be sent.
+      live.unsent.append(
+        .init(
+          id: entry.id, connection: mailbox.connection, address: mailbox.address,
+          messageId: messageId))
+    }
+    // First, as a removal whose write is not finished reads the answer from it.
+    do { try await record(answer, for: sending, permitted: permitted) } catch {
+      try? await keepUnsent()
+      throw error
+    }
+    try? await keepUnsent()
+  }
+
+  private func keepUnsent() async throws {
+    let unsent = live.unsent
+    guard !unsent.isEmpty else { return }
+    // Returns those whose message still looks sent. The removal's write can yet discard it.
+    func keep(in document: inout DraftDocument) throws -> [DeliveryCleanup] {
+      let entries = try document.entries
+      for intent in unsent where !entries.contains(where: { $0.id == intent.id }) {
+        try document.setCleanup(intent, for: intent.id)
+      }
+      return unsent.filter { intent in
+        entries.contains { $0.id == intent.id && [.sending, .unknown].contains($0.state) }
+      }
+    }
+    let open: [DeliveryCleanup]
+    do { (_, open) = try await repository.update(keep) } catch {
+      // The app can end before the next Outbox starts, and nothing else knows of these drafts.
+      guard !isCurrent else { throw error }
+      let latest = live.latest.flatMap { $0.isCurrent ? $0.repository : nil }
+      guard let current = try latest ?? live.reopen?() else { throw error }
+      (_, open) = try await current.update(keep)
+    }
+    live.unsent.removeAll { unsent.contains($0) && !open.contains($0) }
   }
 
   private func file(_ entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
@@ -964,7 +1166,7 @@ package struct UnconfirmedSave: Error {
         try vault.sender(mailbox.connection) == mailbox
       else { throw DraftFailure.stale }
       _ = try await DeliveryReconciler(vault: vault).sentCopy(
-        entry, from: mailbox, permitted: permitted)
+        id, filing: entry.message, from: mailbox, permitted: permitted)
       // The copy is confirmed. A failed view refresh must not cause another APPEND.
       if permitted(), let smtp = vault as? any SMTPDelivery, let store = try? smtp.imap(mailbox),
         let profile = try? vault.assignment(mailbox.connection)
@@ -993,37 +1195,75 @@ package struct UnconfirmedSave: Error {
     try await record(.sent(id), for: entry, permitted: permitted)
   }
 
-  private func reconcile(_ entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool)
-    async throws
-  {
-    var unknown = entry
+  /// What a Sent lookup needs of its message, which can be discarded before the provider answers.
+  private struct Lookup {
+    let id: Draft.ID
+    let fingerprint: Data
+    let connection: MailboxScope.Connection.ID
+    let provider: DeliveryProvider
+    let epoch: String?
+    let from: String
+    /// Whether the message can have another sender than the mailbox's own address.
+    let usesAlias: Bool
+    let boundary, messageId: String?
+  }
+
+  private func lookup(_ entry: OutboxEntry) async throws -> Lookup {
     if entry.state == .sending {
-      (_, unknown) = try await repository.update { document in
+      _ = try await repository.update { document in
         guard
           let current = try document.entries.first(where: {
             $0.state == .sending && $0.matches(entry)
           })
         else { throw DraftFailure.stale }
-        let next = current.moving(to: .unknown)
-        try document.replace(current, with: next)
-        return next
+        try document.replace(current, with: current.moving(to: .unknown))
       }
     }
+    return Lookup(
+      id: entry.id, fingerprint: entry.fingerprint, connection: entry.draft.connection,
+      provider: try requiredProvider(entry), epoch: entry.epoch, from: entry.draft.from,
+      usesAlias: entry.canUseAlias, boundary: entry.boundary, messageId: entry.messageId)
+  }
+
+  private func reconcile(_ lookup: Lookup, permitted: @escaping @MainActor () -> Bool) async throws
+  {
     guard permitted() else { return }
-    let mailbox = try await verified(entry)
+    let mailbox = try await verified(
+      lookup.connection, epoch: lookup.epoch, provider: lookup.provider)
+    guard mailbox.address == lookup.from || (lookup.usesAlias && lookup.epoch == mailbox.epoch)
+    else { throw DeliveryFailure.mailbox }
     guard permitted() else { return }
     let found: String?
     do {
       found = try await DeliveryReconciler(vault: vault).find(
-        unknown, from: mailbox, permitted: permitted)
+        boundary: lookup.boundary, messageId: lookup.messageId, from: mailbox, permitted: permitted)
     } catch is DeliveryReconciler.MalformedReply { found = nil }
     if let id = found {
-      try await record(.sent(id), for: unknown, permitted: permitted)
+      // Kept through a failed read, like the answer to a send.
+      let at = now().rounded(.down)
+      live.answers[lookup.id] = Answer(.sent(id), to: lookup.fingerprint, in: .unknown, at: at)
+      // Try Again can have taken the message out meanwhile.
+      confirmReplaced(lookup.fingerprint, sent: id, at: at)
+      let entry = try await repository.read().document.entries.first {
+        $0.id == lookup.id && $0.fingerprint == lookup.fingerprint
+      }
+      guard let entry else {
+        live.answers[lookup.id] = nil
+        return
+      }
+      try await record(.sent(id), for: entry, permitted: permitted)
     } else if permitted() {
       // An inconclusive lookup consumes checks that joined it. Only a
       // subsequent activation or Check Again can make it eligible again.
-      retryAt[entry.id] = .infinity
+      retryAt[lookup.id] = .infinity
     }
+  }
+
+  /// Keeps the attempt that Try Again made of a message from being sent, as the message was.
+  private func confirmReplaced(_ original: Data, sent message: String?, at: Double) {
+    guard let key = replaced.first(where: { $0.value.original == original })?.key else { return }
+    replaced[key]?.sent = (message, at)
+    needsPass = true
   }
 
   // Keep the live answer through write failure. Even a competing conservative
@@ -1034,12 +1274,9 @@ package struct UnconfirmedSave: Error {
     // An acceptance that could not be stored keeps its time when it is recorded again.
     let known = isAccepted(entry) ? live.answers[entry.id]?.at : nil
     let at = confirmedAt(entry) ?? known ?? now().rounded(.down)
-    live.answers[entry.id] = (entry, answer, at)
-    if case .sent(let message) = answer,
-      let key = replaced.first(where: { $0.value.original.matches(entry) })?.key
-    {
-      replaced[key]?.sent = (message, at)
-      needsPass = true
+    live.answers[entry.id] = Answer(answer, to: entry.fingerprint, in: entry.state, at: at)
+    if case .sent(let message) = answer {
+      confirmReplaced(entry.fingerprint, sent: message, at: at)
     }
     if case .sent = answer, !entry.editable {
       try await completeRequest(entry, at: at)
@@ -1083,8 +1320,25 @@ package struct UnconfirmedSave: Error {
       try await file(recorded, permitted: permitted)
     }
     if case .queued = answer, permitted() { retry(entry.id) }
-    if case .unknown = answer, permitted() {
-      try await reconcile(recorded.moving(to: .unknown), permitted: permitted)
-    }
+    // The pass looks for it in Sent next.
+    if case .unknown = answer, permitted() { upcoming.insert(recorded.moving(to: .unknown), at: 0) }
   }
+}
+
+/// Waits for `work` until `limit`, and then only cancels it: a provider may never answer.
+@MainActor func wait(
+  atMost limit: Duration, for work: @escaping @MainActor () async -> Void
+) async {
+  let (ended, end) = AsyncStream.makeStream(of: Void.self)
+  let task = Task {
+    await work()
+    end.finish()
+  }
+  let deadline = Task {
+    try? await Task.sleep(for: limit)
+    end.finish()
+  }
+  for await _ in ended {}
+  task.cancel()
+  deadline.cancel()
 }
