@@ -1002,6 +1002,41 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
     #expect(rules.announced.withLock { $0 }.isEmpty)
   }
 
+  // An app from before Mail Rules quit during its first listing. The person then archived a message it
+  // had saved, and took it back after the update.
+  @Test(.hangLimit) func graphRuleLeavesSavedMailThatReturnsAfterAnInterruptedFirstListing()
+    async throws
+  {
+    let store = try Outlook(messages: 4, pageSize: 50)
+    defer { Task { await store.close() } }
+    var itinerary = rule("Itinerary", .archive)
+    itinerary.conditions = [.init(field: .subject, value: "Itinerary")]
+    let now = try Date("2026-09-01T00:05:00Z", strategy: .iso8601)
+    await store.raceCommit {
+      await store.raceCommit { throw MailboxFailure.unavailable }
+    }
+    let older = MailboxWorker(
+      mailbox: store, profile: "personal", now: { Int64(now.timeIntervalSince1970 * 1000) })
+    await #expect(throws: (any Error).self) { try await older.refresh(allowBackfill: { false }) }
+    var (base, state) = try await older.read()
+    #expect(state.checkpoint.kind == "graph-listing" && state.synchronizedAt == nil)
+    #expect(state.messages.contains { $0.subject == "Itinerary" })
+    // That app marks an Inbox as listed only after the full round.
+    state.checkpoint.lists = nil
+    _ = try await store.commit(
+      document: String(decoding: JSONEncoder().encode(state), as: UTF8.self),
+      expectedRevision: base.revision)
+    try await store.command("move")
+    let worker = Rules([itinerary]).worker(store, now: now)
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("moveBack")
+    try await worker.refresh(allowBackfill: { false })
+    let saved = try await snapshot(inbox)
+    #expect(saved.pending == 0)
+    #expect(saved.rows.contains { $0.message.subject == "Itinerary" && $0.message.unread })
+  }
+
   // As `mailThatWasFiledIsNotAnnounced`, for Microsoft.
   @Test(.hangLimit) func graphMailThatWasFiledIsNotAnnounced() async throws {
     let store = try Outlook(messages: 250, pageSize: 300)
