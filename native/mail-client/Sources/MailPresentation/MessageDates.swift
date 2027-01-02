@@ -236,7 +236,7 @@ struct DatedText: View {
         GeometryReader { proxy in
           Path { path in
             for place in places(layouts, in: proxy) {
-              let y = place.baseline.rounded() + 1.5
+              let y = place.baseline.rounded() + 3.5
               path.move(to: CGPoint(x: place.box.minX.rounded(), y: y))
               path.addLine(to: CGPoint(x: place.box.maxX, y: y))
             }
@@ -420,7 +420,7 @@ public final class DocumentDates: NSObject, WKScriptMessageHandler {
       const line = (element) => 'cursor: pointer; text-decoration: underline dotted 1px ' + (
         getComputedStyle(element).color === ink
           ? 'light-dark(#4f4f54, #b0b0b5)' : 'color-mix(in srgb, currentColor 70%, transparent)'
-      ) + ' !important';
+      ) + ' !important; text-underline-offset: 3px';
       // From the end, so that the places before a mark stay where they were.
       for (let index = ranges.length - 1; index >= 0; index -= 1) {
         const [start, end] = ranges[index];
