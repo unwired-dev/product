@@ -3117,6 +3117,10 @@ extension MailboxWorker {
           if let requested { try promote(requested, in: &state) }
           state.labels = catalog.labels
           state.labelsLimited = catalog.limited ? true : nil
+          if !catalog.limited {
+            let known = Set(catalog.labels.map(\.id)).union(discovered.values)
+            state.dropAside { known.isDisjoint(with: $0.labels) }
+          }
           if let history = state.graphHistory {
             let known = Set(history.folders.map(\.folder))
             state.graphHistory?.folders += catalog.labels.filter { !known.contains($0.id) }.map {
@@ -3139,10 +3143,13 @@ extension MailboxWorker {
         let step: GraphReader.Step
         do {
           step = try await graph.advance(
-            &state, view: view, roles: roles)
+            &state, view: view, roles: roles,
+            snoozed: snoozes.revision < 0
+              ? nil : Set((snoozes.value + snoozeChanges.map(\.snooze)).map(\.thread)))
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
+          state.dropAside { $0.inView(view) }
           step = .init(done: true, expired: true)
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
@@ -3250,7 +3257,11 @@ extension MailboxWorker {
     var spare = 8 - shown.count
     state.views = views.filter { view in
       if shown.contains(view.label) { return true }
-      guard spare > 0 else { return false }
+      guard spare > 0 else {
+        // Snoozed still lists what the folder has.
+        if state.isGraph { state.setAside(view.messages.filter { $0.inView("ALL_MAIL") }) }
+        return false
+      }
       spare -= 1
       return true
     }

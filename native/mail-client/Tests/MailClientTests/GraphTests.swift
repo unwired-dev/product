@@ -185,8 +185,9 @@
               graph.deliver({subject:'Re: Synthetic message 199', conversation:'conversation-200'})
               for (let i = 0; i < 200; i++) graph.deliver({subject:'Newer'})
             }
-            if (command === 'fillArchive') {
-              for (let i = 0; i < 200; i++) graph.deliver({subject:'Filed', folder:'archive'})
+            if (command === 'fillArchive' || command === 'fillJunk') {
+              const folder = command === 'fillJunk' ? 'junkemail' : 'archive'
+              for (let i = 0; i < 200; i++) graph.deliver({subject:'Filed', folder})
             }
             if (command === 'moveReply') graph.move(reply,'archive')
             if (command === 'several') senders = [{name:'From',
@@ -1438,13 +1439,21 @@
     #expect(try await snoozed() == 0)
   }
 
-  // The Archive has no place for it among its 200 newest messages.
-  @Test(.hangLimit) @MainActor
-  func graphSnoozedListsWhatAnotherDeviceArchivedBelowNewerMail() async throws {
+  enum ArchivedElsewhere: CaseIterable {
+    case belowNewerMail, duringASync, beforeNewerMail, beforeANewListing, beforeOtherFolders
+  }
+
+  // Another device archives a snoozed message, and the Archive has no place for it among its 200
+  // newest messages, or is no longer among the folders that this device keeps.
+  @Test(.hangLimit, arguments: ArchivedElsewhere.allCases, ["delete", "purgeArchive"]) @MainActor
+  func graphSnoozedListsWhatAnotherDeviceArchived(when: ArchivedElsewhere, removal: String)
+    async throws
+  {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
-    try await store.command("fillArchive")
+    let fills = when == .belowNewerMail || when == .duringASync
+    if fills { try await store.command("fillArchive") }
     try await worker.refresh(allowBackfill: { false })
     let inbox = try await worker.open(profile: "personal")
     _ = try await worker.folder("ARCHIVE", in: inbox)
@@ -1456,13 +1465,51 @@
     func snoozed() async throws -> [String] {
       try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.map(\.message.subject)
     }
-    try await store.command("move")
+    if when == .duringASync {
+      await store.raceRead("delta") { try await store.command("move") }
+    } else {
+      try await store.command("move")
+    }
     try await worker.refresh(allowBackfill: { false })
-    _ = try await worker.folder("ARCHIVE", in: inbox)
     #expect(try await snoozed() == ["Itinerary"])
-    try await store.command("delete")
-    _ = try await worker.folder("ARCHIVE", in: inbox)
+    if !fills && when != .beforeOtherFolders { try await store.command("fillArchive") }
+    if when == .beforeANewListing { try await store.command("expire") }
+    if when == .beforeOtherFolders {
+      try await store.command("folders")
+      try await worker.refresh(allowBackfill: { false })
+      let folders = try await worker.read().1.labels?.filter { $0.name.hasPrefix("Project") } ?? []
+      try #require(folders.count == 8)
+      for folder in folders { _ = try await worker.folder(folder.id, in: inbox) }
+      #expect(try await worker.read().1.views?.contains { $0.label == "ARCHIVE" } == false)
+    }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await snoozed() == ["Itinerary"])
+    try await store.command(removal)
+    if when == .beforeOtherFolders && removal == "delete" {
+      _ = try await worker.folder("ARCHIVE", in: inbox)
+    }
+    try await worker.refresh(allowBackfill: { false })
     #expect(try await snoozed().isEmpty)
+  }
+
+  @Test(.hangLimit) @MainActor func graphJunkListsNoSnoozedMailBelowItsNewest() async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await store.command("fillJunk")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("SPAM", in: inbox)
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows
+        .first { $0.message.subject == "Itinerary" })
+    try await MailCollections(Collections(store.scope), profile: "personal", workers: [worker])
+      .snooze(row, .reply)
+    try await store.command("junk")
+    #expect(try await worker.folder("SPAM", in: inbox).count == 200)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.folder("SPAM", in: inbox).count == 200)
+    #expect(try await worker.saved(.snoozed, in: inbox, query: nil, pins: []).rows.isEmpty)
   }
 
   @Test(.hangLimit) @MainActor

@@ -290,6 +290,12 @@ struct InboxState: Codable, Sendable {
     leavingMail?.removeAll { known.contains($0.id) }
   }
 
+  /// Drops what was kept of folders that are gone.
+  mutating func dropAside(where gone: (InboxMessage) -> Bool) {
+    snoozedMail?.removeAll(where: gone)
+    leavingMail?.removeAll(where: gone)
+  }
+
   mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
     func merge(_ before: [InboxMessage], view: String) -> (rows: [InboxMessage], refill: Bool) {
       let next = before.filter { !ids.contains($0.id) } + rows.filter { $0.inView(view) }

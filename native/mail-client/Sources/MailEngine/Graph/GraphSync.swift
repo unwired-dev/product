@@ -36,7 +36,10 @@ extension GraphReader {
 
   // A page is published only together with its next cursor. On a conflict
   // the worker discards the entire response and reads the winner's cursor.
-  func advance(_ state: inout InboxState, view: String, roles: Roles) async throws -> Step {
+  // `snoozed` are the snoozed Threads, or nil while they are unknown.
+  func advance(
+    _ state: inout InboxState, view: String, roles: Roles, snoozed: Set<String>?
+  ) async throws -> Step {
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
@@ -102,26 +105,35 @@ extension GraphReader {
       let restored = listed.filter { removed.contains($0.id) || !cached.contains($0.id) }
       state.graphHistory?.record(view, ids: Set(restored.map(\.id)), rows: restored)
     }
-    if view == "INBOX" { state.replaceInbox(rows) }
+    let window = Set(rows.map(\.id))
+    // Another client can move snoozed mail to a folder, and newer mail can take its place there. The
+    // commit keeps only what is snoozed, and Snoozed lists none of Junk or Trash.
+    if view == "INBOX" {
+      state.replaceInbox(rows)
+    } else if rows.count == 200, let last = rows.last {
+      let displaced = before.filter {
+        !window.contains($0.id) && !ids.contains($0.id) && InboxMessage.newer(last, $0)
+          && $0.inView("ALL_MAIL")
+      }
+      // After a new listing, each of them costs a request.
+      state.setAside(
+        relisted
+          ? displaced.filter { snoozed?.contains($0.conversation) != false } : displaced)
+    }
     // Microsoft does not say where a message went that left the folder.
     let aside = ((state.snoozedMail ?? []) + (state.leavingMail ?? []))
       .filter { $0.inView(view) }.map(\.id)
     // A new listing does not say whether the folder still has what it has no place for.
     let checked = relisted ? Set(aside) : ids.intersection(aside)
     if relisted { updated = try await changed(checked, view: view, roles: roles).rows }
-    let window = Set(rows.map(\.id))
-    // Another client can move snoozed mail to a folder that has newer mail. The commit keeps only
-    // what is snoozed.
-    let unlistedRows = updated.filter { !window.contains($0.id) }
+    // What is here now has left the folder that it was kept for.
+    let found = checked.union(updated.map(\.id)).union(relisted ? window : [])
     if view == "INBOX" {
-      state.setAside(unlistedRows, replacing: checked)
+      state.setAside(updated.filter { !window.contains($0.id) }, replacing: found)
       state.checkpoint = next
     } else {
       guard let index else { throw MailboxFailure.invalidated }
-      // Another folder can give up its place among the cached views.
-      state.setAside(
-        unlistedRows + updated.filter { window.contains($0.id) && checked.contains($0.id) },
-        replacing: checked)
+      state.setAside(updated.filter { $0.inView("ALL_MAIL") }, replacing: found)
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
     return Step(

@@ -880,8 +880,11 @@ Mail in a Drafts, Spam or Trash folder does not stand for the Thread there, nor 
 Until older mail is read, the mailbox's own document keeps the snoozed mail that newer mail pushes
 out of the 200 newest messages of the Inbox, for every provider, and what Gmail and Microsoft say of
 it later. When their change history expired, a new list does not say whether that mail still exists,
-so the sync asks for each message. It also keeps snoozed mail that another client moves to an opened
-Microsoft folder with 200 newer messages. Other mail that a commit pushes out is kept until the next commit, because it can be
+so the sync asks for each message. It also keeps snoozed mail that another client moves to an
+opened Microsoft folder and that its 200 newest messages leave out, then or later, or whose folder
+gives up its place among the eight cached ones. Junk and Trash keep none, and a deleted folder's mail
+goes with it. Mail that moves to a folder which this device has not opened is missing from Snoozed
+until older mail is read. Other mail that a commit pushes out is kept until the next commit, because it can be
 snoozed while the first one is being saved, and until the Snoozes were read once. Lists leave it out unless it is snoozed, also when a
 Snooze of it cannot be saved. The snoozed mail includes mail whose Snooze ended before newer mail
 took its place, such as while the app was closed. Every view and search reads it as saved mail, and

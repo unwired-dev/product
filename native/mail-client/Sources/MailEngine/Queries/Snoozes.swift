@@ -355,7 +355,10 @@ extension MailboxWorker {
       state.graphHistory?.progress(limited: state.labelsLimited == true).complete
       ?? state.history?.displayed.complete
     let listed = Set(state.messages.map(\.id))
-    rows.removeAll { complete == true || listed.contains($0.id) }
+    // Microsoft's folders are read one after another, so the Inbox can still list what moved.
+    rows.removeAll {
+      complete == true || listed.contains($0.id) && (!state.isGraph || $0.inView("INBOX"))
+    }
     let rest = rows.partition { !kept.contains($0.id) && !snoozed.contains($0.conversation) }
     let (held, leaving) = (Array(rows[..<rest]), Array(rows[rest...]))
     state.snoozedMail = held.isEmpty ? nil : held
