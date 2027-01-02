@@ -1788,7 +1788,8 @@ public actor MailboxWorker {
     } == true
   }
 
-  /// Whether someone may have put the message back in the Inbox around this device's last attempt.
+  /// Whether someone may have put the message back in the Inbox, or marked it as unread, around this
+  /// device's last attempt.
   /// Gmail's history tells. Microsoft names the version that a change made, but after a lost reply only
   /// the time of the last change, which is this device's own if it is close to the attempt.
   private func mayHaveReturned(_ head: Pending, confirmed: Bool) async throws -> Bool {

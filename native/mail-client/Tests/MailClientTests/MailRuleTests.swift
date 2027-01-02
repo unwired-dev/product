@@ -909,6 +909,23 @@ func aRuleLeavesLabelledMailThatThePersonTookBack(lost: Bool, returned: Bool) as
   #expect(try await worker.read().1.pending?.isEmpty != false)
 }
 
+// The label arrived but its reply was lost. Another device then marked the message as read, and the
+// person marked it as unread again.
+@Test func aRuleLeavesLabelledMailThatThePersonMarkedAsUnread() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules([rule("Receipts", .label("Work"), .read)]).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("10", from: "info@alza.cz", subject: "Receipt")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.loseReply()
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await gmail.change(["10"], to: ["INBOX", "Label_2"], event: "labelsRemoved")
+  await gmail.change(["10"], to: ["INBOX", "UNREAD", "Label_2"], event: "labelsAdded")
+  try await worker.reconnect()
+  #expect(Set(await gmail.state("10")) == ["INBOX", "UNREAD", "Label_2"])
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
 // Mail came into Spam, and the person moved it to the Inbox before the Mac saw it. Gmail names it as
 // new mail and says later that it was moved, on the same page of its history or on the next.
 @Test(arguments: [false, true]) func aRuleLeavesMailMovedOutOfSpam(together: Bool) async throws {

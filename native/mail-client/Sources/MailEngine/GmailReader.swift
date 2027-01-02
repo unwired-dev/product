@@ -73,7 +73,12 @@ struct GmailReader: Sendable {
     struct Record: Decodable {
       struct Entry: Decodable { let message: ID }
       let id: String
-      struct Labels: Decodable { let message: ID; let labelIds: [String]? }
+      struct Labels: Decodable {
+        let message: ID
+        let labelIds: [String]?
+        /// The message was put into the Inbox or marked as unread, which no rule overrides.
+        var renews: Bool { labelIds?.contains { ["INBOX", "UNREAD"].contains($0) } == true }
+      }
       let messagesAdded, messagesDeleted, labelsRemoved: [Entry]?
       let labelsAdded: [Labels]?
     }
@@ -424,10 +429,7 @@ struct GmailReader: Sendable {
       let arrivals = (record.messagesAdded ?? []).map(\.message.id)
       changed.formUnion(arrivals)
       changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
-      moved.formUnion(
-        (record.labelsAdded ?? []).filter {
-          $0.labelIds?.contains { ["INBOX", "UNREAD"].contains($0) } == true
-        }.map(\.message.id))
+      moved.formUnion((record.labelsAdded ?? []).filter(\.renews).map(\.message.id))
       changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
       if id > boundary { added.formUnion(arrivals) }
     }
@@ -636,14 +638,12 @@ extension GmailReader {
     return copies
   }
 
-  /// Whether the message was put into the Inbox after `start`, or Gmail no longer keeps that history.
+  /// Whether the message was put into the Inbox or marked as unread after `start`, or Gmail no longer
+  /// keeps that history.
   func mayHaveReturned(_ id: String, after start: String) async throws -> Bool {
     try await !readHistory(
       after: start,
-      while: {
-        $0.labelsAdded?.contains { $0.message.id == id && $0.labelIds?.contains("INBOX") == true }
-          != true
-      })
+      while: { $0.labelsAdded?.contains { $0.message.id == id && $0.renews } != true })
   }
 
   /// Returns whether Gmail still keeps its history after `start` and `proceed` took all of it.
