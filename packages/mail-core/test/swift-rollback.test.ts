@@ -1,9 +1,10 @@
 import * as Schema from 'effect/Schema';
 
+import type { NativeGmailMailbox } from '../src/inbox-store.ts';
+
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createImapInbox } from '../src/imap-inbox.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
-import type { NativeGmailMailbox } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
