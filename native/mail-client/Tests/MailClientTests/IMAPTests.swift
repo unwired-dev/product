@@ -413,6 +413,11 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       if rejectDeletion { throw IMAPFailure.rejected }
       if changes.count == 2 { throw MailboxFailure.unavailable }
       setFlags(["\\Deleted"], in: try #require(session.flatMap { selected[$0] }), uid: uid)
+    case .mark(let uid, .seen, let set):
+      changes.append("flag")
+      let folder = try #require(session.flatMap { selected[$0] })
+      let others = (overrides["\(uid).\(folder)"] ?? flags).filter { $0 != "\\Seen" }
+      setFlags(others + (set ? ["\\Seen"] : []), in: folder, uid: uid)
     case .mark: changes.append("flag")
     case .expunge(let uid):
       changes.append("expunge \(uid)")

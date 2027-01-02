@@ -3315,7 +3315,7 @@ extension MailboxWorker {
       case .uncertain: .init(item: head, absent: false, moved: nil)
       case .absent: .init(item: head, absent: true, moved: nil)
       case .draft: .init(item: head, absent: false, moved: nil, draft: true)
-      case .copied, .refused, .partial: nil
+      case .copied, .refused, .partial, .reversed: nil
       }
     let rejection: UUID? =
       switch outcome {
@@ -3356,6 +3356,7 @@ extension MailboxWorker {
       if head.rule != nil {
         switch outcome {
         case .refused, .partial: current.abandonRule(after: head)
+        case .reversed: current.abandonRule(after: head, reversed: true)
         case .applied where head.action.kind == .read && !claimed:
           current.ruleMarkedRead(head.message.id, .yes)
         case .uncertain where !claimed: current.ruleMarkedRead(head.message.id, .maybe)

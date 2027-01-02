@@ -426,9 +426,9 @@ extension IMAPState {
     }
   }
 
-  mutating func abandonRule(after head: Intent) {
+  mutating func abandonRule(after head: Intent, reversed: Bool = false) {
     pending?.removeAll { $0.rule != nil && $0.message.id == head.message.id }
-    guard head.rule?.read == .yes, head.action.kind != .unread,
+    guard !reversed, head.rule?.read == .yes, head.action.kind != .unread,
       pending?.contains(where: {
         $0.message.id == head.message.id
           && ([.read, .unread].contains($0.action.kind) || $0.action.destination != nil)

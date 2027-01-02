@@ -234,10 +234,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var threads = [String: String]()
   /// Delivers a described message as a new Gmail history event.
   func deliver(
-    _ id: String, from: String, subject: String, list: String? = nil, thread: String? = nil,
-    labels: [String] = ["INBOX", "UNREAD"]
+    _ id: String, from: String, andFrom second: String? = nil, subject: String,
+    list: String? = nil, thread: String? = nil, labels: [String] = ["INBOX", "UNREAD"]
   ) {
     headers[id] = ["From": from, "Subject": subject, "List-Id": list ?? ""]
+    headers[id]?["from"] = second
     threads[id] = thread
     change([id], to: labels, event: "messagesAdded")
   }
@@ -505,7 +506,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       ]
       reply["snippet"] = snippets[id]
       if let headers = headers[id] {
-        reply["payload"] = ["headers": headers.map { ["name": $0.key, "value": $0.value] }]
+        // A second From field is saved as `from`.
+        let fields = headers.sorted { $0.key < $1.key }
+        reply["payload"] = ["headers": fields.map { ["name": $0.key, "value": $0.value] }]
       } else if let messageID = messageIDs[id] {
         reply["payload"] = ["headers": [["name": "Message-Id", "value": "<\(messageID)>"]]]
       }

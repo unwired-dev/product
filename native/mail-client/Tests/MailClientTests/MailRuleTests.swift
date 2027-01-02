@@ -661,6 +661,31 @@ func imapRuleLeavesMailMovedIntoTheInbox(settled: Bool?) async throws {
   #expect(state.imap?.pending == nil)
 }
 
+// The rule marked the message as read, and the person marked it as unread before the archive was sent.
+@Test func imapRuleLeavesMailThatThePersonMarkedAsUnread() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = Rules([]).worker(store)
+  try await worker.refresh(allowBackfill: { false })
+  let (base, saved) = try await worker.read()
+  var state = saved
+  let message = try #require(state.messages.first)
+  _ = state.run(
+    [rule("Status", from: "pat@example.org", .archive, .read)], on: [message],
+    owner: MailboxOwner(store.scope, profile: "personal"), roles: [], choices: [:])
+  _ = try await store.commit(
+    document: try #require(try state.imap?.encoded(over: nil)), expectedRevision: base.revision)
+  let marked = Mutex(false)
+  await store.beforeRequest {
+    if case .mark(_, .seen, _) = $0 { return marked.withLock { $0 = true } }
+    guard case .flags = $0, marked.withLock({ $0 }) else { return }
+    await store.setFlags([], in: "INBOX", uid: 3)
+  }
+  try await worker.reconnect()
+  #expect(await store.changes == ["flag"])
+  #expect(try await worker.read().1.imap?.pending?.isEmpty != false)
+}
+
 // The first Mark as Read never reached the server. The second did, so the rule can take it back.
 @Test func imapRuleTakesBackARetriedRead() async throws {
   let store = IMAPFixture()
@@ -1226,6 +1251,8 @@ func waitingMailNeverMeetsTheRulesOfAnotherProfile(expired: Bool) async throws {
   try await worker.refresh(allowBackfill: { false })
   await gmail.deliver(
     "10", from: "\"@alza.cz\" <a@example.org>, <b@example.org>", subject: "Receipt")
+  await gmail.deliver(
+    "11", from: "info@alza.cz", andFrom: "pat@example.org", subject: "Receipt")
   try await worker.refresh(allowBackfill: { false })
   try await worker.reconnect()
   #expect(await gmail.effects == 0)

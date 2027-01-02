@@ -183,7 +183,7 @@ struct GmailReader: Sendable {
         }
       }
       let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
-      return InboxMessage(
+      var message = InboxMessage(
         id: id, thread: threadId, sender: from.name, address: from.address,
         subject: header("subject"),
         preview: Self.decoded(snippet ?? ""),
@@ -191,6 +191,10 @@ struct GmailReader: Sendable {
         labels: labels, recipients: labels.contains("SENT") ? recipients : nil,
         attachment: header("content-type").lowercased().hasPrefix("multipart/mixed") ? true : nil,
         list: list?.lowercased() ?? "")
+      if headers.count(where: { $0.name.lowercased() == "from" }) > 1 {
+        message.severalSenders = true
+      }
+      return message
     }
   }
 
