@@ -268,7 +268,7 @@
               "Mum birthday dinner", "car insurance renewal", "subject:receipt",
             ]
           ] : [:])
-      static let calendars = Calendars(ScenarioCalendars(profile: "personal"))
+      static let calendars = sampleCalendars()
       /// Only where a test asks for it, so that the others start in the Inbox.
       private static let places: (any PlaceOperations)? =
         UserDefaults.standard.bool(forKey: "MobilePlaces")

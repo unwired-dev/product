@@ -55,6 +55,7 @@ extension IMAPState {
     var quiet, undoing: Bool?
     // As for Gmail's queued changes.
     var claimed: Bool?
+    var claims: [UUID]?
     // Refuses the move if the message has become a Draft. Saved under its first use's name.
     var spamUndo: Bool?
     // The role, junk or trash, that a restore's source must still have, or the
@@ -186,7 +187,9 @@ extension IMAPState {
 
 extension IMAPReader {
   enum Outcome {
-    case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused, partial
+    case applied(IMAPState.Copy?), copied(IMAPState.Copy), refused, partial
+    // The source is gone. `unsure` when a copy that the server confirmed can still be somewhere.
+    case absent(unsure: Bool)
     // Refused because the message is now a Draft. `partial` when a verified copy remains.
     case draft(partial: Bool)
   }
@@ -237,12 +240,40 @@ extension IMAPReader {
     }
   }
 
+  /// Whether the copy that the server confirmed is still live in its folder. Nil proves neither,
+  /// such as after the folder was renumbered.
+  ///
+  /// A folder that has no UIDVALIDITY or refuses the read fails like a lost connection. Only a
+  /// deletion is worth another try then. Otherwise read the source next: that fails if the
+  /// connection is lost.
+  private func holds(
+    _ copy: IMAPState.Copy, in folder: String, of folders: [IMAPState.Folder], deleting: Bool,
+    _ session: Session
+  ) async throws -> Bool? {
+    guard folders.lists(folder) else { return nil }
+    do {
+      let target: Selected = try await session.read(.examine(folder))
+      guard target.uidValidity == copy.uidValidity else { return nil }
+      let reply: Flags = try await session.read(.flags([copy.uid]))
+      guard let current = reply.flags.first(where: { $0.uid == copy.uid }) else { return false }
+      return current.flags.contains { $0.lowercased() == "\\deleted" } ? nil : true
+    } catch IMAPFailure.missingFolder {
+      return nil
+    } catch MailboxFailure.unavailable where !deleting {
+      return nil
+    }
+  }
+
   // A STORE refusal need not block the rest of the queue. After COPY,
   // verify that no deletion is outstanding before allowing manual retry.
   func refusal(_ item: IMAPState.Intent) async throws -> Outcome {
-    guard item.copied != nil else { return .refused }
+    guard let copy = item.copied, let destination = item.action.destination else { return .refused }
     let source = item.message
     return try await session { session in
+      var folders: [IMAPState.Folder] = []
+      // Without a list the copy stays uncertain. A lost connection also fails the source read.
+      do { folders = try await session.listing().folders } catch MailboxFailure.unavailable {}
+      let live = try await holds(copy, in: destination, of: folders, deleting: false, session)
       let selected: Selected
       do { selected = try await session.read(.examine(source.folder)) } catch IMAPFailure
         .missingFolder
@@ -250,7 +281,9 @@ extension IMAPReader {
       guard selected.uidValidity > 0 else { throw MailboxFailure.unavailable }
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
-      guard let current = reply.flags.first(where: { $0.uid == source.uid }) else { return .absent }
+      guard let current = reply.flags.first(where: { $0.uid == source.uid }) else {
+        return live == true ? .applied(copy) : .absent(unsure: live == nil)
+      }
       if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) {
         throw MailboxFailure.unavailable
       }
@@ -276,12 +309,13 @@ extension IMAPReader {
       }
       let protectDrafts = item.action.kind == .spam || item.spamUndo == true
       var destinationValid = true
-      var missingCopy = false
+      // Only `destinationValid` allows another deletion. A live copy proves the move by itself.
+      var live: Bool?
       if let destination = item.action.destination {
         let listing = try await session.listing()
         let resolved = listing.folders.resolving(transport.imapChoices)
         destinationValid =
-          listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+          listing.folders.lists(message.folder) && listing.folders.lists(destination)
           && !(protectDrafts
             && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {
@@ -295,15 +329,9 @@ extension IMAPReader {
           } ?? true)
         if let copy = item.copied {
           if !capabilities.contains("UIDPLUS") { destinationValid = false }
-          if destinationValid {
-            do {
-              let target: Selected = try await session.read(.examine(destination))
-              let current = target.uidValidity == copy.uidValidity ? try await flags(copy.uid) : nil
-              // Renumbering invalidates the UID without proving the copy is gone.
-              missingCopy = target.uidValidity == copy.uidValidity && current == nil
-              destinationValid = current?.contains { $0.lowercased() == "\\deleted" } == false
-            } catch IMAPFailure.missingFolder { destinationValid = false }
-          }
+          live = try await holds(
+            copy, in: destination, of: listing.folders, deleting: destinationValid, session)
+          if live != true { destinationValid = false }
         } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) {
           return .refused
         }
@@ -311,7 +339,8 @@ extension IMAPReader {
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
       guard let source = try await flags(message.uid) else {
-        return item.copied == nil || !destinationValid ? .absent : .applied(item.copied)
+        return live == true
+          ? .applied(item.copied) : .absent(unsure: item.copied != nil && live == nil)
       }
       let draft = protectDrafts && source.contains { $0.lowercased() == "\\draft" }
       if draft {
@@ -324,8 +353,8 @@ extension IMAPReader {
         if source.contains(where: { $0.lowercased() == "\\deleted" }) {
           throw MailboxFailure.unavailable
         }
-        if draft { return .draft(partial: !missingCopy) }
-        return missingCopy ? .refused : .partial
+        if draft { return .draft(partial: live != false) }
+        return live == false ? .refused : .partial
       }
       if let flag = item.action.flag {
         let _: Empty = try await session.read(.mark(message.uid, flag: flag, set: item.action.set))
@@ -356,7 +385,22 @@ extension IMAPReader {
   }
 }
 
+extension [IMAPState.Folder] {
+  /// Whether the name opens exactly this folder. One that is not listed, even for a moment, can open
+  /// a folder of another namespace. INBOX is the same everywhere.
+  fileprivate func lists(_ name: String) -> Bool {
+    name == "INBOX" || contains { $0.selectable && $0.name.utf8.elementsEqual(name.utf8) }
+  }
+}
+
 extension IMAPState {
+  /// Whether the change has left the queue and moved nothing, such as for a message that was already
+  /// gone. Every move leaves a relocation, also if the server did not say where the message went.
+  func endedWithoutMove(_ id: UUID, original: InboxMessage) -> Bool {
+    pending?.contains { $0.id == id.uuidString } != true
+      && relocations?.contains { $0.from == original.id } != true
+  }
+
   func permits(_ id: UUID, original: InboxMessage) -> Bool {
     if pending?.contains(where: { $0.id == id.uuidString && $0.attempts == 0 }) == true {
       return true

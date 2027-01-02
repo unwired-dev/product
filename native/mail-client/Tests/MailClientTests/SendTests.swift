@@ -140,13 +140,15 @@ import Testing
   }
 
   var primaryAddress = "from@example.org"
+  // The provider of each connection that is not at `provider`.
+  var providers = [MailboxScope.Connection.ID: DeliveryProvider]()
   var onSender: (() throws -> Void)?
   func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
     try onSender?()
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
       connection: connection, address: primaryAddress, epoch: epoch,
-      generation: generation, provider: provider, access: access)
+      generation: generation, provider: providers[connection] ?? provider, access: access)
   }
 
   var verifiedAliases = [String]()

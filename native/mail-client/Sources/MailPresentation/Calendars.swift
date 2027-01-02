@@ -30,6 +30,8 @@ public typealias CalendarSignIn =
   }
 
   private let library: CalendarLibrary
+  /// Adds invitations to this device's own calendars. Nil offers nothing.
+  public let invitations: InvitationCalendar?
   /// Tells how long ago a read was, whatever the device's clock is set to.
   let instant: @Sendable () -> ContinuousClock.Instant
   /// Moves when what this device holds changed, so every window reads it again.
@@ -55,11 +57,13 @@ public typealias CalendarSignIn =
   private(set) var dropped: [PersonalCalendar.ID: Int] = [:]
 
   public init(
-    _ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now },
+    _ operations: any CalendarOperations, invitations: InvitationCalendar? = nil,
+    now: @escaping @Sendable () -> Date = { .now },
     instant: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
   ) {
     library = CalendarLibrary(operations, now: now, instant: instant)
     self.instant = instant
+    self.invitations = invitations
   }
 
   /// Deletes what this device still holds of connections that are gone, such as those of a removed
