@@ -56,6 +56,9 @@ struct RuleRun: Codable, Equatable {
   /// When the first listing of the Inbox began. Until one finishes, mail from before it is not new. For
   /// an Inbox from before Mail Rules, when that was last refreshed.
   var began: String?
+  /// When an app from before Mail Rules last refreshed this Inbox. Mail received by then is not new,
+  /// though that app can have seen it leave.
+  var updated: String?
   var profile: String?
 
   static let limit = 500
@@ -104,15 +107,19 @@ extension InboxState {
   }
 
   /// Mail that leaves the saved Inbox is not new when it returns, whatever took it out. Without this,
-  /// only the end of a refresh records what the Inbox holds.
-  mutating func settle(leaving before: InboxState, recent: String) {
+  /// only the end of a refresh records what the Inbox holds. `left` is what the provider says.
+  mutating func settle(leaving before: InboxState, left: Set<String>, recent: String) {
     let kept = Set((savedInbox + (ruleRun?.waiting ?? []).map(\.message)).map(\.id))
-    // Newer mail pushes the oldest out of a full window, but not out of the Inbox.
-    let edge = savedInbox.count >= 200 ? savedInbox.map(\.receivedAt).min() ?? "" : ""
+    // Newer mail pushes the oldest out of a full window, but not out of the Inbox. Gmail and Microsoft
+    // can still name it as new. IMAP never does.
+    let oldest =
+      imap == nil && savedInbox.count >= 200 ? savedInbox.max(by: InboxMessage.newer) : nil
     settle(
       moved: Set(
-        before.savedInbox.filter { $0.receivedAt >= max(recent, edge) && !kept.contains($0.id) }
-          .map(before.ruleKey)))
+        before.savedInbox.filter { row in
+          row.receivedAt >= recent && !kept.contains(row.id)
+            && (left.contains(row.id) || oldest.map { InboxMessage.newer(row, $0) } != false)
+        }.map(before.ruleKey)))
   }
 
   /// Queues what `rules` do with `arrivals`, and with mail that waited for the rules. Nil rules
@@ -146,7 +153,10 @@ extension InboxState {
     run.handle(imported.map(ruleKey) + restored)
     let came = Dictionary(
       run.waiting.map { ($0.message.id, $0.version) }, uniquingKeysWith: { first, _ in first })
-    let new = received.filter { $0.receivedAt >= cutoff && $0.draft != true }.map {
+    let updated = run.updated ?? ""
+    let new = received.filter {
+      $0.receivedAt >= cutoff && $0.receivedAt > updated && $0.draft != true
+    }.map {
       RuleRun.Arrival(
         message: $0, original: inboxMessage($0.id), version: came[$0.id] ?? versions[$0.id],
         unannounced: more ? true : nil)
@@ -156,11 +166,14 @@ extension InboxState {
       let late = more ? [] : waiting.filter { $0.unannounced == true }.map(\.message)
       if !more { for i in waiting.indices { waiting[i].unannounced = nil } }
       waiting += new
-      run.waiting = waiting.suffix(RuleRun.limit)
-      // The rules miss what is beyond the limit, but the person still hears of it.
-      let missed = waiting.dropLast(RuleRun.limit).filter { $0.unannounced == true }.map(\.message)
+      // What follows can say that waiting mail was read or filed, so none is dropped before.
+      if !more {
+        waiting.sort { InboxMessage.newer($1.message, $0.message) }
+        waiting = waiting.suffix(RuleRun.limit)
+      }
+      run.waiting = waiting
       let held = Set(more ? new.map(\.message.id) : [])
-      return missed + late + arrivals.filter { !held.contains($0.id) }
+      return late + arrivals.filter { !held.contains($0.id) }
     }
     let late = stillNew(run.waiting.filter { !arriving.contains($0.message.id) })
     run.waiting = []
@@ -171,7 +184,7 @@ extension InboxState {
       let key = Self.ruleKey(message, arrival.original)
       let keys =
         [key, message.id]
-        + (arrival.original.map { [RuleRun.look($0), $0.messageID].compactMap(\.self) } ?? [])
+        + (arrival.original.map { [RuleRun.look($0)] } ?? [])
       guard !keys.contains(where: run.handled.contains) else { continue }
       run.handle([key])
       let actions = rules.filter {

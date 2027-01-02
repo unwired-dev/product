@@ -904,7 +904,7 @@ public actor MailboxWorker {
 
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    rejection: UUID? = nil, absent: Bool = false
+    left: Set<String> = [], rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
@@ -920,7 +920,8 @@ public actor MailboxWorker {
         before = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
       }
       let since = before.inboxRefreshed ?? before.ruleRun?.began
-      state.settle(leaving: before, recent: since.map(Self.arrivalCutoff) ?? "")
+      state.settle(
+        leaving: before, left: left, recent: since.map(Self.arrivalCutoff) ?? "")
     }
     let cached = state.cachedIDs
     let adopted = previews
@@ -1961,7 +1962,7 @@ public actor MailboxWorker {
           let arrivals = try await runRules(
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: more, in: &state)
-          try await commit(state, over: base)
+          try await commit(state, over: base, left: step.left)
           if step.restart || !step.changed.isSubset(of: state.changed) {
             followable = latest.revision
           }
@@ -2041,19 +2042,17 @@ public actor MailboxWorker {
     guard rules != nil, state.ruleRun?.began == nil else { return }
     // The list that follows can leave out saved mail that returns later, so remember it here.
     guard !state.unlisted else { return state.settle([]) }
-    // What that app saw leave, and what it moved into or out of the Inbox, until a refresh of the
-    // destination forgets it.
-    let moved =
-      (state.imap?.cache("INBOX")?.departures ?? []).reversed().compactMap(\.messageID)
-      + (state.imap?.arrivals ?? []).filter {
-        $0.folder == "INBOX" || $0.message.folder == "INBOX"
-      }.map { RuleRun.key($0.message) }
+    // What that app moved into or out of the Inbox, until a refresh of the destination forgets it.
+    let moved = (state.imap?.arrivals ?? []).filter {
+      $0.folder == "INBOX" || $0.message.folder == "INBOX"
+    }.map { RuleRun.key($0.message) }
     guard let since = state.inboxRefreshed ?? state.savedInbox.map(\.receivedAt).max() else {
       return state.settle(moved)
     }
     state.settle(moved, recent: Self.arrivalCutoff(since))
     var run = state.ruleRun ?? RuleRun()
     run.began = since
+    run.updated = since
     state.ruleRun = run
   }
 
@@ -2654,7 +2653,7 @@ extension MailboxWorker {
             on: step.arrivals, left: step.left, since: since, started: started,
             versions: versions, relists: step.expired, more: rules != nil && !step.done, in: &state)
         }
-        try await commit(state, over: base)
+        try await commit(state, over: base, left: view == "INBOX" ? step.left : [])
         // Nothing names the mail that went with a removed folder.
         if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
           followable = latest.revision

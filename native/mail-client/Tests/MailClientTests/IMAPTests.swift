@@ -167,8 +167,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func expungeSource() { absent = true }
   func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
-  func present(_ messageID: String, uid: Int) {
+  private var received = 2000
+  func present(_ messageID: String, uid: Int, received: Int = 2000) {
     absent = false
+    self.received = received
     self.messageID = messageID
     self.uid = uid
     next = uid + 1
@@ -239,7 +241,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       try JSONSerialization.data(withJSONObject: value)
     }
     var row: [String: Any] = [
-      "uid": uid, "flags": flags, "received": 2000,
+      "uid": uid, "flags": flags, "received": received,
       "sender": "Pat", "address": "pat@example.org",
       "subject": "status", "recipients": ["sam@example.org"],
     ]

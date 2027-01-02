@@ -236,10 +236,36 @@ func aRuleTakesMailThatCameAfterAnInterruptedFirstListing(offline: Bool) async t
   #expect(await gmail.state("1000") == ["UNREAD"])
 }
 
-// As above, but the app quits during that list, and so much mail follows that the full Inbox no longer
+// The app quit before the history of the first listing. That history then names so much new mail that
+// the message it also says was filed is older than all of the full Inbox.
+@Test func aRuleLeavesMailThatWasFiledAsTheInboxFilled() async throws {
+  let gmail = Gmail(count: 5)
+  let rules = Rules([rule("Receipts", .archive)])
+  await gmail.deliver("1000", from: "info@alza.cz", subject: "Receipt")
+  await gmail.beforeHistory { await gmail.failCommit() }
+  await #expect(throws: (any Error).self) {
+    try await rules.worker(gmail).refresh(allowBackfill: { false })
+  }
+  await gmail.change(
+    (1001..<1201).map(String.init), to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  await gmail.change(["1000"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.joinHistory()
+  let worker = rules.worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["1000"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+  await gmail.change(["1001"], to: ["UNREAD"], event: "labelsRemoved")
+  await gmail.expire()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.reconnect()
+  #expect(await gmail.state("1000") == ["INBOX", "UNREAD"])
+}
+
+// As `aRuleTakesMailThatCameAfterAnInterruptedFirstListing`, but the app quits during that list, and so much mail follows that the full Inbox no longer
 // shows the new message when the history names it.
-@Test func aRuleTakesMailThatNewerMailPushedOutOfAListing() async throws {
+@Test(arguments: [1001, 1000])
+func aRuleTakesMailThatNewerMailPushedOutOfAListing(nextReceived: Int) async throws {
   let gmail = Gmail(count: 201)
+  await gmail.received("1001", at: nextReceived)
   let rules = Rules([rule("Receipts", .archive)])
   await gmail.beforeHistory { await gmail.failCommit() }
   await #expect(throws: (any Error).self) {
@@ -318,8 +344,8 @@ private enum Departure: CaseIterable {
   /// The older app moved it, but never read the destination. With `downloaded`, the download of older
   /// mail does before a refresh.
   case moved, downloaded
-  /// As `elsewhere`, and the older app saw it leave.
-  case departed
+  /// As `elsewhere`, and the older app saw it leave. With `unnamed`, it did not save its Message-ID.
+  case departed, unnamed
 }
 
 // An app from before Mail Rules saved the Inbox. Then the person moved the message away and back.
@@ -339,7 +365,7 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
     try await older.organize(.archive, row, in: inbox)
   }
   if departure == .history { try await older.backfillStep() }
-  if departure == .departed {
+  if departure == .departed || departure == .unnamed {
     await store.expungeSource()
     try await older.refresh(allowBackfill: { false })
   }
@@ -351,6 +377,11 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
     state.mailboxes[index].cache = .init(
       uidValidity: cache.uidValidity, uidNext: cache.uidNext, messages: cache.messages,
       whole: cache.whole, synchronizedAt: nil)
+  }
+  if departure == .unnamed {
+    let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+    #expect(state.mailboxes[index].cache.departures?.count == 1)
+    state.mailboxes[index].cache.departures?[0].messageID = nil
   }
   if departure == .moved || departure == .downloaded {
     let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
@@ -385,9 +416,26 @@ private func imapRuleLeavesMailFromBeforeTheUpdate(messageID: String, departure:
     await store.expungeSource()
     try await worker.refresh(allowBackfill: { false })
   }
-  await store.present(messageID, uid: 90)
+  let new = messageID == "<new@example.org>"
+  await store.present(messageID, uid: 90, received: new ? 3_000 : 2_000)
   try await worker.refresh(allowBackfill: { false })
-  #expect(try await snapshot(inbox).pending == (messageID == "<new@example.org>" ? 1 : 0))
+  #expect(try await snapshot(inbox).pending == (new ? 1 : 0))
+}
+
+// An app from before Mail Rules saw a message leave. Some senders use its Message-ID again.
+@Test func imapRuleTakesNewMailWithTheMessageIDOfOldMail() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let older = MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+  try await older.refresh(allowBackfill: { false })
+  await store.expungeSource()
+  try await older.refresh(allowBackfill: { false })
+  let worker = Rules([rule("Status", from: "pat@example.org", .archive)])
+    .worker(store, now: Date(timeIntervalSince1970: 2))
+  let inbox = try await worker.open(profile: "personal")
+  await store.present("<reply@example.org>", uid: 90, received: 3_000)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).pending == 1)
 }
 
 @Test func rulesRunInOrderAndTheFirstMoveWins() async throws {
@@ -893,19 +941,38 @@ func mailIsAnnouncedOnceWhenTheHistoryIsCutShort(readable: Bool) async throws {
   #expect(rules.announced.withLock { $0 } == (expired ? ["Dinner"] : ["Dinner", "Supper"]))
 }
 
-// More mail comes at once than can wait for the rules.
+// More mail comes at once than can wait for the rules. Meanwhile the person files the first message.
 @Test func allMailIsAnnouncedWhenMoreComesThanTheRulesKeep() async throws {
   let gmail = Gmail(count: 1)
   let rules = Rules([])
   let worker = rules.worker(gmail)
   try await worker.refresh(allowBackfill: { false })
-  for page in 10..<17 {
+  await gmail.deliver("1000", from: "pat@example.org", subject: "Lunch")
+  for page in 11..<17 {
     await gmail.change(
       (page * 100..<(page + 1) * 100).map(String.init), to: ["INBOX", "UNREAD"],
       event: "messagesAdded")
   }
+  await gmail.beforeCommitReply {
+    await gmail.change(["1000"], to: ["UNREAD"], event: "labelsRemoved")
+  }
   try await worker.refresh(allowBackfill: { false })
-  #expect(rules.announced.withLock { $0 }.count == 700)
+  #expect(rules.announced.withLock { $0 }.count == 600)
+  #expect(rules.announced.withLock { !$0.contains("Lunch") })
+}
+
+@Test func theNewestMailWaitsForRulesThatCannotBeRead() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = Rules(nil).worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  for first in stride(from: 1_000, to: 1_550, by: 100) {
+    await gmail.change(
+      (first..<min(first + 100, 1_550)).map(String.init), to: ["INBOX", "UNREAD"],
+      event: "messagesAdded")
+  }
+  try await worker.refresh(allowBackfill: { false })
+  let waiting = try await worker.read().1.ruleRun?.waiting.map(\.message.id) ?? []
+  #expect(Set(waiting) == Set((1_050..<1_550).map(String.init)))
 }
 
 // The Mac queued the rule's changes and went offline. Then the person filed the message elsewhere.
