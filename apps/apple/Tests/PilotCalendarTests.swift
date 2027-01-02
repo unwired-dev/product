@@ -364,13 +364,23 @@ final class PilotCalendarTests: XCTestCase {
     ).firstMatch
   }
 
+  /// The app's months, which are Gregorian whatever calendar the device uses.
+  private var gregorian: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.firstWeekday = Calendar.current.firstWeekday
+    return calendar
+  }
+
+  private var english: Date.FormatStyle {
+    Date.FormatStyle(locale: Locale(identifier: "en_US"), calendar: gregorian)
+  }
+
   private func name(_ day: Date) -> String {
-    day.formatted(
-      .dateTime.weekday(.wide).month(.wide).day().year().locale(Locale(identifier: "en_US")))
+    day.formatted(english.weekday(.wide).month(.wide).day().year())
   }
 
   private func monthName(_ day: Date) -> String {
-    day.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "en_US")))
+    day.formatted(english.month(.wide).year())
   }
 
   /// A day of the month, or of iPhone's week.
@@ -380,13 +390,13 @@ final class PilotCalendarTests: XCTestCase {
 
   /// The day that a step brings. From the 31st, a step there and back ends on an earlier day.
   private func month(_ step: Int, after day: Date) -> Date {
-    Calendar.current.date(byAdding: .month, value: step, to: day) ?? day
+    gregorian.date(byAdding: .month, value: step, to: day) ?? day
   }
 
   /// A day that the month shows from the one before or after it. A February of four whole weeks
   /// shows none.
   private func neighbor(of day: Date) -> Date? {
-    let calendar = Calendar.current
+    let calendar = gregorian
     guard let month = calendar.dateInterval(of: .month, for: day),
       let first = calendar.dateInterval(of: .weekOfYear, for: month.start)?.start
     else { return nil }
