@@ -124,7 +124,10 @@ extension GraphReader {
       .filter { $0.inView(view) }
     // A new listing does not say whether the folder still has what it has no place for.
     let checked = relisted ? Set(aside.map(\.id)) : ids.intersection(aside.map(\.id))
-    if relisted { updated = try await changed(checked, view: view, roles: roles).rows }
+    if relisted {
+      updated = try await changed(checked, view: view, roles: roles).rows
+      state.graphHistory?.record(view, ids: checked, rows: updated)
+    }
     // What is here now has left the folder that it was kept for.
     let found = checked.union(updated.map(\.id)).union(relisted ? window : [])
     if view == "INBOX" {
@@ -137,12 +140,19 @@ extension GraphReader {
     }
     // An opened folder can be listed anew without the older mail that was moved there.
     let saved = state.cachedIDs.union(state.asideIDs)
-    let gone = (before + aside).filter {
-      !saved.contains($0.id) && snoozed?.contains($0.conversation) == true
+    let gone = Set(
+      (before + aside).filter {
+        !saved.contains($0.id) && snoozed?.contains($0.conversation) == true
+      }.map(\.id))
+    let opened = Set((state.views ?? []).map(\.label) + ["INBOX"])
+    let moved = try await placed(gone, views: opened, roles: roles).map(\.row)
+    state.keepAside(moved)
+    // The downloaded mail has it where it was, and a delta that expired does not say that it left.
+    for folder in opened {
+      let here = moved.filter { $0.inView(folder) }
+      state.graphHistory?.record(
+        folder, ids: folder == view ? gone : Set(here.map(\.id)), rows: here)
     }
-    let opened = Set((state.views ?? []).map(\.label)).subtracting([view])
-    state.keepAside(
-      try await placed(Set(gone.map(\.id)), views: opened, roles: roles).map(\.row))
     return Step(
       done: done, expired: page == nil && !unlisted && checkpoint != nil, arrivals: arrivals,
       changed: ids, left: left, removed: page?.removed ?? [], versions: versions)

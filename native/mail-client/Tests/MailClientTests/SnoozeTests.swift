@@ -1254,6 +1254,63 @@ func snoozedListsWhatWasArchivedBeforeGmailsHistoryExpired(deleted: Bool) async 
   await mac.close()
 }
 
+/// An opened All Mail still has what was deleted before Gmail's history expired.
+@Test(arguments: [false, true]) @MainActor
+func snoozedLosesWhatAllMailHadBeforeGmailsHistoryExpired(returns: Bool) async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  _ = try await mac.worker.folder("ALL_MAIL", in: mac.worker.open(profile: "personal"))
+  let row = try await mac.row("2")
+  try await mac.store.snooze(row, .reply)
+  await gmail.change(["2"], to: nil, event: "messagesDeleted")
+  await gmail.expire()
+  try await mac.worker.refresh(allowBackfill: { false })
+  #expect(try await mac.ids(.snoozed) == [])
+  if returns {
+    try await mac.store.snooze(row, nil)
+    #expect(try await mac.ids(.inboxes) == ["1"])
+  }
+  while try await mac.worker.backfillStep() {}
+  #expect(try await mac.ids(.snoozed) == [])
+  await mac.close()
+}
+
+private enum Relisting: CaseIterable { case history, save, list }
+
+/// Another device changed the message, and it is snoozed here during a step of the new listing.
+@Test(.hangLimit, arguments: [false, true], Relisting.allCases) @MainActor
+private func snoozeDuringANewGmailListingKnowsWhatBecameOfItsMail(
+  deleted: Bool, step: Relisting
+) async throws {
+  let gmail = Gmail(count: 2)
+  let mac = try Device(gmail)
+  try await mac.worker.refresh(allowBackfill: { false })
+  if deleted {
+    _ = try await mac.worker.folder("ALL_MAIL", in: mac.worker.open(profile: "personal"))
+  }
+  let row = try await mac.row("2"), reply = Gate()
+  defer { reply.open() }
+  await gmail.change(
+    ["2"], to: deleted ? nil : [], event: deleted ? "messagesDeleted" : "labelsRemoved")
+  await gmail.expire()
+  switch step {
+  case .history: await gmail.beforeHistory { try? await reply.hold() }
+  case .save: await gmail.duringCommit { try? await reply.hold() }
+  // Of All Mail, or else of the Inbox.
+  case .list where deleted: await gmail.beforePage { try? await reply.hold() }
+  case .list: await gmail.duringMetadata { try? await reply.hold() }
+  }
+  let refreshing = Task { try await mac.worker.refresh(allowBackfill: { false }) }
+  await reply.entered()
+  try await mac.store.snooze(row, .reply)
+  reply.open()
+  try await refreshing.value
+  #expect(try await mac.ids(.snoozed) == (deleted ? [] : ["2"]))
+  #expect(try await mac.ids(.inboxes) == ["1"])
+  await mac.close()
+}
+
 @Test(.hangLimit) @MainActor
 func snoozedListsWhatWasArchivedElsewhereBeforeItWasSnoozed() async throws {
   let gmail = Gmail(count: 2)

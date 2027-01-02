@@ -2417,8 +2417,11 @@ public actor MailboxWorker {
           if let catalog { state.adopt(catalog) }
           let since = state.synchronizedAt
           settleSaved(&state)
+          let snoozed = snoozedThreads
           let step = try await gmail.advance(
-            &state, initial: base.document == nil, skipping: failedFolders, snoozed: snoozedThreads)
+            &state, initial: base.document == nil, skipping: failedFolders, snoozed: snoozed)
+          // This did not ask what became of mail that was snoozed meanwhile.
+          if attempt < 2, snoozedThreads != snoozed { continue }
           if let failed = step.failed {
             // A single unavailable view leaves its saved rows readable.
             failedFolders.insert(failed)
@@ -3144,8 +3147,13 @@ extension MailboxWorker {
         settleSaved(&state)
         let step: GraphReader.Step
         do {
-          step = try await graph.advance(
-            &state, view: view, roles: roles, snoozed: snoozedThreads)
+          let snoozed = snoozedThreads
+          step = try await graph.advance(&state, view: view, roles: roles, snoozed: snoozed)
+          // This did not ask what became of mail that was snoozed meanwhile.
+          if conflicts < 2, snoozedThreads != snoozed {
+            conflicts += 1
+            continue
+          }
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
